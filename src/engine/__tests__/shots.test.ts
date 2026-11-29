@@ -14,7 +14,8 @@ const read = (over: Partial<SceneRead> = {}): SceneRead => ({ index: 1, count: 4
 /** A song set up in the app: laid out in scenes by time, no lyrics, nothing said about it. */
 function blankScenes(): Project {
   const song = withScenes({ ...songFromDemo(DEMO_TRACKS[0], true), lyrics: [], source: 'import' as const });
-  const p = settle(createProject({ song, formats: ['16:9'], path: 'ai' }));
+  // Nothing read from the song either: the shot calls fall back on variety alone.
+  const p = { ...settle(createProject({ song, formats: ['16:9'], path: 'ai' })), songRead: undefined };
   return pickPart(p, 'full', { start: 0, end: song.durationSec });
 }
 

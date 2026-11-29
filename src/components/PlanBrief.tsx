@@ -33,6 +33,7 @@ import { Button } from "./Button";
 import { CameraLookPicker } from "./CameraLookPicker";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
+import { SongReadCard } from "./SongReadCard";
 import { T } from "./T";
 import { showToast } from "./Toast";
 
@@ -178,6 +179,10 @@ export function PlanBrief({
       <T v="title" accessibilityRole="header">
         {"Let's lock in the shoot plan"}
       </T>
+      {/* What the director heard, before anything is asked: it shapes every answer below. */}
+      {project.songRead && step !== "camera" ? (
+        <SongReadCard read={project.songRead} />
+      ) : null}
       <Steps
         step={step}
         onStep={(s) =>

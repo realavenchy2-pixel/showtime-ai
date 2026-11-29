@@ -84,6 +84,8 @@ const PLAN_BRIEF = (text) => `The artist is locking the plan. In their words, th
 
 Lay out the plan with commands: a setLook for every scene in the project state (by its label, such as "Scene 1"), in the order the artist described things, with a prompt that puts their words into the world the switch builds. Use a preset location when one fits and custom with a prompt when none does. Add up to three addBroll cutaways for things they mentioned that are not places to perform. Set the effects pack that fits what they described.
 
+If project.songRead lists songs it soundsLike, treat what their videos do as inspiration for the feel, never a template: every scene comes from this artist's song, words and places, and never copies a shot, a location or a look from another video.
+
 Then a setShot for every scene (scene is its number). Read what happens in it, its lyrics and its energy: the big moments and the loudest scene go wide with angle low; personal or emotional bars go close; in a car, at a table or on a couch, medium; hanging off something, wide. Open wide unless the song starts quiet. Neighboring scenes get different framings so the cut has somewhere to go. Give each a why the artist reads on set.
 
 Then tell the artist, in one or two sentences, how the video moves from scene to scene.`;

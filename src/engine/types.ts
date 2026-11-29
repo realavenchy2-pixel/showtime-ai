@@ -60,6 +60,35 @@ export interface Song {
   peaks?: number[];
 }
 
+/** A song that sounds like the artist's, and what its video does. Inspiration for the plan, never a template. */
+export interface SongRef {
+  title: string;
+  artist: string;
+  /** Its music video, when it has one. */
+  videoUrl?: string;
+  /** What the video does: shots, pacing, places, color. */
+  takeaways: string[];
+  /** A demo stand-in, not a real song. */
+  sample?: boolean;
+}
+
+/** The director's read of the song: genre, mood, how the energy moves, and songs it sounds like. */
+export interface SongRead {
+  source: 'demo' | 'live';
+  bpm: number;
+  key?: string;
+  genres: string[];
+  moods: { name: 'aggressive' | 'energetic' | 'uplifting' | 'dark' | 'sad' | 'romantic' | 'chill' | 'sexy' | 'scary'; score: number }[];
+  /** Loudness over the song in even slices, 0 to 1. */
+  energy: number[];
+  energyLevel: 'low' | 'medium' | 'high';
+  /** Whether the energy rises and falls a lot, or holds steady. */
+  energyMoves: boolean;
+  /** How much of the song the vocal carries. */
+  voice: 'low' | 'medium' | 'high';
+  similar: SongRef[];
+}
+
 export type TakeAngle = 'Wide' | 'Close-up' | 'Low angle' | 'Second outfit';
 export type TakeScope = 'Full song' | 'Hook only';
 
@@ -549,6 +578,8 @@ export interface Project {
    * straight to the cut, b-roll and the edit.
    */
   backgrounds?: 'new' | 'real';
+  /** The director's read of the song, made when the song is set. */
+  songRead?: SongRead;
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */
   shotCalls?: Record<string, ShotCall>;
   /** Scenes the artist is happy with, by scene number. */

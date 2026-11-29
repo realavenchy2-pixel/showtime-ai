@@ -1,5 +1,6 @@
 import { cameraLook } from "./cameraLooks";
 import { locationPreset, locationTitle } from "./samples";
+import { moodWords, referenceIdea } from "./songread";
 import {
   buildGuide,
   callShot,
@@ -196,6 +197,10 @@ export function pitchIdeas(p: Project): Project {
     pitch: `${idea.pitch}${scenes > 1 ? ` ${scenes} scenes.` : ""}${tail}`,
     source: "song",
   }));
+  // What videos for songs like this one do, as one more idea: the feel, never the shots.
+  const fromRefs = p.songRead ? referenceIdea(p.songRead) : undefined;
+  if (fromRefs)
+    fromSong.push({ id: uid("idea"), title: "Like the songs it sounds like", pitch: fromRefs, source: "song" });
   const kept = (p.planIdeas ?? []).filter((i) => i.source !== "song");
   return { ...p, planIdeas: [...fromSong, ...kept] };
 }
@@ -830,7 +835,8 @@ export function readScene(
     kind,
     plan,
     words: wordsIn(song, scene.section),
-    about: [p.songAbout, p.songMessage, mood].filter((x) => x?.trim()).join(". "),
+    // The song's mood reads like what it's about: lightly, across every scene.
+    about: [p.songAbout, p.songMessage, mood, p.songRead ? moodWords(p.songRead) : ""].filter((x) => x?.trim()).join(". "),
     energy,
     peak,
     tempo: tempoBand(song),

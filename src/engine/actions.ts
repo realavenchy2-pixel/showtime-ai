@@ -11,6 +11,7 @@ import {
   withScenes,
 } from './samples';
 import { coverageTakes, isReal, pitchIdeas, prepareShoot, scenesOf, setPath } from './production';
+import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
 import { plainWords } from './whitelabel';
@@ -324,6 +325,8 @@ function setSong(p: Project, input: NewProjectInput, first: boolean): Project {
     range: 'range' in input ? input.range : changedSong && (input.song.sections.some((s) => s.scene) || (p.range && p.range.end > input.song.durationSec)) ? undefined : p.range,
     song: input.song,
     vibe: input.vibe ?? p.vibe ?? vibeForTempo(input.song.bpm),
+    // The director listens first: genre, mood, energy, and songs it sounds like.
+    songRead: readSong(input.song, input.vibe ?? p.vibe ?? vibeForTempo(input.song.bpm), { samples: p.pipeline !== 'live' }),
     formats: input.formats,
     exportState: { ...p.exportState, formats: input.formats },
     takePlan: p.takePlan.length ? p.takePlan : DEFAULT_TAKE_PLAN,
