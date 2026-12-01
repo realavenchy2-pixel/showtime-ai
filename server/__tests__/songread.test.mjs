@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+
+import { cleanRead, createSongRead, looksLikeTheVideo, parseJson, videoSongTitle } from '../src/songread.mjs';
+
+const LISTENED = {
+  genres: ['Rap / hip-hop', 'Trap', 'Underground hip hop', 'Extra'],
+  moods: [{ name: 'Aggressive', score: 0.56 }, { name: 'energetic', score: 0.56 }, { name: 'groovy', score: 0.9 }],
+  bpm: 79,
+  key: 'C minor',
+  energyLevel: 'high',
+  energyMoves: false,
+  voice: 'high',
+  soundsLike: [
+    { title: 'Song One', artist: 'Artist A' },
+    { title: 'Song Two', artist: 'Artist B' },
+    { title: 'Song Three', artist: 'Artist C' },
+    { title: 'Song Four', artist: 'Artist D' },
+  ],
+};
+
+function mockFetch({ youtube = true } = {}) {
+  const calls = [];
+  const fn = async (url, init) => {
+    const u = String(url);
+    calls.push({ url: u, body: init?.body ? JSON.parse(init.body) : undefined });
+    if (u.startsWith('https://v3.fal.media/')) return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'audio/mpeg' } });
+    if (u.includes('youtube/v3/search')) {
+      const q = new URL(u).searchParams.get('q');
+      // Artist B has no official video: only a reaction comes up.
+      if (q.startsWith('Artist B')) return Response.json({ items: [{ id: { videoId: 'x' }, snippet: { title: 'Artist B Song Two REACTION', channelTitle: 'Someone' } }] });
+      const artist = q.split(' Song')[0];
+      return Response.json({ items: [{ id: { videoId: artist.replace(/\W/g, '') }, snippet: { title: `${artist} - official video`, channelTitle: artist } }] });
+    }
+    if (u.includes(':generateContent')) {
+      const parts = JSON.parse(init.body).contents[0].parts;
+      if (parts[0].inline_data) return Response.json({ candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(LISTENED) + '\n```' }] } }] });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ takeaways: ['Slow wide opening', 'Hard side light', 'Cuts on every bar'] }) }] } }] });
+    }
+    return new Response('no', { status: 404 });
+  };
+  return { fn, calls, youtube };
+}
+
+describe('the live song read', () => {
+  it('reads JSON with or without a code fence, and keeps only what the app uses', () => {
+    expect(parseJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
+    expect(parseJson('nothing here')).toBeUndefined();
+    const r = cleanRead(LISTENED);
+    expect(r.genres).toHaveLength(3);
+    expect(r.moods.map((m) => m.name)).toEqual(['aggressive', 'energetic']);
+    expect(r).toMatchObject({ bpm: 79, key: 'C minor', energyLevel: 'high', voice: 'high' });
+  });
+
+  it('names the song from the video found when the listener misremembered it', () => {
+    expect(videoSongTitle('Lil Test - Real Song (Official Music Video)', 'Lil Test')).toBe('Real Song');
+    expect(videoSongTitle('Real Song [4K]', 'Lil Test')).toBe('Real Song');
+  });
+
+  it('skips covers, reactions and other artists when looking for the video', () => {
+    const ref = { title: 'Song', artist: 'Lil Test' };
+    expect(looksLikeTheVideo({ snippet: { title: 'Lil Test - Song (Official Video)', channelTitle: 'LilTestVEVO' } }, ref)).toBe(true);
+    expect(looksLikeTheVideo({ snippet: { title: 'Lil Test - Song REACTION', channelTitle: 'x' } }, ref)).toBe(false);
+    expect(looksLikeTheVideo({ snippet: { title: 'Someone else - Song', channelTitle: 'y' } }, ref)).toBe(false);
+  });
+
+  it('listens, finds the first three songs with a real video, and watches them', async () => {
+    const m = mockFetch();
+    const sr = createSongRead({ geminiKey: 'g', youtubeKey: 'y', fetch: m.fn });
+    const read = await sr.read({ audioUrl: 'https://v3.fal.media/files/song.mp3', mime: 'audio/mpeg' });
+    expect(read.similar.map((s) => s.artist)).toEqual(['Artist A', 'Artist C', 'Artist D']);
+    expect(read.similar[0]).toMatchObject({ videoUrl: 'https://www.youtube.com/watch?v=ArtistA', takeaways: ['Slow wide opening', 'Hard side light', 'Cuts on every bar'] });
+    const listen = m.calls.find((c) => c.body?.contents?.[0]?.parts?.[0]?.inline_data);
+    expect(listen.url).toContain('gemini-3.8-flash:generateContent');
+    expect(listen.body.contents[0].parts[0].inline_data.mime_type).toBe('audio/mpeg');
+    expect(m.calls.filter((c) => c.body?.contents?.[0]?.parts?.[0]?.file_data)).toHaveLength(3);
+  });
+
+  it('without a video key, names the songs without videos or takeaways', async () => {
+    const m = mockFetch();
+    const read = await createSongRead({ geminiKey: 'g', fetch: m.fn }).read({ audioUrl: 'https://v3.fal.media/files/song.mp3' });
+    expect(read.similar).toHaveLength(3);
+    expect(read.similar.every((s) => !s.videoUrl && s.takeaways.length === 0)).toBe(true);
+    expect(m.calls.some((c) => c.url.includes('youtube'))).toBe(false);
+  });
+
+  it('only reads songs from its own upload storage, and says when it is not set up', async () => {
+    const m = mockFetch();
+    await expect(createSongRead({ geminiKey: 'g', fetch: m.fn }).read({ audioUrl: 'https://evil.example.com/a.mp3' })).rejects.toThrow(/uploaded file/);
+    await expect(createSongRead({ fetch: m.fn }).read({ audioUrl: 'https://v3.fal.media/a.mp3' })).rejects.toThrow(/not set up/);
+    expect(createSongRead({}).caps()).toBeNull();
+    expect(createSongRead({ geminiKey: 'g', youtubeKey: 'y' }).caps()).toEqual({ listen: true, videos: true });
+  });
+});

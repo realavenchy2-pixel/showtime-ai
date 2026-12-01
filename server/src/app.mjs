@@ -12,12 +12,15 @@
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
+//   POST /v1/song/upload            a signed slot in fal storage for the artist's song
+//   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
 //
 // Every route except health needs the access code (header `x-showtime-key`) when SHOWTIME_APP_KEY is set.
 
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createBroll } from './broll.mjs';
 import { direct } from './claude.mjs';
+import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 
 const RESULT_HOSTS = /(^|\.)(beeble\.ai|higgsfield\.ai|amazonaws\.com|googleapis\.com|googleusercontent\.com|cloudfront\.net|fal\.media|fal\.run|r2\.cloudflarestorage\.com|blob\.core\.windows\.net)$/i;
@@ -33,6 +36,7 @@ const NAMES = [
   [/\bomni\b/gi, 'the render service'],
   [/\b(?:minimax(?:\s+h3)?|h3|hailuo|seedance|kling|veo|sora|magi-?2?|sand\.ai|higgsfield)\b/gi, 'the render service'],
   [/\bfal(?:\.ai|\.run|\.media)?\b/gi, 'the render service'],
+  [/\byoutube\b/gi, 'the video search'],
   [/\b(?:anthropic|claude(?:-[\w.-]+)?)\b/gi, 'the director'],
 ];
 
@@ -64,6 +68,7 @@ export function createApp(env, deps = {}) {
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
   const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
+  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, fetch: doFetch } : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -180,6 +185,7 @@ export function createApp(env, deps = {}) {
       director: claude ? { model: claude.model || 'claude-sonnet-5-5' } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
+      songRead: songRead.caps(),
       locked: !!env.SHOWTIME_APP_KEY,
     };
   }
@@ -258,6 +264,8 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/references') return json(request, await makeReference(await body(request)));
 
       if (method === 'POST' && path === '/v1/upscale/upload') return json(request, await upscale.upload(await body(request)));
+      if (method === 'POST' && path === '/v1/song/upload') return json(request, await upscale.uploadAudio(await body(request)));
+      if (method === 'POST' && path === '/v1/song/read') return json(request, await songRead.read(await body(request)));
       if (method === 'POST' && path === '/v1/upscale') return json(request, await upscale.start(await body(request)));
       const up = path.match(/^\/v1\/upscale\/([^/]+)$/);
       if (method === 'GET' && up) return json(request, await upscale.status(decodeURIComponent(up[1])));

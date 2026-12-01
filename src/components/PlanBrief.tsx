@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 
 import { Check, ImagePlus, Pause, Play, Sparkles, X } from "@/components/icons";
@@ -24,7 +24,7 @@ import {
 import { useApp } from "@/engine/store";
 import type { Project, VideoLength } from "@/engine/types";
 import { haptic } from "@/lib/haptics";
-import { lockPlan, useServer } from "@/live/session";
+import { lockPlan, readSong, useServer } from "@/live/session";
 import { pickImage } from "@/media/pick";
 import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
@@ -78,6 +78,12 @@ export function PlanBrief({
   onLocked?: () => void;
 }) {
   const apply = useApp((s) => s.apply);
+  // Live, the director listens to the artist's own song while they answer the questions.
+  const audioId = project.song?.audioId;
+  const canRead = !!project.live?.songRead;
+  useEffect(() => {
+    if (canRead && audioId) readSong(project.id);
+  }, [project.id, audioId, canRead]);
   const { thinking, lock } = usePlanLock(project);
   const song = project.song;
   const [step, setStep] = useState<Step>(
@@ -181,7 +187,7 @@ export function PlanBrief({
       </T>
       {/* What the director heard, before anything is asked: it shapes every answer below. */}
       {project.songRead && step !== "camera" ? (
-        <SongReadCard read={project.songRead} />
+        <SongReadCard read={project.songRead} reading={project.songReadState === "reading"} />
       ) : null}
       <Steps
         step={step}

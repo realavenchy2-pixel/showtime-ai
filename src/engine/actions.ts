@@ -327,6 +327,8 @@ function setSong(p: Project, input: NewProjectInput, first: boolean): Project {
     vibe: input.vibe ?? p.vibe ?? vibeForTempo(input.song.bpm),
     // The director listens first: genre, mood, energy, and songs it sounds like.
     songRead: readSong(input.song, input.vibe ?? p.vibe ?? vibeForTempo(input.song.bpm), { samples: p.pipeline !== 'live' }),
+    // A new song gets read again on a live project.
+    songReadState: changedSong ? undefined : p.songReadState,
     formats: input.formats,
     exportState: { ...p.exportState, formats: input.formats },
     takePlan: p.takePlan.length ? p.takePlan : DEFAULT_TAKE_PLAN,

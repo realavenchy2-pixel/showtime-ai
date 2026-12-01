@@ -18,6 +18,8 @@ export interface ServerCaps {
   references: boolean;
   /** Topaz looks the server can upscale 1440p and 4K with. Missing on servers from before the upscale. */
   upscale?: UpscaleLook[];
+  /** The song read: listening, and finding and watching similar videos. Missing on older servers. */
+  songRead?: { listen: boolean; videos: boolean } | null;
   locked: boolean;
 }
 
@@ -116,6 +118,7 @@ export function toLiveCaps(caps: ServerCaps): LiveCaps | undefined {
     // Generated reference frames stay off until that step is checked against a live key.
     references: false,
     director: !!caps.director,
+    songRead: !!caps.songRead?.listen,
   };
 }
 
@@ -192,6 +195,28 @@ export async function fetchRender(cfg: ServerConfig, url: string): Promise<Blob>
 }
 
 /** A signed slot in fal storage for a rendered video; the file goes straight there, not through the server. */
+/** A signed slot in the server's storage for the artist's song. */
+export function songUpload(cfg: ServerConfig, input: { filename: string; contentType: string }): Promise<{ uploadUrl: string; fileUrl: string }> {
+  return call(cfg, 'POST', '/v1/song/upload', input);
+}
+
+/** What the song read sends back: the app adds the energy curve from its own waveform. */
+export interface LiveSongRead {
+  genres: string[];
+  moods: { name: string; score: number }[];
+  bpm?: number;
+  key?: string;
+  energyLevel: 'low' | 'medium' | 'high';
+  energyMoves: boolean;
+  voice: 'low' | 'medium' | 'high';
+  similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[] }[];
+}
+
+/** Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes. */
+export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string }): Promise<LiveSongRead> {
+  return call(cfg, 'POST', '/v1/song/read', input, 290000);
+}
+
 export function upscaleUpload(cfg: ServerConfig, input: { filename: string; contentType: string }): Promise<{ uploadUrl: string; fileUrl: string }> {
   return call(cfg, 'POST', '/v1/upscale/upload', input);
 }

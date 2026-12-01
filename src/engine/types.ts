@@ -502,6 +502,8 @@ export interface LiveCaps {
   references: boolean;
   /** Claude answers in the chat. */
   director: boolean;
+  /** The server can listen to the song for the director's read. */
+  songRead?: boolean;
 }
 
 export interface Project {
@@ -580,6 +582,8 @@ export interface Project {
   backgrounds?: 'new' | 'real';
   /** The director's read of the song, made when the song is set. */
   songRead?: SongRead;
+  /** The live song read is under way, or didn't come back. */
+  songReadState?: 'reading' | 'failed';
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */
   shotCalls?: Record<string, ShotCall>;
   /** Scenes the artist is happy with, by scene number. */

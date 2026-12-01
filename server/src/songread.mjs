@@ -1,0 +1,192 @@
+// The director's read of a song, live: Gemini listens to the artist's track and gives genre, mood,
+// key, tempo, how the energy moves and how much the vocal carries it, plus released songs with a
+// similar sound. For those, YouTube finds the official videos (YOUTUBE_API_KEY), and Gemini watches
+// each one for what the video does: shots, pacing, places, color. The plan takes that as
+// inspiration for the feel only, never as shots to copy.
+//
+// The song itself goes to fal storage first (a signed upload, so a big file never passes through
+// this server); this server reads it from there and sends it to Gemini inline.
+//
+// Checked against https://ai.google.dev/gemini-api/docs/models and the audio and video
+// understanding guides on 2026-12-01: generateContent on gemini-3.8-flash (stable), with
+// gemini-3.6-flash as the backup; audio inline up to about 20 MB a request; YouTube URLs as file_data.
+
+import { ProviderError } from './beeble.mjs';
+
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
+const MAX_AUDIO = 18 * 1024 * 1024;
+const MOODS = ['aggressive', 'energetic', 'uplifting', 'dark', 'sad', 'romantic', 'chill', 'sexy', 'scary'];
+const AUDIO_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
+
+const LISTEN = `You are a music video director listening to an artist's song before planning the video.
+Answer only with JSON in exactly this shape:
+{"genres": [string], "moods": [{"name": string, "score": number}], "bpm": number, "key": string,
+ "energyLevel": "low" | "medium" | "high", "energyMoves": boolean, "voice": "low" | "medium" | "high",
+ "soundsLike": [{"title": string, "artist": string}]}
+- genres: 2 or 3, broadest first, like "Rap / hip-hop", "Drill", "Melodic rap".
+- moods: the 3 strongest, names only from: ${MOODS.join(', ')}; score 0 to 1.
+- key like "C minor"; bpm as you hear it.
+- energyMoves: true if the energy rises and falls a lot, false if it holds steady.
+- voice: how much of the song the vocal carries.
+- soundsLike: up to 6 released songs by real artists with a similar sound, energy and era, that have an official music video. Only songs you are sure exist. Never this artist's own song.`;
+
+const WATCH = `You are a music video director studying a reference video for inspiration.
+Answer only with JSON: {"takeaways": [string, string, string]}
+Three short lines, under 12 words each, about what the video does that another artist could take the feel of:
+shot types and camera moves, pacing and cuts, kinds of places, light and color. Plain words. No names, no lyrics.`;
+
+/** The JSON in a model's answer, with or without a code fence around it. */
+export function parseJson(text) {
+  const body = String(text ?? '').replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '');
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) return undefined;
+  try {
+    return JSON.parse(body.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Keeps only what the app can use, in the shapes it expects. */
+export function cleanRead(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const level = (v, d) => (['low', 'medium', 'high'].includes(v) ? v : d);
+  const moods = (Array.isArray(r.moods) ? r.moods : [])
+    .filter((m) => m && MOODS.includes(String(m.name).toLowerCase()))
+    .map((m) => ({ name: String(m.name).toLowerCase(), score: Math.max(0, Math.min(1, Number(m.score) || 0.5)) }))
+    .slice(0, 3);
+  return {
+    genres: (Array.isArray(r.genres) ? r.genres : []).map((g) => String(g).slice(0, 40)).filter(Boolean).slice(0, 3),
+    moods,
+    bpm: Number.isFinite(Number(r.bpm)) && Number(r.bpm) > 40 && Number(r.bpm) < 220 ? Math.round(Number(r.bpm)) : undefined,
+    key: typeof r.key === 'string' && r.key.length < 20 ? r.key : undefined,
+    energyLevel: level(r.energyLevel, 'medium'),
+    energyMoves: r.energyMoves === true,
+    voice: level(r.voice, 'high'),
+    soundsLike: (Array.isArray(r.soundsLike) ? r.soundsLike : [])
+      .filter((s) => s && typeof s.title === 'string' && typeof s.artist === 'string' && s.title.trim() && s.artist.trim())
+      .map((s) => ({ title: s.title.trim().slice(0, 80), artist: s.artist.trim().slice(0, 60) }))
+      .slice(0, 6),
+  };
+}
+
+/** "Artist - Song (Official Video)" to "Song". */
+export function videoSongTitle(videoTitle, artist) {
+  const plain = String(videoTitle).replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ').replace(/&amp;/g, '&').trim();
+  const dash = plain.split(/\s[-–|]\s/);
+  const song = dash.length > 1 && dash[0].toLowerCase().includes(String(artist).toLowerCase()) ? dash.slice(1).join(' - ') : plain;
+  return song.trim().slice(0, 80);
+}
+
+/** Loose match: the search result is plausibly that artist's video, not a cover or a reaction. */
+export function looksLikeTheVideo(item, ref) {
+  const hay = `${item?.snippet?.title ?? ''} ${item?.snippet?.channelTitle ?? ''}`.toLowerCase();
+  const artist = ref.artist.toLowerCase().split(/[,&]| feat\.? | ft\.? /)[0].trim();
+  return !!artist && hay.includes(artist) && !/\b(reaction|reacts|cover|lyrics?|karaoke|instrumental|type beat)\b/.test(hay);
+}
+
+/**
+ * @param {{ geminiKey?: string, youtubeKey?: string, model?: string, backupModel?: string, fetch?: typeof fetch }} cfg
+ */
+export function createSongRead(cfg) {
+  const doFetch = cfg.fetch ?? fetch;
+  const models = [cfg.model || 'gemini-3.8-flash', cfg.backupModel || 'gemini-3.6-flash'];
+
+  async function gemini(parts, timeoutMs) {
+    let last;
+    for (const model of models) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await doFetch(`${GEMINI}/${model}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+          signal: controller.signal,
+        });
+        const data = await res.json().catch(() => undefined);
+        if (!res.ok) throw new ProviderError(data?.error?.message ?? `Gemini answered ${res.status}`, res.status);
+        const text = (data?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
+        const json = parseJson(text);
+        if (!json) throw new ProviderError('The listener answered without a read.', 502);
+        return json;
+      } catch (err) {
+        last = err;
+        console.error(`songread: ${model} failed`, err instanceof Error ? err.message : err);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw last instanceof ProviderError ? last : new ProviderError('The song read failed.', 502);
+  }
+
+  async function findVideo(ref) {
+    const q = `${ref.artist} ${ref.title} official music video`;
+    const url = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=3&videoEmbeddable=true&q=${encodeURIComponent(q)}&key=${encodeURIComponent(cfg.youtubeKey)}`;
+    const res = await doFetch(url);
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `YouTube answered ${res.status}`, res.status);
+    const item = (data?.items ?? []).find((it) => looksLikeTheVideo(it, ref));
+    if (!item?.id?.videoId) return undefined;
+    // The listener can misremember a title: the video found is the truth, so its song is the one named.
+    const found = String(item.snippet?.title ?? '');
+    const title = found.toLowerCase().includes(ref.title.toLowerCase()) ? ref.title : videoSongTitle(found, ref.artist) || ref.title;
+    return { url: `https://www.youtube.com/watch?v=${item.id.videoId}`, title };
+  }
+
+  async function watch(videoUrl) {
+    const out = await gemini([{ file_data: { file_uri: videoUrl } }, { text: WATCH }], 120_000);
+    return (Array.isArray(out?.takeaways) ? out.takeaways : []).map((t) => String(t).slice(0, 120)).filter(Boolean).slice(0, 3);
+  }
+
+  return {
+    /** What this server can do: listen (Gemini), and find and watch the videos too (YouTube). */
+    caps() {
+      return cfg.geminiKey ? { listen: true, videos: !!cfg.youtubeKey } : null;
+    },
+
+    /**
+     * @param {{ audioUrl: string, mime?: string }} input
+     */
+    async read(input) {
+      if (!cfg.geminiKey) throw new ProviderError('The song read is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      let host = '';
+      try {
+        host = new URL(String(input.audioUrl)).hostname;
+      } catch {
+        // checked below
+      }
+      if (!AUDIO_HOSTS.test(host)) throw new ProviderError('Send the song as an uploaded file.', 400);
+      const audio = await doFetch(input.audioUrl);
+      if (!audio.ok) throw new ProviderError('The uploaded song could not be read.', 502);
+      const bytes = Buffer.from(await audio.arrayBuffer());
+      if (bytes.length > MAX_AUDIO) throw new ProviderError('That song file is too big to read. Try an MP3.', 413);
+      const mime = /^audio\//.test(String(input.mime)) ? input.mime : audio.headers.get('content-type') || 'audio/mpeg';
+
+      const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data: bytes.toString('base64') } }, { text: LISTEN }], 120_000));
+
+      // The first three songs that have a real video, watched side by side.
+      const similar = [];
+      if (cfg.youtubeKey) {
+        for (const ref of read.soundsLike.slice(0, 5)) {
+          if (similar.length >= 3) break;
+          try {
+            const video = await findVideo(ref);
+            if (video) similar.push({ ...ref, title: video.title, videoUrl: video.url });
+          } catch (err) {
+            console.error('songread: video search failed', err instanceof Error ? err.message : err);
+            break;
+          }
+        }
+        await Promise.all(
+          similar.map(async (ref) => {
+            ref.takeaways = await watch(ref.videoUrl).catch(() => []);
+          }),
+        );
+      }
+      const { soundsLike, ...rest } = read;
+      return { ...rest, similar: cfg.youtubeKey ? similar : soundsLike.slice(0, 3).map((s) => ({ ...s, takeaways: [] })) };
+    },
+  };
+}

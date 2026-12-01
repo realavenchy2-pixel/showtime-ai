@@ -23,6 +23,7 @@ import type {
   Section,
   SetGuide,
   ShotAngle,
+  SongRead,
   ShotCall,
   Song,
   Take,
@@ -203,6 +204,52 @@ export function pitchIdeas(p: Project): Project {
     fromSong.push({ id: uid("idea"), title: "Like the songs it sounds like", pitch: fromRefs, source: "song" });
   const kept = (p.planIdeas ?? []).filter((i) => i.source !== "song");
   return { ...p, planIdeas: [...fromSong, ...kept] };
+}
+
+/** The live song read is under way: the card says so instead of showing the quick read. */
+export function startSongRead(p: Project): Project {
+  return p.songReadState === "reading" ? p : { ...p, songReadState: "reading" };
+}
+
+/**
+ * The live read is back: genre, mood, key and the songs it sounds like with what their videos do.
+ * The energy curve stays the app's own, from the waveform. The plan ideas are pitched again with it.
+ */
+export function setLiveSongRead(
+  p: Project,
+  live: {
+    genres: string[];
+    moods: { name: string; score: number }[];
+    bpm?: number;
+    key?: string;
+    energyLevel: SongRead["energyLevel"];
+    energyMoves: boolean;
+    voice: SongRead["voice"];
+    similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[] }[];
+  },
+): Project {
+  if (!p.song) return p;
+  const known = new Set(["aggressive", "energetic", "uplifting", "dark", "sad", "romantic", "chill", "sexy", "scary"]);
+  const read: SongRead = {
+    source: "live",
+    bpm: live.bpm ?? Math.round(p.song.bpm),
+    key: live.key,
+    genres: live.genres.length ? live.genres : (p.songRead?.genres ?? []),
+    moods: live.moods
+      .filter((m) => known.has(m.name))
+      .map((m) => ({ name: m.name as SongRead["moods"][number]["name"], score: m.score })),
+    energy: p.songRead?.energy ?? [],
+    energyLevel: live.energyLevel,
+    energyMoves: live.energyMoves,
+    voice: live.voice,
+    similar: live.similar.map((r) => ({ title: r.title, artist: r.artist, videoUrl: r.videoUrl, takeaways: r.takeaways ?? [] })),
+  };
+  return pitchIdeas({ ...p, songRead: read, songReadState: undefined });
+}
+
+/** The live read didn't come back: the quick read stays, and the plan goes on without it. */
+export function songReadFailed(p: Project): Project {
+  return { ...p, songReadState: "failed" };
 }
 
 /** One of the artist's own ideas, in their words. */

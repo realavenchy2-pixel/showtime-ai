@@ -70,6 +70,17 @@ export function createUpscale(cfg) {
       return { uploadUrl: slot.upload_url, fileUrl: slot.file_url };
     },
 
+    /** A signed slot in fal's storage for the artist's song, so the song read can listen to it. */
+    async uploadAudio(input) {
+      need();
+      const name = String(input.filename ?? '').slice(-120);
+      if (!/\.(mp3|m4a|aac|wav|ogg|flac)$/i.test(name)) throw new ProviderError('Send a filename ending in .mp3, .m4a, .aac, .wav, .ogg or .flac.', 400);
+      const type = /^audio\/[\w.+-]+$/.test(String(input.contentType)) ? input.contentType : 'audio/mpeg';
+      const slot = await fal('POST', `${rest}/storage/upload/initiate?storage_type=fal-cdn-v3`, { content_type: type, file_name: name });
+      if (!slot?.upload_url || !slot?.file_url) throw new ProviderError('fal did not hand out an upload slot.', 502);
+      return { uploadUrl: slot.upload_url, fileUrl: slot.file_url };
+    },
+
     /**
      * Starts the upscale. `factor` is how many times bigger, 1 to 4 (a 1080p render to 4K is 2).
      * @param {{ videoUrl: string, factor: number, look?: 'clean' | 'detail' }} input

@@ -9,7 +9,14 @@ import {
 } from "@/engine/actions";
 import { applyReply, replyLocally } from "@/engine/agent";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
-import { locationsToMake, setLocationImage } from "@/engine/production";
+import {
+  locationsToMake,
+  setLiveSongRead,
+  setLocationImage,
+  songReadFailed,
+  startSongRead,
+} from "@/engine/production";
+import { mediaBlob } from "@/media/library";
 import { useApp } from "@/engine/store";
 import { recentChat, summarize } from "@/engine/summary";
 import type { Project, UpscaleLook, VideoLength } from "@/engine/types";
@@ -19,6 +26,9 @@ import {
   cleanUrl,
   makeReference,
   getCaps,
+  putFile,
+  readSongLive,
+  songUpload,
   sameOriginServer,
   savedServer,
   saveServer,
@@ -238,6 +248,46 @@ export function sendToDirector(projectId: string, input: string): void {
       setThinking(false);
       makeLocations(projectId);
     });
+}
+
+/**
+ * The director's live read of the artist's own song: the song goes up to the server's storage,
+ * the server listens to it and finds and watches videos for songs like it. Once per song; if it
+ * doesn't come back, the quick read made on the phone stays and nothing else waits on it.
+ */
+export function readSong(projectId: string): void {
+  const cfg = liveConfig();
+  const project = useApp.getState().projects[projectId];
+  const song = project?.song;
+  if (
+    !cfg ||
+    !project ||
+    !song ||
+    project.pipeline !== "live" ||
+    !project.live?.songRead ||
+    song.source !== "import" ||
+    !song.audioId ||
+    project.songRead?.source === "live" ||
+    project.songReadState
+  )
+    return;
+  const audioId = song.audioId;
+  const apply = useApp.getState().apply;
+  apply(projectId, startSongRead);
+  (async () => {
+    const blob = await mediaBlob(audioId);
+    if (!blob) throw new StudioError("The song file isn't on this device.", 0);
+    const type = /^audio\//.test(blob.type) ? blob.type : "audio/mpeg";
+    const ext = /wav/.test(type) ? "wav" : /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : /flac/.test(type) ? "flac" : "mp3";
+    const slot = await songUpload(cfg, { filename: `song.${ext}`, contentType: type });
+    await putFile(cfg, slot.uploadUrl, blob, type);
+    const live = await readSongLive(cfg, { audioUrl: slot.fileUrl, mime: type });
+    // Still the same song: the artist may have picked another one while it was being read.
+    if (useApp.getState().projects[projectId]?.song?.audioId !== audioId) return;
+    apply(projectId, (p) => setLiveSongRead(p, live));
+  })().catch(() => {
+    if (useApp.getState().projects[projectId]?.song?.audioId === audioId) apply(projectId, songReadFailed);
+  });
 }
 
 /**

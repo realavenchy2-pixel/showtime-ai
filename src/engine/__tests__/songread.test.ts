@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createProject, settle } from '../actions';
-import { readScene, scenesOf } from '../production';
+import { readScene, scenesOf, setLiveSongRead, songReadFailed, startSongRead } from '../production';
 import { DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import { energyCurve, moodWords, readSong, referenceIdea } from '../songread';
 import { summarize } from '../summary';
@@ -42,5 +42,31 @@ describe("the director's read of the song", () => {
     expect(s.songRead?.moods).toContain('aggressive');
     expect(s.songRead?.soundsLike).toHaveLength(3);
     expect(referenceIdea(p.songRead!)).toMatch(/We take the feel, not the shots/);
+  });
+});
+
+describe('the live song read in the project', () => {
+  it('takes the live read, keeps the waveform energy, and pitches from the real videos', () => {
+    let p = settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), vibe: 'Trap', formats: ['16:9'], path: 'ai', pipeline: 'live' }));
+    expect(p.songRead!.similar).toEqual([]);
+    const energy = p.songRead!.energy;
+    p = startSongRead(p);
+    expect(p.songReadState).toBe('reading');
+    p = setLiveSongRead(p, {
+      genres: ['Rap / hip-hop', 'Trap'],
+      moods: [{ name: 'aggressive', score: 0.6 }, { name: 'groovy', score: 0.9 }],
+      bpm: 79,
+      key: 'C minor',
+      energyLevel: 'high',
+      energyMoves: false,
+      voice: 'high',
+      similar: [{ title: 'Song One', artist: 'Artist A', videoUrl: 'https://www.youtube.com/watch?v=a', takeaways: ['Slow wide opening'] }],
+    });
+    expect(p.songReadState).toBeUndefined();
+    expect(p.songRead).toMatchObject({ source: 'live', key: 'C minor', bpm: 79 });
+    expect(p.songRead!.moods.map((m) => m.name)).toEqual(['aggressive']);
+    expect(p.songRead!.energy).toEqual(energy);
+    expect(p.planIdeas!.some((i) => /slow wide opening/.test(i.pitch))).toBe(true);
+    expect(songReadFailed(p).songReadState).toBe('failed');
   });
 });

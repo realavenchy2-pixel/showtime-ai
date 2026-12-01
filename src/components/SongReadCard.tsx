@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
 
 import { moodWords } from '@/engine/songread';
@@ -37,7 +37,7 @@ function EnergyLine({ energy, width, height }: { energy: number[]; width: number
  * The director's read of the song, shown before the plan: genre, tempo, mood, how the energy moves,
  * and songs it sounds like with what their videos do. The plan takes those as inspiration only.
  */
-export function SongReadCard({ read }: { read: SongRead }) {
+export function SongReadCard({ read, reading }: { read: SongRead; reading?: boolean }) {
   // Closed to one line, so the plan questions stay up top; one tap shows the whole read.
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(0);
@@ -50,7 +50,11 @@ export function SongReadCard({ read }: { read: SongRead }) {
             Your song, read
           </T>
           <T v="callout">{[...read.genres.slice(1), `${read.bpm} BPM`, read.key].filter(Boolean).join(' · ')}</T>
-          {open ? null : (
+          {reading ? (
+            <T v="caption" c="smoke">
+              Listening to your song and watching videos for songs like it…
+            </T>
+          ) : open ? null : (
             <T v="caption" c="smoke" numberOfLines={1}>
               {`${moodWords(read).replace(/^./, (c) => c.toUpperCase())}${read.similar.length ? ` · sounds like ${read.similar.length} songs` : ''}`}
             </T>
@@ -81,12 +85,25 @@ export function SongReadCard({ read }: { read: SongRead }) {
                 Sounds like
               </T>
               {read.similar.map((r) => (
-                <View key={r.title} style={styles.ref}>
+                <Press
+                  key={`${r.artist}-${r.title}`}
+                  style={styles.ref}
+                  disabled={!r.videoUrl}
+                  onPress={() => (r.videoUrl ? void Linking.openURL(r.videoUrl) : undefined)}
+                  accessibilityRole={r.videoUrl ? 'link' : undefined}
+                  accessibilityLabel={r.videoUrl ? `Watch the video for ${r.title} by ${r.artist}` : undefined}>
                   <T v="callout">{r.sample ? r.title : `${r.title} · ${r.artist}`}</T>
-                  <T v="caption" c="smoke">
-                    {r.takeaways.join(' · ')}
-                  </T>
-                </View>
+                  {r.takeaways.length ? (
+                    <T v="caption" c="smoke">
+                      {r.takeaways.join(' · ')}
+                    </T>
+                  ) : null}
+                  {r.videoUrl ? (
+                    <T v="caption" c="chalk">
+                      Watch the video ›
+                    </T>
+                  ) : null}
+                </Press>
               ))}
               <T v="caption" c="ash">
                 {samples
