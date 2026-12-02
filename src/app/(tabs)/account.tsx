@@ -82,7 +82,7 @@ export default function AccountScreen() {
 
       <T v="caption" c="ash">
         {account === 'in' || account === 'out'
-          ? 'Payments are secure on Stripe. Cancel a plan any time from Manage subscription.'
+          ? 'Payments are secure on Whop. Cancel a plan any time from Manage subscription.'
           : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
       </T>
     </Screen>

@@ -5,7 +5,7 @@
 // app keeps; only its hash is stored here.
 //
 // Credits live on this server, never in the app. Every change goes through the ledger, whose
-// `ref` is unique: a Stripe invoice or checkout can only grant once, and a video is only charged
+// `ref` is unique: a Whop payment can only grant once, and a video is only charged
 // once, however many times the same request arrives.
 
 import { ProviderError } from './beeble.mjs';
@@ -25,7 +25,6 @@ const SCHEMA = [
      id text PRIMARY KEY,
      email text UNIQUE,
      google_sub text UNIQUE,
-     stripe_customer text UNIQUE,
      plan text NOT NULL DEFAULT 'none',
      credits numeric(10,1) NOT NULL DEFAULT 0,
      created_at timestamptz NOT NULL DEFAULT now())`,
@@ -46,6 +45,8 @@ const SCHEMA = [
      reason text NOT NULL,
      created_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS ledger_user ON ledger (user_id)`,
+  // The artist's Whop membership, for the Manage subscription link.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS billing_ref text`,
 ];
 
 function b64url(bytes) {
@@ -74,7 +75,7 @@ function cleanProject(projectId) {
   return project;
 }
 
-/** What the app is told about an artist: never ids or Stripe details. */
+/** What the app is told about an artist: never ids or payment details. */
 export function publicUser(u) {
   return { email: u.email ?? undefined, plan: u.plan === 'none' ? undefined : u.plan, credits: num(u.credits) };
 }
@@ -105,7 +106,7 @@ export function createAccounts(cfg) {
   }
 
   async function userBy(column, value) {
-    if (!['id', 'email', 'google_sub', 'stripe_customer'].includes(column)) throw new Error('bad column');
+    if (!['id', 'email', 'google_sub', 'billing_ref'].includes(column)) throw new Error('bad column');
     const rows = await q(`SELECT * FROM users WHERE ${column} = $1`, [value]);
     return rows[0];
   }
@@ -236,8 +237,8 @@ export function createAccounts(cfg) {
 
     userBy,
 
-    async setStripeCustomer(userId, customerId) {
-      await q('UPDATE users SET stripe_customer = $1 WHERE id = $2', [customerId, userId]);
+    async setBillingRef(userId, ref) {
+      await q('UPDATE users SET billing_ref = $1 WHERE id = $2', [ref, userId]);
     },
 
     async setPlan(userId, plan) {

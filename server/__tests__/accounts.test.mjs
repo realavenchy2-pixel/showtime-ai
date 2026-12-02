@@ -1,52 +1,36 @@
 import { PGlite } from '@electric-sql/pglite';
-import Stripe from 'stripe';
+import { Webhook } from 'standardwebhooks';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app.mjs';
 
-// Accounts, credits and payments against a real Postgres (in memory) and Stripe's own signatures.
+// Accounts, credits and payments against a real Postgres (in memory) and Whop's signatures.
 
-const WEBHOOK_SECRET = 'whsec_test_showtime';
-const signer = new Stripe('sk_test_signer');
+const WEBHOOK_SECRET = 'ws_test_showtime';
+// Whop signs the Standard Webhooks way, keyed with the `ws_` secret's own bytes.
+const signer = new Webhook(btoa(WEBHOOK_SECRET));
 
-const PRICES = {
-  showtime_standard_monthly: { id: 'price_std', product: 'prod_std', lookup_key: 'showtime_standard_monthly', metadata: { credits: '2', plan: 'Standard' } },
-  showtime_premium_monthly: { id: 'price_pre', product: 'prod_pre', lookup_key: 'showtime_premium_monthly', metadata: { credits: '2', plan: 'Premium' } },
-  showtime_pack_1: { id: 'price_p1', product: 'prod_p1', lookup_key: 'showtime_pack_1', metadata: { credits: '1' } },
-  showtime_pack_3: { id: 'price_p3', product: 'prod_p3', lookup_key: 'showtime_pack_3', metadata: { credits: '3' } },
-};
-
-function fakeStripe() {
+function fakeWhop() {
   const calls = [];
-  const subs = {};
-  const stripe = {
-    calls,
-    subs,
-    webhooks: signer.webhooks,
-    prices: { list: async ({ lookup_keys }) => ({ data: lookup_keys.map((k) => PRICES[k]).filter(Boolean) }) },
-    customers: {
-      create: async (params) => (calls.push(['customer', params]), { id: 'cus_1' }),
-      retrieve: async (id) => ({ id, metadata: {} }),
-    },
-    checkout: {
-      sessions: {
-        create: async (params) => (calls.push(['checkout', params]), { id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1' }),
-        listLineItems: async () => ({ data: [{ price: PRICES.showtime_pack_3, quantity: 1 }] }),
-      },
-    },
-    subscriptions: { retrieve: async (id) => subs[id] },
-    billingPortal: {
-      configurations: { list: async () => ({ data: [] }), create: async (params) => (calls.push(['portalConfig', params]), { id: 'bpc_1' }) },
-      sessions: { create: async (params) => (calls.push(['portal', params]), { url: 'https://billing.stripe.com/p/session/1' }) },
-    },
+  const memberships = {};
+  const handle = async (url, init) => {
+    const u = new URL(url);
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    calls.push([init?.method ?? 'GET', u.pathname, body, init?.headers]);
+    if (u.pathname === '/api/v1/checkout_configurations')
+      return Response.json({ id: 'ch_1', account_id: 'biz_1', mode: 'payment', purchase_url: 'https://sandbox.whop.com/checkout/plan_x?session=ch_1', metadata: body.metadata });
+    const m = u.pathname.match(/^\/api\/v1\/memberships\/(.+)$/);
+    if (m && memberships[m[1]]) return Response.json(memberships[m[1]]);
+    return Response.json({ error: { message: 'not found' } }, { status: 404 });
   };
-  return stripe;
+  return { calls, memberships, handle };
 }
 
-function mailbox() {
+function mailbox(whop) {
   const sent = [];
   const fn = async (url, init) => {
     const u = String(url);
+    if (u.startsWith('https://sandbox-api.whop.com/')) return whop.handle(url, init);
     if (u.startsWith('https://api.resend.com/emails')) {
       sent.push(JSON.parse(init.body));
       return Response.json({ id: 'email_1' });
@@ -66,18 +50,20 @@ const ENV = {
   RESEND_API_KEY: 're_test',
   EMAIL_FROM: 'Showtime AI <hello@showtimeai.app>',
   GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
-  STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  WHOP_API_KEY: 'whop_test_key',
+  WHOP_WEBHOOK_SECRET: WEBHOOK_SECRET,
+  WHOP_ENVIRONMENT: 'sandbox',
   APP_URL: 'https://www.showtimeai.app',
 };
 
-let app, stripe, mail, db;
+let app, whop, mail, db;
 
 beforeEach(async () => {
   const pg = new PGlite();
   db = (text, params) => pg.query(text, params).then((r) => r.rows);
-  stripe = fakeStripe();
-  mail = mailbox();
-  app = createApp(ENV, { sql: db, stripe, fetch: mail.fn });
+  whop = fakeWhop();
+  mail = mailbox(whop);
+  app = createApp(ENV, { sql: db, fetch: mail.fn });
 });
 
 function call(path, { method = 'GET', body, session, key, project, real, headers = {} } = {}) {
@@ -107,10 +93,12 @@ async function signIn(email = 'artist@example.com') {
   return (await res.json()).session;
 }
 
-async function webhook(type, object) {
-  const payload = JSON.stringify({ id: `evt_${Math.random()}`, object: 'event', type, data: { object } });
-  const header = signer.webhooks.generateTestHeaderString({ payload, secret: WEBHOOK_SECRET });
-  return call('/v1/stripe/webhook', { method: 'POST', body: payload, headers: { 'stripe-signature': header } });
+let n = 0;
+async function webhook(type, data) {
+  const id = `msg_${++n}`;
+  const payload = JSON.stringify({ id, type, api_version: 'v1', data });
+  const signature = signer.sign(id, new Date(), payload);
+  return call('/v1/whop/webhook', { method: 'POST', body: payload, headers: { 'webhook-id': id, 'webhook-timestamp': String(Math.floor(Date.now() / 1000)), 'webhook-signature': signature } });
 }
 
 const me = async (session) => (await (await call('/v1/me', { session })).json()).user;
@@ -142,8 +130,7 @@ describe('signing in', () => {
     const res = await call('/v1/auth/google', { method: 'POST', body: { credential: 'good-google-token' } });
     expect(res.status).toBe(200);
     const byGoogle = (await res.json()).session;
-    await call('/v1/stripe/webhook', { method: 'POST' }); // nothing
-    expect(await me(byGoogle)).toEqual(await me(byEmail));
+        expect(await me(byGoogle)).toEqual(await me(byEmail));
     expect((await call('/v1/auth/google', { method: 'POST', body: { credential: 'forged' } })).status).toBe(401);
   });
 
@@ -161,49 +148,60 @@ describe('signing in', () => {
 });
 
 describe('payments', () => {
-  it('opens Stripe Checkout for a pack and adds credits only when Stripe says it was paid, once', async () => {
+  const checkoutBody = () => whop.calls.filter((c) => c[1] === '/api/v1/checkout_configurations').at(-1)[2];
+
+  it('opens a Whop checkout for a pack and adds credits only when Whop says it was paid, once', async () => {
     const session = await signIn();
     const res = await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack3' } });
-    expect(await res.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_1' });
-    const checkout = stripe.calls.find((c) => c[0] === 'checkout')[1];
-    expect(checkout).toMatchObject({ mode: 'payment', customer: 'cus_1', line_items: [{ price: 'price_p3', quantity: 1 }], success_url: 'https://www.showtimeai.app/paid?item=pack3', cancel_url: 'https://www.showtimeai.app/paywall' });
+    expect(await res.json()).toEqual({ url: 'https://sandbox.whop.com/checkout/plan_x?session=ch_1' });
+    const body = checkoutBody();
+    expect(body).toMatchObject({
+      mode: 'payment',
+      metadata: { item: 'pack3' },
+      redirect_url: 'https://www.showtimeai.app/paid?item=pack3',
+      variant: { title: 'Showtime credits (3 videos)', billing_type: 'one_time', initial_price: 199, currency: 'usd', visibility: 'hidden' },
+    });
+    expect(whop.calls.at(-1)[3]).toMatchObject({ authorization: 'Bearer whop_test_key', 'api-version-date': '2026-11-13-1' });
     expect((await me(session)).credits).toBe(0);
 
-    const paid = { id: 'cs_1', object: 'checkout.session', mode: 'payment', payment_status: 'paid', customer: 'cus_1', client_reference_id: checkout.client_reference_id };
-    expect((await webhook('checkout.session.completed', paid)).status).toBe(200);
+    const paid = { id: 'pay_1', status: 'paid', billing_reason: 'one_time', metadata: body.metadata, membership_id: 'mem_pack' };
+    expect((await webhook('payment.succeeded', paid)).status).toBe(200);
     expect((await me(session)).credits).toBe(3);
-    // Stripe retries a webhook: still 3.
-    await webhook('checkout.session.completed', paid);
+    // Whop delivers at least once: the same payment again is still 3.
+    await webhook('payment.succeeded', paid);
     expect((await me(session)).credits).toBe(3);
-    // Unpaid (a delayed bank payment) adds nothing yet.
-    await webhook('checkout.session.completed', { ...paid, id: 'cs_2', payment_status: 'unpaid' });
+    // Not paid yet adds nothing.
+    await webhook('payment.succeeded', { ...paid, id: 'pay_2', status: 'pending' });
     expect((await me(session)).credits).toBe(3);
   });
 
-  it('rejects a webhook without Stripe’s signature', async () => {
-    const res = await call('/v1/stripe/webhook', { method: 'POST', body: JSON.stringify({ type: 'checkout.session.completed' }), headers: { 'stripe-signature': 't=1,v1=forged' } });
+  it('rejects a webhook without Whop’s signature', async () => {
+    const payload = JSON.stringify({ type: 'payment.succeeded', data: { id: 'pay_x', metadata: { user_id: 'x', item: 'pack3' } } });
+    const res = await call('/v1/whop/webhook', { method: 'POST', body: payload, headers: { 'webhook-id': 'msg_x', 'webhook-timestamp': String(Math.floor(Date.now() / 1000)), 'webhook-signature': 'v1,forged' } });
     expect(res.status).toBe(400);
   });
 
   it('grants a plan’s credits when it starts and renews, not on a plan change, and follows cancellation', async () => {
     const session = await signIn();
     await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'standard' } });
-    expect(stripe.calls.find((c) => c[0] === 'checkout')[1]).toMatchObject({ mode: 'subscription', line_items: [{ price: 'price_std', quantity: 1 }] });
-    stripe.subs.sub_1 = { id: 'sub_1', customer: 'cus_1', status: 'active', items: { data: [{ price: PRICES.showtime_standard_monthly }] } };
-    const invoice = (id, reason) => ({ id, object: 'invoice', billing_reason: reason, parent: { subscription_details: { subscription: 'sub_1' } } });
-    await webhook('invoice.paid', invoice('in_1', 'subscription_create'));
+    const body = checkoutBody();
+    expect(body.variant).toMatchObject({ billing_type: 'renewal', renewal_price: 149, initial_price: 0, billing_period: 30 });
+    whop.memberships.mem_1 = { id: 'mem_1', status: 'active', metadata: body.metadata, manage_url: 'https://whop.com/billing/manage/mem_1' };
+    await webhook('payment.succeeded', { id: 'pay_s1', status: 'paid', billing_reason: 'subscription_create', metadata: body.metadata, membership_id: 'mem_1' });
     expect(await me(session)).toMatchObject({ plan: 'Standard', credits: 2 });
-    await webhook('invoice.paid', invoice('in_1', 'subscription_create'));
-    await webhook('invoice.paid', invoice('in_2', 'subscription_update'));
+    // A renewal without metadata on the payment: read from the membership.
+    await webhook('payment.succeeded', { id: 'pay_s2', status: 'paid', billing_reason: 'subscription_update', metadata: null, membership_id: 'mem_1' });
     expect((await me(session)).credits).toBe(2);
-    await webhook('invoice.paid', invoice('in_3', 'subscription_cycle'));
+    await webhook('payment.succeeded', { id: 'pay_s3', status: 'paid', billing_reason: 'subscription_cycle', metadata: null, membership_id: 'mem_1' });
     expect((await me(session)).credits).toBe(4);
-    // One plan at a time: changes go through the portal.
+    // One plan at a time: changes go through the artist's Whop page.
     expect((await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'premium' } })).status).toBe(409);
     const portal = await call('/v1/billing/portal', { method: 'POST', session });
-    expect(await portal.json()).toEqual({ url: 'https://billing.stripe.com/p/session/1' });
-    expect(stripe.calls.find((c) => c[0] === 'portal')[1]).toMatchObject({ customer: 'cus_1', return_url: 'https://www.showtimeai.app/account', configuration: 'bpc_1' });
-    await webhook('customer.subscription.deleted', { ...stripe.subs.sub_1 });
+    expect(await portal.json()).toEqual({ url: 'https://whop.com/billing/manage/mem_1' });
+    // Cancelling keeps the plan until the period ends, then it's gone; credits stay.
+    await webhook('membership.updated', { ...whop.memberships.mem_1, status: 'canceling' });
+    expect((await me(session)).plan).toBe('Standard');
+    await webhook('membership.updated', { ...whop.memberships.mem_1, status: 'canceled' });
     const after = await me(session);
     expect(after.plan).toBeUndefined();
     expect(after.credits).toBe(4);
@@ -214,9 +212,8 @@ describe('paying for a video', () => {
   async function withCredits(n) {
     const session = await signIn();
     await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack1' } });
-    const ref = stripe.calls.find((c) => c[0] === 'checkout')[1].client_reference_id;
-    stripe.checkout.sessions.listLineItems = async () => ({ data: [{ price: PRICES.showtime_pack_1, quantity: n }] });
-    await webhook('checkout.session.completed', { id: `cs_${n}`, mode: 'payment', payment_status: 'paid', customer: 'cus_1', client_reference_id: ref });
+    const { metadata } = whop.calls.filter((c) => c[1] === '/api/v1/checkout_configurations').at(-1)[2];
+    for (let i = 0; i < n; i++) await webhook('payment.succeeded', { id: `pay_c${i}`, status: 'paid', billing_reason: 'one_time', metadata });
     return session;
   }
 

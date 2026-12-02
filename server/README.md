@@ -21,8 +21,9 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FAL_UPSCALE_MODEL` | The clean upscale. Defaults to `fal-ai/topaz/upscale/video` (Topaz Proteus). | Optional |
 | `FAL_UPSCALE_DETAIL_MODEL` | The max-detail upscale. Defaults to `topaz/upscale/video/generative` (Topaz Starlight). | Optional |
 | `DATABASE_URL` | Neon Postgres (Vercel, Storage, Neon). Turns on accounts and credits on the server; the tables make themselves. | For accounts |
-| `STRIPE_SECRET_KEY` | Stripe secret key (`sk_test_` while testing, `sk_live_` at launch). | For payments |
-| `STRIPE_WEBHOOK_SECRET` | The signing secret of the Stripe webhook to `/api/v1/stripe/webhook`. | For payments |
+| `WHOP_API_KEY` | Whop Account API key (Developer tab). Sandbox key while testing, production key at launch. | For payments |
+| `WHOP_WEBHOOK_SECRET` | The `ws_` signing secret of the Whop webhook to `/api/v1/whop/webhook`. | For payments |
+| `WHOP_ENVIRONMENT` | `sandbox` while testing; leave it out (production) at launch. Never mix sandbox and production keys. | For payments |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Resend key and the sender, like `Showtime AI <hello@showtimeai.app>`. Email sign-in links. | For email sign-in |
 | `GOOGLE_CLIENT_ID` | Google OAuth web client ID. Not a secret. | For Google sign-in |
 | `APP_URL` | Where sign-in links and Stripe send people back. Defaults to `https://www.showtimeai.app`. | Optional |
@@ -31,9 +32,9 @@ Never paste a key into chat or commit one. They live only in the host's settings
 
 ## Accounts and payments
 
-With `DATABASE_URL` set, artists sign in (email link or Google) and their credits live on the server. Stripe Checkout sells the plans and packs; the webhook is the only thing that adds credits. A video is charged on its first paid step (1 credit, half for one shot where the artist is), bigger sizes and max detail as the upscale starts. The access code still works for you and testers and is never charged. The four Stripe prices are found by lookup key: `showtime_standard_monthly`, `showtime_premium_monthly`, `showtime_pack_1`, `showtime_pack_3`, each with a `credits` metadata value (and `plan` for the monthly ones).
+With `DATABASE_URL` set, artists sign in (email link or Google) and their credits live on the server. Whop's hosted checkout sells the plans and packs (prices are in `server/src/whop.mjs`; each checkout makes or reuses a hidden variant, so nothing is set up by hand in Whop); the webhook is the only thing that adds credits. A video is charged on its first paid step (1 credit, half for one shot where the artist is), bigger sizes and max detail as the upscale starts. The access code still works for you and testers and is never charged.
 
-Webhook events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`.
+Webhook events to send (API version v1): `payment.succeeded`, `payment.failed`, `membership.activated`, `membership.updated`.
 
 ## Which SwitchX runs
 

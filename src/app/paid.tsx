@@ -10,7 +10,7 @@ import { formatCredits } from '@/engine/actions';
 import { refreshAccount, useAccount } from '@/live/account';
 import { color, space } from '@/theme/tokens';
 
-// Stripe sends the artist here after paying. The credits arrive a moment later, when Stripe tells
+// Whop sends the artist here after paying. The credits arrive a moment later, when Whop tells
 // the server the payment went through, so this waits for them instead of trusting the redirect.
 
 const PLAN_ITEMS: Record<string, string> = { standard: 'Standard', premium: 'Premium' };

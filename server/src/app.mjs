@@ -15,16 +15,16 @@
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
 //
-// Accounts and payments (when DATABASE_URL is set; see accounts.mjs and billing.mjs):
+// Accounts and payments (when DATABASE_URL is set; see accounts.mjs and whop.mjs):
 //   GET  /v1/account/options        how artists can sign in, and whether payments are on        (public)
 //   POST /v1/auth/email             email a one-time sign-in link                                (public)
 //   POST /v1/auth/verify            trade the link's token for a session                         (public)
 //   POST /v1/auth/google            trade a Google ID token for a session                        (public)
-//   POST /v1/stripe/webhook         Stripe's events: the only way credits are added              (public, signed)
+//   POST /v1/whop/webhook           Whop's events: the only way credits are added                (public, signed)
 //   GET  /v1/me                     the signed-in artist: email, plan, credits
 //   POST /v1/auth/signout           end this session
-//   POST /v1/billing/checkout       a Stripe Checkout page for a plan or a credit pack
-//   POST /v1/billing/portal         the Stripe customer portal
+//   POST /v1/billing/checkout       a Whop checkout page for a plan or a credit pack
+//   POST /v1/billing/portal         the artist's Whop page for their plan
 //
 // Who may call the rest: the access code (header `x-showtime-key`, SHOWTIME_APP_KEY) for the owner
 // and testers, or a signed-in artist (`authorization: Bearer <session>`). For an artist, the heavy
@@ -35,11 +35,10 @@
 // server is open, for local development.
 
 import { neon } from '@neondatabase/serverless';
-import Stripe from 'stripe';
 
 import { createAccounts, publicUser } from './accounts.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
-import { createBilling } from './billing.mjs';
+import { createWhop } from './whop.mjs';
 import { createBroll } from './broll.mjs';
 import { direct } from './claude.mjs';
 import { createSongRead } from './songread.mjs';
@@ -79,8 +78,8 @@ function allowedHost(url) {
   }
 }
 
-/** Routes anyone may call: health, sign-in and Stripe's webhook. */
-const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook']);
+/** Routes anyone may call: health, sign-in and Whop's webhook. */
+const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/whop/webhook']);
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
 /** Steps that spend real money on a video: the first one charges it. */
@@ -92,7 +91,7 @@ const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGL
 
 /**
  * @param {Record<string, string | undefined>} env
- * @param {{ fetch?: typeof fetch, sql?: (text: string, params?: unknown[]) => Promise<any[]>, stripe?: any }} [deps]
+ * @param {{ fetch?: typeof fetch, sql?: (text: string, params?: unknown[]) => Promise<any[]> }} [deps]
  * @returns {(request: Request) => Promise<Response>}
  */
 export function createApp(env, deps = {}) {
@@ -107,11 +106,10 @@ export function createApp(env, deps = {}) {
 
   const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
   const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch }) : undefined;
-  const stripe = deps.stripe ?? (env.STRIPE_SECRET_KEY ? new Stripe(env.STRIPE_SECRET_KEY, { httpClient: Stripe.createFetchHttpClient() }) : undefined);
-  const billing = accounts && stripe ? createBilling({ stripe, accounts, webhookSecret: env.STRIPE_WEBHOOK_SECRET }) : undefined;
+  const billing = accounts && env.WHOP_API_KEY ? createWhop({ apiKey: env.WHOP_API_KEY, webhookSecret: env.WHOP_WEBHOOK_SECRET, environment: env.WHOP_ENVIRONMENT, accounts, fetch: doFetch }) : undefined;
   const appUrlDefault = (env.APP_URL || 'https://www.showtimeai.app').replace(/\/+$/, '');
 
-  /** Where sign-in links and Stripe send the artist back: the app that asked, if it's this server's own site. */
+  /** Where sign-in links and checkout send the artist back: the app that asked, if it's this server's own site. */
   function appUrl(request, url) {
     const origin = request.headers.get('origin') ?? '';
     try {
@@ -270,7 +268,7 @@ export function createApp(env, deps = {}) {
     if (path === '/v1/health' || path === '/') return json(request, { ok: true, service: 'showtime-studio' });
 
     try {
-      // ---------- Public: sign-in and Stripe's webhook ----------
+      // ---------- Public: sign-in and Whop's webhook ----------
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options')
           return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing });
@@ -278,7 +276,7 @@ export function createApp(env, deps = {}) {
         if (method === 'POST' && path === '/v1/auth/email') return json(request, await acc.startEmail(await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/auth/verify') return json(request, await acc.verifyEmail(await body(request)));
         if (method === 'POST' && path === '/v1/auth/google') return json(request, await acc.google(await body(request)));
-        if (method === 'POST' && path === '/v1/stripe/webhook') return json(request, await need(billing, 'Payments').webhook(await request.text(), request.headers.get('stripe-signature')));
+        if (method === 'POST' && path === '/v1/whop/webhook') return json(request, await need(billing, 'Payments').webhook(await request.text(), Object.fromEntries(request.headers)));
         return json(request, { error: { message: 'No such route.', code: 'NOT_FOUND' } }, 404);
       }
 

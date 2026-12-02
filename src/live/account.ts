@@ -117,12 +117,12 @@ export async function signOut(): Promise<void> {
 }
 
 function open(url: string): void {
-  // The web app goes to Stripe in the same tab and Stripe brings the artist back.
+  // The web app goes to Whop's checkout in the same tab and Whop brings the artist back.
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(url);
   else void Linking.openURL(url);
 }
 
-/** Opens Stripe Checkout for a plan or a credit pack. */
+/** Opens Whop's checkout for a plan or a credit pack. */
 export async function buy(item: BuyItem): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
@@ -130,7 +130,7 @@ export async function buy(item: BuyItem): Promise<void> {
   open(url);
 }
 
-/** Opens the Stripe customer portal: cancel, change the card or the plan, see invoices. */
+/** Opens the artist's Whop page for their plan: cancel, change the card, see receipts. */
 export async function manageBilling(): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
@@ -138,7 +138,7 @@ export async function manageBilling(): Promise<void> {
   open(url);
 }
 
-/** Payments are real here: the server takes them, so the paywall opens Stripe instead of the demo purchase. */
+/** Payments are real here: the server takes them, so the paywall opens Whop's checkout instead of the demo purchase. */
 export function paymentsLive(): boolean {
   const s = useAccount.getState();
   // The preview link keeps the demo's simulated purchases.
