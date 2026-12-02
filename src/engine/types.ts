@@ -70,6 +70,10 @@ export interface SongRef {
   takeaways: string[];
   /** A demo stand-in, not a real song. */
   sample?: boolean;
+  /** Why it's here: it sounds like the artist's song, or its words are about the same thing. */
+  match?: 'sound' | 'words';
+  /** For a lyrics match, the idea the two songs share. */
+  why?: string;
 }
 
 /** The director's read of the song: genre, mood, how the energy moves, and songs it sounds like. */
@@ -86,6 +90,8 @@ export interface SongRead {
   energyMoves: boolean;
   /** How much of the song the vocal carries. */
   voice: 'low' | 'medium' | 'high';
+  /** What the song is about, from its words: "Coming up from nothing". */
+  themes?: string[];
   similar: SongRef[];
 }
 

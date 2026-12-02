@@ -94,10 +94,12 @@ describe("shoot plan ideas", () => {
   it("pitches ideas from the song when the project starts", () => {
     const p = fresh();
     const fromSong = (p.planIdeas ?? []).filter((i) => i.source === "song");
-    // Three from the song's tempo, and one from what videos for songs like it do.
-    expect(fromSong.length).toBe(4);
+    // Three from the song's tempo, one from what videos for songs like it do, and one from how
+    // videos for songs that say the same thing tell it.
+    expect(fromSong.length).toBe(5);
     expect(fromSong.every((i) => i.pitch.length > 20)).toBe(true);
-    expect(fromSong.at(-1)!.pitch).toMatch(/not the shots/);
+    expect(fromSong.at(-2)!.pitch).toMatch(/not the shots/);
+    expect(fromSong.at(-1)!.pitch).toMatch(/your places, with your people/);
   });
 
   it("takes the artist idea and a video link, and picking one sets the brief", () => {

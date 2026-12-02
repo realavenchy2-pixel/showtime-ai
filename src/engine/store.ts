@@ -20,7 +20,12 @@ interface Saved {
   plan: PlanId;
   /** The welcome and the examples have been seen once. */
   seenWelcome?: boolean;
+  /** Opened from the preview link: a reviewer walking through the demo, no paywall. */
+  preview?: boolean;
 }
+
+/** Credits a preview starts with: enough to make a few demo videos. Demo only, nothing paid runs. */
+export const PREVIEW_CREDITS = 25;
 
 const KEY = 'showtime:v2';
 
@@ -30,7 +35,10 @@ interface AppState {
   credits: number;
   plan: PlanId;
   seenWelcome: boolean;
+  preview: boolean;
   markWelcomed: () => void;
+  /** The preview link: start at the welcome, skip the paywall, with demo credits to make videos. */
+  startPreview: () => void;
   createProject: (input: NewProjectInput) => string;
   removeProject: (id: string) => void;
   /** Applies a pure project transition from the engine, then lets the director carry on. */
@@ -66,7 +74,7 @@ function load(): Saved | undefined {
   }
 }
 
-function seed(): Pick<AppState, 'projects' | 'order' | 'credits' | 'plan' | 'seenWelcome'> {
+function seed(): Pick<AppState, 'projects' | 'order' | 'credits' | 'plan' | 'seenWelcome' | 'preview'> {
   const samples = buildSampleProjects();
   const saved = load();
   // A job that was rendering on this device when the app closed can't be resumed; simulated ones can.
@@ -85,6 +93,7 @@ function seed(): Pick<AppState, 'projects' | 'order' | 'credits' | 'plan' | 'see
     credits: saved?.credits ?? 3,
     plan: saved?.plan ?? 'Free trial',
     seenWelcome: !!saved?.seenWelcome,
+    preview: !!saved?.preview,
   };
 }
 
@@ -139,6 +148,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   markWelcomed: () => set({ seenWelcome: true }),
+  startPreview: () => set((s) => ({ preview: true, seenWelcome: false, credits: Math.max(s.credits, PREVIEW_CREDITS) })),
 
   addCredits: (n) => set((s) => ({ credits: s.credits + n })),
   setPlan: (plan) => set({ plan }),
@@ -169,6 +179,7 @@ useApp.subscribe((state) => {
       credits: state.credits,
       plan: state.plan,
       seenWelcome: state.seenWelcome,
+      preview: state.preview || undefined,
     };
     try {
       storage()?.setItem(KEY, JSON.stringify(saved));

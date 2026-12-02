@@ -1,6 +1,6 @@
 import { cameraLook } from "./cameraLooks";
 import { locationPreset, locationTitle } from "./samples";
-import { moodWords, referenceIdea } from "./songread";
+import { linesFromHeard, moodWords, readSong, referenceIdea, storyIdea } from "./songread";
 import {
   buildGuide,
   callShot,
@@ -202,6 +202,9 @@ export function pitchIdeas(p: Project): Project {
   const fromRefs = p.songRead ? referenceIdea(p.songRead) : undefined;
   if (fromRefs)
     fromSong.push({ id: uid("idea"), title: "Like the songs it sounds like", pitch: fromRefs, source: "song" });
+  // And how videos for songs about the same thing tell it: the lyrics match.
+  const fromStory = p.songRead ? storyIdea(p.songRead) : undefined;
+  if (fromStory) fromSong.push({ id: uid("idea"), title: "Tell the story your words tell", pitch: fromStory, source: "song" });
   const kept = (p.planIdeas ?? []).filter((i) => i.source !== "song");
   return { ...p, planIdeas: [...fromSong, ...kept] };
 }
@@ -225,7 +228,9 @@ export function setLiveSongRead(
     energyLevel: SongRead["energyLevel"];
     energyMoves: boolean;
     voice: SongRead["voice"];
-    similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[] }[];
+    lyrics?: { start: number; text: string }[];
+    themes?: string[];
+    similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: "sound" | "words"; why?: string }[];
   },
 ): Project {
   if (!p.song) return p;
@@ -242,9 +247,21 @@ export function setLiveSongRead(
     energyLevel: live.energyLevel,
     energyMoves: live.energyMoves,
     voice: live.voice,
-    similar: live.similar.map((r) => ({ title: r.title, artist: r.artist, videoUrl: r.videoUrl, takeaways: r.takeaways ?? [] })),
+    themes: live.themes?.length ? live.themes.slice(0, 3) : p.songRead?.themes,
+    similar: live.similar.map((r) => ({
+      title: r.title,
+      artist: r.artist,
+      videoUrl: r.videoUrl,
+      takeaways: r.takeaways ?? [],
+      match: r.match === "words" ? "words" : "sound",
+      ...(r.match === "words" && r.why ? { why: r.why } : {}),
+    })),
   };
-  return pitchIdeas({ ...p, songRead: read, songReadState: undefined });
+  // An uploaded song comes with no words: the ones heard fill them in, so the shot calls, the
+  // scenes and the captions all read the real lyrics. Words the artist already has stay theirs.
+  const heard = !p.song.lyrics.length && live.lyrics?.length ? linesFromHeard(p.song, live.lyrics) : [];
+  const song = heard.length ? { ...p.song, lyrics: heard } : p.song;
+  return pitchIdeas({ ...p, song, songRead: read, songReadState: undefined });
 }
 
 /** The live read didn't come back: the quick read stays, and the plan goes on without it. */
@@ -308,10 +325,16 @@ export function setSongAbout(
   message: string,
 ): Project {
   if (p.planApproved) return p;
+  // The demo's read hears what the song is about from the artist's own words too.
+  const songRead =
+    p.song && p.songRead?.source === "demo"
+      ? readSong(p.song, p.vibe ?? "Trap", { samples: p.songRead.similar.some((r) => r.sample), said: `${about} ${message}` })
+      : p.songRead;
   return {
     ...p,
     songAbout: about.slice(0, 1500),
     songMessage: message.slice(0, 600),
+    songRead,
   };
 }
 

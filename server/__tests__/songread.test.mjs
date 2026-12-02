@@ -16,6 +16,19 @@ const LISTENED = {
     { title: 'Song Three', artist: 'Artist C' },
     { title: 'Song Four', artist: 'Artist D' },
   ],
+  lyrics: [
+    { start: 12.34, text: '  Came up from   the bottom ' },
+    { start: 4, text: 'Intro line' },
+    { start: 'x', text: 'no time' },
+    { start: 20, text: '' },
+  ],
+  themes: ['Coming up from nothing', 'Loyalty to the day ones', 'Third', 'Fourth'],
+  saysLike: [
+    { title: 'Song One', artist: 'artist a', theme: 'Same as the sound list' },
+    { title: 'Story Song', artist: 'Artist E', theme: 'From the bottom to the top' },
+    { title: 'Day Ones', artist: 'Artist F', theme: 'Loyalty' },
+    { title: 'Extra', artist: 'Artist G', theme: 'More' },
+  ],
 };
 
 function mockFetch({ youtube = true } = {}) {
@@ -34,7 +47,8 @@ function mockFetch({ youtube = true } = {}) {
     if (u.includes(':generateContent')) {
       const parts = JSON.parse(init.body).contents[0].parts;
       if (parts[0].inline_data) return Response.json({ candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(LISTENED) + '\n```' }] } }] });
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ takeaways: ['Slow wide opening', 'Hard side light', 'Cuts on every bar'] }) }] } }] });
+      const story = parts[1].text.includes('The song is about');
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ takeaways: story ? ['Starts broke, ends on top', 'The real block and the real crew', 'Builds to the first big moment'] : ['Slow wide opening', 'Hard side light', 'Cuts on every bar'] }) }] } }] });
     }
     return new Response('no', { status: 404 });
   };
@@ -49,6 +63,12 @@ describe('the live song read', () => {
     expect(r.genres).toHaveLength(3);
     expect(r.moods.map((m) => m.name)).toEqual(['aggressive', 'energetic']);
     expect(r).toMatchObject({ bpm: 79, key: 'C minor', energyLevel: 'high', voice: 'high' });
+    expect(r.lyrics).toEqual([
+      { start: 4, text: 'Intro line' },
+      { start: 12.3, text: 'Came up from the bottom' },
+    ]);
+    expect(r.themes).toEqual(['Coming up from nothing', 'Loyalty to the day ones', 'Third']);
+    expect(r.saysLike).toHaveLength(4);
   });
 
   it('names the song from the video found when the listener misremembered it', () => {
@@ -67,18 +87,23 @@ describe('the live song read', () => {
     const m = mockFetch();
     const sr = createSongRead({ geminiKey: 'g', youtubeKey: 'y', fetch: m.fn });
     const read = await sr.read({ audioUrl: 'https://v3.fal.media/files/song.mp3', mime: 'audio/mpeg' });
-    expect(read.similar.map((s) => s.artist)).toEqual(['Artist A', 'Artist C', 'Artist D']);
-    expect(read.similar[0]).toMatchObject({ videoUrl: 'https://www.youtube.com/watch?v=ArtistA', takeaways: ['Slow wide opening', 'Hard side light', 'Cuts on every bar'] });
+    expect(read.similar.map((s) => s.artist)).toEqual(['Artist A', 'Artist C', 'Artist D', 'Artist E', 'Artist F']);
+    expect(read.similar[0]).toMatchObject({ match: 'sound', videoUrl: 'https://www.youtube.com/watch?v=ArtistA', takeaways: ['Slow wide opening', 'Hard side light', 'Cuts on every bar'] });
+    // The lyrics match: songs about the same thing, watched for how they tell it.
+    expect(read.similar[3]).toMatchObject({ match: 'words', why: 'From the bottom to the top', artist: 'Artist E', takeaways: ['Starts broke, ends on top', 'The real block and the real crew', 'Builds to the first big moment'] });
+    expect(read.themes).toEqual(['Coming up from nothing', 'Loyalty to the day ones', 'Third']);
+    expect(read.lyrics).toHaveLength(2);
+    expect(read.saysLike).toBeUndefined();
     const listen = m.calls.find((c) => c.body?.contents?.[0]?.parts?.[0]?.inline_data);
     expect(listen.url).toContain('gemini-3.8-flash:generateContent');
     expect(listen.body.contents[0].parts[0].inline_data.mime_type).toBe('audio/mpeg');
-    expect(m.calls.filter((c) => c.body?.contents?.[0]?.parts?.[0]?.file_data)).toHaveLength(3);
+    expect(m.calls.filter((c) => c.body?.contents?.[0]?.parts?.[0]?.file_data)).toHaveLength(5);
   });
 
   it('without a video key, names the songs without videos or takeaways', async () => {
     const m = mockFetch();
     const read = await createSongRead({ geminiKey: 'g', fetch: m.fn }).read({ audioUrl: 'https://v3.fal.media/files/song.mp3' });
-    expect(read.similar).toHaveLength(3);
+    expect(read.similar.map((s) => s.match)).toEqual(['sound', 'sound', 'sound', 'words', 'words']);
     expect(read.similar.every((s) => !s.videoUrl && s.takeaways.length === 0)).toBe(true);
     expect(m.calls.some((c) => c.url.includes('youtube'))).toBe(false);
   });

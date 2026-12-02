@@ -1,6 +1,7 @@
 // The director's read of a song, live: Gemini listens to the artist's track and gives genre, mood,
-// key, tempo, how the energy moves and how much the vocal carries it, plus released songs with a
-// similar sound. For those, YouTube finds the official videos (YOUTUBE_API_KEY), and Gemini watches
+// key, tempo, how the energy moves and how much the vocal carries it, the words with their times,
+// what the song is about, released songs with a similar sound, and released songs that say the
+// same thing (the lyrics match). For those, YouTube finds the official videos (YOUTUBE_API_KEY), and Gemini watches
 // each one for what the video does: shots, pacing, places, color. The plan takes that as
 // inspiration for the feel only, never as shots to copy.
 //
@@ -28,12 +29,21 @@ Answer only with JSON in exactly this shape:
 - key like "C minor"; bpm as you hear it.
 - energyMoves: true if the energy rises and falls a lot, false if it holds steady.
 - voice: how much of the song the vocal carries.
-- soundsLike: up to 6 released songs by real artists with a similar sound, energy and era, that have an official music video. Only songs you are sure exist. Never this artist's own song.`;
+- lyrics: every sung or rapped line as you hear it, in order, with start = seconds into the song when the line begins. Write only what is said; leave out ad-libs you can't make out. Empty if there are no words.
+- themes: 2 or 3 things the song is about, from its words, each under 6 words, plain, like "Coming up from nothing", "Loyalty to the day ones", "Missing someone who left".
+- soundsLike: up to 6 released songs by real artists with a similar sound, energy and era, that have an official music video. Only songs you are sure exist. Never this artist's own song.
+- saysLike: up to 5 released songs by real artists whose lyrics are about the same thing as this song, any sound, that have an official music video; theme = the shared idea in under 8 words. Only songs you are sure exist and are sure are about that. Never this artist's own song, and none already in soundsLike.`;
 
 const WATCH = `You are a music video director studying a reference video for inspiration.
 Answer only with JSON: {"takeaways": [string, string, string]}
 Three short lines, under 12 words each, about what the video does that another artist could take the feel of:
 shot types and camera moves, pacing and cuts, kinds of places, light and color. Plain words. No names, no lyrics.`;
+
+const WATCH_STORY = (theme) => `You are a music video director studying a reference video for inspiration. The song is about: ${theme}.
+Answer only with JSON: {"takeaways": [string, string, string]}
+Three short lines, under 12 words each, about how the video shows that idea on screen, so another artist could
+take the feel of it: the story it tells, the places and people in it, the moments it builds to, how it is shot.
+Plain words. No names, no lyrics.`;
 
 /** The JSON in a model's answer, with or without a code fence around it. */
 export function parseJson(text) {
@@ -68,8 +78,21 @@ export function cleanRead(raw) {
       .filter((s) => s && typeof s.title === 'string' && typeof s.artist === 'string' && s.title.trim() && s.artist.trim())
       .map((s) => ({ title: s.title.trim().slice(0, 80), artist: s.artist.trim().slice(0, 60) }))
       .slice(0, 6),
+    lyrics: (Array.isArray(r.lyrics) ? r.lyrics : [])
+      .filter((l) => l && typeof l.text === 'string' && l.text.trim() && Number.isFinite(Number(l.start)) && Number(l.start) >= 0)
+      .map((l) => ({ start: Math.round(Number(l.start) * 10) / 10, text: l.text.replace(/\s+/g, ' ').trim().slice(0, 140) }))
+      .sort((a, b) => a.start - b.start)
+      .slice(0, 160),
+    themes: (Array.isArray(r.themes) ? r.themes : []).map((t) => String(t).trim().slice(0, 48)).filter(Boolean).slice(0, 3),
+    saysLike: (Array.isArray(r.saysLike) ? r.saysLike : [])
+      .filter((s) => s && typeof s.title === 'string' && typeof s.artist === 'string' && s.title.trim() && s.artist.trim())
+      .map((s) => ({ title: s.title.trim().slice(0, 80), artist: s.artist.trim().slice(0, 60), theme: String(s.theme ?? '').trim().slice(0, 60) }))
+      .slice(0, 5),
   };
 }
+
+/** The same song named twice, loosely: case, "feat." and punctuation aside. */
+const songKey = (s) => `${s.artist.toLowerCase().split(/[,&]| feat\.? | ft\.? /)[0].replace(/\W/g, '')}|${s.title.toLowerCase().replace(/\(.*?\)|\W/g, '')}`;
 
 /** "Artist - Song (Official Video)" to "Song". */
 export function videoSongTitle(videoTitle, artist) {
@@ -135,8 +158,8 @@ export function createSongRead(cfg) {
     return { url: `https://www.youtube.com/watch?v=${item.id.videoId}`, title };
   }
 
-  async function watch(videoUrl) {
-    const out = await gemini([{ file_data: { file_uri: videoUrl } }, { text: WATCH }], 120_000);
+  async function watch(videoUrl, theme) {
+    const out = await gemini([{ file_data: { file_uri: videoUrl } }, { text: theme ? WATCH_STORY(theme) : WATCH }], 120_000);
     return (Array.isArray(out?.takeaways) ? out.takeaways : []).map((t) => String(t).slice(0, 120)).filter(Boolean).slice(0, 3);
   }
 
@@ -166,27 +189,48 @@ export function createSongRead(cfg) {
 
       const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data: bytes.toString('base64') } }, { text: LISTEN }], 120_000));
 
-      // The first three songs that have a real video, watched side by side.
+      // The first three songs that sound like it and the first two that say the same thing, each
+      // with a real video, all watched side by side.
       const similar = [];
       if (cfg.youtubeKey) {
-        for (const ref of read.soundsLike.slice(0, 5)) {
-          if (similar.length >= 3) break;
-          try {
-            const video = await findVideo(ref);
-            if (video) similar.push({ ...ref, title: video.title, videoUrl: video.url });
-          } catch (err) {
-            console.error('songread: video search failed', err instanceof Error ? err.message : err);
-            break;
+        const seen = new Set();
+        const lists = [
+          { refs: read.soundsLike.slice(0, 5), want: 3, match: 'sound' },
+          { refs: read.saysLike.filter((s) => !read.soundsLike.some((t) => songKey(t) === songKey(s))).slice(0, 4), want: 2, match: 'words' },
+        ];
+        search: for (const list of lists) {
+          let found = 0;
+          for (const ref of list.refs) {
+            if (found >= list.want) break;
+            try {
+              const video = await findVideo(ref);
+              if (!video || seen.has(video.url)) continue;
+              seen.add(video.url);
+              found += 1;
+              const { theme, ...song } = ref;
+              similar.push({ ...song, title: video.title, videoUrl: video.url, match: list.match, ...(list.match === 'words' && theme ? { why: theme } : {}) });
+            } catch (err) {
+              console.error('songread: video search failed', err instanceof Error ? err.message : err);
+              break search;
+            }
           }
         }
         await Promise.all(
           similar.map(async (ref) => {
-            ref.takeaways = await watch(ref.videoUrl).catch(() => []);
+            ref.takeaways = await watch(ref.videoUrl, ref.match === 'words' ? ref.why || read.themes[0] : undefined).catch(() => []);
           }),
         );
       }
-      const { soundsLike, ...rest } = read;
-      return { ...rest, similar: cfg.youtubeKey ? similar : soundsLike.slice(0, 3).map((s) => ({ ...s, takeaways: [] })) };
+      const { soundsLike, saysLike, ...rest } = read;
+      return {
+        ...rest,
+        similar: cfg.youtubeKey
+          ? similar
+          : [
+              ...soundsLike.slice(0, 3).map((s) => ({ ...s, match: 'sound', takeaways: [] })),
+              ...saysLike.slice(0, 2).map(({ theme, ...s }) => ({ ...s, match: 'words', ...(theme ? { why: theme } : {}), takeaways: [] })),
+            ],
+      };
     },
   };
 }

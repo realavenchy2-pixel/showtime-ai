@@ -209,7 +209,10 @@ export interface LiveSongRead {
   energyLevel: 'low' | 'medium' | 'high';
   energyMoves: boolean;
   voice: 'low' | 'medium' | 'high';
-  similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[] }[];
+  /** The words as heard, each line with when it starts. */
+  lyrics?: { start: number; text: string }[];
+  themes?: string[];
+  similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: 'sound' | 'words'; why?: string }[];
 }
 
 /** Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes. */

@@ -15,6 +15,8 @@ import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
   const markWelcomed = useApp((s) => s.markWelcomed);
+  // From the preview link, the walkthrough goes straight into the app: no paywall.
+  const preview = useApp((s) => s.preview);
   return (
     <View style={styles.page}>
       <LoopVideo source={HERO_WIPE} style={StyleSheet.absoluteFill} />
@@ -42,7 +44,7 @@ export default function WelcomeScreen() {
           label="Get started"
           onPress={() => {
             markWelcomed();
-            router.replace('/paywall');
+            router.replace(preview ? '/' : '/paywall');
           }}
         />
         <Button label="See what it can do" variant="quiet" onPress={() => router.push('/examples')} />

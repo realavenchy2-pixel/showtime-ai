@@ -76,7 +76,8 @@ export function summarize(p: Project): Record<string, unknown> {
           moods: p.songRead.moods.map((m) => m.name),
           energy: p.songRead.energyLevel,
           voice: p.songRead.voice,
-          soundsLike: p.songRead.similar.map((r) => ({ title: r.title, artist: r.artist, sample: r.sample || undefined, video: r.takeaways })),
+          themes: p.songRead.themes,
+          songs: p.songRead.similar.map((r) => ({ title: r.title, artist: r.artist, match: r.match ?? 'sound', why: r.why, sample: r.sample || undefined, video: r.sample ? undefined : r.takeaways })),
         }
       : undefined,
     about: p.songAbout?.trim() ? p.songAbout.trim().slice(0, 240) : undefined,
