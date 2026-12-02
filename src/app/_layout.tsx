@@ -6,6 +6,7 @@ import { View } from 'react-native';
 
 import { ToastHost } from '@/components/Toast';
 import { useApp } from '@/engine/store';
+import { refreshAccount } from '@/live/account';
 import { startSession } from '@/live/session';
 import { useAppFonts } from '@/theme/fonts';
 import { color } from '@/theme/tokens';
@@ -38,6 +39,9 @@ export default function RootLayout() {
   const fontsReady = useAppFonts();
   useJobTicker();
   useEffect(() => startSession(), []);
+  useEffect(() => {
+    void refreshAccount();
+  }, []);
 
   useEffect(() => {
     if (fontsReady) SplashScreen.hideAsync().catch(() => {});
@@ -55,6 +59,8 @@ export default function RootLayout() {
         <Stack.Screen name="project/[id]/record" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
         <Stack.Screen name="new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="signin" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="paid" options={{ animation: 'fade' }} />
         <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="examples" />
         <Stack.Screen name="project/[id]/library" />

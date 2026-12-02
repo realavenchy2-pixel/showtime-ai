@@ -30,6 +30,7 @@ import {
   readSongLive,
   songUpload,
   sameOriginServer,
+  savedSession,
   savedServer,
   saveServer,
   StudioError,
@@ -70,6 +71,23 @@ function liveConfig(): ServerConfig | undefined {
   return s.status === "on" ? s.config : undefined;
 }
 
+/**
+ * True when a signed-in artist's credits on the server pay for this video, so the app charges
+ * nothing itself. The owner's access code and the demo keep the app's own credits.
+ */
+export function paidOnServer(p: Pick<Project, "pipeline"> | undefined): boolean {
+  const s = useServer.getState();
+  return !!p && p.pipeline === "live" && s.status === "on" && !!s.config?.session && !s.config.key;
+}
+
+/** The server config for one video's live calls: a signed-in artist's first paid step charges it. */
+export function forProject(
+  cfg: ServerConfig | undefined,
+  p: Pick<Project, "id" | "backgrounds"> | undefined,
+): ServerConfig | undefined {
+  return cfg && p ? { ...cfg, project: p.id, real: p.backgrounds === "real" } : cfg;
+}
+
 /** Brings projects in line with the server: new work goes live, interrupted switches resume, live jobs get picked up. */
 function reconcile(): void {
   const server = useServer.getState();
@@ -85,7 +103,7 @@ function reconcile(): void {
     if (cfg && p.pipeline === "live" && !p.job)
       app.apply(id, (x) => resumeSwitch(x));
     const now = useApp.getState().projects[id];
-    if (now?.job?.external) pickUp(host, cfg, now);
+    if (now?.job?.external) pickUp(host, forProject(cfg, now), now);
   }
 }
 
@@ -117,17 +135,23 @@ export async function connectServer(input?: {
   key?: string;
 }): Promise<ServerStatus> {
   const candidates: ServerConfig[] = [];
+  // A signed-in artist's session goes along wherever there's no access code.
+  const session = savedSession();
+  const withSession = (c: ServerConfig): ServerConfig =>
+    c.key || !session ? c : { ...c, session };
   if (input)
-    candidates.push({
-      url: cleanUrl(input.url),
-      key: input.key?.trim() || undefined,
-    });
+    candidates.push(
+      withSession({
+        url: cleanUrl(input.url),
+        key: input.key?.trim() || undefined,
+      }),
+    );
   else {
     const saved = savedServer();
-    if (saved) candidates.push(saved);
+    if (saved) candidates.push(withSession(saved));
     const here = sameOriginServer();
     if (here && here !== saved?.url)
-      candidates.push({ url: here, key: saved?.key });
+      candidates.push(withSession({ url: here, key: saved?.key }));
   }
   if (candidates.length === 0 || !candidates[0].url) {
     useServer.setState({
@@ -146,7 +170,8 @@ export async function connectServer(input?: {
   for (const config of candidates) {
     try {
       const caps = await getCaps(config);
-      saveServer(config);
+      // The session is kept on its own; the saved server is just the address and any access code.
+      saveServer({ url: config.url, key: config.key });
       useServer.setState({
         status: "on",
         config,
@@ -169,8 +194,9 @@ export async function connectServer(input?: {
       if (locked) break;
     }
   }
-  // A silent first try (nothing typed in, nothing saved) that finds no server just means demo mode.
-  const quiet = !input && !savedServer();
+  // A silent first try (nothing typed in, nothing saved) that finds no server, or a server that
+  // wants a sign-in from someone who isn't signed in, just means demo mode.
+  const quiet = !input && !savedServer() && !session;
   useServer.setState(
     quiet
       ? { status: "off", config: undefined, caps: undefined, error: undefined }
@@ -209,9 +235,14 @@ export function useUpscaleLooks(): UpscaleLook[] {
 }
 
 /** The connected server, when it can upscale with `look`. */
-export function upscaleServer(look: UpscaleLook): ServerConfig | undefined {
+export function upscaleServer(
+  look: UpscaleLook,
+  project?: Pick<Project, "id" | "backgrounds">,
+): ServerConfig | undefined {
   const s = useServer.getState();
-  return s.status === "on" && s.caps?.upscale?.includes(look) ? s.config : undefined;
+  return s.status === "on" && s.caps?.upscale?.includes(look)
+    ? forProject(s.config, project)
+    : undefined;
 }
 
 /** The artist said something. Claude answers when the server has it; the built-in director answers otherwise. */
@@ -219,7 +250,7 @@ export function sendToDirector(projectId: string, input: string): void {
   const text = input.trim();
   if (!text) return;
   const app = useApp.getState();
-  const cfg = liveConfig();
+  const cfg = forProject(liveConfig(), useApp.getState().projects[projectId]);
   const project = app.projects[projectId];
   if (!project) return;
   if (!cfg || !directorIsLive(project)) {
@@ -256,7 +287,7 @@ export function sendToDirector(projectId: string, input: string): void {
  * doesn't come back, the quick read made on the phone stays and nothing else waits on it.
  */
 export function readSong(projectId: string): void {
-  const cfg = liveConfig();
+  const cfg = forProject(liveConfig(), useApp.getState().projects[projectId]);
   const project = useApp.getState().projects[projectId];
   const song = project?.song;
   if (
@@ -295,7 +326,7 @@ export function readSong(projectId: string): void {
  * Without a server (or without an image key on it) the app shows drawn stand-ins.
  */
 export function makeLocations(projectId: string): void {
-  const cfg = liveConfig();
+  const cfg = forProject(liveConfig(), useApp.getState().projects[projectId]);
   const project = useApp.getState().projects[projectId];
   if (
     !cfg ||
@@ -331,7 +362,7 @@ export function lockPlan(
   input: { brief: string; length: VideoLength; places?: string },
 ): void {
   const app = useApp.getState();
-  const cfg = liveConfig();
+  const cfg = forProject(liveConfig(), useApp.getState().projects[projectId]);
   const project = app.projects[projectId];
   const brief = input.brief.trim();
   if (!project || project.planApproved) return;

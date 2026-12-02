@@ -2,12 +2,27 @@ import type { AgentCommand } from '@/engine/agent';
 import type { BrollModel, LiveCaps, UpscaleLook } from '@/engine/types';
 
 // Talks to the studio server (server/README.md). The server holds the provider keys;
-// this app only ever holds the server's address and an access code.
+// this app only ever holds the server's address and an access code, or a signed-in artist's session.
 
 export interface ServerConfig {
   url: string;
-  /** Access code, when the server asks for one. */
+  /** Access code, when the server asks for one: the owner and testers. */
   key?: string;
+  /** A signed-in artist's session. Their credits pay for live work. */
+  session?: string;
+  /** The video a live call is for: its first paid step charges it. */
+  project?: string;
+  /** That video is shot where the artist is: half a credit, no switch. */
+  real?: boolean;
+}
+
+/** Who's asking, and for which video. */
+export function authHeaders(cfg: ServerConfig): Record<string, string> {
+  return {
+    ...(cfg.key ? { 'x-showtime-key': cfg.key } : cfg.session ? { authorization: `Bearer ${cfg.session}` } : {}),
+    ...(cfg.project ? { 'x-showtime-project': cfg.project } : {}),
+    ...(cfg.real ? { 'x-showtime-real': '1' } : {}),
+  };
 }
 
 export interface ServerCaps {
@@ -34,6 +49,7 @@ export class StudioError extends Error {
 }
 
 const KEY = 'showtime:server';
+const SESSION = 'showtime:session';
 
 function storage(): Storage | undefined {
   try {
@@ -62,6 +78,23 @@ export function saveServer(cfg: ServerConfig | undefined): void {
   }
 }
 
+export function savedSession(): string | undefined {
+  try {
+    return storage()?.getItem(SESSION) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveSession(session: string | undefined): void {
+  try {
+    if (session) storage()?.setItem(SESSION, session);
+    else storage()?.removeItem(SESSION);
+  } catch {
+    // Kept for this visit only.
+  }
+}
+
 /** Where a server lives when it is deployed together with the web app (Vercel serves both). */
 export function sameOriginServer(): string | undefined {
   if (typeof window === 'undefined' || !window.location) return undefined;
@@ -83,7 +116,7 @@ async function call<T>(cfg: ServerConfig, method: string, path: string, body?: u
   try {
     const res = await fetch(`${cfg.url}${path}`, {
       method,
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(cfg.key ? { 'x-showtime-key': cfg.key } : {}) },
+      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...authHeaders(cfg) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
@@ -148,7 +181,7 @@ export async function putFile(cfg: ServerConfig, uploadUrl: string, blob: Blob, 
   }
   const res = await fetch(`${cfg.url}/v1/uploads/proxy?url=${encodeURIComponent(uploadUrl)}`, {
     method: 'PUT',
-    headers: { 'content-type': contentType, ...(cfg.key ? { 'x-showtime-key': cfg.key } : {}) },
+    headers: { 'content-type': contentType, ...authHeaders(cfg) },
     body: blob,
   });
   if (!res.ok) throw new StudioError('The file could not be uploaded.', res.status, 'UPLOAD_FAILED');
@@ -189,7 +222,7 @@ export function askDirector(
 /** Downloads a finished render through the server, so the player can read its pixels. */
 export async function fetchRender(cfg: ServerConfig, url: string): Promise<Blob> {
   if (url.startsWith('data:')) return (await fetch(url)).blob();
-  const res = await fetch(`${cfg.url}/v1/fetch?url=${encodeURIComponent(url)}`, { headers: cfg.key ? { 'x-showtime-key': cfg.key } : {} });
+  const res = await fetch(`${cfg.url}/v1/fetch?url=${encodeURIComponent(url)}`, { headers: authHeaders(cfg) });
   if (!res.ok) throw new StudioError('The finished shot could not be downloaded.', res.status, 'DOWNLOAD_FAILED');
   return res.blob();
 }
@@ -225,10 +258,58 @@ export function upscaleUpload(cfg: ServerConfig, input: { filename: string; cont
 }
 
 /** Starts a Topaz upscale of a file already in fal storage. `factor` is how many times bigger, 1 to 4. */
-export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor: number; look: UpscaleLook }): Promise<RemoteJob> {
+export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor: number; look: UpscaleLook; exportId?: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/upscale', job, 60000);
 }
 
 export function upscaleStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/upscale/${encodeURIComponent(id)}`);
+}
+
+// ---------- Accounts and payments ----------
+
+export interface AccountOptions {
+  accounts: boolean;
+  signIn: { email: boolean; google?: string };
+  payments: boolean;
+}
+
+export interface AccountUser {
+  email?: string;
+  plan?: 'Standard' | 'Premium';
+  credits: number;
+}
+
+export type BuyItem = 'standard' | 'premium' | 'pack1' | 'pack3';
+
+export function accountOptions(url: string): Promise<AccountOptions> {
+  return call({ url }, 'GET', '/v1/account/options', undefined, 12000);
+}
+
+export function emailSignIn(url: string, email: string): Promise<{ ok: true }> {
+  return call({ url }, 'POST', '/v1/auth/email', { email });
+}
+
+export function verifySignIn(url: string, token: string): Promise<{ session: string; user: AccountUser }> {
+  return call({ url }, 'POST', '/v1/auth/verify', { token });
+}
+
+export function googleSignIn(url: string, credential: string): Promise<{ session: string; user: AccountUser }> {
+  return call({ url }, 'POST', '/v1/auth/google', { credential });
+}
+
+export function getMe(cfg: ServerConfig): Promise<{ user: AccountUser; payments: boolean }> {
+  return call(cfg, 'GET', '/v1/me', undefined, 12000);
+}
+
+export function signOutServer(cfg: ServerConfig): Promise<{ ok: true }> {
+  return call(cfg, 'POST', '/v1/auth/signout', {});
+}
+
+export function checkoutUrl(cfg: ServerConfig, item: BuyItem): Promise<{ url: string }> {
+  return call(cfg, 'POST', '/v1/billing/checkout', { item });
+}
+
+export function portalUrl(cfg: ServerConfig): Promise<{ url: string }> {
+  return call(cfg, 'POST', '/v1/billing/portal', {});
 }

@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
@@ -34,6 +35,7 @@ import { CameraLookPicker } from "./CameraLookPicker";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
 import { SongReadCard } from "./SongReadCard";
+import { shortOfCredits } from "@/live/account";
 import { T } from "./T";
 import { showToast } from "./Toast";
 
@@ -44,9 +46,15 @@ export function usePlanLock(project: Project) {
   return {
     thinking,
     lock: () => {
-      haptic.confirm();
       // Read the newest copy: the artist may have just typed into the plan.
       const latest = useApp.getState().projects[project.id] ?? project;
+      // A live video takes its credit when its paid work starts: check there's one before locking.
+      if (shortOfCredits(latest)) {
+        showToast(latest.backgrounds === "real" ? "This video takes half a credit. Get credits to lock the plan." : "This video takes 1 credit. Get credits to lock the plan.");
+        router.push("/paywall");
+        return;
+      }
+      haptic.confirm();
       lockPlan(project.id, {
         brief: composeBrief(latest),
         places: latest.path === "vision" ? (latest.brief ?? "") : "",

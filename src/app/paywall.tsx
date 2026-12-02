@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useState } from 'react';
 
 import { Check } from '@/components/icons';
 import { LoopVideo } from '@/components/LoopVideo';
@@ -11,29 +12,33 @@ import { goBack, Header, Screen, SectionTitle } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { useApp, type PlanId } from '@/engine/store';
+import { buy, manageBilling, useAccount } from '@/live/account';
+import type { BuyItem } from '@/live/client';
 import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
 // Sample prices for the prototype. Real prices get set against the AI cost per video.
 
-const PLANS: { id: Exclude<PlanId, 'Free trial'>; price: string; credits: number; perks: string[] }[] = [
+const PLANS: { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; credits: number; perks: string[] }[] = [
   {
     id: 'Standard',
+    item: 'standard',
     price: '$149 a month',
     credits: 2,
     perks: ['2 videos a month, or 4 shot where you are', 'Free touch-ups on every video', 'Generated at 720p, upscaled to 1080p', 'All VFX packs'],
   },
   {
     id: 'Premium',
+    item: 'premium',
     price: '$299 a month',
     credits: 2,
     perks: ['2 videos a month at native 1080p, or 4 shot where you are', 'Free touch-ups on every video', '4K export included', 'Priority rendering'],
   },
 ];
 
-const PACKS = [
-  { credits: 1, price: '$79', note: 'One video, or two shot where you are' },
-  { credits: 3, price: '$199', note: 'Three videos, or six shot where you are. Save $38' },
+const PACKS: { credits: number; item: BuyItem; price: string; note: string }[] = [
+  { credits: 1, item: 'pack1', price: '$79', note: 'One video, or two shot where you are' },
+  { credits: 3, item: 'pack3', price: '$199', note: 'Three videos, or six shot where you are. Save $38' },
 ];
 
 export default function PaywallScreen() {
@@ -41,10 +46,44 @@ export default function PaywallScreen() {
   const addCredits = useApp((s) => s.addCredits);
   const setPlan = useApp((s) => s.setPlan);
 
-  const buyPack = (n: number) => {
-    addCredits(n);
+  // Real payments when the server takes them: sign in, then Stripe Checkout. The demo's purchases are simulated.
+  const preview = useApp((s) => s.preview);
+  const live = useAccount((a) => !preview && a.status !== 'none' && a.status !== 'unknown' && !!a.options?.payments);
+  const signedIn = useAccount((a) => a.status === 'in');
+  const [busy, setBusy] = useState<BuyItem | 'manage' | null>(null);
+
+  const checkout = async (item: BuyItem) => {
+    if (!signedIn) {
+      router.push({ pathname: '/signin', params: { next: '/paywall' } });
+      return;
+    }
+    setBusy(item);
+    try {
+      await buy(item);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Checkout didn’t open. Try again.');
+      setBusy(null);
+    }
+  };
+
+  const manage = async () => {
+    setBusy('manage');
+    try {
+      await manageBilling();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'That didn’t open. Try again.');
+      setBusy(null);
+    }
+  };
+
+  const buyPack = (pack: (typeof PACKS)[number]) => {
+    if (live) {
+      void checkout(pack.item);
+      return;
+    }
+    addCredits(pack.credits);
     haptic.success();
-    showToast(`${n} ${n === 1 ? 'credit' : 'credits'} added`);
+    showToast(`${pack.credits} ${pack.credits === 1 ? 'credit' : 'credits'} added`);
     goBack();
   };
 
@@ -60,8 +99,15 @@ export default function PaywallScreen() {
         Every video shows its full price before anything renders.
       </T>
       <T v="caption" c="ash">
-        Sample prices. Purchases are simulated in this prototype, nothing is charged. At launch, checkout runs on Stripe and opens in Safari.
+        {live
+          ? signedIn
+            ? 'Checkout is secure on Stripe. Plans renew monthly; cancel any time from your account.'
+            : 'Sign in first, so your credits follow you to any device.'
+          : 'Demo prices. Purchases here are simulated, nothing is charged.'}
       </T>
+      {live && signedIn && plan !== 'Free trial' ? (
+        <Button label={busy === 'manage' ? 'Opening…' : 'Manage subscription'} variant="secondary" onPress={() => void manage()} disabled={!!busy} />
+      ) : null}
 
       <View style={styles.block}>
         <SectionTitle detail="Credits refill every month. Cancel any time, at least a day before renewal.">Plans</SectionTitle>
@@ -71,20 +117,25 @@ export default function PaywallScreen() {
             <Press
               key={p.id}
               onPress={() => {
+                if (live) {
+                  // One plan at a time: a change goes through the subscription page.
+                  void (plan !== 'Free trial' && signedIn ? manage() : checkout(p.item));
+                  return;
+                }
                 setPlan(p.id);
                 addCredits(p.credits);
                 haptic.success();
                 showToast(`${p.id} plan started, ${p.credits} credits added`);
                 goBack();
               }}
-              disabled={active}
+              disabled={active || !!busy}
               scaleTo={0.99}
               style={[styles.card, active && styles.cardActive]}
               accessibilityLabel={`${p.id} plan, ${p.price}${active ? ', current plan' : ''}`}>
               <View style={styles.cardHead}>
                 <T v="label">{p.id}</T>
                 <T v="callout" c="smoke">
-                  {active ? 'Your plan' : p.price}
+                  {active ? 'Your plan' : busy === p.item ? 'Opening checkout…' : p.price}
                 </T>
               </View>
               {p.perks.map((perk) => (
@@ -110,7 +161,7 @@ export default function PaywallScreen() {
                 {pack.note}
               </T>
             </View>
-            <Button label={`Buy for ${pack.price}`} variant="secondary" onPress={() => buyPack(pack.credits)} />
+            <Button label={busy === pack.item ? 'Opening…' : `Buy for ${pack.price}`} variant="secondary" onPress={() => buyPack(pack)} disabled={!!busy} />
           </View>
         ))}
       </View>

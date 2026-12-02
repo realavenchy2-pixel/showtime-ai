@@ -12,6 +12,8 @@ export interface UpscaleOptions {
   /** How many times bigger: the long side picked over the long side this device rendered. */
   factor: number;
   filename: string;
+  /** This export, so a signed-in artist pays for max detail once per export, not once per format. */
+  exportId?: string;
   signal?: AbortSignal;
   /** Where the upscale is, and roughly how far along (0 to 1). fal doesn't report progress, so the middle is an estimate. */
   onProgress?: (phase: UpscalePhase, fraction: number) => void;
@@ -75,7 +77,7 @@ export async function upscaleVideo(cfg: ServerConfig, video: Blob, opts: Upscale
   checkCancel(opts.signal);
   report('upload', 1);
 
-  const job = await startUpscale(cfg, { videoUrl: slot.fileUrl, factor: opts.factor, look: opts.look });
+  const job = await startUpscale(cfg, { videoUrl: slot.fileUrl, factor: opts.factor, look: opts.look, exportId: opts.exportId });
   const began = Date.now();
   let status = job;
   while (status.status !== 'ready') {

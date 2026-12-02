@@ -8,6 +8,7 @@ import { Button } from '@/components/Button';
 import { LoopVideo } from '@/components/LoopVideo';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
+import { useAccount } from '@/live/account';
 import { HERO_WIPE, SWITCH_EXAMPLES } from '@/lib/examples';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
@@ -17,6 +18,7 @@ export default function WelcomeScreen() {
   const markWelcomed = useApp((s) => s.markWelcomed);
   // From the preview link, the walkthrough goes straight into the app: no paywall.
   const preview = useApp((s) => s.preview);
+  const canSignIn = useAccount((a) => a.status === 'out') && !preview;
   return (
     <View style={styles.page}>
       <LoopVideo source={HERO_WIPE} style={StyleSheet.absoluteFill} />
@@ -48,6 +50,7 @@ export default function WelcomeScreen() {
           }}
         />
         <Button label="See what it can do" variant="quiet" onPress={() => router.push('/examples')} />
+        {canSignIn ? <Button label="I have an account" variant="quiet" onPress={() => router.push('/signin')} /> : null}
       </View>
     </View>
   );

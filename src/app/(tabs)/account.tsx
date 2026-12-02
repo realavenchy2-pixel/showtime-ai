@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { Bell, ChevronRight, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
@@ -8,12 +9,19 @@ import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { formatCredits } from '@/engine/actions';
 import { useApp } from '@/engine/store';
+import { manageBilling, signOut, useAccount } from '@/live/account';
+import { useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
 export default function AccountScreen() {
   const credits = useApp((s) => s.credits);
   const plan = useApp((s) => s.plan);
+  const account = useAccount((a) => a.status);
+  const email = useAccount((a) => a.user?.email);
+  const hasCode = useServer((s) => !!s.config?.key);
+  const [showCode, setShowCode] = useState(false);
 
   return (
     <Screen>
@@ -25,9 +33,9 @@ export default function AccountScreen() {
 
       <View style={styles.balance}>
         <View style={styles.balanceRow}>
-          <T v="display">{String(credits)}</T>
+          <T v="display">{formatCredits(credits).split(' ')[0]}</T>
           <T v="callout" c="smoke">
-            {credits === 1 ? 'video credit left' : 'video credits left'}
+            {credits > 0 && credits <= 1 ? 'video credit left' : 'video credits left'}
           </T>
         </View>
         <T v="caption" c="smoke">
@@ -36,7 +44,35 @@ export default function AccountScreen() {
         <Button label="Get credits" variant="secondary" onPress={() => router.push('/paywall')} />
       </View>
 
-      <ServerCard />
+      {account === 'in' || account === 'out' ? (
+        <View style={styles.balance}>
+          <T v="label">{account === 'in' ? 'Signed in' : 'Not signed in'}</T>
+          <T v="caption" c="smoke">
+            {account === 'in' ? `${email ?? 'Your account'}${plan !== 'Free trial' ? ` · ${plan} plan` : ''}` : 'Sign in to buy credits and make real videos. Your credits follow you to any device.'}
+          </T>
+          {account === 'in' ? (
+            <>
+              {plan !== 'Free trial' ? (
+                <Button
+                  label="Manage subscription"
+                  variant="secondary"
+                  onPress={() => void manageBilling().catch((err) => showToast(err instanceof Error ? err.message : 'That didn’t open. Try again.'))}
+                />
+              ) : null}
+              <Button label="Sign out" variant="quiet" onPress={() => void signOut().then(() => showToast('Signed out'))} />
+            </>
+          ) : (
+            <Button label="Sign in" onPress={() => router.push('/signin')} />
+          )}
+        </View>
+      ) : null}
+
+      {/* The access code is for the owner and testers: artists sign in instead. */}
+      {account === 'none' || account === 'unknown' || hasCode || showCode ? (
+        <ServerCard />
+      ) : (
+        <Button label="Have an access code?" variant="quiet" onPress={() => setShowCode(true)} />
+      )}
 
       <View>
         <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />
@@ -45,7 +81,9 @@ export default function AccountScreen() {
       </View>
 
       <T v="caption" c="ash">
-        Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.
+        {account === 'in' || account === 'out'
+          ? 'Payments are secure on Stripe. Cancel a plan any time from Manage subscription.'
+          : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
       </T>
     </Screen>
   );

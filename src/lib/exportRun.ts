@@ -4,7 +4,8 @@ import { deliverAt, exportCost, exportVideo, failJob, finishJob, needsUpscale, s
 import { useApp } from '@/engine/store';
 import type { Format, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
-import { upscaleServer } from '@/live/session';
+import { refreshAccount } from '@/live/account';
+import { paidOnServer, upscaleServer } from '@/live/session';
 import { upscaleVideo, type UpscalePhase } from '@/live/upscale';
 import { songUrl } from '@/media/audio';
 import { aspectOf, buildComposition } from '@/media/composition';
@@ -80,6 +81,10 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
 
   if (!canExport()) {
     // No renderer on this device: the simulated export stands in until the studio server renders it.
+    if (paidOnServer(project)) {
+      app.apply(projectId, (p) => exportVideo(p, 0));
+      return 'done';
+    }
     return app.exportVideo(projectId) === 'started' ? 'done' : 'needCredits';
   }
 
@@ -87,13 +92,17 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
   const look = project.exportState.upscaler ?? 'clean';
   const renderLong = Math.min(LONG_SIDE[resolution] ?? LONG_SIDE['1080p'], deviceExportSize());
   const upscale = upscalesOnServer(resolution);
-  const server = upscale ? upscaleServer(look) : undefined;
+  const server = upscale ? upscaleServer(look, project) : undefined;
   // 1440p and 4K are only promised when a server can upscale them; nothing is charged without one.
   if (upscale && !server) return 'needServer';
 
   const plan = app.plan;
-  const cost = app.chargeExport(projectId);
+  // A signed-in artist's video was paid for on the server when its live work started; the server
+  // charges any bigger size or max detail as the upscale starts.
+  const onServer = paidOnServer(project);
+  const cost = onServer ? 0 : app.chargeExport(projectId);
   if (cost === null) return 'needCredits';
+  const exportId = `${projectId}-${Date.now()}`;
   const formats = project.exportState.formats;
   const controller = new AbortController();
   running.set(projectId, controller);
@@ -152,6 +161,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
             look,
             factor: LONG_SIDE[resolution] / renderLong,
             filename: `${FORMAT_FILE[r.format]}.${r.extension}`,
+            exportId,
             signal: controller.signal,
             // A rough guess for the bar: Starlight rebuilds every frame and takes several times longer.
             expectSec: seconds * (look === 'detail' ? 4 : 1.5),
@@ -186,9 +196,12 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     const cancelled = controller.signal.aborted;
     const state = useApp.getState();
     state.addCredits(cost);
-    state.apply(projectId, (p) => failJob(p, cancelled ? 'the export was cancelled. Your credit is back.' : `${(err as Error)?.message ?? 'the render stopped.'} Your credit is back.`));
+    const back = cost > 0 ? ' Your credit is back.' : '';
+    state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`));
     return cancelled ? 'cancelled' : 'failed';
   } finally {
     running.delete(projectId);
+    // The server may have charged a bigger size or max detail: show the balance it has now.
+    if (onServer) void refreshAccount();
   }
 }

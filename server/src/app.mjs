@@ -15,9 +15,31 @@
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
 //
-// Every route except health needs the access code (header `x-showtime-key`) when SHOWTIME_APP_KEY is set.
+// Accounts and payments (when DATABASE_URL is set; see accounts.mjs and billing.mjs):
+//   GET  /v1/account/options        how artists can sign in, and whether payments are on        (public)
+//   POST /v1/auth/email             email a one-time sign-in link                                (public)
+//   POST /v1/auth/verify            trade the link's token for a session                         (public)
+//   POST /v1/auth/google            trade a Google ID token for a session                        (public)
+//   POST /v1/stripe/webhook         Stripe's events: the only way credits are added              (public, signed)
+//   GET  /v1/me                     the signed-in artist: email, plan, credits
+//   POST /v1/auth/signout           end this session
+//   POST /v1/billing/checkout       a Stripe Checkout page for a plan or a credit pack
+//   POST /v1/billing/portal         the Stripe customer portal
+//
+// Who may call the rest: the access code (header `x-showtime-key`, SHOWTIME_APP_KEY) for the owner
+// and testers, or a signed-in artist (`authorization: Bearer <session>`). For an artist, the heavy
+// steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named in
+// `x-showtime-project` the first time, 1 credit or half for a video shot where they are
+// (`x-showtime-real: 1`, which then can't use the switch); the light steps (song read, director,
+// downloads) need an account that has paid for something. With no access code and no database the
+// server is open, for local development.
 
+import { neon } from '@neondatabase/serverless';
+import Stripe from 'stripe';
+
+import { createAccounts, publicUser } from './accounts.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
+import { createBilling } from './billing.mjs';
 import { createBroll } from './broll.mjs';
 import { direct } from './claude.mjs';
 import { createSongRead } from './songread.mjs';
@@ -57,9 +79,20 @@ function allowedHost(url) {
   }
 }
 
+/** Routes anyone may call: health, sign-in and Stripe's webhook. */
+const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook']);
+/** Routes that only make sense for a signed-in artist. */
+const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
+/** Steps that spend real money on a video: the first one charges it. */
+const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
+/** Of those, the ones a video shot where the artist is never uses. */
+const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/];
+/** Errors that really are about who's asking, so they keep their 401. */
+const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGLE_FAILED']);
+
 /**
  * @param {Record<string, string | undefined>} env
- * @param {{ fetch?: typeof fetch }} [deps]
+ * @param {{ fetch?: typeof fetch, sql?: (text: string, params?: unknown[]) => Promise<any[]>, stripe?: any }} [deps]
  * @returns {(request: Request) => Promise<Response>}
  */
 export function createApp(env, deps = {}) {
@@ -72,13 +105,36 @@ export function createApp(env, deps = {}) {
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, fetch: doFetch } : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
+  const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
+  const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch }) : undefined;
+  const stripe = deps.stripe ?? (env.STRIPE_SECRET_KEY ? new Stripe(env.STRIPE_SECRET_KEY, { httpClient: Stripe.createFetchHttpClient() }) : undefined);
+  const billing = accounts && stripe ? createBilling({ stripe, accounts, webhookSecret: env.STRIPE_WEBHOOK_SECRET }) : undefined;
+  const appUrlDefault = (env.APP_URL || 'https://www.showtimeai.app').replace(/\/+$/, '');
+
+  /** Where sign-in links and Stripe send the artist back: the app that asked, if it's this server's own site. */
+  function appUrl(request, url) {
+    const origin = request.headers.get('origin') ?? '';
+    try {
+      const o = new URL(origin);
+      if (o.host === url.host || origins.includes(origin) || origin === appUrlDefault) return o.origin;
+    } catch {
+      // no origin header: the default
+    }
+    return appUrlDefault;
+  }
+
+  function bearer(request) {
+    const h = request.headers.get('authorization') ?? '';
+    return /^Bearer\s+(\S+)$/i.exec(h)?.[1];
+  }
+
   function cors(request) {
     const origin = request.headers.get('origin') ?? '';
     const allow = origins.includes('*') ? '*' : origins.includes(origin) ? origin : origins[0];
     return {
       'access-control-allow-origin': allow,
       'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
-      'access-control-allow-headers': 'content-type, x-showtime-key',
+      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-real',
       'access-control-max-age': '86400',
       vary: 'origin',
     };
@@ -92,7 +148,8 @@ export function createApp(env, deps = {}) {
     const status = err instanceof ProviderError ? (err.status >= 400 && err.status < 600 ? err.status : 502) : 500;
     console.error('studio:', err instanceof Error ? err.message : err);
     const message = plainWords(err instanceof Error ? err.message : 'Something went wrong on the studio server.');
-    return json(request, { error: { message, code: err instanceof ProviderError ? err.code : undefined } }, status === 401 ? 502 : status);
+    const code = err instanceof ProviderError ? err.code : undefined;
+    return json(request, { error: { message, code } }, status === 401 && !AUTH_CODES.has(code) ? 502 : status);
   }
 
   async function body(request) {
@@ -212,13 +269,54 @@ export function createApp(env, deps = {}) {
     if (method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(request) });
     if (path === '/v1/health' || path === '/') return json(request, { ok: true, service: 'showtime-studio' });
 
-    if (env.SHOWTIME_APP_KEY) {
-      const given = request.headers.get('x-showtime-key') ?? url.searchParams.get('key');
-      if (given !== env.SHOWTIME_APP_KEY) return json(request, { error: { message: 'That access code is not right.', code: 'BAD_ACCESS_CODE' } }, 401);
-    }
-
     try {
-      if (method === 'GET' && path === '/v1/capabilities') return json(request, await capabilities());
+      // ---------- Public: sign-in and Stripe's webhook ----------
+      if (PUBLIC.has(path)) {
+        if (method === 'GET' && path === '/v1/account/options')
+          return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing });
+        const acc = need(accounts, 'Accounts');
+        if (method === 'POST' && path === '/v1/auth/email') return json(request, await acc.startEmail(await body(request), appUrl(request, url)));
+        if (method === 'POST' && path === '/v1/auth/verify') return json(request, await acc.verifyEmail(await body(request)));
+        if (method === 'POST' && path === '/v1/auth/google') return json(request, await acc.google(await body(request)));
+        if (method === 'POST' && path === '/v1/stripe/webhook') return json(request, await need(billing, 'Payments').webhook(await request.text(), request.headers.get('stripe-signature')));
+        return json(request, { error: { message: 'No such route.', code: 'NOT_FOUND' } }, 404);
+      }
+
+      // ---------- Who's asking: the owner's access code, or a signed-in artist ----------
+      const given = request.headers.get('x-showtime-key') ?? url.searchParams.get('key');
+      const admin = !!env.SHOWTIME_APP_KEY && given === env.SHOWTIME_APP_KEY;
+      const session = bearer(request);
+      const user = !admin && accounts && session ? await accounts.sessionUser(session) : undefined;
+      if (given && env.SHOWTIME_APP_KEY && !admin && !user) return json(request, { error: { message: 'That access code is not right.', code: 'BAD_ACCESS_CODE' } }, 401);
+      const open = !env.SHOWTIME_APP_KEY && !accounts;
+      if (!admin && !user && !open) {
+        // Without accounts the access code is the only way in, as before.
+        if (!accounts) return json(request, { error: { message: 'That access code is not right.', code: 'BAD_ACCESS_CODE' } }, 401);
+        return json(request, { error: { message: session ? 'You’ve been signed out. Sign in again.' : 'Sign in to make videos.', code: 'SIGN_IN' } }, 401);
+      }
+
+      if (ACCOUNT.has(path)) {
+        if (!user) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
+        if (method === 'GET' && path === '/v1/me') return json(request, { user: publicUser(user), payments: !!billing });
+        if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
+        if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(user, await body(request), appUrl(request, url)));
+        if (method === 'POST' && path === '/v1/billing/portal') return json(request, await need(billing, 'Payments').portal(user, appUrl(request, url)));
+      }
+
+      // An artist pays for a video the first time it spends real money; the light steps need a paid account.
+      if (user && path !== '/v1/capabilities') {
+        if (HEAVY.some((re) => re.test(path))) {
+          const real = request.headers.get('x-showtime-real') === '1';
+          const charge = await accounts.chargeVideo(user.id, request.headers.get('x-showtime-project'), real);
+          if (charge.kind === 'real' && SWITCH_ONLY.some((re) => re.test(path)))
+            throw new ProviderError('This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
+          if (method === 'POST' && path === '/v1/upscale') await accounts.chargeUpscale(user, request.headers.get('x-showtime-project'), await request.clone().json().catch(() => ({})));
+        } else if (!(await accounts.hasPaid(user))) {
+          throw new ProviderError('Get credits to use the live studio.', 402, 'NO_CREDITS');
+        }
+      }
+
+      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: user ? publicUser(user) : undefined, admin });
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);

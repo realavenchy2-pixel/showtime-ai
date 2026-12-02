@@ -1,0 +1,158 @@
+import { Linking, Platform } from 'react-native';
+import { create } from 'zustand';
+
+import { useApp } from '@/engine/store';
+import { exportCost } from '@/engine/actions';
+import { isReal } from '@/engine/production';
+import type { Project } from '@/engine/types';
+
+import {
+  accountOptions,
+  checkoutUrl,
+  emailSignIn,
+  getMe,
+  googleSignIn,
+  portalUrl,
+  sameOriginServer,
+  savedSession,
+  saveSession,
+  signOutServer,
+  StudioError,
+  verifySignIn,
+  type AccountOptions,
+  type AccountUser,
+  type BuyItem,
+} from './client';
+import { connectServer, useServer } from './session';
+
+// The signed-in artist: their email, plan and credits, which live on the studio server. Signing in
+// is what turns the live studio on for an artist; signed out, the app runs as the demo.
+
+interface AccountState {
+  /** `unknown` until the server has answered once. */
+  status: 'unknown' | 'none' | 'out' | 'in';
+  options?: AccountOptions;
+  user?: AccountUser;
+}
+
+export const useAccount = create<AccountState>(() => ({ status: 'unknown' }));
+
+function server(): string | undefined {
+  return sameOriginServer();
+}
+
+/** The artist's balance and plan, mirrored into the app so every screen shows the real numbers. */
+function mirror(user: AccountUser): void {
+  useApp.setState({ credits: user.credits, plan: user.plan ?? 'Free trial' });
+}
+
+/** Asks the server how sign-in works here and who's signed in. Call on start and after a payment. */
+export async function refreshAccount(): Promise<AccountUser | undefined> {
+  const url = server();
+  if (!url) {
+    useAccount.setState({ status: 'none' });
+    return undefined;
+  }
+  try {
+    const options = useAccount.getState().options ?? (await accountOptions(url));
+    if (!options.accounts) {
+      useAccount.setState({ status: 'none', options });
+      return undefined;
+    }
+    const session = savedSession();
+    if (!session) {
+      useAccount.setState({ status: 'out', options, user: undefined });
+      return undefined;
+    }
+    const { user } = await getMe({ url, session });
+    useAccount.setState({ status: 'in', options, user });
+    mirror(user);
+    return user;
+  } catch (err) {
+    // A session the server no longer knows: signed out. Anything else (offline): leave things as they are.
+    if (err instanceof StudioError && err.code === 'SIGN_IN') {
+      saveSession(undefined);
+      useAccount.setState((s) => ({ status: s.options?.accounts ? 'out' : 'none', user: undefined }));
+    } else if (useAccount.getState().status === 'unknown') useAccount.setState({ status: 'none' });
+    return undefined;
+  }
+}
+
+async function signedIn(result: { session: string; user: AccountUser }): Promise<AccountUser> {
+  saveSession(result.session);
+  useAccount.setState({ status: 'in', user: result.user });
+  useApp.setState({ seenWelcome: true, preview: false });
+  mirror(result.user);
+  // The live studio, with this artist's credits.
+  await connectServer();
+  return result.user;
+}
+
+function need(): string {
+  const url = server();
+  if (!url) throw new StudioError('Sign-in needs the web app at showtimeai.app.', 0, 'NO_SERVER');
+  return url;
+}
+
+export function sendSignInLink(email: string): Promise<{ ok: true }> {
+  return emailSignIn(need(), email.trim());
+}
+
+export async function finishEmailSignIn(token: string): Promise<AccountUser> {
+  return signedIn(await verifySignIn(need(), token));
+}
+
+export async function finishGoogleSignIn(credential: string): Promise<AccountUser> {
+  return signedIn(await googleSignIn(need(), credential));
+}
+
+export async function signOut(): Promise<void> {
+  const session = savedSession();
+  const url = server();
+  if (session && url) await signOutServer({ url, session }).catch(() => undefined);
+  saveSession(undefined);
+  useAccount.setState((s) => ({ status: s.options?.accounts ? 'out' : 'none', user: undefined }));
+  useApp.setState({ credits: 0, plan: 'Free trial' });
+  await connectServer();
+}
+
+function open(url: string): void {
+  // The web app goes to Stripe in the same tab and Stripe brings the artist back.
+  if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(url);
+  else void Linking.openURL(url);
+}
+
+/** Opens Stripe Checkout for a plan or a credit pack. */
+export async function buy(item: BuyItem): Promise<void> {
+  const session = savedSession();
+  if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
+  const { url } = await checkoutUrl({ url: need(), session }, item);
+  open(url);
+}
+
+/** Opens the Stripe customer portal: cancel, change the card or the plan, see invoices. */
+export async function manageBilling(): Promise<void> {
+  const session = savedSession();
+  if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
+  const { url } = await portalUrl({ url: need(), session });
+  open(url);
+}
+
+/** Payments are real here: the server takes them, so the paywall opens Stripe instead of the demo purchase. */
+export function paymentsLive(): boolean {
+  const s = useAccount.getState();
+  // The preview link keeps the demo's simulated purchases.
+  return !useApp.getState().preview && s.status !== 'none' && s.status !== 'unknown' && !!s.options?.payments;
+}
+
+/**
+ * Before a live video's plan is locked: does the artist have the credits it will take? The owner's
+ * access code and the demo never ask.
+ */
+export function shortOfCredits(p: Project | undefined): boolean {
+  const s = useServer.getState();
+  const a = useAccount.getState();
+  if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user) return false;
+  const base = exportCost({ ...p, versions: [], exportState: { ...p.exportState, resolution: '1080p' } });
+  return a.user.credits < (isReal(p) ? Math.min(base, 0.5) : base);
+}
