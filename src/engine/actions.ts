@@ -10,10 +10,11 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, scenesOf, setPath } from './production';
+import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, scenesOf, setPath, smartSnippetStart } from './production';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
+import { cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
 import { plainWords } from './whitelabel';
 import { HANDLE_SEC, maxShotSec, RECORD_FPS, SWITCHX } from './switchx';
 import type {
@@ -27,6 +28,7 @@ import type {
   FxPackId,
   FxPlan,
   Format,
+  FormatPick,
   Job,
   LiveCaps,
   LocationKind,
@@ -108,8 +110,9 @@ export function setRange(p: Project, range: { start: number; end: number } | und
   const r = range ? { start: round(range.start), end: round(range.end) } : undefined;
   if (JSON.stringify(r) === JSON.stringify(p.range)) return p;
   // Scenes are laid out over the video, so a new length means new scenes and a fresh pitch.
-  const scened = p.song.sections.some((s) => s.scene);
-  const song = scened ? withScenes(p.song, r) : p.song;
+  // A live performance or a snippet is always one scene, whatever the song came in with.
+  const scened = p.song.sections.some((s) => s.scene) || isOneTake(p);
+  const song = scened ? withScenes(p.song, r, isOneTake(p)) : p.song;
   const next: Project = {
     ...p,
     range: r,
@@ -163,6 +166,53 @@ export function pickPart(p: Project, length: VideoLength, range: { start: number
   return { ...setRange({ ...p, length }, whole ? undefined : { start, end }), length, partPicked: true };
 }
 
+/**
+ * What the artist is making: a pro music video, a live performance or a snippet, and its setup. A
+ * live performance or a snippet is one take, so the video is laid out again as one scene; a snippet
+ * setup picks its length. Open until the plan locks.
+ */
+export function setFormat(p: Project, pick: FormatPick): Project {
+  if (p.planApproved || p.job || !p.song) return p;
+  const format = cleanFormat(pick);
+  if (JSON.stringify(format) === JSON.stringify(p.format ?? { mode: 'music' })) return p;
+  let next: Project = { ...p, format };
+  // A snippet setup has a length: the strongest stretch of that length, unless the part is picked.
+  const seconds = presetOf(next)?.seconds;
+  if (seconds && !p.partPicked) {
+    next = setRange({ ...next, length: 'snippet' }, snippetRange(p.song, smartSnippetStart(p.song, seconds), seconds));
+  }
+  // One take or scenes: lay the video out again when that changed.
+  if (next.song && isOneTake(next) !== isOneTake(p) && (isOneTake(next) || next.song.sections.some((s) => s.scene))) {
+    next = pitchPlan({ ...next, song: withScenes(next.song, next.range, isOneTake(next)), looks: {}, shotCalls: undefined });
+  }
+  return next;
+}
+
+/**
+ * A live or snippet setup fixes the place and the shot of the take, so the set guide draws exactly
+ * that setup. A live performance has no b-roll of the director's (the artist's own stays).
+ */
+function applyFormat(p: Project): Project {
+  const preset = presetOf(p);
+  if (!preset || !p.song) return p;
+  const place = placeFor(p);
+  const call = shotCallFor(p);
+  let next = p;
+  for (const scene of scenesOf(next)) {
+    const id = scene.section.id;
+    if (place) {
+      next = setLook(next, id, 'custom');
+      next = setLookPrompt(next, id, place);
+    }
+    if (call) next = { ...next, shotCalls: { ...(next.shotCalls ?? {}), [id]: call } };
+  }
+  if (preset.mode === 'live') {
+    const ideas = next.broll.ideas.filter((i) => i.fromInbox || i.mine || i.clipId);
+    next = arrangeBroll({ ...next, broll: { ...next.broll, ideas } });
+  }
+  return next;
+}
+
 /** What the artist typed into the plan, kept as they go so it is there when they come back. */
 export function setBrief(p: Project, text: string): Project {
   if (p.planApproved) return p;
@@ -178,8 +228,8 @@ function placeVideo(p: Project, start: number): Project {
   if (!song || !p.length || p.takes.length > 0 || p.partPicked) return p;
   const range = rangeFor(song, start, p.length);
   if (JSON.stringify(range) === JSON.stringify(p.range)) return p;
-  const scened = song.sections.some((s) => s.scene);
-  const placed = scened ? withScenes(song, range) : song;
+  const scened = song.sections.some((s) => s.scene) || isOneTake(p);
+  const placed = scened ? withScenes(song, range, isOneTake(p)) : song;
   let looks = p.looks;
   if (scened) {
     const before = song.sections.filter((s) => s.scene);
@@ -823,6 +873,7 @@ export function approvePlan(p: Project): Project {
   const sections = p.song?.sections ?? [];
   if (p.planApproved || !p.song?.analyzed || !sections.every((s) => p.looks[s.id])) return p;
   const before = p;
+  p = applyFormat(p);
   const kept = scenesOf(p).filter((sc) => sc.look?.real).length;
   const next = post(
     prepareShoot({ ...p, planApproved: true }),

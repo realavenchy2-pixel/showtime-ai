@@ -397,6 +397,8 @@ export function callShot(read: SceneRead, call?: ShotCall): ShotPick {
     const score = Object.fromEntries(Object.entries(cue.score).map(([f, s]) => [f, (s as number) * times])) as Vote['score'];
     votes.push({ score, why: inPlan + inWords ? cue.why : (cue.whyAbout ?? cue.why), angle: cue.angle, move: cue.move });
   }
+  // A format that fixes the pose (a seat at the lunch table) wins over what the words suggest.
+  if (call?.pose) pose = call.pose;
   if (read.kind) votes.push(KIND[read.kind]);
   if (read.energy !== undefined) {
     if (read.energy >= 1.12) {
@@ -458,6 +460,7 @@ export function callShot(read: SceneRead, call?: ShotCall): ShotPick {
   const fast = read.tempo === 'fast' || (read.energy ?? 1) >= 1.12;
   // In a car there's nowhere to walk: whoever films holds it still, like it's on the dash.
   const move: CameraMove =
+    call?.move ??
     saidMove ??
     (matched.has('car') ? 'still' : undefined) ??
     decider?.move ??

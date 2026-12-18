@@ -223,13 +223,17 @@ export const SCENE_SEC = 20;
  * Lays the video out in scenes by time, on whole bars: no verse or hook needed.
  * `range` is where recording starts and stops; song outside it is kept as unused "Before" and "After".
  */
-export function scenesFor(song: Song, range?: { start: number; end: number }): Section[] {
+/**
+ * The video laid out in scenes of about 20 seconds on whole bars. `oneTake`: a live performance or a
+ * snippet is one scene, filmed in one take.
+ */
+export function scenesFor(song: Song, range?: { start: number; end: number }, oneTake = false): Section[] {
   const duration = song.durationSec;
   const start = Math.max(0, Math.min(range?.start ?? 0, duration));
   const end = Math.max(start, Math.min(range?.end ?? duration, duration));
   const bar = barSec(song.bpm);
   const totalBars = Math.max(1, Math.round((end - start) / bar));
-  const count = Math.max(1, Math.round((end - start) / SCENE_SEC));
+  const count = oneTake ? 1 : Math.max(1, Math.round((end - start) / SCENE_SEC));
   const perScene = Math.max(1, Math.ceil(totalBars / count));
   const out: Section[] = [];
   if (start > 0.05) out.push({ id: 'before', kind: 'intro', label: 'Before', start: 0, end: round(start) });
@@ -246,8 +250,8 @@ export function scenesFor(song: Song, range?: { start: number; end: number }): S
   return out;
 }
 
-export function withScenes(song: Song, range?: { start: number; end: number }): Song {
-  return { ...song, sections: scenesFor(song, range) };
+export function withScenes(song: Song, range?: { start: number; end: number }, oneTake = false): Song {
+  return { ...song, sections: scenesFor(song, range, oneTake) };
 }
 
 const BROLL_BY_VIBE: Record<Vibe, string[]> = {

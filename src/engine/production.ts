@@ -1,4 +1,5 @@
 import { cameraLook } from "./cameraLooks";
+import { formatSummary, presetOf } from "./formats";
 import { locationPreset, locationTitle } from "./samples";
 import { linesFromHeard, moodWords, readSong, referenceIdea, storyIdea } from "./songread";
 import {
@@ -384,8 +385,17 @@ export function composeBrief(p: Project): string {
       ? `The artist attached ${p.planRefs.length} reference image${p.planRefs.length === 1 ? "" : "s"}.`
       : "",
     scoutBrief(p),
+    formatBrief(p),
   ];
   return parts.filter(Boolean).join(" ").slice(0, 3000);
+}
+
+/** What they're making, in one line for the brief. */
+export function formatBrief(p: Pick<Project, "format" | "backgrounds">): string {
+  const f = formatSummary(p);
+  if (!f || f.mode === "music") return "";
+  const what = f.mode === "live" ? "a live performance, one take" : "a snippet, one short take made to stop the scroll";
+  return `Making ${what}${f.setup ? `: ${f.setup}` : ""}.${f.place ? ` The place: ${f.place}` : ""}`;
 }
 
 /** The artist's real spots from the walkaround, in one line for the brief. */
@@ -949,7 +959,10 @@ export function guideFor(
       : scene.index % 2 === 0
         ? "left"
         : "right";
-  return buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false });
+  const guide = buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false });
+  // A live or snippet setup says how to set it up before the guide's own steps.
+  const preset = p ? presetOf(p) : undefined;
+  return preset ? { ...guide, steps: [...preset.setup, ...guide.steps] } : guide;
 }
 
 export function makeGuides(p: Project): Project {

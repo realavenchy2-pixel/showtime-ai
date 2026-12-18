@@ -444,6 +444,24 @@ export interface Idea {
 /** How the artist wants to work. `ai`: the director pitches and runs it. `vision`: the artist brings the idea and agrees the plan with the director. */
 export type CreativePath = 'ai' | 'vision';
 
+/**
+ * What the artist is making. `music`: a pro music video in scenes. `live`: one live performance,
+ * filmed in one take (the booth freestyle, the lunch table, the block, the stage). `snippet`: one
+ * short take made to stop the scroll.
+ */
+export type VideoMode = 'music' | 'live' | 'snippet';
+
+/** The mode, and for a live performance or a snippet, its setup: a preset or the artist's own. */
+export interface FormatPick {
+  mode: VideoMode;
+  /** A preset setup id (`booth`, `walkup`...), or `custom` for the artist's own idea. */
+  preset?: string;
+  /** The artist's own idea, in their words, for `custom`. */
+  custom?: string;
+  /** For a setup on the artist's own street: the address or the place, in their words. */
+  address?: string;
+}
+
 /** A direction for the video, before it's locked into scenes. */
 export interface PlanIdea {
   id: string;
@@ -469,6 +487,10 @@ export type CameraMove = 'still' | 'push' | 'pull' | 'arc' | 'sway';
 export interface ShotCall {
   framing: Framing;
   angle?: ShotAngle;
+  /** How the artist is placed, when a format fixes it (a seat at the lunch table). */
+  pose?: Pose;
+  /** What someone filming does, when a format fixes it (circling for the spin). */
+  move?: CameraMove;
   by: 'director' | 'artist';
   /** The director's reason, one sentence the artist reads on set. */
   why?: string;
@@ -605,6 +627,8 @@ export interface Project {
   skipped: StageId[];
   /** Picked right after the song. Unset on projects made before paths existed. */
   path?: CreativePath;
+  /** What the artist is making: a pro music video, a live performance, or a snippet. Unset means a music video. */
+  format?: FormatPick;
   /** Directions for the video: pitched from the song, the artist's own, or from a video they like. */
   planIdeas?: PlanIdea[];
   /** A link to a video the artist wants it to feel like. */

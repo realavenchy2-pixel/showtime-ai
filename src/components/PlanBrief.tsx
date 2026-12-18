@@ -6,11 +6,13 @@ import { StyleSheet, TextInput, View } from "react-native";
 import { Check, ImagePlus, Pause, Play, Sparkles, X } from "@/components/icons";
 import {
   pickPart,
+  setFormat,
   snippetRange,
   suggestedLength,
   videoRange,
 } from "@/engine/actions";
 import { formatTime } from "@/engine/director";
+import { MODES, presetOf, presetsFor } from "@/engine/formats";
 import {
   addPlanRef,
   composeBrief,
@@ -23,7 +25,7 @@ import {
   setCameraLook,
 } from "@/engine/production";
 import { useApp } from "@/engine/store";
-import type { Project, VideoLength } from "@/engine/types";
+import type { Project, VideoLength, VideoMode } from "@/engine/types";
 import { haptic } from "@/lib/haptics";
 import { directorCanSee, lockPlan, readSong, useServer } from "@/live/session";
 import { pickImage } from "@/media/pick";
@@ -65,7 +67,7 @@ export function usePlanLock(project: Project) {
   };
 }
 
-type Step = "where" | "part" | "about" | "musts" | "camera";
+type Step = "make" | "where" | "part" | "about" | "musts" | "camera";
 const SNIPPETS = [15, 30, 45, 60];
 
 /**
@@ -99,7 +101,9 @@ export function PlanBrief({
   const canScout = useServer((s) => s.status === "on" && !!s.caps?.director?.eyes) && directorCanSee(project);
   const song = project.song;
   const [step, setStep] = useState<Step>(
-    !project.backgrounds
+    !project.format && !project.backgrounds
+      ? "make"
+      : !project.backgrounds
       ? "where"
       : project.partPicked
         ? project.songAbout
@@ -137,6 +141,8 @@ export function PlanBrief({
     if (which === "part") preview.play(listening === "part" && inPart ? undefined : range.start);
     else preview.play(listening === "full" && preview.time < song!.durationSec - 0.3 ? undefined : 0);
   };
+  const [custom, setCustom] = useState(project.format?.custom ?? "");
+  const [address, setAddress] = useState(project.format?.address ?? "");
   const [about, setAbout] = useState(project.songAbout ?? "");
   const [message, setMessage] = useState(project.songMessage ?? "");
   const [musts, setMusts] = useState(project.mustHaves ?? "");
@@ -150,6 +156,31 @@ export function PlanBrief({
     haptic.select();
     apply(project.id, (p) => setBackgrounds(p, mode));
     setStep("part");
+  };
+  const making: VideoMode = project.format?.mode ?? "music";
+  const preset = presetOf(project);
+  const chooseMake = (m: VideoMode) => {
+    haptic.select();
+    apply(project.id, (p) => setFormat(p, { mode: m }));
+    if (m === "music") setStep("where");
+  };
+  const choosePreset = (id: string) => {
+    haptic.select();
+    apply(project.id, (p) => setFormat(p, { mode: making, preset: id, custom: id === "custom" ? custom : undefined, address }));
+    // A snippet setup has its own length: the part step starts on it.
+    const latest = useApp.getState().projects[project.id];
+    const secs = latest && presetOf(latest)?.seconds;
+    if (latest?.range && secs) {
+      setMode("snippet");
+      setSeconds(secs);
+      setRange(latest.range);
+    }
+  };
+  const saveMake = () => {
+    apply(project.id, (p) =>
+      setFormat(p, { mode: making, preset: p.format?.preset ?? (custom.trim() ? "custom" : undefined), custom, address }),
+    );
+    setStep("where");
   };
 
   const chooseMode = (m: VideoLength) => {
@@ -204,6 +235,7 @@ export function PlanBrief({
       <Steps
         step={step}
         onStep={(s) =>
+          s === "make" ||
           s === "where" ||
           (s === "part" && project.backgrounds) ||
           project.partPicked
@@ -211,6 +243,78 @@ export function PlanBrief({
             : undefined
         }
       />
+
+      {step === "make" ? (
+        <View style={styles.group}>
+          <T v="heading">What are we making?</T>
+          {MODES.map((m) => (
+            <Mode
+              key={m.id}
+              title={m.title}
+              detail={m.detail}
+              on={(project.format?.mode ?? (project.format ? "music" : undefined)) === m.id}
+              onPress={() => chooseMake(m.id)}
+            />
+          ))}
+          {making !== "music" ? (
+            <>
+              <T v="heading">
+                {making === "live" ? "Pick the setup" : "Pick the snippet"}
+              </T>
+              <T v="caption" c="smoke">
+                Each one comes with the shot, the place and a 3D guide for how to stand and where the phone goes.
+              </T>
+              {presetsFor(making).map((x) => (
+                <Mode
+                  key={x.id}
+                  title={x.seconds ? `${x.title} · ${x.seconds}s` : x.title}
+                  detail={x.pitch}
+                  on={project.format?.preset === x.id}
+                  onPress={() => choosePreset(x.id)}
+                />
+              ))}
+              <Mode
+                title="My own idea"
+                detail="Tell me the setup in your words. I work out the shot, the place and how to film it."
+                on={project.format?.preset === "custom"}
+                onPress={() => choosePreset("custom")}
+              />
+              {project.format?.preset === "custom" ? (
+                <TextInput
+                  value={custom}
+                  onChangeText={setCustom}
+                  multiline
+                  maxLength={600}
+                  placeholder={
+                    making === "live"
+                      ? "Me and the crew on the roof, one mic, the city behind us."
+                      : "I jump off the couch onto a mattress right when the beat drops."
+                  }
+                  placeholderTextColor={color.ash}
+                  style={styles.box}
+                  accessibilityLabel="Your own setup"
+                />
+              ) : null}
+              {preset?.address || project.format?.preset === "custom" ? (
+                <TextInput
+                  value={address}
+                  onChangeText={setAddress}
+                  maxLength={200}
+                  placeholder="Where: an address or a corner (79th and Halsted, Chicago)"
+                  placeholderTextColor={color.ash}
+                  style={[styles.box, styles.boxSmall]}
+                  accessibilityLabel="Where it's shot"
+                />
+              ) : null}
+              <Button
+                label="Next"
+                disabled={!project.format?.preset || (project.format.preset === "custom" && !custom.trim())}
+                onPress={saveMake}
+              />
+            </>
+          ) : null}
+        </View>
+      ) : null}
 
       {step === "where" ? (
         <View style={styles.group}>
@@ -560,6 +664,7 @@ export function PlanBrief({
 
 function Steps({ step, onStep }: { step: Step; onStep: (s: Step) => void }) {
   const all: { id: Step; label: string }[] = [
+    { id: "make", label: "Make" },
     { id: "where", label: "Where" },
     { id: "part", label: "Part" },
     { id: "about", label: "Song" },
