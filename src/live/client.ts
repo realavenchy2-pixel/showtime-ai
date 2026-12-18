@@ -31,6 +31,8 @@ export interface ServerCaps {
   broll: BrollModel[];
   /** Premium sound effects for cutaways. Missing on older servers. */
   sfx?: boolean;
+  /** Change any part of the finished video. Missing on older servers. */
+  fill?: boolean;
   /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. Missing on older servers. */
   director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean } | null;
   references: boolean;
@@ -208,6 +210,15 @@ export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: 
 
 export function brollStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/broll/${encodeURIComponent(id)}`);
+}
+
+/** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */
+export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string }): Promise<RemoteJob> {
+  return call(cfg, 'POST', '/v1/fill', job, 60000);
+}
+
+export function fillStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
+  return call(cfg, 'GET', `/v1/fill/${encodeURIComponent(id)}`);
 }
 
 /** Sound effects made from one finished b-roll clip (its provider link). */

@@ -362,6 +362,26 @@ export interface BrollIdea {
   sfxState?: 'making' | 'failed';
 }
 
+/**
+ * Change any part: one stretch of the finished video (1 to 10 s) where a box the artist marked gets
+ * redrawn from a prompt (swap the car, take out the sign, add smoke). Everything outside the box stays.
+ * The changed clip replaces that stretch in the next export.
+ */
+export interface Fill {
+  id: string;
+  /** Song time. */
+  start: number;
+  end: number;
+  /** The part to change, 0 to 1 of the frame. */
+  box: { x: number; y: number; w: number; h: number };
+  prompt: string;
+  state: 'making' | 'ready' | 'failed';
+  mediaId?: string;
+  url?: string;
+  error?: string;
+  at: number;
+}
+
 export type FxPackId = 'drill' | 'trapHype' | 'melodic' | 'boomBap' | 'dark' | 'copied';
 export type FxIntensity = 'Clean' | 'Hype' | 'Unhinged';
 export type FxEffectId =
@@ -663,6 +683,8 @@ export interface Project {
   songRead?: SongRead;
   /** The walkaround: the artist's real spots as the director saw them. */
   scout?: Scout;
+  /** Change any part: redrawn stretches of the finished video. */
+  fills?: Fill[];
   /** The live song read is under way, or didn't come back. */
   songReadState?: 'reading' | 'failed';
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */

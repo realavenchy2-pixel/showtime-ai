@@ -13,6 +13,8 @@ const NAMES: [RegExp, string][] = [
   [/\b(?:minimax(?:\s+h3)?|h3|hailuo|seedance|kling|veo|sora|magi-?2?|sand\.ai|higgsfield)\b/gi, 'the render service'],
   [/\bfal(?:\.ai|\.run|\.media)?\b/gi, 'the render service'],
   [/\b(?:muse(?:[\s-]+video)?(?:[\s-]*\d+(?:\.\d+)?)?)\b/gi, 'the render service'],
+  [/\bwan[\s-]*vace(?:[\s-]*14b)?\b/gi, 'the editor'],
+  [/\bvace\b/gi, 'the editor'],
   [/\bmirelo(?:[\s-]*ai)?(?:[\s-]*sfx[\s-]*\d+(?:\.\d+)?)?\b/gi, 'the sound service'],
   [/\b(?:anthropic|claude(?:-[\w.-]+)?)\b/gi, 'the director'],
   [/\banam(?:\.ai)?\b/gi, 'the director'],

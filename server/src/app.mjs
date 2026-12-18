@@ -8,6 +8,7 @@
 //   POST /v1/switch                 start one SwitchX generation        GET /v1/switch/:id   where it stands
 //   POST /v1/broll                  start one b-roll clip               GET /v1/broll/:id    where it stands
 //   POST /v1/sfx                    sound effects for a b-roll clip     GET /v1/sfx/:id      where it stands
+//   POST /v1/fill                   change one part of a stretch        GET /v1/fill/:id     where it stands
 //   POST /v1/references             paint a background for a scene (default image model; a redo goes to the backup)
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
@@ -65,6 +66,8 @@ const NAMES = [
   [/\bfal(?:\.ai|\.run|\.media)?\b/gi, 'the render service'],
   [/\byoutube\b/gi, 'the video search'],
   [/\b(?:muse(?:[\s-]+video)?(?:[\s-]*\d+(?:\.\d+)?)?)\b/gi, 'the render service'],
+  [/\bwan[\s-]*vace(?:[\s-]*14b)?\b/gi, 'the editor'],
+  [/\bvace\b/gi, 'the editor'],
   [/\bmirelo(?:[\s-]*ai)?(?:[\s-]*sfx[\s-]*\d+(?:\.\d+)?)?\b/gi, 'the sound service'],
   [/\b(?:anthropic|claude(?:-[\w.-]+)?)\b/gi, 'the director'],
   [/\banam(?:\.ai)?\b/gi, 'the director'],
@@ -94,7 +97,7 @@ const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/emai
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
 /** Steps that spend real money on a video: the first one charges it. */
-const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
+const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
 /** Of those, the ones a video shot where the artist is never uses. */
 const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/];
 /** Errors that really are about who's asking, so they keep their 401. */
@@ -109,7 +112,7 @@ export function createApp(env, deps = {}) {
   const doFetch = deps.fetch ?? globalThis.fetch;
   const beeble = env.BEEBLE_API_KEY ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
-  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, fetch: doFetch });
+  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, fetch: doFetch } : undefined;
@@ -256,6 +259,7 @@ export function createApp(env, deps = {}) {
       switch: sw ?? null,
       broll: broll.models(),
       sfx: broll.canSfx(),
+      fill: broll.canFill(),
       // eyes: it can look at the walkaround and the takes; face: it can talk face to face.
       director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
       references: !!((painters.openai || painters.google) && beeble),
@@ -373,6 +377,13 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         return json(request, await broll.start({ model: ['muse', 'magi', 'omni', 'h3'].includes(input.model) ? input.model : 'muse', prompt: input.prompt, durationSec: Number(input.durationSec) || 5, aspect: input.aspect }));
       }
+
+      if (method === 'POST' && path === '/v1/fill') {
+        const input = await body(request);
+        return json(request, await broll.fill({ videoUrl: input.videoUrl, mask: input.mask, prompt: input.prompt }));
+      }
+      const fl = path.match(/^\/v1\/fill\/([^/]+)$/);
+      if (method === 'GET' && fl) return json(request, await broll.fillStatus(decodeURIComponent(fl[1])));
 
       if (method === 'POST' && path === '/v1/sfx') {
         const input = await body(request);

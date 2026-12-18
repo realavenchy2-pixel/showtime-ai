@@ -476,6 +476,21 @@ describe('B-roll', () => {
     expect(createBroll({ fetch }).canSfx()).toBe(false);
   });
 
+  it('changes one part of a stretch on fal: the box on the first frame, the rest kept', async () => {
+    const fetch = fakeFetch({
+      'POST queue.fal.run/fal-ai/wan-vace-14b/inpainting': { request_id: 'v1', status_url: 'https://queue.fal.run/fal-ai/wan-vace-14b/requests/v1/status', response_url: 'https://queue.fal.run/fal-ai/wan-vace-14b/requests/v1' },
+      'GET /requests/v1/status': { status: 'COMPLETED' },
+      'GET /requests/v1': { video: { url: 'https://v3b.fal.media/files/changed.mp4' }, seed: 1, prompt: 'x' },
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    const mask = 'data:image/png;base64,iVBORw0KGgo=';
+    const started = await broll.fill({ videoUrl: 'https://v3b.fal.media/files/stretch.webm', mask, prompt: 'A black Lambo' });
+    expect(fetch.calls[0].body).toMatchObject({ prompt: 'A black Lambo', video_url: 'https://v3b.fal.media/files/stretch.webm', mask_image_url: mask, match_input_num_frames: true, match_input_frames_per_second: true });
+    expect(await broll.fillStatus(started.id)).toEqual({ id: started.id, status: 'ready', url: 'https://v3b.fal.media/files/changed.mp4' });
+    await expect(broll.fill({ videoUrl: 'https://v3b.fal.media/files/stretch.webm', mask: 'nope', prompt: 'x' })).rejects.toThrow(/Mark the part/);
+    await expect(broll.fill({ videoUrl: 'https://v3b.fal.media/files/stretch.webm', mask, prompt: ' ' })).rejects.toThrow(/Say what goes/);
+  });
+
   it('takes the Higgsfield key as one value or as an id and secret, and passes its clips through', async () => {
     const app = createApp({ HF_API_KEY_ID: 'kid', HF_API_KEY_SECRET: 'sec', SHOWTIME_APP_KEY: 'door' }, { fetch: fakeFetch({ 'GET cdn.higgsfield.ai': 'video-bytes' }) });
     const caps = await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json();
