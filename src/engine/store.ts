@@ -168,26 +168,46 @@ export const useApp = create<AppState>((set, get) => ({
   },
 }));
 
-// Save real projects (not the samples) a moment after they change.
+// Save real projects (not the samples) a moment after they change. At most one save every 600 ms,
+// always of the newest state: a running job ticks many times a second, and a save that waited for
+// the ticks to stop would never happen, so closing the app mid-job lost everything since it started.
+function saveNow(state: AppState): void {
+  const saved: Saved = {
+    v: 2,
+    projects: state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample),
+    credits: state.credits,
+    plan: state.plan,
+    seenWelcome: state.seenWelcome,
+    preview: state.preview || undefined,
+  };
+  try {
+    storage()?.setItem(KEY, JSON.stringify(saved));
+  } catch {
+    // Storage is full or blocked. The session still works; it just won't survive a reload.
+  }
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-useApp.subscribe((state) => {
-  if (saveTimer) clearTimeout(saveTimer);
+useApp.subscribe(() => {
+  if (saveTimer) return;
   saveTimer = setTimeout(() => {
-    const saved: Saved = {
-      v: 2,
-      projects: state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample),
-      credits: state.credits,
-      plan: state.plan,
-      seenWelcome: state.seenWelcome,
-      preview: state.preview || undefined,
-    };
-    try {
-      storage()?.setItem(KEY, JSON.stringify(saved));
-    } catch {
-      // Storage is full or blocked. The session still works; it just won't survive a reload.
-    }
-  }, 400);
+    saveTimer = undefined;
+    saveNow(useApp.getState());
+  }, 600);
 });
+
+// In a browser, whatever changed in the last moment is saved when the page goes away.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined') {
+  const flush = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = undefined;
+    saveNow(useApp.getState());
+  };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+  });
+}
 
 export function useProject(id: string | undefined): Project | undefined {
   return useApp((s) => (id ? s.projects[id] : undefined));

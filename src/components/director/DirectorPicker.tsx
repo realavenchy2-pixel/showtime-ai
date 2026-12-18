@@ -104,7 +104,7 @@ const styles = StyleSheet.create({
   loading: { paddingVertical: space.xxl },
   row: { gap: space.m, paddingVertical: space.s },
   member: { width: 116, gap: space.s, padding: space.xs, borderRadius: radius.m, borderWidth: 2, borderColor: 'transparent' },
-  memberOn: { borderColor: color.accent },
+  memberOn: { borderColor: color.chalk },
   face: { width: '100%', aspectRatio: 3 / 4, borderRadius: radius.s, overflow: 'hidden', backgroundColor: color.flat },
   check: { position: 'absolute', top: 6, right: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
   name: { textAlign: 'center' },

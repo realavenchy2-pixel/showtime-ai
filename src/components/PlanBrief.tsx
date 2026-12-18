@@ -375,7 +375,7 @@ export function PlanBrief({
                   >
                     <T
                       v="callout"
-                      c={seconds === n ? "ink" : "chalk"}
+                      c="chalk"
                     >{`${n}s`}</T>
                   </Press>
                 ))}
@@ -720,7 +720,7 @@ function Mode({
         <T v="label" style={styles.flex}>
           {title}
         </T>
-        {on ? <Check size={18} color={color.accent} strokeWidth={3} /> : null}
+        {on ? <Check size={18} color={color.chalk} strokeWidth={3} /> : null}
       </View>
       <T v="caption" c="smoke">
         {detail}
@@ -806,7 +806,7 @@ const styles = StyleSheet.create({
   stepOn: {
     backgroundColor: color.rig,
     borderWidth: 1,
-    borderColor: color.accent,
+    borderColor: color.chalk,
   },
   modes: { flexDirection: "row", gap: space.m },
   mode: {
@@ -818,7 +818,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.hairline,
   },
-  modeOn: { borderColor: color.accent },
+  // Picked, not pink: pink is the one thing to do now.
+  modeOn: { borderColor: color.chalk },
   modeTop: { flexDirection: "row", alignItems: "center", gap: space.s },
   chips: {
     flexDirection: "row",
@@ -834,7 +835,8 @@ const styles = StyleSheet.create({
     backgroundColor: color.flat,
     alignItems: "center",
   },
-  chipOn: { backgroundColor: color.accent },
+  // A picked length is a selection, not the next thing to do.
+  chipOn: { backgroundColor: color.rig, borderWidth: 1, borderColor: color.chalk },
   listenRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.s },
   listen: {
     flexDirection: "row",

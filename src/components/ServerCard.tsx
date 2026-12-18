@@ -101,7 +101,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.ash,
   },
   lampOn: {
-    backgroundColor: color.accent,
+    backgroundColor: color.success,
   },
   lampOff: {
     backgroundColor: color.rig,

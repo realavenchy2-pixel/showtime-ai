@@ -116,7 +116,7 @@ export function LooksStage({ project }: { project: Project }) {
             <>
               {/* One tap for all of them: the picked background, or option 1 where none was picked. */}
               <Button
-                label={`Lock ${locationsToLock(project) === 1 ? "it" : `all ${locationsToLock(project)}`} and go shoot`}
+                label={`Lock ${locationsToLock(project) === 1 ? "it" : locationsToLock(project) === 2 ? "both" : `all ${locationsToLock(project)}`} and go shoot`}
                 onPress={() => {
                   apply(project.id, (p) => lockAllLocations(p));
                   const latest = useApp.getState().projects[project.id];
@@ -177,7 +177,7 @@ export function LooksStage({ project }: { project: Project }) {
                 ]}
                 accessibilityLabel={`${n} ${n === 1 ? "option" : "options"} per scene`}
               >
-                <T v="callout" c={optionCount(project) === n ? "ink" : "chalk"}>
+                <T v="callout" c="chalk">
                   {String(n)}
                 </T>
               </Press>
@@ -488,7 +488,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: color.flat,
   },
-  countOn: { backgroundColor: color.accent },
+  // Pink is only for the one thing to do now; a picked count is a plain selection.
+  countOn: { backgroundColor: color.rig, borderWidth: 1, borderColor: color.chalk },
   center: {
     textAlign: "center",
   },

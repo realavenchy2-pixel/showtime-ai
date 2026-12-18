@@ -78,8 +78,8 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
         </View>
         {locked ? (
           <View style={styles.lockedPill}>
-            <Lock size={12} color={color.ink} />
-            <T v="micro" c="ink">
+            <Lock size={12} color={color.stage} />
+            <T v="micro" c="stage">
               Locked
             </T>
           </View>
@@ -144,7 +144,7 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
               </View>
               {on ? (
                 <View style={styles.check}>
-                  <Check size={12} color={color.ink} strokeWidth={3} />
+                  <Check size={12} color={color.stage} strokeWidth={3} />
                 </View>
               ) : null}
             </Press>
@@ -233,13 +233,14 @@ const styles = StyleSheet.create({
   card: { gap: space.m, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
   cardLocked: { borderColor: color.hairlineStrong },
   top: { flexDirection: 'row', alignItems: 'flex-start', gap: space.m },
-  lockedPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: color.accent },
+  // Locked is done, not the next thing to do: green, not pink.
+  lockedPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: color.success },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
   option: { width: '48.5%', aspectRatio: 16 / 9, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 2, borderColor: 'transparent' },
   optionWide: { width: '100%' },
-  optionOn: { borderColor: color.accent },
+  optionOn: { borderColor: color.chalk },
   badge: { position: 'absolute', left: 6, top: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.s, backgroundColor: color.scrim },
-  check: { position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
+  check: { position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: color.chalk, alignItems: 'center', justifyContent: 'center' },
   note: { padding: space.m, borderRadius: radius.m, backgroundColor: color.accentSoft, borderWidth: 1, borderColor: 'rgba(250, 26, 85, 0.35)' },
   reviseRow: { flexDirection: 'row', gap: space.s, alignItems: 'center' },
   input: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 44, paddingHorizontal: space.m, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline, color: color.chalk, fontSize: 15 },

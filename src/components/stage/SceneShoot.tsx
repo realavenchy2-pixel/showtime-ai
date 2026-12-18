@@ -146,8 +146,8 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
         </View>
         {locked ? (
           <View style={styles.lockedPill}>
-            <Lock size={12} color={color.ink} />
-            <T v="micro" c="ink">
+            <Lock size={12} color={color.stage} />
+            <T v="micro" c="stage">
               Locked
             </T>
           </View>
@@ -236,7 +236,8 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
         <View style={styles.actions}>
           <Button
             label={takes.length ? `Another take` : `Record scene ${scene.index + 1}`}
-            variant={open ? 'primary' : 'secondary'}
+            // The footer carries the one pink button for the next scene.
+            variant="secondary"
             disabled={waiting || needsBackground}
             style={styles.flex}
             onPress={record}
@@ -300,7 +301,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.s,
     paddingVertical: 4,
     borderRadius: radius.pill,
-    backgroundColor: color.accent,
+    backgroundColor: color.success,
   },
   take: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   takeThumb: {
