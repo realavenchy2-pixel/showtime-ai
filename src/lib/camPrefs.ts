@@ -22,7 +22,9 @@ export interface CamPrefs {
 
 export type CamTool = Exclude<keyof CamPrefs, 'pro'>;
 
-const DEFAULTS: CamPrefs = { pro: true, grid: false, guides: true, zebra: false, peak: false, scopes: true, level: false };
+// A first-time artist sees the clean camera: the frame, the song and the record button. The pro layer
+// is one tap away and remembered once it's on.
+const DEFAULTS: CamPrefs = { pro: false, grid: false, guides: true, zebra: false, peak: false, scopes: true, level: false };
 const KEY = 'showtime:cam';
 
 function read(): CamPrefs {

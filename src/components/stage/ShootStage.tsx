@@ -21,9 +21,38 @@ import { T } from '../T';
 import { showToast } from '../Toast';
 import { SceneShoot } from './SceneShoot';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
-import { allScenesLocked, nextScene } from '@/engine/production';
+import { allScenesLocked, isRealLook, lockScene, nextScene, takesFor } from '@/engine/production';
 
 /** Stage 2: every take and clip the director has to work with. */
+/**
+ * The one thing to do on the shoot, always in reach: record the next scene, lock it once it has a
+ * take, or lock its background first when it gets switched.
+ */
+function NextSceneButton({ project }: { project: Project }) {
+  const apply = useApp((s) => s.apply);
+  const next = nextScene(project);
+  if (!next) return null;
+  const n = next.index + 1;
+  const takes = takesFor(project, next.index).length;
+  const needsBackground = !isRealLook(project, next.look) && !!next.look?.options?.length && !next.look.locationLocked;
+  if (needsBackground) return <Button label={`Pick scene ${n}'s background`} onPress={() => router.push(`/project/${project.id}/looks`)} />;
+  if (takes === 0) return <Button label={`Record scene ${n}`} onPress={() => router.push(`/project/${project.id}/record?scene=${next.index}`)} />;
+  return (
+    <>
+      <Button
+        label={`Lock scene ${n}`}
+        onPress={() => {
+          haptic.confirm();
+          apply(project.id, (p) => lockScene(p, next.index));
+        }}
+      />
+      <T v="caption" c="ash" style={{ textAlign: 'center' }}>
+        {`${takes} ${takes === 1 ? 'take' : 'takes'} in. Lock it when you have it, or shoot another.`}
+      </T>
+    </>
+  );
+}
+
 export function ShootStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const [importing, setImporting] = useState<string | null>(null);
@@ -69,9 +98,7 @@ export function ShootStage({ project }: { project: Project }) {
           allScenesLocked(project) ? (
             <Button label="That's a wrap, cut it" onPress={wrap} />
           ) : (
-            <T v="caption" c="ash" style={{ textAlign: 'center' }}>
-              {`Lock every scene to wrap. ${nextScene(project) ? `Up next: scene ${(nextScene(project)?.index ?? 0) + 1}.` : ''}`}
-            </T>
+            <NextSceneButton project={project} />
           )
         ) : n >= 2 ? (
           <>

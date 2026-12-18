@@ -15,6 +15,8 @@ import { playShutter } from '@/lib/shutter';
 import type { Song } from '@/engine/types';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
+import { pauseCall, resumeCall } from '@/live/call';
+import { reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
 import { audioContext, playPrimed, primeElement, scheduleClick, songPeaks, songUrl } from '@/media/audio.web';
 import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
@@ -78,6 +80,13 @@ export default function RecordScreen() {
     elapsedSec: Math.max(0, songTime - from),
     hidden: phase === 'opening' || phase === 'blocked',
   });
+
+  // The director's call steps aside while the camera rolls (the recorder needs the mic and the song
+  // plays), and comes back after, saying whatever it noticed about the takes.
+  useEffect(() => {
+    pauseCall();
+    return () => resumeCall();
+  }, []);
 
   // Camera: open once, close on the way out.
   useEffect(() => {
@@ -155,6 +164,9 @@ export default function RecordScreen() {
       apply(project.id, (p) => addRecorded(p, rec, take.from, false, sceneIndex));
       haptic.success();
       showToast(`Take ${n + 1} saved and lined up with the song`);
+      // The director watches it and says keep it or run it back.
+      const saved = useApp.getState().projects[project.id]?.takes.at(-1);
+      if (saved) void reviewTake(project.id, saved.id);
     } catch {
       showToast('That take could not be saved. Try again.');
     }

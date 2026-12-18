@@ -21,6 +21,7 @@ import {
   setFxPack,
   setLook,
   setLookEverywhere,
+  setLookPlace,
   setLookPrompt,
   settle,
   skipStage,
@@ -31,7 +32,7 @@ import { buildShots } from './broll';
 import { nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
-import { isSceneLocked, scenesOf, setSceneShot } from './production';
+import { isRealScene, isSceneLocked, scenesOf, setSceneShot } from './production';
 import { FRAMING_NAME } from './shots';
 import { plainWords } from './whitelabel';
 import { locationTitle, LOCATIONS } from './samples';
@@ -98,7 +99,7 @@ export function settleAuto(p: Project, maxRounds = 40): Project {
 
 /** Everything the artist can ask the director to change. Claude emits the same commands as tool calls. */
 export type AgentCommand =
-  | { type: 'setLook'; section: string; location: LocationKind | 'custom'; prompt?: string }
+  | { type: 'setLook'; section: string; location: LocationKind | 'custom'; prompt?: string; real?: boolean; spot?: string; stage?: string }
   | { type: 'setFxPack'; pack: FxPackId }
   | { type: 'setFxIntensity'; intensity: FxIntensity }
   | { type: 'toggleEffect'; effect: FxEffectId; on: boolean }
@@ -170,7 +171,15 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       // A prompt is the world in the director's words: the preset's scene, or a place the presets don't have.
       const prompt = cmd.prompt?.trim();
       if (prompt && next !== p) next = ids.reduce((acc, id) => setLookPrompt(acc, id, prompt), next);
-      return result(next, `${locationTitle(cmd.location)} for ${sectionWord(p, cmd.section)}.`, 'Looks are locked once the switch starts. Tap Plan on the slate to go back and change them.');
+      // Where it's filmed, and whether it stays as shot (no switch). A video shot where you are keeps every scene.
+      if (next !== p && (cmd.real !== undefined || cmd.spot !== undefined || cmd.stage !== undefined)) {
+        next = ids.reduce((acc, id) => setLookPlace(acc, id, { real: cmd.real, spot: cmd.spot, stage: cmd.stage }), next);
+      }
+      const kept = cmd.real && p.backgrounds !== 'real';
+      const done = kept
+        ? `${sectionWord(p, cmd.section)} stays the way you shoot it${cmd.spot?.trim() ? `, ${cmd.spot.trim()}` : ''}. No switch there.`
+        : `${locationTitle(cmd.location)} for ${sectionWord(p, cmd.section)}.`;
+      return result(next, done, 'Looks are locked once the switch starts. Tap Plan on the slate to go back and change them.');
     }
     case 'setFxPack': {
       const title = FX_PACKS.find((x) => x.id === cmd.pack)?.title ?? cmd.pack;
@@ -223,6 +232,7 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       return touched(reshootScene(p, cmd.scene - 1), p.job ? 'Something is rendering. Ask me again when it is back.' : 'Finish the shoot once, then any scene can be shot again.');
     case 'newBackground':
       if (cmd.scene < 1 || (sceneCount && cmd.scene > sceneCount)) return { project: p, ok: false, note: `There is no scene ${cmd.scene}. This video has ${sceneCount}.` };
+      if (isRealScene(p, cmd.scene - 1)) return { project: p, ok: false, note: `Scene ${cmd.scene} stays the way you shot it, so it has no background to change. Reshoot it somewhere else, or keep it.` };
       return touched(newBackground(p, cmd.scene - 1, cmd.note), p.job ? 'Something is rendering. Ask me again when it is back.' : "That scene hasn't been switched yet, so change its background in the plan.");
     case 'makeFull':
       return touched(makeFullSong(p), p.planApproved ? 'It already covers the whole song.' : 'Lock the plan first; you can pick the full song there.');

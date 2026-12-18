@@ -13,7 +13,10 @@ import {
   generateBroll,
   lockCut,
   setAutonomy,
+  setBrollSfx,
+  setSfx,
   settle,
+  sfxToMake,
   startSwitch,
   toggleBrollKeep,
   videoRange,
@@ -195,5 +198,30 @@ describe('b-roll for the switch', () => {
     const p = cut();
     const lambo = p.broll.ideas.find((i) => i.shot === 'A Lambo pulls up')!;
     expect(brollPrompt(p, lambo)).toMatch(/^A Lambo pulls up\. Light and color to match the scene it cuts away from: Night in a narrow city alley/);
+  });
+});
+
+describe('premium sound effects', () => {
+  it('makes sound for generated cutaways only when switched on, and mixes it where each cutaway plays', () => {
+    let p = cut();
+    // Every placed cutaway came back as a generated clip with a link.
+    p = { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.keep && i.at !== undefined ? { ...i, status: 'clip' as const, url: `https://files.test/${i.id}.mp4`, mediaId: `clip-${i.id}` } : i)) } };
+    const placed = cutawayWindows(p, 'shown');
+    expect(placed.length).toBeGreaterThan(0);
+    expect(sfxToMake(p)).toEqual([]);
+    expect(buildComposition(p)?.sfx).toEqual([]);
+
+    p = setSfx(p, true);
+    expect(sfxToMake(p).map((i) => i.id).sort()).toEqual(placed.map((w) => w.ideaId).sort());
+    const first = placed[0];
+    p = setBrollSfx(p, first.ideaId, { sfxState: 'making' });
+    expect(sfxToMake(p).some((i) => i.id === first.ideaId)).toBe(false);
+    p = setBrollSfx(p, first.ideaId, { sfxMediaId: 'sound-1' });
+    expect(p.broll.ideas.find((i) => i.id === first.ideaId)).toMatchObject({ sfxMediaId: 'sound-1', sfxState: undefined });
+
+    const comp = buildComposition(p)!;
+    expect(comp.sfx).toEqual([{ at: first.start, dur: first.end - first.start, mediaId: 'sound-1' }]);
+    // Off again: the sound stays saved but leaves the mix.
+    expect(buildComposition(setSfx(p, false))!.sfx).toEqual([]);
   });
 });

@@ -13,9 +13,16 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | --- | --- | --- |
 | `BEEBLE_API_KEY` | Beeble key. Runs the switch. | Yes |
 | `SHOWTIME_APP_KEY` | An access code you make up. People type it under Account to use your server. | Yes |
-| `ANTHROPIC_API_KEY` | Claude key. Claude answers in the chat. | For the director |
-| `FAL_KEY` | fal key. B-roll on MiniMax H3, and the Topaz upscale for 1440p and 4K exports. | For b-roll and 1440p/4K |
-| `GEMINI_API_KEY` | Google key. B-roll on Gemini Omni. | Optional |
+| `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
+| `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, and the lineup artists pick from. Brain stays Claude. | For the talking director |
+| `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes and 1440p/4K |
+| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, and Omni as the b-roll backup. | For backgrounds and previews |
+| `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst) and the backup for previews. | For backgrounds |
+| `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-5`. | Optional |
+| `DIRECTOR_CAST` | Which Anam personas to show, as JSON (`[{"id":"…","name":"Dre"}]`). Leave it out to list your account's realistic personas. | Optional |
+| `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
+| `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
+| `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |
 | `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-5`. | Optional |
 | `FAL_UPSCALE_MODEL` | The clean upscale. Defaults to `fal-ai/topaz/upscale/video` (Topaz Proteus). | Optional |

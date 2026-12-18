@@ -3,131 +3,137 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { Check, Lightbulb, WandSparkles } from '@/components/icons';
+import { ChevronRight, Video } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { Header, Screen } from '@/components/Screen';
 import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongForm';
 import { T } from '@/components/T';
-import { Toggle } from '@/components/Toggle';
+import { showToast } from '@/components/Toast';
+import { quickBrief, quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
-import type { CreativePath } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
+import { shortOfCredits, useFreeVideo } from '@/live/account';
+import { callSupported, startCall } from '@/live/call';
+import { savedDirector } from '@/live/callState';
+import { goLive, lockPlan, useDirectorFace } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
-/** New video: the song, then how you want to work. */
+/**
+ * New video: the song, then one tap. The director listens and proposes the video (the strongest
+ * 30 seconds, in scenes); the artist picks where it happens, and lands on the shoot with every
+ * scene planned. Planning it by hand, or talking it through with the director first, is a tap away.
+ */
 export default function NewVideoScreen() {
   const createProject = useApp((s) => s.createProject);
+  const apply = useApp((s) => s.apply);
   const [choice, setChoice] = useState<SongChoice>({ formats: ['16:9', '9:16'] });
-  const [step, setStep] = useState<'song' | 'path'>('song');
-  const [path, setPath] = useState<CreativePath>('ai');
-  const [approveEach, setApproveEach] = useState(false);
-  const ready = songChoiceReady(choice);
+  const freeVideo = useFreeVideo();
+  const hasFace = useDirectorFace() && callSupported();
+  const song = choice.song;
+  const pitch = song ? quickPitch(song) : undefined;
+  // The free first video is shot where you are; otherwise the switch is what people come for.
+  const recommended: QuickWhere = freeVideo ? 'real' : 'new';
 
-  const start = () => {
-    if (!songChoiceReady(choice)) return;
-    const id = createProject({ song: choice.song, formats: choice.formats, path, approveEachStep: path === 'ai' && approveEach });
+  const create = (path: 'ai' | 'vision') => {
+    if (!songChoiceReady(choice)) return undefined;
+    const id = createProject({ song: choice.song, formats: choice.formats, path, approveEachStep: false });
+    goLive(id);
+    return id;
+  };
+
+  const go = (where: QuickWhere) => {
+    const id = create('ai');
+    if (!id) return;
+    haptic.confirm();
+    apply(id, (p) => quickSetup(p, where));
+    const latest = useApp.getState().projects[id];
+    router.replace(`/project/${id}`);
+    if (!latest) return;
+    if (shortOfCredits(latest)) {
+      // The plan is filled in and waits: after buying, one tap locks it.
+      showToast(where === 'real' ? 'This video takes half a credit. Get credits and your plan is ready.' : 'This video takes 1 credit. Get credits and your plan is ready.');
+      router.push('/paywall');
+      return;
+    }
+    lockPlan(id, { brief: quickBrief(latest), length: 'snippet', places: '' });
+  };
+
+  const planMyself = () => {
+    const id = create('vision');
+    if (!id) return;
+    haptic.select();
     router.replace(`/project/${id}`);
   };
 
-  if (step === 'path') {
+  const callFirst = () => {
+    const id = create('ai');
+    if (!id) return;
+    haptic.select();
+    const pick = savedDirector();
+    // Started inside the tap so the browser lets the director's voice play.
+    if (pick) void startCall(id, pick.castId);
+    router.replace(pick ? `/project/${id}` : `/project/${id}?pick=1`);
+  };
+
+  const option = (where: QuickWhere) => {
+    const on = where === recommended;
+    const title = where === 'real' ? 'Shoot it where I am' : 'Put me somewhere new';
+    const detail = where === 'real' ? 'Your room, your block, your car, cut on the beat. No switch.' : 'Shoot in any room. I switch you into rooftops, stages, anywhere.';
+    const price = where === 'real' ? (freeVideo ? 'Free' : '½ credit') : '1 credit';
     return (
-      <Screen header={<Header title="Pick your path" kicker="New video" onBack={() => setStep('song')} />} footer={<Button label="Let's go" onPress={start} />}>
-        <T v="body" c="smoke">
-          You can change this any time, even halfway through.
+      <Press
+        key={where}
+        onPress={() => go(where)}
+        scaleTo={0.98}
+        style={[styles.option, on ? styles.optionOn : styles.optionOff]}
+        accessibilityRole="button"
+        accessibilityLabel={`${title}. ${detail} ${price}.`}>
+        <View style={styles.flex}>
+          <T v="label" c={on ? 'ink' : 'chalk'}>
+            {title}
+          </T>
+          <T v="caption" c={on ? 'ink' : 'smoke'}>
+            {detail}
+          </T>
+        </View>
+        <T v="callout" c={on ? 'ink' : 'chalk'}>
+          {price}
         </T>
-        <PathCard
-          icon={WandSparkles}
-          title="Let AI direct"
-          body="The director listens to your song, pitches the ideas, plans every scene and runs the whole thing. You just perform."
-          selected={path === 'ai'}
-          onPress={() => setPath('ai')}>
-          {path === 'ai' ? (
-            <View style={styles.toggleRow}>
-              <View style={styles.flex}>
-                <T v="callout">{"I'll approve each step"}</T>
-                <T v="caption" c="smoke">
-                  The director stops and waits for you after the plan, the cut, the switch and the edit.
-                </T>
-              </View>
-              <Toggle value={approveEach} onChange={setApproveEach} label="I'll approve each step" />
-            </View>
-          ) : null}
-        </PathCard>
-        <PathCard
-          icon={Lightbulb}
-          title="Work with my vision"
-          body="You already see the video in your head. Tell the director, it fills in the details, and you agree on the plan together. Hands-on the whole way."
-          selected={path === 'vision'}
-          onPress={() => setPath('vision')}
-        />
-      </Screen>
+        <ChevronRight size={18} color={on ? color.ink : color.smoke} />
+      </Press>
     );
-  }
+  };
 
   return (
-    <Screen
-      header={<Header title="New video" kicker="Step 1 of 2" close />}
-      footer={
-        <>
-          <Button label="Next" disabled={!ready} onPress={() => setStep('path')} />
-          {!ready ? (
-            <T v="caption" c="ash" style={{ textAlign: 'center' }}>
-              Pick a song and at least one format.
-            </T>
-          ) : null}
-        </>
-      }>
+    <Screen header={<Header title="New video" close />}>
       <SongForm value={choice} onChange={setChoice} />
+      {pitch ? (
+        <View style={styles.plan}>
+          <T v="micro" c="accentText">
+            {"Your director's plan"}
+          </T>
+          <T v="body">{pitch.line}</T>
+          <T v="heading">Where does it happen?</T>
+          {option(recommended)}
+          {option(recommended === 'real' ? 'new' : 'real')}
+          <T v="caption" c="ash">
+            You can change any of it before you shoot, and make it the full song after.
+          </T>
+          {hasFace ? <Button label="Talk it through with your director" variant="secondary" icon={Video} onPress={callFirst} /> : null}
+          <Button label="I'll plan it myself" variant="quiet" onPress={planMyself} />
+        </View>
+      ) : (
+        <T v="caption" c="ash">
+          The director listens to your song first, then plans the whole video with you.
+        </T>
+      )}
     </Screen>
   );
 }
 
-function PathCard({
-  icon: Icon,
-  title,
-  body,
-  selected,
-  onPress,
-  children,
-}: {
-  icon: typeof WandSparkles;
-  title: string;
-  body: string;
-  selected: boolean;
-  onPress: () => void;
-  children?: React.ReactNode;
-}) {
-  return (
-    <Press
-      onPress={() => {
-        haptic.select();
-        onPress();
-      }}
-      scaleTo={0.99}
-      style={[styles.card, selected && styles.cardOn]}
-      accessibilityRole="radio"
-      accessibilityState={{ selected }}
-      accessibilityLabel={`${title}. ${body}`}>
-      <View style={styles.cardTop}>
-        <View style={[styles.icon, selected && styles.iconOn]}>
-          <Icon size={20} color={selected ? color.ink : color.chalk} />
-        </View>
-        <T v="title" style={styles.flex}>
-          {title}
-        </T>
-        {selected ? <Check size={20} color={color.accent} strokeWidth={3} /> : null}
-      </View>
-      <T v="body" c="smoke">
-        {body}
-      </T>
-      {children}
-    </Press>
-  );
-}
-
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  card: {
+  flex: { flex: 1, minWidth: 0 },
+  plan: {
     gap: space.m,
     padding: space.l,
     borderRadius: radius.l,
@@ -135,16 +141,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.hairline,
   },
-  cardOn: { borderColor: color.accent, backgroundColor: color.flat },
-  cardTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
-  icon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: color.rig },
-  iconOn: { backgroundColor: color.accent },
-  toggleRow: {
+  option: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.m,
-    paddingTop: space.m,
-    borderTopWidth: 1,
-    borderTopColor: color.hairline,
+    minHeight: 72,
+    paddingHorizontal: space.l,
+    paddingVertical: space.m,
+    borderRadius: radius.m,
+  },
+  optionOn: {
+    backgroundColor: color.accent,
+  },
+  optionOff: {
+    backgroundColor: color.flat,
+    borderWidth: 1,
+    borderColor: color.hairlineStrong,
   },
 });

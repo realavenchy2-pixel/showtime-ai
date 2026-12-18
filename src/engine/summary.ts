@@ -1,7 +1,8 @@
 import { coverage, videoLength, videoRange } from './actions';
 import { estimateBudget } from './agent';
 import { nextActions } from './director';
-import { isSceneLocked, readScene, scenesOf } from './production';
+import { formatSummary } from './formats';
+import { isRealLook, isSceneLocked, readScene, scenesOf } from './production';
 import { currentStage, stageStatus } from './stages';
 import type { Project } from './types';
 
@@ -35,11 +36,36 @@ export function summarize(p: Project): Record<string, unknown> {
           sections: sections.map((s) => ({ id: s.id, label: s.label, kind: s.scene ? 'scene' : s.kind, start: Math.round(s.start), end: Math.round(s.end) })),
         }
       : undefined,
-    takes: p.takes.map((t) => ({ n: t.n, label: t.label, angle: t.angle, from: Math.round(t.start), to: Math.round(t.end), source: t.source, linedUpBy: t.sync, note: t.flag })),
+    takes: p.takes.map((t) => ({
+      n: t.n,
+      label: t.label,
+      angle: t.angle,
+      from: Math.round(t.start),
+      to: Math.round(t.end),
+      source: t.source,
+      linedUpBy: t.sync,
+      note: t.flag,
+      scene: t.scene === undefined ? undefined : t.scene + 1,
+      // What the director said when it watched the take.
+      review: t.review ? { verdict: t.review.verdict, note: t.review.note.slice(0, 160) } : undefined,
+    })),
     songCovered: `${Math.round(coverage(p) * 100)}%`,
     ownClips: p.clips.length,
     cut: { shots: p.cut.segments.length, uncovered: p.cut.segments.filter((s) => !s.takeId).length, locked: p.cut.locked },
-    looks: Object.fromEntries(Object.entries(p.looks).map(([id, look]) => [label(id), { location: look.location, prompt: look.prompt.slice(0, 140), references: look.refs.length }])),
+    looks: Object.fromEntries(
+      Object.entries(p.looks).map(([id, look]) => [
+        label(id),
+        {
+          location: look.location,
+          prompt: look.prompt.slice(0, 140),
+          references: look.refs.length,
+          // Kept as shot: no switch for this scene.
+          real: isRealLook(p, look) || undefined,
+          spot: look.spot,
+          stage: look.stage?.slice(0, 160),
+        },
+      ]),
+    ),
     planApproved: p.planApproved,
     switch: {
       model: p.switchSettings.model,
@@ -69,6 +95,10 @@ export function summarize(p: Project): Record<string, unknown> {
     ideas: p.ideas.map((i) => ({ stage: i.stage, text: i.text })),
     // 'real': the artist shoots where they are. No backgrounds, no switch.
     backgrounds: p.backgrounds ?? 'new',
+    // What they're making: a pro music video, a live performance or a snippet, and its setup.
+    format: formatSummary(p),
+    // The walkaround: the artist's real spots as the director saw them.
+    scout: p.scout ? { spots: p.scout.spots, pitch: p.scout.pitch.slice(0, 400), said: p.scout.said?.slice(0, 300) } : undefined,
     // How the song reads, and songs it sounds like with what their videos do: inspiration only.
     songRead: p.songRead
       ? {
@@ -92,7 +122,9 @@ export function summarize(p: Project): Record<string, unknown> {
         to: Math.round(sc.section.end),
         takes: p.takes.filter((t) => t.scene === sc.index).length,
         shot: isSceneLocked(p, sc.index),
-        background: sc.look?.locationLocked ? 'locked' : 'open',
+        background: isRealLook(p, sc.look) ? 'kept as shot' : sc.look?.locationLocked ? 'locked' : 'open',
+        switched: !isRealLook(p, sc.look),
+        spot: sc.look?.spot,
         framing: guide?.framing ?? call?.framing,
         angle: guide ? guide.angle : call?.angle,
         framedBy: guide?.by ?? call?.by,

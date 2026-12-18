@@ -176,8 +176,8 @@ describe('The studio server', () => {
     expect(await (await get(app, '/v1/capabilities')).json()).toMatchObject({
       ok: true,
       switch: { provider: 'beeble', mode: 'product', model: 'switchx-3.0', maxFrames: 360, maxRefs: 4 },
-      broll: ['h3'],
-      director: { model: 'claude-sonnet-5-5' },
+      broll: ['muse', 'h3'],
+      director: { model: 'claude-sonnet-5-5', smartModel: 'claude-opus-5-5', eyes: true, face: false },
       references: false,
       upscale: ['clean', 'detail'],
       locked: true,
@@ -407,8 +407,8 @@ describe('B-roll', () => {
       'GET /requests/r1': { video: { url: 'https://v3b.fal.media/files/clip.mp4' } },
     });
     const broll = createBroll({ falKey: 'fk', fetch });
-    expect(broll.models()).toEqual(['h3']);
-    const started = await broll.start({ model: 'omni', prompt: 'Rain on a window', durationSec: 3.4, aspect: '9:16' });
+    expect(broll.models()).toEqual(['muse', 'h3']);
+    const started = await broll.start({ model: 'h3', prompt: 'Rain on a window', durationSec: 3.4, aspect: '9:16' });
     expect(started).toMatchObject({ status: 'queued', model: 'h3' });
     expect(fetch.calls[0].headers.Authorization).toBe('Key fk');
     expect(fetch.calls[0].body).toEqual({ prompt: 'Rain on a window', duration: 5, resolution: '768P', aspect_ratio: '9:16', prompt_expansion_mode: 'fast' });
@@ -428,7 +428,7 @@ describe('B-roll', () => {
       'GET /requests/req1/status': () => state,
     });
     const broll = createBroll({ higgsfieldKey: 'kid:secret', falKey: 'fk', geminiKey: 'g', fetch });
-    expect(broll.models()).toEqual(['magi', 'h3', 'omni']);
+    expect(broll.models()).toEqual(['muse', 'magi', 'h3', 'omni']);
     const started = await broll.start({ model: 'magi', prompt: 'Chrome rims spinning in the rain', durationSec: 42, aspect: '9:16' });
     expect(started).toMatchObject({ status: 'queued', model: 'magi' });
     expect(fetch.calls[0].headers.Authorization).toBe('Key kid:secret');
@@ -444,12 +444,82 @@ describe('B-roll', () => {
     expect(backup).toMatchObject({ status: 'ready', model: 'omni' });
   });
 
+  it('runs Muse Video 2 on fal by default: 720p, 4 to 30 seconds', async () => {
+    const fetch = fakeFetch({
+      'POST queue.fal.run/meta/muse-video-2/text-to-video': { request_id: 'm1', status_url: 'https://queue.fal.run/meta/muse-video-2/requests/m1/status', response_url: 'https://queue.fal.run/meta/muse-video-2/requests/m1' },
+      'GET /requests/m1/status': { status: 'COMPLETED' },
+      'GET /requests/m1': { video: { url: 'https://v3b.fal.media/files/muse.mp4' } },
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    // Asked for a model this server doesn't have, it runs the default.
+    const started = await broll.start({ model: 'magi', prompt: 'Neon sign flickering', durationSec: 2, aspect: '9:16' });
+    expect(started).toMatchObject({ status: 'queued', model: 'muse' });
+    expect(fetch.calls[0].body).toEqual({ prompt: 'Neon sign flickering', duration: 4, resolution: '720p', aspect_ratio: '9:16' });
+    expect(await broll.status(started.id)).toEqual({ id: started.id, status: 'ready', url: 'https://v3b.fal.media/files/muse.mp4' });
+    await broll.start({ model: 'muse', prompt: 'Long one', durationSec: 45, aspect: '16:9' });
+    expect(fetch.calls.at(-1).body.duration).toBe(30);
+  });
+
+  it('makes sound effects from a finished clip on fal, effects only, one sample', async () => {
+    const fetch = fakeFetch({
+      'POST queue.fal.run/mirelo-ai/sfx2.0/video-to-audio': { request_id: 's1', status_url: 'https://queue.fal.run/mirelo-ai/sfx2.0/requests/s1/status', response_url: 'https://queue.fal.run/mirelo-ai/sfx2.0/requests/s1' },
+      'GET /requests/s1/status': { status: 'COMPLETED' },
+      'GET /requests/s1': { model: 'sfx-2.0', audio: [{ url: 'https://v3b.fal.media/files/sfx.mp3', content_type: 'audio/mpeg' }] },
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    expect(broll.canSfx()).toBe(true);
+    const started = await broll.sfx({ videoUrl: 'https://v3b.fal.media/files/muse.mp4', prompt: 'Rain on a car window', durationSec: 6 });
+    expect(started.status).toBe('queued');
+    expect(fetch.calls[0].body).toMatchObject({ video_url: 'https://v3b.fal.media/files/muse.mp4', text_prompt: 'Rain on a car window', preserve_speech: false, duration: 6, num_samples: 1 });
+    expect(await broll.sfxStatus(started.id)).toEqual({ id: started.id, status: 'ready', url: 'https://v3b.fal.media/files/sfx.mp3' });
+    await expect(broll.sfx({ videoUrl: 'data:video/mp4;base64,AAAA', durationSec: 5 })).rejects.toThrow(/https/);
+    expect(createBroll({ fetch }).canSfx()).toBe(false);
+  });
+
+  it('changes one part of a stretch on fal: the box on the first frame, the rest kept', async () => {
+    const fetch = fakeFetch({
+      'POST queue.fal.run/fal-ai/wan-vace-14b/inpainting': { request_id: 'v1', status_url: 'https://queue.fal.run/fal-ai/wan-vace-14b/requests/v1/status', response_url: 'https://queue.fal.run/fal-ai/wan-vace-14b/requests/v1' },
+      'GET /requests/v1/status': { status: 'COMPLETED' },
+      'GET /requests/v1': { video: { url: 'https://v3b.fal.media/files/changed.mp4' }, seed: 1, prompt: 'x' },
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    const mask = 'data:image/png;base64,iVBORw0KGgo=';
+    const started = await broll.fill({ videoUrl: 'https://v3b.fal.media/files/stretch.webm', mask, prompt: 'A black Lambo' });
+    expect(fetch.calls[0].body).toMatchObject({ prompt: 'A black Lambo', video_url: 'https://v3b.fal.media/files/stretch.webm', mask_image_url: mask, match_input_num_frames: true, match_input_frames_per_second: true });
+    expect(await broll.fillStatus(started.id)).toEqual({ id: started.id, status: 'ready', url: 'https://v3b.fal.media/files/changed.mp4' });
+    await expect(broll.fill({ videoUrl: 'https://v3b.fal.media/files/stretch.webm', mask: 'nope', prompt: 'x' })).rejects.toThrow(/Mark the part/);
+    await expect(broll.fill({ videoUrl: 'https://v3b.fal.media/files/stretch.webm', mask, prompt: ' ' })).rejects.toThrow(/Say what goes/);
+  });
+
   it('takes the Higgsfield key as one value or as an id and secret, and passes its clips through', async () => {
     const app = createApp({ HF_API_KEY_ID: 'kid', HF_API_KEY_SECRET: 'sec', SHOWTIME_APP_KEY: 'door' }, { fetch: fakeFetch({ 'GET cdn.higgsfield.ai': 'video-bytes' }) });
     const caps = await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json();
     expect(caps.broll).toEqual(['magi']);
     const clip = await app(new Request(`https://studio.test/v1/fetch?url=${encodeURIComponent('https://cdn.higgsfield.ai/out/clip.mp4')}`, { headers: { 'x-showtime-key': 'door' } }));
     expect(clip.status).toBe(200);
+  });
+});
+
+describe('Switch preview', () => {
+  const person = 'data:image/jpeg;base64,/9j/AAAA';
+  const place = 'data:image/png;base64,iVBORw0KGgo=';
+
+  it('puts the artist into the background with the image model, both images sent', async () => {
+    const fetch = fakeFetch({ 'POST generativelanguage.googleapis.com/v1beta/interactions': { steps: [{ content: [{ type: 'image', data: 'QUJD', mime_type: 'image/png' }] }] } });
+    const app = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door' }, { fetch });
+    const caps = await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json();
+    expect(caps.preview).toBe(true);
+    const res = await app(new Request('https://studio.test/v1/preview', { method: 'POST', headers: { 'x-showtime-key': 'door', 'content-type': 'application/json' }, body: JSON.stringify({ person, place, aspect: '16:9' }) }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ dataUrl: 'data:image/png;base64,QUJD' });
+    const sent = fetch.calls.at(-1).body;
+    expect(sent.input.filter((x) => x.type === 'image').map((x) => x.mime_type)).toEqual(['image/jpeg', 'image/png']);
+  });
+
+  it('needs both images', async () => {
+    const app = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door' }, { fetch: fakeFetch({}) });
+    const res = await app(new Request('https://studio.test/v1/preview', { method: 'POST', headers: { 'x-showtime-key': 'door', 'content-type': 'application/json' }, body: JSON.stringify({ person }) }));
+    expect(res.status).toBe(400);
   });
 });
 

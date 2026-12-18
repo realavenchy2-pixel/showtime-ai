@@ -3,8 +3,10 @@ import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { Check, ImagePlus, Lock, RefreshCcw } from '@/components/icons';
+import { setSceneSwitch } from '@/engine/actions';
 import {
   isLocationLocked,
+  isRealLook,
   locationRef,
   lockLocation,
   pickLocationOption,
@@ -46,6 +48,14 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
   const editable = project.shots.length === 0 && !project.job && !locked;
   const kind = scene.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
   const guide = project.guides?.[scene.index];
+  // A switched video can keep any scene as shot, until the switch starts.
+  const kept = project.backgrounds !== 'real' && isRealLook(project, scene.look);
+  const canFlip = project.backgrounds !== 'real' && project.plates === 'none' && project.shots.length === 0 && !project.job;
+  const flip = (switched: boolean) => {
+    haptic.select();
+    apply(project.id, (p) => setSceneSwitch(p, scene.index, switched));
+    if (switched) makeLocations(project.id);
+  };
 
   const art = (o: RefImage, i: number) =>
     o.uri ? (
@@ -68,8 +78,8 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
         </View>
         {locked ? (
           <View style={styles.lockedPill}>
-            <Lock size={12} color={color.ink} />
-            <T v="micro" c="ink">
+            <Lock size={12} color={color.stage} />
+            <T v="micro" c="stage">
               Locked
             </T>
           </View>
@@ -94,7 +104,21 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
         </T>
       ) : null}
 
-      {project.backgrounds === 'real' ? null : (
+      {kept ? (
+        <View style={styles.kept}>
+          <T v="callout">{`Kept as shot${scene.look?.spot ? `: ${scene.look.spot}` : ''}`}</T>
+          <T v="caption" c="smoke">
+            No background, no switch. What&apos;s behind you is the location, so it costs nothing to render.
+          </T>
+          {canFlip ? <Button label="Switch this scene instead" variant="quiet" onPress={() => flip(true)} /> : null}
+        </View>
+      ) : null}
+
+      {project.backgrounds !== 'real' && !kept && scene.look?.spot ? (
+        <T v="caption" c="smoke">{`Film it in: ${scene.look.spot}${scene.look.stage ? `. ${scene.look.stage}` : ''}`}</T>
+      ) : null}
+
+      {project.backgrounds === 'real' || kept ? null : (
       <>
       <View style={styles.grid}>
         {options.map((o, i) => {
@@ -120,7 +144,7 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
               </View>
               {on ? (
                 <View style={styles.check}>
-                  <Check size={12} color={color.ink} strokeWidth={3} />
+                  <Check size={12} color={color.stage} strokeWidth={3} />
                 </View>
               ) : null}
             </Press>
@@ -189,6 +213,7 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
       ) : locked && project.shots.length === 0 ? (
         <Button label="Unlock to change it" variant="quiet" onPress={() => apply(project.id, (p) => unlockLocation(p, scene.index))} />
       ) : null}
+      {canFlip ? <Button label="Keep this scene as shot, no switch" variant="quiet" onPress={() => flip(false)} /> : null}
       </>
       )}
 
@@ -208,17 +233,19 @@ const styles = StyleSheet.create({
   card: { gap: space.m, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
   cardLocked: { borderColor: color.hairlineStrong },
   top: { flexDirection: 'row', alignItems: 'flex-start', gap: space.m },
-  lockedPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: color.accent },
+  // Locked is done, not the next thing to do: green, not pink.
+  lockedPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: color.success },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
   option: { width: '48.5%', aspectRatio: 16 / 9, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 2, borderColor: 'transparent' },
   optionWide: { width: '100%' },
-  optionOn: { borderColor: color.accent },
+  optionOn: { borderColor: color.chalk },
   badge: { position: 'absolute', left: 6, top: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.s, backgroundColor: color.scrim },
-  check: { position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: color.accent, alignItems: 'center', justifyContent: 'center' },
+  check: { position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: color.chalk, alignItems: 'center', justifyContent: 'center' },
   note: { padding: space.m, borderRadius: radius.m, backgroundColor: color.accentSoft, borderWidth: 1, borderColor: 'rgba(250, 26, 85, 0.35)' },
   reviseRow: { flexDirection: 'row', gap: space.s, alignItems: 'center' },
   input: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 44, paddingHorizontal: space.m, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline, color: color.chalk, fontSize: 15 },
   iconBtn: { width: 44, height: 44, borderRadius: radius.m, backgroundColor: color.flat, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: color.hairline },
   guide: { gap: space.s },
+  kept: { gap: space.xs, padding: space.m, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline },
   shot: { padding: space.m, borderRadius: radius.m, backgroundColor: color.flat },
 });

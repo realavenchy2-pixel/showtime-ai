@@ -10,10 +10,11 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, isReal, pitchIdeas, prepareShoot, scenesOf, setPath } from './production';
+import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart } from './production';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
+import { cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
 import { plainWords } from './whitelabel';
 import { HANDLE_SEC, maxShotSec, RECORD_FPS, SWITCHX } from './switchx';
 import type {
@@ -27,14 +28,17 @@ import type {
   FxPackId,
   FxPlan,
   Format,
+  FormatPick,
   Job,
   LiveCaps,
   LocationKind,
+  Look,
   Message,
   PlanId,
   Project,
   RefImage,
   Resolution,
+  Scout,
   Shot,
   Song,
   StageId,
@@ -106,8 +110,9 @@ export function setRange(p: Project, range: { start: number; end: number } | und
   const r = range ? { start: round(range.start), end: round(range.end) } : undefined;
   if (JSON.stringify(r) === JSON.stringify(p.range)) return p;
   // Scenes are laid out over the video, so a new length means new scenes and a fresh pitch.
-  const scened = p.song.sections.some((s) => s.scene);
-  const song = scened ? withScenes(p.song, r) : p.song;
+  // A live performance or a snippet is always one scene, whatever the song came in with.
+  const scened = p.song.sections.some((s) => s.scene) || isOneTake(p);
+  const song = scened ? withScenes(p.song, r, isOneTake(p)) : p.song;
   const next: Project = {
     ...p,
     range: r,
@@ -161,6 +166,53 @@ export function pickPart(p: Project, length: VideoLength, range: { start: number
   return { ...setRange({ ...p, length }, whole ? undefined : { start, end }), length, partPicked: true };
 }
 
+/**
+ * What the artist is making: a pro music video, a live performance or a snippet, and its setup. A
+ * live performance or a snippet is one take, so the video is laid out again as one scene; a snippet
+ * setup picks its length. Open until the plan locks.
+ */
+export function setFormat(p: Project, pick: FormatPick): Project {
+  if (p.planApproved || p.job || !p.song) return p;
+  const format = cleanFormat(pick);
+  if (JSON.stringify(format) === JSON.stringify(p.format ?? { mode: 'music' })) return p;
+  let next: Project = { ...p, format };
+  // A snippet setup has a length: the strongest stretch of that length, unless the part is picked.
+  const seconds = presetOf(next)?.seconds;
+  if (seconds && !p.partPicked) {
+    next = setRange({ ...next, length: 'snippet' }, snippetRange(p.song, smartSnippetStart(p.song, seconds), seconds));
+  }
+  // One take or scenes: lay the video out again when that changed.
+  if (next.song && isOneTake(next) !== isOneTake(p) && (isOneTake(next) || next.song.sections.some((s) => s.scene))) {
+    next = pitchPlan({ ...next, song: withScenes(next.song, next.range, isOneTake(next)), looks: {}, shotCalls: undefined });
+  }
+  return next;
+}
+
+/**
+ * A live or snippet setup fixes the place and the shot of the take, so the set guide draws exactly
+ * that setup. A live performance has no b-roll of the director's (the artist's own stays).
+ */
+function applyFormat(p: Project): Project {
+  const preset = presetOf(p);
+  if (!preset || !p.song) return p;
+  const place = placeFor(p);
+  const call = shotCallFor(p);
+  let next = p;
+  for (const scene of scenesOf(next)) {
+    const id = scene.section.id;
+    if (place) {
+      next = setLook(next, id, 'custom');
+      next = setLookPrompt(next, id, place);
+    }
+    if (call) next = { ...next, shotCalls: { ...(next.shotCalls ?? {}), [id]: call } };
+  }
+  if (preset.mode === 'live') {
+    const ideas = next.broll.ideas.filter((i) => i.fromInbox || i.mine || i.clipId);
+    next = arrangeBroll({ ...next, broll: { ...next.broll, ideas } });
+  }
+  return next;
+}
+
 /** What the artist typed into the plan, kept as they go so it is there when they come back. */
 export function setBrief(p: Project, text: string): Project {
   if (p.planApproved) return p;
@@ -176,8 +228,8 @@ function placeVideo(p: Project, start: number): Project {
   if (!song || !p.length || p.takes.length > 0 || p.partPicked) return p;
   const range = rangeFor(song, start, p.length);
   if (JSON.stringify(range) === JSON.stringify(p.range)) return p;
-  const scened = song.sections.some((s) => s.scene);
-  const placed = scened ? withScenes(song, range) : song;
+  const scened = song.sections.some((s) => s.scene) || isOneTake(p);
+  const placed = scened ? withScenes(song, range, isOneTake(p)) : song;
   let looks = p.looks;
   if (scened) {
     const before = song.sections.filter((s) => s.scene);
@@ -696,9 +748,10 @@ export function lockCut(p: Project): Project {
   if (p.cut.segments.length === 0 || p.cut.locked) return p;
   const before = p;
   let next: Project = pitchPlan({ ...p, cut: { ...p.cut, locked: true } });
-  // Shot where they are: nothing to switch, so the cut goes straight on to b-roll.
-  if (isReal(p) && !next.skipped.includes('switch')) {
-    next = post({ ...next, skipped: [...next.skipped, 'switch'] }, 'director', "No switch on this one: you shot it where you are, so your real spots stay.", { stage: 'switch' });
+  // Shot where they are, or every scene kept as shot: nothing to switch, so the cut goes straight on to b-roll.
+  if (nothingToSwitch(p) && !next.skipped.includes('switch')) {
+    const why = isReal(p) ? 'you shot it where you are, so your real spots stay.' : 'every scene stays the way you shot it.';
+    next = post({ ...next, skipped: [...next.skipped, 'switch'] }, 'director', `No switch on this one: ${why}`, { stage: 'switch' });
   }
   return withIntro(before, next);
 }
@@ -730,6 +783,95 @@ export function setLookPrompt(p: Project, sectionId: string, prompt: string): Pr
   return { ...p, looks: { ...p.looks, [sectionId]: { ...look, prompt: prompt.slice(0, 2000) } }, plates: 'none' };
 }
 
+/**
+ * Where a scene is filmed and whether it's kept as shot (no switch). The plan sets these from the
+ * walkaround; `stage` says how to sell the switch at the spot. A video shot where you are keeps every scene.
+ */
+export function setLookPlace(p: Project, sectionId: string, place: { real?: boolean; spot?: string; stage?: string }): Project {
+  const look = p.looks[sectionId];
+  if (!looksOpen(p) || !look) return p;
+  const spot = place.spot?.trim().slice(0, 120);
+  const stage = place.stage?.trim().slice(0, 300);
+  const real = !isReal(p) && (place.real ?? !!look.real);
+  const next: Look = {
+    ...look,
+    ...(spot !== undefined ? { spot: spot || undefined } : {}),
+    ...(stage !== undefined ? { stage: stage || undefined } : {}),
+    real: real || undefined,
+    // Kept as shot there's nothing to pick, so the scene is ready; sent back to the switch it needs a lock again.
+    ...(real && !look.real ? { locationLocked: true } : !real && look.real ? { locationLocked: false } : {}),
+  };
+  return { ...p, looks: { ...p.looks, [sectionId]: next }, plates: 'none' };
+}
+
+/**
+ * The artist keeps one scene as shot (no switch) or sends it back through the switch. Open until the
+ * switch starts. Scenes kept as shot never go to the switch; when none is left, the switch is skipped.
+ */
+export function setSceneSwitch(p: Project, sceneIndex: number, switched: boolean, now = Date.now()): Project {
+  const scene = scenesOf(p)[sceneIndex];
+  if (!scene?.look || isReal(p) || !looksOpen(p) || switched === !scene.look.real) return p;
+  let next = setLookPlace(p, scene.section.id, { real: !switched });
+  // Back to the switch: it needs background options to pick from, made the same way as the plan's.
+  if (switched && next.planApproved) next = makeLocations(next, now);
+  if (next.guides?.length) {
+    const guides = next.guides.slice();
+    guides[sceneIndex] = guideFor(scenesOf(next)[sceneIndex], next, guides.slice(0, sceneIndex).map((g) => g.framing));
+    next = { ...next, guides };
+  }
+  return next;
+}
+
+/**
+ * Put one scene somewhere new, from any video that hasn't been switched yet. On a video shot where
+ * you are, this turns it into a switched one: every other scene stays exactly as shot, and this one
+ * gets the director's pick of a new world, filmed in the spot it was planned for. The video is then
+ * priced as a switched video. Background options are made the same way as the plan's.
+ */
+export function sendToSwitch(p: Project, sceneIndex: number, now = Date.now()): Project {
+  const scene = scenesOf(p)[sceneIndex];
+  if (!scene?.look || !p.song || !looksOpen(p)) return p;
+  if (!isReal(p)) return setSceneSwitch(p, sceneIndex, true, now);
+  let next: Project = { ...p, backgrounds: 'new' };
+  for (const s of scenesOf(next)) if (s.look) next = setLookPlace(next, s.section.id, { real: true });
+  // The spot it was planned in stays as where to film it; the place it ends up is new.
+  const spot = sceneName(scene).split(' · ')[1];
+  const world = suggestedLooks(next.song!.sections)[scene.section.id];
+  next = { ...next, looks: { ...next.looks, [scene.section.id]: { ...world, refs: [], spot } } };
+  next = makeLocations(next, now);
+  if (next.guides?.length) {
+    const guides = next.guides.slice();
+    guides[sceneIndex] = guideFor(scenesOf(next)[sceneIndex], next, guides.slice(0, sceneIndex).map((g) => g.framing));
+    next = { ...next, guides };
+  }
+  return post(next, 'director', `${sceneName(scenesOf(next)[sceneIndex])} goes somewhere new. Film it ${spot.toLowerCase()} like we planned; I build the new place around you. Pick and lock its background before the switch.`, { stage: 'shoot' });
+}
+
+/** The director looked at the artist's spots on the walkaround. Its pitch goes in the chat. */
+export function setScout(p: Project, scout: Omit<Scout, 'at'>, now = Date.now()): Project {
+  const spots = scout.spots
+    .filter((s) => s?.name?.trim())
+    .slice(0, 8)
+    .map((s) => ({
+      name: s.name.trim().slice(0, 60),
+      what: (s.what ?? '').trim().slice(0, 200),
+      ...(s.light?.trim() ? { light: s.light.trim().slice(0, 120) } : {}),
+      ...(s.use?.trim() ? { use: s.use.trim().slice(0, 160) } : {}),
+    }));
+  const pitch = plainWords(scout.pitch ?? '').trim().slice(0, 800);
+  const said = scout.said?.trim().slice(0, 1000);
+  const next: Project = { ...p, scout: { spots, pitch, ...(said ? { said } : {}), at: now } };
+  return pitch ? post(next, 'director', pitch, { stage: 'looks' }) : next;
+}
+
+/** The director watched a take. A keeper climbs in the editor's pick; "run it back" drops. The note goes in the chat. */
+export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again'; note: string }, now = Date.now()): Project {
+  if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
+  const note = plainWords(review.note ?? '').trim().slice(0, 400);
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict: review.verdict, note, at: now } } : t)) };
+  return note ? post(next, 'director', note, { stage: 'shoot' }) : next;
+}
+
 export function addLookRef(p: Project, sectionId: string, ref: Omit<RefImage, 'id'>): Project {
   const look = p.looks[sectionId];
   if (!looksOpen(p) || !look || look.refs.length >= p.switchSettings.maxRefs) return p;
@@ -756,12 +898,16 @@ export function approvePlan(p: Project): Project {
   const sections = p.song?.sections ?? [];
   if (p.planApproved || !p.song?.analyzed || !sections.every((s) => p.looks[s.id])) return p;
   const before = p;
+  p = applyFormat(p);
+  const kept = scenesOf(p).filter((sc) => sc.look?.real).length;
   const next = post(
     prepareShoot({ ...p, planApproved: true }),
     'director',
     isReal(p)
       ? "Plan's locked. Every scene has its shot and a set guide for where you really are. We shoot one scene at a time."
-      : "Plan's locked. I made the empty location for every scene, so you can see where you're going before you shoot, and a set guide for each one. We shoot one scene at a time.",
+      : kept
+        ? `Plan's locked. ${kept === 1 ? '1 scene stays' : `${kept} scenes stay`} the way you shoot ${kept === 1 ? 'it' : 'them'}, no switch. I made the new places for the rest so you can see where you're going, and a set guide for every scene. We shoot one scene at a time.`
+        : "Plan's locked. I made the empty location for every scene, so you can see where you're going before you shoot, and a set guide for each one. We shoot one scene at a time.",
     { stage: 'looks' },
   );
   return withIntro(before, next);
@@ -785,7 +931,7 @@ export function approvePlates(p: Project): Project {
 // ---------- Switch ----------
 
 export function startSwitch(p: Project, opts: { external?: boolean } = {}): Project {
-  if (isReal(p)) return p;
+  if (nothingToSwitch(p)) return p;
   // Reference frames come first; the switch starts on its own when they are in.
   if (p.plates === 'none' && !p.job && p.shots.length === 0 && p.cut.locked) return makePlates(p);
   if (p.plates === 'ready') p = { ...p, plates: 'approved' };
@@ -974,6 +1120,28 @@ export function setFxIntensity(p: Project, intensity: FxIntensity): Project {
 export function toggleEffect(p: Project, effect: FxEffectId, on?: boolean): Project {
   if (p.final.locked) return p;
   return { ...p, fx: { ...p.fx, effects: { ...p.fx.effects, [effect]: on ?? !p.fx.effects[effect] } } };
+}
+
+/**
+ * Premium sound effects on the cutaways: each b-roll clip gets sound made from what's in it (a car
+ * pulling off, rain, a crowd), mixed under the song while the cutaway plays. Open until the edit locks.
+ */
+export function setSfx(p: Project, on: boolean): Project {
+  if (p.final.locked || !!p.fx.sfx === on) return p;
+  return { ...p, fx: { ...p.fx, sfx: on } };
+}
+
+/** A cutaway's sound effects: being made, made (saved on this device), or didn't work. */
+export function setBrollSfx(p: Project, ideaId: string, patch: { sfxMediaId?: string; sfxState?: 'making' | 'failed' }): Project {
+  if (!p.broll.ideas.some((i) => i.id === ideaId)) return p;
+  const ideas = p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, sfxMediaId: patch.sfxMediaId ?? i.sfxMediaId, sfxState: patch.sfxMediaId ? undefined : patch.sfxState } : i));
+  return { ...p, broll: { ...p.broll, ideas } };
+}
+
+/** Cutaways that could get sound effects and don't have them yet: generated clips with a link the server can read. */
+export function sfxToMake(p: Project): BrollIdea[] {
+  if (!p.fx.sfx) return [];
+  return p.broll.ideas.filter((i) => i.keep && i.at !== undefined && !i.clipId && !!i.url && !i.sfxMediaId && i.sfxState !== 'making');
 }
 
 /** The director assembles the edit: cut, b-roll and effects on the beat grid. */

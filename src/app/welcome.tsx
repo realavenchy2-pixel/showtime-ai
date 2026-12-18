@@ -12,11 +12,11 @@ import { useAccount } from '@/live/account';
 import { HERO_WIPE, SWITCH_EXAMPLES } from '@/lib/examples';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
-/** First open: a real before and after, playing. Every video is paid, so people see it work first. */
+/** First open: a real before and after, playing, then straight into making the first video. */
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
   const markWelcomed = useApp((s) => s.markWelcomed);
-  // From the preview link, the walkthrough goes straight into the app: no paywall.
+  // The preview link is for reviewers: no sign-in offered there.
   const preview = useApp((s) => s.preview);
   const canSignIn = useAccount((a) => a.status === 'out') && !preview;
   return (
@@ -46,7 +46,9 @@ export default function WelcomeScreen() {
           label="Get started"
           onPress={() => {
             markWelcomed();
-            router.replace(preview ? '/' : '/paywall');
+            // Straight to making the first video: the price shows when there's something to pay for.
+            router.replace('/');
+            router.push('/new');
           }}
         />
         <Button label="See what it can do" variant="quiet" onPress={() => router.push('/examples')} />

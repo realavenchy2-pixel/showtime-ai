@@ -2,7 +2,8 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
-import { ArrowUp, ChevronDown, ChevronRight, Download, Film, Images, Music, Scissors, Video } from '@/components/icons';
+import { ArrowUp, ChevronDown, ChevronRight, Download, Film, Images, Music, Scissors, Video, WandSparkles } from '@/components/icons';
+import { canFill } from '@/engine/fill';
 import { formatName, isSubscribed } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { sceneName, scenesOf } from '@/engine/production';
@@ -20,11 +21,12 @@ import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
 import { showToast } from '../Toast';
+import { FillPanel } from './FillPanel';
 import { stageStyles } from './StageChrome';
 
 const FORMAT_TITLE: Record<Format, string> = { '16:9': 'YouTube', '9:16': 'Reels and TikTok', '1:1': 'Square', '4:5': 'Instagram feed' };
 
-type Pick = 'background' | 'reshoot' | null;
+type Pick = 'background' | 'reshoot' | 'fill' | null;
 
 /**
  * Come back any time and change one thing. Each option opens only what it needs; everything
@@ -86,6 +88,15 @@ export function TouchUpCard({ project }: { project: Project }) {
       open: picking === 'reshoot',
     },
     {
+      key: 'fill',
+      icon: WandSparkles,
+      title: 'Change any part',
+      detail: 'Mark part of any moment and say what goes there. Everything outside it stays as shot.',
+      on: canFill(project),
+      onPress: () => setPicking((x) => (x === 'fill' ? null : 'fill')),
+      open: picking === 'fill',
+    },
+    {
       key: 'full',
       icon: Music,
       title: 'Make it the full song',
@@ -114,7 +125,7 @@ export function TouchUpCard({ project }: { project: Project }) {
         .filter((r) => r.on)
         .map((r) => {
           const Icon = r.icon;
-          const expands = r.key === 'background' || r.key === 'reshoot';
+          const expands = r.key === 'background' || r.key === 'reshoot' || r.key === 'fill';
           return (
             <View key={r.key} style={styles.option}>
               <Press onPress={r.onPress} scaleTo={0.99} style={styles.optionHead} accessibilityLabel={`${r.title}. ${r.detail}`} accessibilityState={expands ? { expanded: !!r.open } : undefined}>
@@ -127,7 +138,8 @@ export function TouchUpCard({ project }: { project: Project }) {
                 </View>
                 {expands && r.open ? <ChevronDown size={18} color={color.smoke} /> : <ChevronRight size={18} color={color.smoke} />}
               </Press>
-              {r.open ? (
+              {r.open && r.key === 'fill' ? <FillPanel project={project} /> : null}
+              {r.open && r.key !== 'fill' ? (
                 <View style={styles.scenes} accessibilityRole="radiogroup" accessibilityLabel="Which scene">
                   {scenes.map((scene) => (
                     <Press

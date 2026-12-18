@@ -22,8 +22,6 @@ import { color, radius, space } from '@/theme/tokens';
 export default function ExamplesScreen() {
   const [look, setLook] = useState<CameraLookId>('fx3');
   const markWelcomed = useApp((s) => s.markWelcomed);
-  // From the preview link, the walkthrough goes straight into the app: no paywall.
-  const preview = useApp((s) => s.preview);
   return (
     <Screen
       header={<Header title="What it can do" fallback="/welcome" />}
@@ -32,7 +30,9 @@ export default function ExamplesScreen() {
           label="Get started"
           onPress={() => {
             markWelcomed();
-            router.replace(preview ? '/' : '/paywall');
+            // Straight to making the first video: the price shows when there's something to pay for.
+            router.replace('/');
+            router.push('/new');
           }}
         />
       }>

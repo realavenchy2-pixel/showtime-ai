@@ -1,6 +1,11 @@
-// B-roll generation. MAGI-2 (the default) runs through the Higgsfield API; MiniMax H3 runs through
-// fal's queue; Gemini Omni (the backup for a redo) runs through fal when FAL_OMNI_MODEL names an
-// endpoint, otherwise straight from Google when GEMINI_API_KEY is set.
+// B-roll generation. Muse Video 2 (the default, #1 on Arena's text-to-video board on 2026-12-16) and
+// MiniMax H3 run through fal's queue; MAGI-2 runs through the Higgsfield API; Gemini Omni (the backup
+// for a redo) runs through fal when FAL_OMNI_MODEL names an endpoint, otherwise straight from Google
+// when GEMINI_API_KEY is set.
+//
+// Muse Video 2 checked against https://fal.ai/models/meta/muse-video-2/text-to-video/llms.txt on
+// 2026-12-18: prompt, duration 4 to 30 s, resolution 720p, aspect_ratio 16:9, 9:16, 1:1, 4:3, 3:4 or
+// 21:9; the clip is video.url; $0.08 a second. It makes sound too, which the edit leaves under the song.
 //
 // MAGI-2 checked against https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference and
 // https://docs.higgsfield.ai (submit, then poll status_url; a finished clip is video.url) on 2026-11-27.
@@ -24,11 +29,12 @@ function unb64url(text) {
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
- * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, fetch?: typeof fetch }} cfg
+ * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, fetch?: typeof fetch }} cfg
  */
 export function createBroll(cfg) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
   const h3 = cfg.falH3Model || 'minimax/h3/text-to-video';
+  const muse = cfg.falMuseModel || 'meta/muse-video-2/text-to-video';
   const magi = cfg.magiModel || 'sand/magi-2/text-to-video';
 
   async function higgsfield(method, url, body) {
@@ -55,10 +61,99 @@ export function createBroll(cfg) {
     return data;
   }
 
+  const sfxModel = cfg.falSfxModel || 'mirelo-ai/sfx2.0/video-to-audio';
+  const fillModel = cfg.falFillModel || 'fal-ai/wan-vace-14b/inpainting';
+
   return {
+    /** Premium sound effects run on fal: sound made from what's in the clip. */
+    canSfx() {
+      return !!cfg.falKey;
+    },
+
+    /**
+     * Start sound effects for one finished b-roll clip (a link the provider can read).
+     * @param {{ videoUrl: string, prompt?: string, durationSec: number }} job
+     */
+    async sfx(job) {
+      if (!cfg.falKey) throw new ProviderError('Sound effects are not set up on this server.', 501, 'NO_SFX');
+      const videoUrl = String(job.videoUrl ?? '');
+      if (!/^https:\/\//.test(videoUrl)) throw new ProviderError('Sound effects need the clip at a public https link.', 400);
+      const q = await fal('POST', FAL_QUEUE + sfxModel, {
+        video_url: videoUrl,
+        text_prompt: String(job.prompt ?? '').trim().slice(0, 500) || undefined,
+        negative_prompt: 'music, singing, speech, talking',
+        preserve_speech: false,
+        duration: clamp(Number(job.durationSec) || 5, 1, 30),
+        num_samples: 1,
+        upload_audio_format: 'mp3',
+      });
+      return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued' };
+    },
+
+    async sfxStatus(id) {
+      if (!id.startsWith('f:')) throw new ProviderError('Unknown sound job.', 404);
+      const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
+      const s = await fal('GET', statusUrl);
+      const word = String(s.status ?? '').toUpperCase();
+      if (word === 'COMPLETED') {
+        const out = await fal('GET', responseUrl);
+        const url = out?.audio?.[0]?.url;
+        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The sound came back empty.' };
+      }
+      if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The sound effects failed.' };
+      return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
+    },
+
+    /** Change any part: redraw a marked box over a stretch of the finished video. Runs on fal. */
+    canFill() {
+      return !!cfg.falKey;
+    },
+
+    /**
+     * @param {{ videoUrl: string, mask: string, prompt: string }} job
+     *   videoUrl: the stretch to change, already in fal storage. mask: a PNG data URL, white where
+     *   to redraw on the first frame; the model follows that part through the clip.
+     */
+    async fill(job) {
+      if (!cfg.falKey) throw new ProviderError('Changing part of the video is not set up on this server.', 501, 'NO_FILL');
+      const videoUrl = String(job.videoUrl ?? '');
+      if (!/^https:\/\//.test(videoUrl)) throw new ProviderError('Upload the stretch to change first.', 400);
+      const mask = String(job.mask ?? '');
+      if (!/^data:image\/(png|jpeg);base64,/.test(mask) || mask.length > 2_000_000) throw new ProviderError('Mark the part to change.', 400);
+      const prompt = String(job.prompt ?? '').trim().slice(0, 1000);
+      if (!prompt) throw new ProviderError('Say what goes in the box.', 400);
+      const q = await fal('POST', FAL_QUEUE + fillModel, {
+        prompt,
+        video_url: videoUrl,
+        mask_image_url: mask,
+        match_input_num_frames: true,
+        match_input_frames_per_second: true,
+        resolution: '720p',
+        aspect_ratio: 'auto',
+        video_quality: 'high',
+      });
+      return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued' };
+    },
+
+    async fillStatus(id) {
+      if (!id.startsWith('f:')) throw new ProviderError('Unknown change.', 404);
+      const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
+      const s = await fal('GET', statusUrl);
+      const word = String(s.status ?? '').toUpperCase();
+      if (word === 'COMPLETED') {
+        const out = await fal('GET', responseUrl);
+        const url = out?.video?.url;
+        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The change came back empty.' };
+      }
+      if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The change failed.' };
+      return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
+    },
+
     /** Which b-roll models this server can run. */
     models() {
       const out = [];
+      // The first one is what runs when the one asked for isn't here.
+      if (cfg.falKey) out.push('muse');
       if (cfg.higgsfieldKey) out.push('magi');
       if (cfg.falKey) out.push('h3');
       if ((cfg.falKey && cfg.falOmniModel) || cfg.geminiKey) out.push('omni');
@@ -66,7 +161,7 @@ export function createBroll(cfg) {
     },
 
     /**
-     * @param {{ model: 'magi' | 'h3' | 'omni', prompt: string, durationSec: number, aspect: string }} job
+     * @param {{ model: 'muse' | 'magi' | 'h3' | 'omni', prompt: string, durationSec: number, aspect: string }} job
      * @returns {Promise<{ id: string, status: string, url?: string, dataUrl?: string, model: string }>}
      */
     async start(job) {
@@ -84,12 +179,14 @@ export function createBroll(cfg) {
         return { id: `h:${b64url(q.status_url)}`, status: 'queued', model };
       }
 
-      if (model === 'h3' || (model === 'omni' && cfg.falKey && cfg.falOmniModel)) {
-        const endpoint = model === 'h3' ? h3 : cfg.falOmniModel;
+      if (model === 'muse' || model === 'h3' || (model === 'omni' && cfg.falKey && cfg.falOmniModel)) {
+        const endpoint = model === 'muse' ? muse : model === 'h3' ? h3 : cfg.falOmniModel;
         const input =
-          model === 'h3'
-            ? { prompt, duration: clamp(Math.round(job.durationSec), 5, 15), resolution: '768P', aspect_ratio: aspect, prompt_expansion_mode: 'fast' }
-            : { prompt, duration: clamp(Math.round(job.durationSec), 3, 15), aspect_ratio: aspect === '1:1' ? '16:9' : aspect };
+          model === 'muse'
+            ? { prompt, duration: clamp(Math.round(job.durationSec), 4, 30), resolution: '720p', aspect_ratio: aspect }
+            : model === 'h3'
+              ? { prompt, duration: clamp(Math.round(job.durationSec), 5, 15), resolution: '768P', aspect_ratio: aspect, prompt_expansion_mode: 'fast' }
+              : { prompt, duration: clamp(Math.round(job.durationSec), 3, 15), aspect_ratio: aspect === '1:1' ? '16:9' : aspect };
         const q = await fal('POST', FAL_QUEUE + endpoint, input);
         return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued', model };
       }
