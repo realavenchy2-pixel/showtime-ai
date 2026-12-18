@@ -4,7 +4,7 @@ import { addTake, buildShots, createProject, finishShooting, setScout, setSceneS
 import { applyCommand, settleAuto } from '../agent';
 import { lockPlan } from '../brief';
 import { callOpener } from '../director';
-import { bestTake, composeBrief, isRealScene, lockScene, nothingToSwitch, scenesOf, setBackgrounds, shootTimeline } from '../production';
+import { autoStills, bestTake, composeBrief, isRealScene, lockScene, nothingToSwitch, previewDue, scenesOf, setBackgrounds, setPreview, shootTimeline } from '../production';
 import { DEMO_TRACKS, songFromDemo } from '../samples';
 import { summarize } from '../summary';
 import type { Project } from '../types';
@@ -128,5 +128,22 @@ describe('take reviews', () => {
     expect(summarize(p).takes).toEqual(expect.arrayContaining([expect.objectContaining({ review: { verdict: 'again', note: 'Run it back, you were cut off at the top.' } })]));
     // Nothing happens for a take that isn't there.
     expect(setTakeReview(p, 'nope', { verdict: 'keep', note: 'x' })).toBe(p);
+  });
+});
+
+describe('switch previews', () => {
+  it('makes one per scene with a best take and a background, and again when either changes', () => {
+    const p = shootAll(locked());
+    const stills = autoStills(p).filter((s) => !!s.location);
+    expect(stills.length).toBeGreaterThan(0);
+    const s = stills[0];
+    expect(previewDue(p, s)).toBe(true);
+    let q = setPreview(p, s.scene, { takeId: s.takeId, refId: s.location!.id, state: 'making', at: 1 });
+    expect(previewDue(q, s)).toBe(false);
+    q = setPreview(q, s.scene, { takeId: s.takeId, refId: s.location!.id, state: 'ready', mediaId: 'ref-1', at: 2 });
+    expect(previewDue(q, s)).toBe(false);
+    expect(previewDue(q, { ...s, takeId: 'another-take' })).toBe(true);
+    expect(previewDue(q, { ...s, location: { ...s.location!, id: 'another-bg' } })).toBe(true);
+    expect(setPreview(q, s.scene, undefined).previews).toEqual({});
   });
 });

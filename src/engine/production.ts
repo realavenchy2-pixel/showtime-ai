@@ -27,6 +27,7 @@ import type {
   SongRead,
   ShotCall,
   Song,
+  SwitchPreview,
   Take,
 } from "./types";
 
@@ -1224,6 +1225,22 @@ export function autoStills(p: Project): AutoStill[] {
     });
   }
   return out;
+}
+
+/** A switch preview for this scene is due: none yet, or its take or background changed since. */
+export function previewDue(p: Project, still: AutoStill): boolean {
+  const have = p.previews?.[still.scene];
+  if (!still.location) return false;
+  if (!have) return true;
+  if (have.state === 'making') return false;
+  return have.takeId !== still.takeId || have.refId !== still.location.id;
+}
+
+export function setPreview(p: Project, scene: number, preview: SwitchPreview | undefined): Project {
+  const previews = { ...(p.previews ?? {}) };
+  if (preview) previews[scene] = preview;
+  else delete previews[scene];
+  return { ...p, previews };
 }
 
 // ---------- Camera look ----------

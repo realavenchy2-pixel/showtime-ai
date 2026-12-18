@@ -12,17 +12,20 @@ import {
 import { applyReply, replyLocally } from "@/engine/agent";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
 import {
+  autoStills,
   isRealLook,
   locationsToMake,
   nothingToSwitch,
+  previewDue,
   scenesOf,
   setLiveSongRead,
   setLocationImage,
+  setPreview,
   songReadFailed,
   startSongRead,
 } from "@/engine/production";
-import { framesFromVideo } from "@/media/frames";
-import { mediaBlob } from "@/media/library";
+import { frameAt, framesFromVideo } from "@/media/frames";
+import { mediaBlob, saveMedia } from "@/media/library";
 import { useApp } from "@/engine/store";
 import { recentChat, summarize } from "@/engine/summary";
 import type { Project, UpscaleLook, VideoLength } from "@/engine/types";
@@ -32,6 +35,7 @@ import {
   cleanUrl,
   getCast,
   makeReference,
+  makeSwitchPreview,
   getCaps,
   openDirectorCall,
   reviewTakeLive,
@@ -270,6 +274,58 @@ export function directorCallToken(projectId: string, castId?: string): Promise<{
   const cfg = studioFor(projectId);
   if (!cfg) return Promise.reject(new StudioError("The studio server isn't connected.", 0, "UNREACHABLE"));
   return openDirectorCall(cfg, { castId });
+}
+
+const previewing = new Set<string>();
+
+/** An image as a data URL: data URLs pass through, saved media and links are read. */
+async function asDataUrl(ref: { uri?: string; mediaId?: string }): Promise<string | undefined> {
+  if (ref.uri?.startsWith('data:')) return ref.uri;
+  const blob = ref.mediaId ? await mediaBlob(ref.mediaId) : ref.uri ? await fetch(ref.uri).then((r) => (r.ok ? r.blob() : undefined)).catch(() => undefined) : undefined;
+  if (!blob) return undefined;
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : undefined);
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Switch previews: for each scene with a best take and a locked background, the artist's frame is
+ * put into that background so they see themselves switched before anything renders. Made once per
+ * take and background; a new best take or a new background makes a new one.
+ */
+export function makeSwitchPreviews(projectId: string): void {
+  const cfg = studioFor(projectId);
+  const p0 = useApp.getState().projects[projectId];
+  if (!cfg || !p0 || !useServer.getState().caps?.preview || typeof document === "undefined") return;
+  const apply = useApp.getState().apply;
+  const aspect = p0.formats.includes("9:16") && !p0.formats.includes("16:9") ? "9:16" : "16:9";
+  for (const still of autoStills(p0)) {
+    const key = `${projectId}:${still.scene}`;
+    if (previewing.has(key) || !previewDue(p0, still) || !still.location) continue;
+    const take = p0.takes.find((t) => t.id === still.takeId);
+    if (!take?.mediaId) continue;
+    const base = { takeId: still.takeId, refId: still.location.id, at: Date.now() };
+    previewing.add(key);
+    apply(projectId, (p) => setPreview(p, still.scene, { ...base, state: "making" }));
+    void (async () => {
+      try {
+        const blob = await mediaBlob(take.mediaId!);
+        const person = blob ? await frameAt(blob, take.mediaOffsetSec + (still.t - take.start)) : undefined;
+        const place = await asDataUrl(still.location!);
+        if (!person || !place) throw new Error("missing");
+        const out = await makeSwitchPreview(cfg, { person, place, aspect });
+        const mediaId = await saveMedia(out.dataUrl, "ref");
+        apply(projectId, (p) => setPreview(p, still.scene, { ...base, state: "ready", mediaId }));
+      } catch {
+        apply(projectId, (p) => setPreview(p, still.scene, { ...base, state: "failed" }));
+      } finally {
+        previewing.delete(key);
+      }
+    })();
+  }
 }
 
 /** Premium sound effects can be made for this video's cutaways. */

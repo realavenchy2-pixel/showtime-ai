@@ -9,6 +9,7 @@
 //   POST /v1/broll                  start one b-roll clip               GET /v1/broll/:id    where it stands
 //   POST /v1/sfx                    sound effects for a b-roll clip     GET /v1/sfx/:id      where it stands
 //   POST /v1/fill                   change one part of a stretch        GET /v1/fill/:id     where it stands
+//   POST /v1/preview                the artist's frame put into a scene's background (a preview of the switch)
 //   POST /v1/references             paint a background for a scene (default image model; a redo goes to the backup)
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
@@ -97,7 +98,7 @@ const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/emai
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
 /** Steps that spend real money on a video: the first one charges it. */
-const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
+const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
 /** Of those, the ones a video shot where the artist is never uses. */
 const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/];
 /** Errors that really are about who's asking, so they keep their 401. */
@@ -244,6 +245,82 @@ export function createApp(env, deps = {}) {
     throw last instanceof ProviderError ? last : new ProviderError('The background could not be made.', 502);
   }
 
+  // Switch previews: the artist's frame from their best take, put into the scene's planned
+  // background, so they see themselves switched before anything renders. Google's image model
+  // first (it keeps a face and pose best), OpenAI's edit as the backup.
+  const PREVIEW_PROMPT =
+    'Photo edit for a music video. Image 1 is the artist. Image 2 is the location. Put the artist from image 1 into the location from image 2: ' +
+    'same person, face, hair, clothes, pose, framing and camera angle as image 1, standing naturally in the location. Match the location\'s light direction, ' +
+    'color, shadows and grain so it looks shot there. Keep the location the way it is. One photoreal frame, no text.';
+
+  function dataPart(dataUrl) {
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl ?? ''));
+    if (!m || m[2].length > 4_000_000) return undefined;
+    return { mime: m[1], b64: m[2] };
+  }
+
+  async function previewGoogle(person, place, aspect, signal) {
+    const cfg = painters.google;
+    const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(env.GEMINI_API_KEY)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: cfg.model,
+        input: [
+          { type: 'text', text: PREVIEW_PROMPT },
+          { type: 'image', data: person.b64, mime_type: person.mime },
+          { type: 'image', data: place.b64, mime_type: place.mime },
+        ],
+        response_format: { type: 'image', aspect_ratio: aspect === '9:16' ? '9:16' : '16:9', image_size: '1K' },
+      }),
+      signal,
+    });
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `Gemini answered ${res.status}`, res.status);
+    const image = (data?.steps ?? []).flatMap((st) => st.content ?? []).find((c) => c.type === 'image' && c.data);
+    if (!image) throw new ProviderError('The image model finished without an image.', 502);
+    return { b64: image.data, mime: image.mime_type ?? 'image/png' };
+  }
+
+  async function previewOpenAI(person, place, aspect, signal) {
+    const cfg = painters.openai;
+    const form = new FormData();
+    form.append('model', cfg.model);
+    form.append('prompt', PREVIEW_PROMPT);
+    form.append('size', aspect === '9:16' ? '1024x1536' : '1536x1024');
+    form.append('image[]', new Blob([Uint8Array.from(atob(person.b64), (c) => c.charCodeAt(0))], { type: person.mime }), 'artist.jpg');
+    form.append('image[]', new Blob([Uint8Array.from(atob(place.b64), (c) => c.charCodeAt(0))], { type: place.mime }), 'location.png');
+    const res = await doFetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal });
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `OpenAI answered ${res.status}`, res.status);
+    const b64 = data?.data?.[0]?.b64_json;
+    if (!b64) throw new ProviderError('The image model finished without an image.', 502);
+    return { b64, mime: 'image/png' };
+  }
+
+  async function switchPreview(input) {
+    const person = dataPart(input.person);
+    const place = dataPart(input.place);
+    if (!person || !place) throw new ProviderError('A preview needs a frame of you and the background.', 400);
+    const order = ['google', 'openai'].filter((name) => painters[name]);
+    if (order.length === 0) throw new ProviderError('Previews are not set up on this server yet.', 501, 'NOT_CONFIGURED');
+    let last;
+    for (const name of order) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 120_000);
+      try {
+        const { b64, mime } = await (name === 'google' ? previewGoogle : previewOpenAI)(person, place, input.aspect, controller.signal);
+        return { dataUrl: `data:${mime};base64,${b64}` };
+      } catch (err) {
+        last = err;
+        console.error(`preview: ${name} failed`, err instanceof Error ? err.message : err);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw last instanceof ProviderError ? last : new ProviderError('The preview could not be made.', 502);
+  }
+
   async function capabilities() {
     let sw;
     if (beeble) {
@@ -260,6 +337,7 @@ export function createApp(env, deps = {}) {
       broll: broll.models(),
       sfx: broll.canSfx(),
       fill: broll.canFill(),
+      preview: !!(painters.google || painters.openai),
       // eyes: it can look at the walkaround and the takes; face: it can talk face to face.
       director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
       references: !!((painters.openai || painters.google) && beeble),
@@ -396,6 +474,7 @@ export function createApp(env, deps = {}) {
       if (method === 'GET' && br) return json(request, await broll.status(decodeURIComponent(br[1])));
 
       if (method === 'POST' && path === '/v1/references') return json(request, await makeReference(await body(request)));
+      if (method === 'POST' && path === '/v1/preview') return json(request, await switchPreview(await body(request)));
 
       if (method === 'POST' && path === '/v1/upscale/upload') return json(request, await upscale.upload(await body(request)));
       if (method === 'POST' && path === '/v1/song/upload') return json(request, await upscale.uploadAudio(await body(request)));

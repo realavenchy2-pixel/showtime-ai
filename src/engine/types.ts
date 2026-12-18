@@ -382,6 +382,16 @@ export interface Fill {
   at: number;
 }
 
+/** What a scene will look like switched: made from one take's frame and the locked background. */
+export interface SwitchPreview {
+  takeId: string;
+  /** Which background image it was made with. */
+  refId: string;
+  state: 'making' | 'ready' | 'failed';
+  mediaId?: string;
+  at: number;
+}
+
 export type FxPackId = 'drill' | 'trapHype' | 'melodic' | 'boomBap' | 'dark' | 'copied';
 export type FxIntensity = 'Clean' | 'Hype' | 'Unhinged';
 export type FxEffectId =
@@ -685,6 +695,8 @@ export interface Project {
   scout?: Scout;
   /** Change any part: redrawn stretches of the finished video. */
   fills?: Fill[];
+  /** Switch previews by scene: the artist's frame from the take put into the scene's background. */
+  previews?: Record<number, SwitchPreview>;
   /** The live song read is under way, or didn't come back. */
   songReadState?: 'reading' | 'failed';
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */

@@ -33,6 +33,8 @@ export interface ServerCaps {
   sfx?: boolean;
   /** Change any part of the finished video. Missing on older servers. */
   fill?: boolean;
+  /** Previews of the artist switched into a scene's background. Missing on older servers. */
+  preview?: boolean;
   /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. Missing on older servers. */
   director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean } | null;
   references: boolean;
@@ -210,6 +212,11 @@ export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: 
 
 export function brollStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/broll/${encodeURIComponent(id)}`);
+}
+
+/** The artist's frame put into a scene's background. Both are data URLs. */
+export function makeSwitchPreview(cfg: ServerConfig, input: { person: string; place: string; aspect: string }): Promise<{ dataUrl: string }> {
+  return call(cfg, 'POST', '/v1/preview', input, 280000);
 }
 
 /** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */

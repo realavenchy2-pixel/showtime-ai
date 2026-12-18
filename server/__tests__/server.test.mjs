@@ -500,6 +500,29 @@ describe('B-roll', () => {
   });
 });
 
+describe('Switch preview', () => {
+  const person = 'data:image/jpeg;base64,/9j/AAAA';
+  const place = 'data:image/png;base64,iVBORw0KGgo=';
+
+  it('puts the artist into the background with the image model, both images sent', async () => {
+    const fetch = fakeFetch({ 'POST generativelanguage.googleapis.com/v1beta/interactions': { steps: [{ content: [{ type: 'image', data: 'QUJD', mime_type: 'image/png' }] }] } });
+    const app = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door' }, { fetch });
+    const caps = await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json();
+    expect(caps.preview).toBe(true);
+    const res = await app(new Request('https://studio.test/v1/preview', { method: 'POST', headers: { 'x-showtime-key': 'door', 'content-type': 'application/json' }, body: JSON.stringify({ person, place, aspect: '16:9' }) }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ dataUrl: 'data:image/png;base64,QUJD' });
+    const sent = fetch.calls.at(-1).body;
+    expect(sent.input.filter((x) => x.type === 'image').map((x) => x.mime_type)).toEqual(['image/jpeg', 'image/png']);
+  });
+
+  it('needs both images', async () => {
+    const app = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door' }, { fetch: fakeFetch({}) });
+    const res = await app(new Request('https://studio.test/v1/preview', { method: 'POST', headers: { 'x-showtime-key': 'door', 'content-type': 'application/json' }, body: JSON.stringify({ person }) }));
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('Upscale', () => {
   const queued = (name) => ({
     request_id: name,

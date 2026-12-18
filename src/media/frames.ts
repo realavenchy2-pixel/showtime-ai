@@ -8,3 +8,7 @@ export function frameOf(_el: unknown, _width = 768, _quality = 0.7): string | un
 export async function framesFromVideo(_blob: Blob, _count = 6, _width = 640): Promise<string[]> {
   return [];
 }
+
+export async function frameAt(_blob: Blob, _sec: number, _width = 1024): Promise<string | undefined> {
+  return undefined;
+}

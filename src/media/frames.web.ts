@@ -71,3 +71,24 @@ export async function framesFromVideo(blob: Blob, count = 6, width = 640): Promi
     URL.revokeObjectURL(url);
   }
 }
+
+/** One frame of a clip at `sec` seconds in, as a JPEG. */
+export async function frameAt(blob: Blob, sec: number, width = 1024): Promise<string | undefined> {
+  if (typeof document === 'undefined') return undefined;
+  const url = URL.createObjectURL(blob);
+  const el = document.createElement('video');
+  el.muted = true;
+  el.playsInline = true;
+  el.preload = 'auto';
+  el.src = url;
+  try {
+    if (!(await once(el, 'loadeddata', 8000))) return undefined;
+    el.currentTime = Math.max(0, sec);
+    await once(el, 'seeked', 4000);
+    return frameOf(el, width, 0.85);
+  } finally {
+    el.removeAttribute('src');
+    el.load();
+    URL.revokeObjectURL(url);
+  }
+}
