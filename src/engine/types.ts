@@ -697,6 +697,8 @@ export interface Project {
   songRead?: SongRead;
   /** The walkaround: the artist's real spots as the director saw them. */
   scout?: Scout;
+  /** Video credits paid so far (on the device's own count): a touch-up pays only for what it adds. */
+  creditsPaid?: number;
   /** Started with one tap from the song: the director answered the plan's questions. */
   quickStart?: 'real' | 'new';
   /** Change any part: redrawn stretches of the finished video. */

@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { Webhook } from 'standardwebhooks';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { createAccounts } from '../src/accounts.mjs';
 import { createApp } from '../src/app.mjs';
 
 // Accounts, credits and payments against a real Postgres (in memory) and Whop's signatures.
@@ -59,6 +60,11 @@ const ENV = {
 };
 
 let app, whop, mail, db;
+
+/** The same accounts the app uses, on the same database, for checks the routes don't expose. */
+function accountsFor() {
+  return createAccounts({ sql: db, env: ENV });
+}
 
 beforeEach(async () => {
   const pg = new PGlite();
@@ -211,65 +217,136 @@ describe('payments', () => {
 });
 
 describe('paying for a video', () => {
-  async function withCredits(n) {
-    const session = await signIn();
+  async function withCredits(n, email) {
+    const session = await signIn(email);
     await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack1' } });
     const { metadata } = whop.calls.filter((c) => c[1] === '/api/v1/checkout_configurations').at(-1)[2];
     for (let i = 0; i < n; i++) await webhook('payment.succeeded', { id: `pay_c${i}`, status: 'paid', billing_reason: 'one_time', metadata });
     return session;
   }
+  const charge = (session, project, real) => call('/v1/videos/charge', { method: 'POST', session, project, real, body: {} });
 
-  it('needs credits before the light steps, and charges a video once on its first heavy step', async () => {
+  it('needs credits before the light steps, and charges a video once on its first paid step', async () => {
     const broke = await signIn('broke@example.com');
-    const light = await call('/v1/song/read', { method: 'POST', session: broke, body: {} });
-    expect(light.status).toBe(402);
-    expect((await call('/v1/switch/abc', { session: broke, project: 'proj-1' })).status).toBe(402);
+    expect((await call('/v1/song/read', { method: 'POST', session: broke, body: {} })).status).toBe(402);
+    expect((await charge(broke, 'proj-1')).status).toBe(402);
 
     const session = await withCredits(2);
     expect((await me(session)).credits).toBe(2);
-    // The first heavy step charges the video (the provider isn't set up here, so the step itself answers 501).
-    expect((await call('/v1/switch/abc', { session, project: 'proj-1' })).status).toBe(501);
+    expect((await charge(session, 'proj-1')).status).toBe(200);
     expect((await me(session)).credits).toBe(1);
-    // The same video again, and its status polls, cost nothing.
+    // The same video again, and checking on its jobs, cost nothing.
+    await charge(session, 'proj-1');
     await call('/v1/switch/abc', { session, project: 'proj-1' });
     await call('/v1/broll/abc', { session, project: 'proj-1' });
     expect((await me(session)).credits).toBe(1);
     // Two requests for a new video at the same moment charge it once.
-    await Promise.all([call('/v1/switch/x', { session, project: 'proj-2' }), call('/v1/switch/y', { session, project: 'proj-2' })]);
+    await Promise.all([charge(session, 'proj-2'), charge(session, 'proj-2')]);
     expect((await me(session)).credits).toBe(0);
-    const out = await call('/v1/switch/abc', { session, project: 'proj-3' });
+    const out = await charge(session, 'proj-3');
     expect(out.status).toBe(402);
     expect((await out.json()).error.code).toBe('NO_CREDITS');
-    // A heavy step must say which video it's for.
-    expect((await call('/v1/broll/abc', { session })).status).toBe(400);
+    // A paid step must say which video it's for.
+    expect((await charge(session)).status).toBe(400);
   });
 
-  it('charges half for a video shot where the artist is, and keeps the switch off it', async () => {
+  it('never charges a request that fails its own checks or has no provider', async () => {
     const session = await withCredits(1);
-    // Past the charge, the step itself answers (no provider in this test).
-    expect([402, 409]).not.toContain((await call('/v1/broll/abc', { session, project: 'real-1', real: true })).status);
-    expect((await me(session)).credits).toBe(0.5);
-    const sw = await call('/v1/switch/abc', { session, project: 'real-1' });
+    // Bad input, or nothing set up to do it: the credit stays.
+    expect((await call('/v1/broll', { method: 'POST', session, project: 'p-x', body: { prompt: ' ' } })).status).toBe(400);
+    expect((await call('/v1/broll', { method: 'POST', session, project: 'p-x', body: { prompt: 'Rain on a window' } })).status).toBe(501);
+    expect((await call('/v1/uploads', { method: 'POST', session, project: 'p-x', body: { filename: 'x.exe' } })).status).toBe(400);
+    expect((await me(session)).credits).toBe(1);
+  });
+
+  it('charges half for a video shot where the artist is, keeps the switch off it, and charges the difference to switch a scene', async () => {
+    const session = await withCredits(2);
+    expect((await charge(session, 'real-1', true)).status).toBe(200);
+    expect((await me(session)).credits).toBe(1.5);
+    // Still asking as a video shot where you are: the switch stays off.
+    const beebleApp = createApp({ ...ENV, BEEBLE_API_KEY: 'bk' }, { sql: db, fetch: mail.fn });
+    const sw = await beebleApp(
+      new Request('https://www.showtimeai.app/api/v1/switch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${session}`, 'x-showtime-project': 'real-1', 'x-showtime-real': '1' },
+        body: JSON.stringify({ sourceUri: 'beeble://uploads/1/a.mp4' }),
+      }),
+    );
     expect(sw.status).toBe(409);
     expect((await sw.json()).error.code).toBe('REAL_VIDEO');
+    // A scene goes to the switch: it becomes a switched video and pays the other half, once.
+    await charge(session, 'real-1', false);
+    await charge(session, 'real-1', false);
+    expect((await me(session)).credits).toBe(1);
   });
 
-  it('charges a bigger size once per video and max detail every time, with Premium’s sizes included', async () => {
-    const session = await withCredits(5);
-    const up = (input) => call('/v1/upscale', { method: 'POST', session, project: 'p-up', body: { videoUrl: 'https://v3.fal.media/x.mp4', ...input } });
-    await up({ factor: 2, look: 'clean', exportId: 'e1' });
-    // The video (1) and its first time at 2x (1).
-    expect((await me(session)).credits).toBe(3);
-    await up({ factor: 2, look: 'clean', exportId: 'e2' });
-    expect((await me(session)).credits).toBe(3);
-    await up({ factor: 2, look: 'detail', exportId: 'e3' });
+  it('prices switched footage by the started minute, counts a shot once, and quotes the same price', async () => {
+    const session = await withCredits(3, 'minutes@example.com');
+    const user = await accountsFor().userBy('email', 'minutes@example.com');
+    const acc = accountsFor();
+    expect(await (await call('/v1/quote', { method: 'POST', session, project: 'song-1', body: { seconds: 150 } })).json()).toMatchObject({ kind: null, due: 3, paid: 0 });
+    await charge(session, 'song-1');
     expect((await me(session)).credits).toBe(2);
-    await up({ factor: 2, look: 'detail', exportId: 'e3' });
+    // The first minute is the video's own credit.
+    await acc.chargeSwitch(user.id, 'song-1', 50, 'shot-1');
     expect((await me(session)).credits).toBe(2);
+    // A redo of the same shot counts nothing more.
+    await acc.chargeSwitch(user.id, 'song-1', 50, 'shot-1');
+    expect(await acc.switchedSeconds(user.id, 'song-1')).toBe(50);
+    // Into the second minute: one more credit, once.
+    await acc.chargeSwitch(user.id, 'song-1', 20, 'shot-2');
+    expect((await me(session)).credits).toBe(1);
+    await acc.chargeSwitch(user.id, 'song-1', 20, 'shot-3');
+    expect((await me(session)).credits).toBe(1);
+    const quote = await (await call('/v1/quote', { method: 'POST', session, project: 'song-1', body: { seconds: 150 } })).json();
+    expect(quote).toMatchObject({ kind: 'video', paid: 2, switchedSeconds: 90, due: 1 });
+    // Into a third minute with 1 credit left: fine. A fourth with none: nothing starts.
+    await acc.chargeSwitch(user.id, 'song-1', 40, 'shot-4');
+    expect((await me(session)).credits).toBe(0);
+    await expect(acc.chargeSwitch(user.id, 'song-1', 60, 'shot-5')).rejects.toThrow('needs 1 more credit');
+    expect(await acc.switchedSeconds(user.id, 'song-1')).toBe(130);
+  });
+
+  it('takes the size and detail credits together or not at all, and gives them back when the upscale fails', async () => {
+    const fal = { started: 0 };
+    const fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith('https://queue.fal.run/') && init?.method === 'POST') {
+        fal.started += 1;
+        return Response.json({ request_id: `r${fal.started}`, status_url: `https://queue.fal.run/fal-ai/topaz/requests/r${fal.started}/status`, response_url: `https://queue.fal.run/fal-ai/topaz/requests/r${fal.started}` });
+      }
+      if (u.startsWith('https://queue.fal.run/') && u.endsWith('/status')) return Response.json({ status: 'FAILED', error: 'GPU fell over' });
+      return mail.fn(url, init);
+    };
+    const upApp = createApp({ ...ENV, FAL_KEY: 'fk' }, { sql: db, fetch });
+    const session = await withCredits(3, 'upscale@example.com');
+    const up = (input) =>
+      upApp(
+        new Request('https://www.showtimeai.app/api/v1/upscale', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${session}`, 'x-showtime-project': 'p-up' },
+          body: JSON.stringify({ videoUrl: 'https://v3.fal.media/x.mp4', ...input }),
+        }),
+      );
+    // The video (1), its first time at 2x (1) and max detail (1).
+    const started = await (await up({ factor: 2, look: 'detail', exportId: 'e1' })).json();
+    expect((await me(session)).credits).toBe(0);
+    // With nothing left, another detail export takes nothing, not even part.
+    expect((await up({ factor: 3, look: 'detail', exportId: 'e2' })).status).toBe(402);
+    expect((await me(session)).credits).toBe(0);
+    // The upscale fails: the size and detail credits come back, once, however often it's checked.
+    const check = () => upApp(new Request(`https://www.showtimeai.app/api/v1/upscale/${encodeURIComponent(started.id)}`, { headers: { authorization: `Bearer ${session}`, 'x-showtime-project': 'p-up' } }));
+    expect((await (await check()).json()).status).toBe('failed');
+    await check();
+    expect((await me(session)).credits).toBe(2);
+    // Trying the same size again charges it again.
+    await up({ factor: 2, look: 'clean', exportId: 'e3' });
+    expect((await me(session)).credits).toBe(1);
   });
 
   it('never charges the owner’s access code', async () => {
     expect((await call('/v1/switch/abc', { key: 'owner-code', project: 'p-owner' })).status).toBe(501);
+    expect(await (await call('/v1/videos/charge', { method: 'POST', key: 'owner-code', project: 'p-owner', body: {} })).json()).toEqual({ owner: true });
   });
 });
 
@@ -277,28 +354,32 @@ describe('the free first video (shot where you are, no switch)', () => {
   beforeEach(() => {
     app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined }, { sql: db, fetch: mail.fn });
   });
+  const charge = (session, project, real) => call('/v1/videos/charge', { method: 'POST', session, project, real, body: {} });
 
   it('is free once, keeps the studio open while it is made, and asks for credits after', async () => {
     const session = await signIn('new@example.com');
     expect((await me(session)).freeVideo).toBe(true);
     // Before paying anything, the light steps answer (the provider isn't set up here, so not 402).
     expect((await call('/v1/song/read', { method: 'POST', session, body: {} })).status).not.toBe(402);
-    // The first heavy step of a no-switch video is free.
-    expect([402, 409]).not.toContain((await call('/v1/broll/abc', { session, project: 'free-1', real: true })).status);
+    // A video made all on the device records the free one as it exports.
+    expect(await (await charge(session, 'free-1', true)).json()).toMatchObject({ free: true, kind: 'real' });
     expect(await me(session)).toMatchObject({ credits: 0, freeVideo: false });
     // Working on it, the studio still answers; the same video again costs nothing.
     expect((await call('/v1/song/read', { method: 'POST', session, project: 'free-1', body: {} })).status).not.toBe(402);
-    expect([402, 409]).not.toContain((await call('/v1/broll/abc', { session, project: 'free-1', real: true })).status);
+    expect((await charge(session, 'free-1', true)).status).toBe(200);
     // A second video, and the studio for it, need credits.
-    expect((await call('/v1/broll/abc', { session, project: 'free-2', real: true })).status).toBe(402);
+    expect((await charge(session, 'free-2', true)).status).toBe(402);
     expect((await call('/v1/song/read', { method: 'POST', session, project: 'free-2', body: {} })).status).toBe(402);
+    // The quote says so before anything is made.
+    expect(await (await call('/v1/quote', { method: 'POST', session, project: 'free-3', body: { real: true } })).json()).toMatchObject({ free: false, due: 0.5 });
   });
 
   it('never covers a switched video, and two at once get one free', async () => {
     const session = await signIn('switch@example.com');
-    expect((await call('/v1/switch/abc', { session, project: 'sw-1' })).status).toBe(402);
+    expect(await (await call('/v1/quote', { method: 'POST', session, project: 'quote-1', body: { real: true } })).json()).toMatchObject({ free: true, due: 0 });
+    expect((await charge(session, 'sw-1', false)).status).toBe(402);
     expect((await me(session)).freeVideo).toBe(true);
-    const both = await Promise.all([call('/v1/broll/a', { session, project: 'real-a', real: true }), call('/v1/broll/b', { session, project: 'real-b', real: true })]);
+    const both = await Promise.all([charge(session, 'real-a', true), charge(session, 'real-b', true)]);
     expect(both.filter((r) => r.status === 402)).toHaveLength(1);
   });
 });

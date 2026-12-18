@@ -11,6 +11,7 @@ import {
   withScenes,
 } from './samples';
 import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart } from './production';
+import { videoCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -1247,23 +1248,33 @@ export function formatCredits(n: number): string {
   return `${shown} ${n > 0 && n <= 1 ? 'credit' : 'credits'}`;
 }
 
+/**
+ * What this export costs, by the rules in pricing.ts (the server charges the same way). The video
+ * itself is paid once: half a credit shot where you are, or 1 credit a started minute of switched
+ * footage. Touch-ups are free, except switched minutes the video didn't have before. 1440p and 4K
+ * cost 1 credit the first time the video goes to each size (free on Premium); max detail, 1 credit
+ * every time.
+ */
 export function exportCost(p: Project, plan: PlanId = 'Free trial'): number {
   const res = p.exportState.resolution;
-  const base = isReal(p) ? REAL_VIDEO_CREDITS : 1;
-  const upscale = needsUpscale(res) && plan !== 'Premium' ? 1 : 0;
+  const versions = p.versions ?? [];
+  // Before credits were counted per video, an exported video had paid for what it was then.
+  const paid = p.creditsPaid ?? (versions.length ? videoCredits(p) : 0);
+  const video = Math.max(0, videoCredits(p) - paid);
+  const beenThisBig = versions.some((v) => RES_RANK[v.resolution] >= RES_RANK[res]);
+  const upscale = needsUpscale(res) && plan !== 'Premium' && !beenThisBig ? 1 : 0;
   // Starlight rebuilds detail frame by frame and costs about three times Proteus, on every export and every plan.
   const detail = needsUpscale(res) && p.exportState.upscaler === 'detail' ? 1 : 0;
-  const versions = p.versions ?? [];
-  if (versions.length === 0 || !isSubscribed(plan)) return base + upscale + detail;
-  const beenThisBig = versions.some((v) => RES_RANK[v.resolution] >= RES_RANK[res]);
-  return (upscale && !beenThisBig ? 1 : 0) + detail;
+  return video + upscale + detail;
 }
 
 export function exportVideo(p: Project, cost = exportCost(p), opts: { external?: boolean } = {}): Project {
   if (p.job || !p.final.locked || p.exportState.done || p.exportState.formats.length === 0) return p;
   const n = p.exportState.formats.length;
   const label = `Rendering ${n === 1 ? 'your video' : `${n} formats`} in ${p.exportState.resolution}`;
-  return startJob({ ...p, exportState: { ...p.exportState, creditsCharged: cost } }, 'export', label, 4200, opts.external);
+  // From now on the video's own price is paid: a touch-up only pays for switched minutes it adds.
+  const creditsPaid = Math.max(p.creditsPaid ?? 0, videoCredits(p));
+  return startJob({ ...p, creditsPaid, exportState: { ...p.exportState, creditsCharged: cost } }, 'export', label, 4200, opts.external);
 }
 
 // ---------- Ideas and chat ----------
@@ -1386,6 +1397,12 @@ export function finishJob(p: Project): Project {
 }
 
 /** Stops the running job without results, with a line from the director about what went wrong. */
+/** A signed-in artist's export couldn't be settled with the studio: nothing rendered, nothing was charged. */
+export function exportNotSettled(p: Project): Project {
+  if (p.job) return p;
+  return post(p, 'director', "I couldn't reach the studio to settle this video, so nothing was charged. Check your connection and export again.", { stage: 'export' });
+}
+
 export function failJob(p: Project, why: string): Project {
   if (!p.job) return p;
   // A provider's own error can name it; the artist only hears what happened.

@@ -196,9 +196,31 @@ export async function putFile(cfg: ServerConfig, uploadUrl: string, blob: Blob, 
 
 export function startSwitch(
   cfg: ServerConfig,
-  job: { sourceUri: string; prompt: string; referenceUris: string[]; alphaMode: string; resolution: number; idempotencyKey: string },
+  job: { sourceUri: string; prompt: string; referenceUris: string[]; alphaMode: string; resolution: number; idempotencyKey: string; seconds?: number; meterKey?: string },
 ): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/switch', job, 60000);
+}
+
+/** What this video costs and what's paid, from the server's ledger: the one price to show. */
+export interface Quote {
+  kind: 'real' | 'video' | null;
+  free: boolean;
+  paid: number;
+  due: number;
+  switchedSeconds: number;
+  credits: number;
+  /** The owner's access code: nothing is charged. */
+  owner?: boolean;
+}
+
+/** `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched. */
+export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number }): Promise<Quote> {
+  return call(cfg, 'POST', '/v1/quote', input);
+}
+
+/** Charges a video made on the device as it exports, once: the free first one, or half a credit. */
+export function chargeVideoNow(cfg: ServerConfig): Promise<{ charged?: boolean; kind?: 'real' | 'video'; free?: boolean; owner?: boolean }> {
+  return call(cfg, 'POST', '/v1/videos/charge', {});
 }
 
 export function switchStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {

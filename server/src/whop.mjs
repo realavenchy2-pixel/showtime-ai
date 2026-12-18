@@ -27,8 +27,8 @@ const API_VERSION = '2026-11-13-1';
 export const ITEMS = {
   standard: { title: 'Showtime Standard', price: 149, renews: true, credits: 2, plan: 'Standard' },
   premium: { title: 'Showtime Premium', price: 299, renews: true, credits: 2, plan: 'Premium' },
-  pack1: { title: 'Showtime credit (1 video)', price: 79, renews: false, credits: 1 },
-  pack3: { title: 'Showtime credits (3 videos)', price: 199, renews: false, credits: 3 },
+  pack1: { title: 'Showtime credit (1 switched minute)', price: 79, renews: false, credits: 1 },
+  pack3: { title: 'Showtime credits (3 switched minutes)', price: 199, renews: false, credits: 3 },
 };
 
 const GRANTS = ['subscription_create', 'subscription_cycle', 'one_time'];

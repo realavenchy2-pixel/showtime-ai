@@ -1,6 +1,7 @@
 import { failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
 import { brollPrompt } from '@/engine/broll';
 import type { Project } from '@/engine/types';
+import { HANDLE_SEC } from '@/engine/switchx';
 import { mediaBlob, saveMedia } from '@/media/library';
 
 import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, startBroll, startSfx, startSwitch, switchStatus, type RemoteJob, type ServerConfig } from './client';
@@ -116,6 +117,10 @@ export async function runSwitch(host: RunnerHost, cfg: ServerConfig, projectId: 
         alphaMode,
         resolution: p.switchSettings.resolution,
         idempotencyKey: `${projectId}:${shotId}:${jobId}`,
+        // The seconds of video this shot covers (its handles aside) count toward the switched
+        // minutes once per shot: a redo of the same shot counts nothing more.
+        seconds: Math.max(0.5, Math.round((shot.end - shot.start - 2 * HANDLE_SEC) * 10) / 10),
+        meterKey: shotId,
       });
       remoteId = started.id;
       report(shotId, { remoteId, progress: 0.2 });

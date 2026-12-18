@@ -9,6 +9,7 @@ import {
   createProject,
   deliverAt,
   exportCost,
+  exportNotSettled,
   formatCredits,
   exportVideo,
   finishJob,
@@ -16,6 +17,7 @@ import {
   generateBroll,
   lockEdit,
   pickPart,
+  sendToSwitch,
   setAutonomy,
   setResolution,
   setFxPack,
@@ -34,6 +36,7 @@ import { setupList } from '../shots';
 import { DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import { currentStage, isStageDone, stageNumber, stagesFor, trackerView } from '../stages';
 import { makeFullSong, newBackground, remakeBroll, reshootScene, touchUpBroll, touchUpEdit, touchUpOptions } from '../touchup';
+import { switchedSeconds, videoCredits } from '../pricing';
 import type { Project } from '../types';
 import { latestVersion, versionSlug } from '../versions';
 
@@ -90,23 +93,40 @@ describe('versions', () => {
     expect(touchUpOptions(p)).toMatchObject({ edit: true, background: true, reshoot: true, full: true, nextVersion: 2 });
   });
 
-  it('makes touch-ups free on a plan, and a credit without one', () => {
+  it('makes touch-ups free on every plan, once the video is paid', () => {
     const open = touchUpEdit(exported());
     expect(open.exportState.resolution).toBe('1080p');
-    // Before the first export every plan pays for the video.
+    // Before the first export every plan pays for the video: a 30-second snippet, 1 credit.
     expect(exportCost(planned(), 'Standard')).toBe(1);
     expect(exportCost(open, 'Standard')).toBe(0);
     expect(exportCost(open, 'Premium')).toBe(0);
-    expect(exportCost(open, 'Free trial')).toBe(1);
+    expect(exportCost(open, 'Free trial')).toBe(0);
     // Going bigger than the video has been still takes the upscale credit, unless Premium includes it.
     const big = setResolution(open, '4K');
     expect(exportCost(big, 'Standard')).toBe(1);
     expect(exportCost(big, 'Premium')).toBe(0);
-    expect(exportCost(big, 'Free trial')).toBe(2);
+    expect(exportCost(big, 'Free trial')).toBe(1);
     // Once it has been 4K, 4K and smaller touch-ups are free again.
     const again = touchUpEdit(toExport(lockEdit(big)));
     expect(exportCost(setResolution(again, '4K'), 'Standard')).toBe(0);
     expect(exportCost(setResolution(again, '1440p'), 'Standard')).toBe(0);
+  });
+
+  it('says plainly when an export could not be settled, and charges nothing', () => {
+    const ready = lockEdit(touchUpEdit(exported()));
+    const after = exportNotSettled(ready);
+    expect(after.messages.at(-1)?.text).toContain('nothing was charged');
+    expect(after.exportState.creditsCharged).toBe(ready.exportState.creditsCharged);
+    expect(after.job).toBeUndefined();
+  });
+
+  it('charges the switched minutes a touch-up adds, and nothing else', () => {
+    const done = exported();
+    expect(done.creditsPaid).toBe(1);
+    const full = makeFullSong(done);
+    expect(switchedSeconds(full)).toBeGreaterThan(60);
+    expect(exportCost(full, 'Standard')).toBe(videoCredits(full) - 1);
+    expect(exportCost(full, 'Standard')).toBeGreaterThan(0);
   });
 
   it('charges one more for Topaz Starlight at 1440p and 4K, on every plan', () => {
@@ -116,7 +136,7 @@ describe('versions', () => {
     expect(exportCost(detail, 'Standard')).toBe(0);
     expect(exportCost(setResolution(detail, '4K'), 'Standard')).toBe(2);
     expect(exportCost(setResolution(detail, '4K'), 'Premium')).toBe(1);
-    expect(exportCost(setResolution(detail, '1440p'), 'Free trial')).toBe(3);
+    expect(exportCost(setResolution(detail, '1440p'), 'Free trial')).toBe(2);
     expect(exportCost(setResolution(planned(), '4K'), 'Free trial')).toBe(2);
     expect(exportCost(setUpscaler(setResolution(planned(), '4K'), 'detail'), 'Free trial')).toBe(3);
   });
@@ -299,12 +319,12 @@ describe('shooting where you are', () => {
     expect(setupList(g).map((i) => i.title)).toEqual(['Sit down', 'A stand-in for the mic stand']);
   });
 
-  it('costs half a credit, touch-ups too without a plan, and hides the switch stage', () => {
+  it('costs half a credit, touch-ups nothing, and hides the switch stage', () => {
     const p = realPlanned();
     expect(exportCost(p, 'Free trial')).toBe(0.5);
     expect(exportCost(planned(), 'Free trial')).toBe(1);
     const done = exportedFrom(p);
-    expect(exportCost(touchUpEdit(done), 'Free trial')).toBe(0.5);
+    expect(exportCost(touchUpEdit(done), 'Free trial')).toBe(0);
     expect(exportCost(touchUpEdit(done), 'Standard')).toBe(0);
     expect(formatCredits(0.5)).toBe('½ credit');
     expect(formatCredits(1)).toBe('1 credit');
@@ -314,6 +334,15 @@ describe('shooting where you are', () => {
     expect(stageNumber(p, 'broll')).toBe(5);
     expect(stageNumber(planned(), 'broll')).toBe(6);
     expect(trackerView(done).total).toBe(7);
+  });
+
+  it('pays only the difference when a scene shot where you are goes to the switch', () => {
+    const done = exportedFrom(realPlanned());
+    expect(done.creditsPaid).toBe(0.5);
+    const moved = sendToSwitch(done, 0);
+    expect(switchedSeconds(moved)).toBeGreaterThan(0);
+    expect(videoCredits(moved)).toBe(1);
+    expect(exportCost(moved, 'Free trial')).toBe(0.5);
   });
 
   it('is decided before the plan locks', () => {

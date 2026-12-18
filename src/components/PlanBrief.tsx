@@ -12,6 +12,7 @@ import {
   videoRange,
 } from "@/engine/actions";
 import { formatTime } from "@/engine/director";
+import { priceLine, switchCredits } from "@/engine/pricing";
 import { MODES, presetOf, presetsFor } from "@/engine/formats";
 import {
   addPlanRef,
@@ -53,7 +54,7 @@ export function usePlanLock(project: Project) {
       const latest = useApp.getState().projects[project.id] ?? project;
       // A live video takes its credit when its paid work starts: check there's one before locking.
       if (shortOfCredits(latest)) {
-        showToast(latest.backgrounds === "real" ? "This video takes half a credit. Get credits to lock the plan." : "This video takes 1 credit. Get credits to lock the plan.");
+        showToast(`${priceLine(latest)}. Get credits to lock the plan.`);
         router.push("/paywall");
         return;
       }
@@ -152,6 +153,12 @@ export function PlanBrief({
   const busy = project.planApproved || !!project.job || thinking;
   const isVision = project.path === "vision";
   const real = project.backgrounds === "real";
+  // The price of the part picked, said where it's picked: 1 credit a started minute switched.
+  const partPrice = (seconds: number) => {
+    if (real) return freeVideo ? " Shot where you are, it's free." : " Shot where you are, it's half a credit.";
+    const n = switchCredits(seconds);
+    return ` Switched, it's ${n} ${n === 1 ? "credit" : "credits"}: 1 for each started minute.`;
+  };
   const chooseWhere = (mode: "new" | "real") => {
     haptic.select();
     apply(project.id, (p) => setBackgrounds(p, mode));
@@ -452,7 +459,7 @@ export function PlanBrief({
           <T
             v="caption"
             c="smoke"
-          >{`${formatTime(range.end - range.start)} of video, ${formatTime(range.start)} to ${formatTime(range.end)}.`}</T>
+          >{`${formatTime(range.end - range.start)} of video, ${formatTime(range.start)} to ${formatTime(range.end)}.${partPrice(range.end - range.start)}`}</T>
           <View style={styles.listenRow}>
             <ListenButton
               label={mode === "full" ? "Play trimmed song" : "Play this part"}

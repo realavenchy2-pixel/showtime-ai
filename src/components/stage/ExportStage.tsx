@@ -2,12 +2,14 @@ import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { Check, Monitor, Smartphone } from '@/components/icons';
-import { exportCost, formatCredits, isSubscribed, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
+import { exportCost, formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
+import { videoCredits } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
 import { latestVersion } from '@/engine/versions';
 import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscalesOnServer } from '@/lib/exportRun';
+import { useVideoQuote } from '@/live/account';
 import { useUpscaleLooks } from '@/live/session';
 import { haptic } from '@/lib/haptics';
 import { canExport, prepareExportAudio } from '@/media/exporter';
@@ -44,7 +46,11 @@ export function ExportStage({ project }: { project: Project }) {
   const blocked = (resolution: Resolution) => onDevice && upscalesOnServer(resolution) && !canUpscale;
   const upscaling = onDevice && upscalesOnServer(state.resolution) && canUpscale;
   const phoneSize = deviceExportSize() < 1920;
-  const cost = exportCost(project, plan);
+  // The studio's ledger prices a signed-in artist's video; the demo counts on this device. Sizes
+  // and max detail are priced the same way in both.
+  const quote = useVideoQuote(project);
+  const extras = exportCost({ ...project, creditsPaid: videoCredits(project) }, plan);
+  const cost = quote ? quote.due + extras : exportCost(project, plan);
   // What each size adds on top of the base price, for this video on this plan.
   // Max detail is priced on its own chip, so sizes are priced with the clean upscale.
   const extraAt = (resolution: Resolution) =>
@@ -72,9 +78,9 @@ export function ExportStage({ project }: { project: Project }) {
   };
 
   const latest = latestVersion(project);
-  const subscribed = isSubscribed(plan);
-  const exportLabel = latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : `Export, ${formatCredits(cost)}`;
-  const priceNote = latest ? (subscribed ? 'Touch-ups are free on your plan.' : `You have ${formatCredits(credits)}. Touch-ups are free on a plan.`) : `You have ${formatCredits(credits)}.`;
+  const exportLabel = latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : `Export, ${cost === 0 ? 'paid' : formatCredits(cost)}`;
+  const paidLine = quote?.free ? 'Your first video is on us.' : quote && quote.paid > 0 && quote.due === 0 ? 'This video is paid for.' : '';
+  const priceNote = `${paidLine ? `${paidLine} ` : ''}You have ${formatCredits(credits)}.${latest ? ' Touch-ups are free; only new switched minutes use credits.' : ''}`;
 
   return (
     <StageScreen

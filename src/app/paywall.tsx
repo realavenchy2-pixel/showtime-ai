@@ -17,7 +17,8 @@ import type { BuyItem } from '@/live/client';
 import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
-// Sample prices for the prototype. Real prices get set against the AI cost per video.
+// The same items and prices the server sells (server/src/whop.mjs). A credit covers a started minute
+// of switched video, or two videos shot where you are (src/engine/pricing.ts).
 
 const PLANS: { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; credits: number; perks: string[] }[] = [
   {
@@ -25,20 +26,20 @@ const PLANS: { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; 
     item: 'standard',
     price: '$149 a month',
     credits: 2,
-    perks: ['2 videos a month, or 4 shot where you are', 'Free touch-ups on every video', 'Generated at 720p, upscaled to 1080p', 'All VFX packs'],
+    perks: ['2 credits a month: 2 minutes of switched video, or 4 videos shot where you are', 'Free touch-ups on every video', 'Switched at 720p, exported at 1080p', 'All VFX packs'],
   },
   {
     id: 'Premium',
     item: 'premium',
     price: '$299 a month',
     credits: 2,
-    perks: ['2 videos a month at native 1080p, or 4 shot where you are', 'Free touch-ups on every video', '4K export included', 'Priority rendering'],
+    perks: ['2 credits a month, switched at full 1080p', 'Free touch-ups on every video', '1440p and 4K exports included', 'All VFX packs'],
   },
 ];
 
 const PACKS: { credits: number; item: BuyItem; price: string; note: string }[] = [
-  { credits: 1, item: 'pack1', price: '$79', note: 'One video, or two shot where you are' },
-  { credits: 3, item: 'pack3', price: '$199', note: 'Three videos, or six shot where you are. Save $38' },
+  { credits: 1, item: 'pack1', price: '$79', note: 'Up to a minute of switched video, or two videos shot where you are' },
+  { credits: 3, item: 'pack3', price: '$199', note: 'A full song switched (up to 3 minutes), or six shot where you are. Save $38' },
 ];
 
 export default function PaywallScreen() {
@@ -96,7 +97,7 @@ export default function PaywallScreen() {
         </View>
       </Press>
       <T v="body" c="smoke">
-        Every video shows its full price before anything renders.
+        Every video shows its full price before anything renders. 1 credit covers each started minute of switched video, so a 30-second snippet is 1 credit and a 3-minute song is 3.
       </T>
       <T v="caption" c="ash">
         {live
@@ -152,7 +153,7 @@ export default function PaywallScreen() {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail="Credits never expire. A video shot where you are is half a credit. Without a plan, a touch-up export costs the same as the video.">One-off credits</SectionTitle>
+        <SectionTitle detail="Credits never expire. A video shot where you are is half a credit. Touch-ups are free; only switched minutes a video didn't have before use credits.">One-off credits</SectionTitle>
         {PACKS.map((pack) => (
           <View key={pack.credits} style={styles.pack}>
             <View style={styles.packText}>
