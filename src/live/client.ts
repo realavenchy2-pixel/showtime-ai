@@ -270,7 +270,7 @@ export function makeReference(cfg: ServerConfig, input: { prompt: string; aspect
 /** `voice`: the artist is talking to the director face to face, so the reply is written to be said. */
 export function askDirector(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean },
+  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean; tone?: 'unfiltered' },
 ): Promise<{ reply: string; commands: AgentCommand[]; degraded?: boolean }> {
   // The plan is the long one: the director thinks it through.
   return call(cfg, 'POST', '/v1/director', input, input.task === 'plan' ? 170000 : 60000);

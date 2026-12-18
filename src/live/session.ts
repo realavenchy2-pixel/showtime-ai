@@ -458,6 +458,7 @@ export function sendToDirector(projectId: string, input: string, opts: { voice?:
   setThinking(true);
   const now = useApp.getState().projects[projectId];
   askDirector(cfg, {
+    tone: directorTone(),
     project: summarize(now),
     history: recentChat(now).slice(0, -1),
     text,
@@ -576,6 +577,7 @@ export function lockPlan(
   setThinking(true);
   const now = useApp.getState().projects[projectId];
   askDirector(cfg, {
+    tone: directorTone(),
     project: summarize(now),
     history: [],
     text: brief,
@@ -627,4 +629,19 @@ export function serverLine(
     default:
       return "Not connected. The switch and b-roll are simulated";
   }
+}
+
+/** Unfiltered: the director talks like a real one on set, explicit language and all. Off by default. */
+export function directorTone(): 'unfiltered' | undefined {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('showtime:unfiltered') === '1' ? 'unfiltered' : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function setUnfiltered(on: boolean): void {
+  try {
+    localStorage.setItem('showtime:unfiltered', on ? '1' : '0');
+  } catch {}
 }

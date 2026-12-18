@@ -594,6 +594,7 @@ export function createApp(env, deps = {}) {
           text: input.text,
           task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
           voice: input.voice === true,
+          tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
         });
         // Cost goes in the server's own log, never to the app.
         return json(request, { reply: plainWords(answer.reply), commands: answer.commands, model: answer.model, ...(answer.degraded ? { degraded: true } : {}) });
