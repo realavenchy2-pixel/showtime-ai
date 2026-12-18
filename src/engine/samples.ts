@@ -290,12 +290,13 @@ export function brollShots(vibe: Vibe | undefined): string[] {
 /** B-roll the director pitches: lyric-matched for the demo songs, vibe-matched otherwise. */
 /**
  * B-roll runs on a default model (Muse Video 2: #1 on Arena's text-to-video board on Dec 16, 2026,
- * 4 to 30 seconds), and a clip the artist asks to make again goes to the backup, the best Google video
- * model, for a real second take. When the server lacks one, it runs whatever it has (MAGI-2, then H3).
+ * 4 to 30 seconds). A clip the artist asks to make again stays on Muse (Avery's call, Dec 18: it's the
+ * only one that sells real speed, like a car flying by); the redo is a new render with a new seed.
+ * When the server lacks Muse, it runs whatever it has (MAGI-2, H3, then Google's Omni).
  * The artist never sees a name.
  */
 export const BROLL_MODEL: BrollIdea['model'] = 'muse';
-export const BROLL_RETRY_MODEL: BrollIdea['model'] = 'omni';
+export const BROLL_RETRY_MODEL: BrollIdea['model'] = 'muse';
 
 export function pitchBroll(song: Song, vibe: Vibe | undefined, model: BrollIdea['model'] = BROLL_MODEL): BrollIdea[] {
   const bar = barSec(song.bpm);

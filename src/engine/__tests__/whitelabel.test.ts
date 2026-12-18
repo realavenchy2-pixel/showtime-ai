@@ -95,7 +95,7 @@ describe('backgrounds match the camera and the song', () => {
     expect(fresh[0].prompt).toMatch(/Change: make it rain/);
   });
 
-  it('gives b-roll the same camera and mood, and sends a redo to the backup model', () => {
+  it('gives b-roll the same camera and mood, and keeps a redo on the default model', () => {
     let p = exported(planned('venice'));
     const made = p.broll.ideas.find((i) => i.status === 'approved' && !i.clipId)!;
     expect(made.model).toBe(BROLL_MODEL);
@@ -104,5 +104,6 @@ describe('backgrounds match the camera and the song', () => {
     const again = p.broll.ideas.find((i) => i.id === made.id)!;
     expect(again.status).toBe('idea');
     expect(again.model).toBe(BROLL_RETRY_MODEL);
+    expect(BROLL_RETRY_MODEL).toBe(BROLL_MODEL);
   });
 });
