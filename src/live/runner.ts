@@ -1,9 +1,9 @@
-import { failJob, finishJob, setJobProgress, switchProgress, updateBroll, updateShot } from '@/engine/actions';
+import { failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
 import { brollPrompt } from '@/engine/broll';
 import type { Project } from '@/engine/types';
 import { mediaBlob, saveMedia } from '@/media/library';
 
-import { brollStatus, createUpload, fetchRender, putFile, startBroll, startSwitch, switchStatus, type RemoteJob, type ServerConfig } from './client';
+import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, startBroll, startSfx, startSwitch, switchStatus, type RemoteJob, type ServerConfig } from './client';
 import { trimShot } from './trim';
 
 // Runs a project's live jobs against the studio server and reports back through the engine.
@@ -179,6 +179,46 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   if (!alive()) return;
   if (ideas.length > 0 && failures.length === ideas.length) host.apply(projectId, (p) => failJob(p, `the b-roll did not render (${failures[0]}). Cutting without it.`));
   else host.apply(projectId, (p) => finishJob(p));
+  if (host.project(projectId)?.fx.sfx) void runSfx(host, cfg, projectId, pollMs).catch(() => undefined);
+}
+
+const sounding = new Set<string>();
+
+/**
+ * Premium sound effects: for each kept cutaway that has a generated clip and no sound yet, the server
+ * makes sound from the clip and it's saved on this device for the export to mix under the song.
+ * A cutaway whose sound doesn't come back just plays with the song alone.
+ */
+export async function runSfx(host: RunnerHost, cfg: ServerConfig, projectId: string, pollMs = POLL_MS): Promise<void> {
+  const p0 = host.project(projectId);
+  if (!p0) return;
+  const todo = sfxToMake(p0).filter((i) => /^https:\/\//.test(i.url ?? '') && !sounding.has(`${projectId}:${i.id}`));
+  if (todo.length === 0) return;
+  const still = () => !!host.project(projectId)?.fx.sfx;
+  await pool(todo, 2, async (idea) => {
+    const key = `${projectId}:${idea.id}`;
+    sounding.add(key);
+    host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxState: 'making' }));
+    try {
+      let job = await startSfx(cfg, { videoUrl: idea.url!, prompt: idea.shot, durationSec: idea.durationSec });
+      if (job.status !== 'ready') {
+        const id = job.id;
+        const done = await waitFor(() => sfxStatus(cfg, id), still, () => undefined, pollMs);
+        if (!done) {
+          host.apply(projectId, (p) => setBrollSfx(p, idea.id, {}));
+          return;
+        }
+        job = done;
+      }
+      if (!job.url) throw new Error('The sound came back empty.');
+      const sfxMediaId = await saveMedia(await fetchRender(cfg, job.url), 'sound');
+      host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxMediaId }));
+    } catch {
+      host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxState: 'failed' }));
+    } finally {
+      sounding.delete(key);
+    }
+  });
 }
 
 const running = new Map<string, string>();

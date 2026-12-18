@@ -61,7 +61,48 @@ export function createBroll(cfg) {
     return data;
   }
 
+  const sfxModel = cfg.falSfxModel || 'mirelo-ai/sfx2.0/video-to-audio';
+
   return {
+    /** Premium sound effects run on fal: sound made from what's in the clip. */
+    canSfx() {
+      return !!cfg.falKey;
+    },
+
+    /**
+     * Start sound effects for one finished b-roll clip (a link the provider can read).
+     * @param {{ videoUrl: string, prompt?: string, durationSec: number }} job
+     */
+    async sfx(job) {
+      if (!cfg.falKey) throw new ProviderError('Sound effects are not set up on this server.', 501, 'NO_SFX');
+      const videoUrl = String(job.videoUrl ?? '');
+      if (!/^https:\/\//.test(videoUrl)) throw new ProviderError('Sound effects need the clip at a public https link.', 400);
+      const q = await fal('POST', FAL_QUEUE + sfxModel, {
+        video_url: videoUrl,
+        text_prompt: String(job.prompt ?? '').trim().slice(0, 500) || undefined,
+        negative_prompt: 'music, singing, speech, talking',
+        preserve_speech: false,
+        duration: clamp(Number(job.durationSec) || 5, 1, 30),
+        num_samples: 1,
+        upload_audio_format: 'mp3',
+      });
+      return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued' };
+    },
+
+    async sfxStatus(id) {
+      if (!id.startsWith('f:')) throw new ProviderError('Unknown sound job.', 404);
+      const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
+      const s = await fal('GET', statusUrl);
+      const word = String(s.status ?? '').toUpperCase();
+      if (word === 'COMPLETED') {
+        const out = await fal('GET', responseUrl);
+        const url = out?.audio?.[0]?.url;
+        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The sound came back empty.' };
+      }
+      if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The sound effects failed.' };
+      return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
+    },
+
     /** Which b-roll models this server can run. */
     models() {
       const out = [];

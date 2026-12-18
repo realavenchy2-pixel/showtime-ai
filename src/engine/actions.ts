@@ -1097,6 +1097,28 @@ export function toggleEffect(p: Project, effect: FxEffectId, on?: boolean): Proj
   return { ...p, fx: { ...p.fx, effects: { ...p.fx.effects, [effect]: on ?? !p.fx.effects[effect] } } };
 }
 
+/**
+ * Premium sound effects on the cutaways: each b-roll clip gets sound made from what's in it (a car
+ * pulling off, rain, a crowd), mixed under the song while the cutaway plays. Open until the edit locks.
+ */
+export function setSfx(p: Project, on: boolean): Project {
+  if (p.final.locked || !!p.fx.sfx === on) return p;
+  return { ...p, fx: { ...p.fx, sfx: on } };
+}
+
+/** A cutaway's sound effects: being made, made (saved on this device), or didn't work. */
+export function setBrollSfx(p: Project, ideaId: string, patch: { sfxMediaId?: string; sfxState?: 'making' | 'failed' }): Project {
+  if (!p.broll.ideas.some((i) => i.id === ideaId)) return p;
+  const ideas = p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, sfxMediaId: patch.sfxMediaId ?? i.sfxMediaId, sfxState: patch.sfxMediaId ? undefined : patch.sfxState } : i));
+  return { ...p, broll: { ...p.broll, ideas } };
+}
+
+/** Cutaways that could get sound effects and don't have them yet: generated clips with a link the server can read. */
+export function sfxToMake(p: Project): BrollIdea[] {
+  if (!p.fx.sfx) return [];
+  return p.broll.ideas.filter((i) => i.keep && i.at !== undefined && !i.clipId && !!i.url && !i.sfxMediaId && i.sfxState !== 'making');
+}
+
 /** The director assembles the edit: cut, b-roll and effects on the beat grid. */
 export function buildEdit(p: Project, opts: { external?: boolean } = {}): Project {
   if (p.job || p.final.locked) return p;

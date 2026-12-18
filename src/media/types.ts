@@ -2,7 +2,7 @@
 
 import type { Section } from '@/engine/types';
 
-export type MediaKind = 'song' | 'take' | 'clip' | 'ref' | 'export';
+export type MediaKind = 'song' | 'take' | 'clip' | 'ref' | 'export' | 'sound';
 
 /** What the recorder hands back when a take stops. */
 export interface Recording {

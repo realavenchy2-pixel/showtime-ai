@@ -460,6 +460,22 @@ describe('B-roll', () => {
     expect(fetch.calls.at(-1).body.duration).toBe(30);
   });
 
+  it('makes sound effects from a finished clip on fal, effects only, one sample', async () => {
+    const fetch = fakeFetch({
+      'POST queue.fal.run/mirelo-ai/sfx2.0/video-to-audio': { request_id: 's1', status_url: 'https://queue.fal.run/mirelo-ai/sfx2.0/requests/s1/status', response_url: 'https://queue.fal.run/mirelo-ai/sfx2.0/requests/s1' },
+      'GET /requests/s1/status': { status: 'COMPLETED' },
+      'GET /requests/s1': { model: 'sfx-2.0', audio: [{ url: 'https://v3b.fal.media/files/sfx.mp3', content_type: 'audio/mpeg' }] },
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    expect(broll.canSfx()).toBe(true);
+    const started = await broll.sfx({ videoUrl: 'https://v3b.fal.media/files/muse.mp4', prompt: 'Rain on a car window', durationSec: 6 });
+    expect(started.status).toBe('queued');
+    expect(fetch.calls[0].body).toMatchObject({ video_url: 'https://v3b.fal.media/files/muse.mp4', text_prompt: 'Rain on a car window', preserve_speech: false, duration: 6, num_samples: 1 });
+    expect(await broll.sfxStatus(started.id)).toEqual({ id: started.id, status: 'ready', url: 'https://v3b.fal.media/files/sfx.mp3' });
+    await expect(broll.sfx({ videoUrl: 'data:video/mp4;base64,AAAA', durationSec: 5 })).rejects.toThrow(/https/);
+    expect(createBroll({ fetch }).canSfx()).toBe(false);
+  });
+
   it('takes the Higgsfield key as one value or as an id and secret, and passes its clips through', async () => {
     const app = createApp({ HF_API_KEY_ID: 'kid', HF_API_KEY_SECRET: 'sec', SHOWTIME_APP_KEY: 'door' }, { fetch: fakeFetch({ 'GET cdn.higgsfield.ai': 'video-bytes' }) });
     const caps = await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json();

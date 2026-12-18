@@ -357,6 +357,9 @@ export interface BrollIdea {
   remoteId?: string;
   url?: string;
   mediaId?: string;
+  /** Premium sound effects for this cutaway, made from the clip itself and mixed under the song. */
+  sfxMediaId?: string;
+  sfxState?: 'making' | 'failed';
 }
 
 export type FxPackId = 'drill' | 'trapHype' | 'melodic' | 'boomBap' | 'dark' | 'copied';
@@ -391,6 +394,8 @@ export interface FxPlan {
   copied?: CopiedFx;
   intensity: FxIntensity;
   effects: Record<FxEffectId, boolean>;
+  /** Premium sound effects on the cutaways, under the song. */
+  sfx?: boolean;
 }
 
 /** One effect hit on the timeline. The player and the exporter both read these. */

@@ -49,7 +49,7 @@ import {
   type ServerCaps,
   type ServerConfig,
 } from "./client";
-import { pickUp, type RunnerHost } from "./runner";
+import { pickUp, runSfx, type RunnerHost } from "./runner";
 import { plainWords } from "@/engine/whitelabel";
 
 // The app's connection to the studio server: whether one is connected, what it can run,
@@ -270,6 +270,18 @@ export function directorCallToken(projectId: string, castId?: string): Promise<{
   const cfg = studioFor(projectId);
   if (!cfg) return Promise.reject(new StudioError("The studio server isn't connected.", 0, "UNREACHABLE"));
   return openDirectorCall(cfg, { castId });
+}
+
+/** Premium sound effects can be made for this video's cutaways. */
+export function canMakeSfx(projectId: string): boolean {
+  return !!studioFor(projectId) && !!useServer.getState().caps?.sfx;
+}
+
+/** Makes sound effects for every kept cutaway that has a clip and no sound yet. */
+export function makeSoundEffects(projectId: string): void {
+  const cfg = studioFor(projectId);
+  if (!cfg || !useServer.getState().caps?.sfx) return;
+  void runSfx(host, cfg, projectId).catch(() => undefined);
 }
 
 function thinkingOn(projectId: string, on: boolean): void {

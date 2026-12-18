@@ -29,6 +29,8 @@ export interface ServerCaps {
   ok: boolean;
   switch: { provider: string; mode?: string; model?: string; maxFrames?: number; maxRefs?: number; resolutions?: number[]; note?: string; error?: string } | null;
   broll: BrollModel[];
+  /** Premium sound effects for cutaways. Missing on older servers. */
+  sfx?: boolean;
   /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. Missing on older servers. */
   director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean } | null;
   references: boolean;
@@ -206,6 +208,15 @@ export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: 
 
 export function brollStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/broll/${encodeURIComponent(id)}`);
+}
+
+/** Sound effects made from one finished b-roll clip (its provider link). */
+export function startSfx(cfg: ServerConfig, job: { videoUrl: string; prompt?: string; durationSec: number }): Promise<RemoteJob> {
+  return call(cfg, 'POST', '/v1/sfx', job);
+}
+
+export function sfxStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
+  return call(cfg, 'GET', `/v1/sfx/${encodeURIComponent(id)}`);
 }
 
 /**

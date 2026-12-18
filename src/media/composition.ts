@@ -52,6 +52,8 @@ export interface Composition {
   letterbox: boolean;
   lyrics: LyricLine[];
   kineticLyrics: boolean;
+  /** Premium sound effects under the song: where each starts, how long it plays, and its file on this device. */
+  sfx: { at: number; dur: number; mediaId: string }[];
 }
 
 export function aspectOf(format: Format): number {
@@ -169,6 +171,12 @@ export function buildComposition(p: Project, opts: CompositionOptions = {}): Com
     letterbox: !!pack?.letterbox && (opts.format ?? previewFormat(p)) === '16:9',
     lyrics: song.lyrics,
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
+    sfx: p.fx.sfx
+      ? cutawayWindows(p, 'shown').flatMap((w) => {
+          const idea = p.broll.ideas.find((i) => i.id === w.ideaId);
+          return idea?.sfxMediaId ? [{ at: w.start, dur: w.end - w.start, mediaId: idea.sfxMediaId }] : [];
+        })
+      : [],
   };
 }
 
