@@ -32,7 +32,8 @@ function fakeFetch(routes) {
   return fn;
 }
 
-const toolAnswer = (name, input) => ({ content: [{ type: 'tool_use', name, id: 't1', input }], stop_reason: 'tool_use' });
+// Structured outputs: the answer is JSON in a text block. These models reject forced tool use.
+const jsonAnswer = (out) => ({ content: [{ type: 'text', text: JSON.stringify(out) }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } });
 const JPEG = 'data:image/jpeg;base64,' + btoa('jpeg-bytes');
 
 describe('the director sees', () => {
@@ -47,7 +48,7 @@ describe('the director sees', () => {
 
   it('scouts the walkaround with the smart model and the frames in order', async () => {
     const fetch = fakeFetch({
-      'POST /v1/messages': toolAnswer('scout', {
+      'POST /v1/messages': jsonAnswer({
         spots: [
           { name: ' Basement ', what: 'Low ceiling, concrete walls', light: 'One lamp on the left' },
           { name: 'Backyard', what: 'Wood fence, open sky', use: 'The balloon scene: phone low, sky behind you' },
@@ -64,41 +65,77 @@ describe('the director sees', () => {
     expect(out.pitch).toContain('Paris');
     const sent = fetch.calls[0].body;
     expect(sent.model).toBe('claude-opus-5-5');
-    expect(sent.tool_choice).toEqual({ type: 'tool', name: 'scout' });
+    // Never forced tool use (a 400 on these models): the shape comes from structured outputs.
+    expect(sent.tool_choice).toBeUndefined();
+    expect(sent.tools).toBeUndefined();
+    expect(sent.output_config.format.type).toBe('json_schema');
+    expect(sent.output_config.format.schema.additionalProperties).toBe(false);
+    expect(fetch.calls[0].headers['anthropic-version']).toBe('2026-10-21');
     expect(sent.messages[0].content.filter((b) => b.type === 'image')).toHaveLength(2);
     expect(sent.messages[0].content.at(-1).text).toContain('this my basement');
     await expect(scout({ apiKey: 'ak', fetch }, { project: {}, images: [] })).rejects.toThrow('no frames');
   });
 
   it('reviews a take: keep or again, with a note, never judging sound', async () => {
-    const fetch = fakeFetch({ 'POST /v1/messages': toolAnswer('review', { verdict: 'again', note: 'Take 2, step back two feet, your head is cut off.' }) });
+    const fetch = fakeFetch({ 'POST /v1/messages': jsonAnswer({ verdict: 'again', note: 'Take 2, step back two feet, your head is cut off.' }) });
     const out = await review({ apiKey: 'ak', smartModel: 'claude-fable-5-2', fetch }, { project: {}, take: { n: 2, scene: 1, seconds: 15, plan: { framing: 'medium' } }, images: [JPEG] });
     expect(out).toMatchObject({ verdict: 'again', note: 'Take 2, step back two feet, your head is cut off.' });
     const sent = fetch.calls[0].body;
-    expect(sent.model).toBe('claude-fable-5-2');
+    // Take checks run on the quick model at low effort, not the smart one.
+    expect(sent.model).toBe('claude-sonnet-5-5');
+    expect(sent.output_config.effort).toBe('low');
     const brief = sent.messages[0].content.at(-1).text;
     expect(brief).toContain('take 2 of scene 1');
     expect(brief).toContain('never judge lip sync');
-    // Anything that isn't "again" is a keeper.
-    const odd = fakeFetch({ 'POST /v1/messages': toolAnswer('review', { verdict: 'maybe', note: 'Fine.' }) });
-    expect((await review({ apiKey: 'ak', fetch: odd }, { project: {}, take: {}, images: [JPEG] })).verdict).toBe('keep');
+    // No clear verdict leaves the take unreviewed: never a silent keep.
+    const odd = fakeFetch({ 'POST /v1/messages': jsonAnswer({ verdict: 'maybe', note: 'Fine.' }) });
+    expect(await review({ apiKey: 'ak', fetch: odd }, { project: {}, take: {}, images: [JPEG] })).toMatchObject({ verdict: null, note: '' });
+    // Capitalized enums still count, and the frame the note is about comes back.
+    const keep = fakeFetch({ 'POST /v1/messages': jsonAnswer({ verdict: 'Keep', note: 'Take 1 works.', frame: 1 }) });
+    expect(await review({ apiKey: 'ak', fetch: keep }, { project: {}, take: {}, images: [JPEG] })).toMatchObject({ verdict: 'keep', frame: 1 });
+    // A refusal or a cut-off answer is no verdict either.
+    const refused = fakeFetch({ 'POST /v1/messages': { content: [], stop_reason: 'refusal' } });
+    expect((await review({ apiKey: 'ak', fetch: refused }, { project: {}, take: {}, images: [JPEG] })).verdict).toBeNull();
   });
 
   it('speaks when it is face to face, and plans with the smart model', async () => {
-    const fetch = fakeFetch({ 'POST /v1/messages': toolAnswer('direct', { reply: 'Bet.', commands: [] }) });
+    const fetch = fakeFetch({ 'POST /v1/messages': jsonAnswer({ reply: 'Bet.', commands: [] }) });
     await direct({ apiKey: 'ak', fetch }, { project: {}, text: 'yo', voice: true });
     expect(fetch.calls[0].body.model).toBe('claude-sonnet-5-5');
     expect(fetch.calls[0].body.messages[0].content).toContain('talking out loud');
     await direct({ apiKey: 'ak', fetch }, { project: {}, text: 'basement then paris', task: 'plan', voice: true });
     expect(fetch.calls[1].body.model).toBe('claude-opus-5-5');
     expect(fetch.calls[1].body.messages[0].content).not.toContain('talking out loud');
+    expect(fetch.calls[1].body.output_config.effort).toBe('medium');
+    // The system prompt is cached: the same long text on every call.
+    expect(fetch.calls[0].body.system[0].cache_control).toEqual({ type: 'ephemeral' });
+  });
+
+  it('runs all four tasks without forced tools, and says when nothing usable came back', async () => {
+    const answers = [jsonAnswer({ reply: 'On it.', commands: [{ type: 'setFxPack', pack: 'drill' }, { type: 'nope' }] })];
+    const fetch = fakeFetch({ 'POST /v1/messages': () => answers.shift() ?? jsonAnswer({ reply: 'Again.', commands: [] }) });
+    const chat = await direct({ apiKey: 'ak', fetch }, { project: {}, text: 'make it drill' });
+    expect(chat).toMatchObject({ reply: 'On it.', commands: [{ type: 'setFxPack', pack: 'drill' }] });
+    expect(chat.degraded).toBeUndefined();
+    for (const call of fetch.calls) expect(call.body.tool_choice).toBeUndefined();
+    // Cut off twice: one retry with more room, then a degraded answer with no commands.
+    const cut = fakeFetch({ 'POST /v1/messages': { content: [{ type: 'text', text: '{"reply":"Lay' }], stop_reason: 'max_tokens' } });
+    const out = await direct({ apiKey: 'ak', fetch: cut }, { project: {}, text: 'yo', task: 'plan' });
+    expect(out).toMatchObject({ reply: '', commands: [], degraded: true });
+    expect(cut.calls).toHaveLength(2);
+    expect(cut.calls[1].body.max_tokens).toBe(cut.calls[0].body.max_tokens * 2);
+    // Not JSON at all: degraded, nothing applied.
+    const junk = fakeFetch({ 'POST /v1/messages': { content: [{ type: 'text', text: 'Sure thing!' }], stop_reason: 'end_turn' } });
+    expect(await direct({ apiKey: 'ak', fetch: junk }, { project: {}, text: 'yo' })).toMatchObject({ degraded: true, commands: [] });
+    // The walkaround with nothing usable asks to walk again.
+    await expect(scout({ apiKey: 'ak', fetch: junk }, { project: {}, images: [JPEG] })).rejects.toThrow('Walk me around');
   });
 
   it('keeps a real spot only as a custom place, and the stage line only on switched scenes', () => {
     expect(
       cleanCommands([
         { type: 'setLook', section: 'Scene 1', location: 'custom', prompt: 'Your basement.', real: true, spot: ' Basement ', stage: 'ignored' },
-        { type: 'setLook', section: 'Scene 2', location: 'custom', prompt: 'Paris at night.', spot: 'Backyard', stage: ' Phone low, sky behind you. ' },
+        { type: 'setLook', section: 'Scene 2', location: 'custom', prompt: 'Paris at night.', spot: 'Backyard', staging: ' Phone low, sky behind you. ' },
         { type: 'setLook', section: 'Scene 3', location: 'beach', real: true },
       ]),
     ).toEqual([
@@ -168,9 +205,9 @@ describe('the studio server, for the director', () => {
   it('routes the walkaround, the take check, the cast and the call, and never names a provider', async () => {
     const fetch = fakeFetch({
       'POST /v1/messages': ({ body }) =>
-        body.tools[0].name === 'scout'
-          ? toolAnswer('scout', { spots: [{ name: 'Basement', what: 'Dark' }], pitch: 'Claude thinks the basement works. Muse Video 2 does the b-roll.' })
-          : toolAnswer('review', { verdict: 'keep', note: 'Take 1 is a keeper.' }),
+        body.output_config.format.schema.required.includes('spots')
+          ? jsonAnswer({ spots: [{ name: 'Basement', what: 'Dark' }], pitch: 'Claude thinks the basement works. Muse Video 2 does the b-roll.' })
+          : jsonAnswer({ verdict: 'keep', note: 'Take 1 is a keeper.' }),
       'GET /v1/personas?': { data: [{ id: 'p1', name: 'Dre', avatar: { id: 'a1', renderStyle: 'realistic' }, voice: { id: 'v1' } }] },
       'POST /v1/auth/session-token': { sessionToken: 'jwt' },
     });

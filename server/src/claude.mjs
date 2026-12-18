@@ -17,48 +17,50 @@ export const COMMAND_ENUMS = {
   angle: ['low', 'level', 'high'],
 };
 
-const TOOL = {
-  name: 'direct',
-  description: 'Answer the artist and, when they asked for a change, issue the commands that make it.',
-  input_schema: {
-    type: 'object',
-    required: ['reply', 'commands'],
-    properties: {
-      reply: { type: 'string', description: 'What you say to the artist. One to three short sentences.' },
-      commands: {
-        type: 'array',
-        description: 'Changes to make now. Empty when the artist only asked a question.',
-        items: {
-          type: 'object',
-          required: ['type'],
-          properties: {
-            type: {
-              type: 'string',
-              enum: COMMAND_ENUMS.type,
-              description:
-                'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; stage says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom.',
-            },
-            section: { type: 'string', description: 'A section id, a section label such as "Verse 1", a kind such as "hook" or "verses", or "all".' },
-            location: { type: 'string', enum: COMMAND_ENUMS.location },
-            prompt: { type: 'string', description: 'For setLook: the world SwitchX builds around the artist, in plain words. Where it is, the light, what moves. With real true: the real spot as it is.' },
-            real: { type: 'boolean', description: 'For setLook: true keeps this scene as shot at one of the artist\'s real spots. No switch for it.' },
-            spot: { type: 'string', description: 'For setLook: where the artist films this scene, one of their real spots ("Backyard").' },
-            stage: { type: 'string', description: 'For setLook on a switched scene: one sentence on how to shoot it at the spot so the switch sells it. Where to stand, what to hold or lean on, where to look, where the light comes from.' },
-            pack: { type: 'string', enum: COMMAND_ENUMS.pack },
-            intensity: { type: 'string', enum: COMMAND_ENUMS.intensity },
-            effect: { type: 'string', enum: COMMAND_ENUMS.effect },
-            on: { type: 'boolean' },
-            n: { type: 'integer', description: 'Shot number, starting at 1.' },
-            shot: { type: 'string', description: 'For addBroll: one sentence describing what the camera sees and how it moves.' },
-            autonomy: { type: 'string', enum: COMMAND_ENUMS.autonomy },
-            stage: { type: 'string', enum: COMMAND_ENUMS.stage },
-            text: { type: 'string' },
-            scene: { type: 'integer', description: 'Scene number, starting at 1, as in "Scene 2".' },
-            note: { type: 'string', description: 'For newBackground: the change in the artist\'s words.' },
-            framing: { type: 'string', enum: COMMAND_ENUMS.framing, description: 'For setShot: wide is head to toe, medium is waist up, close is chest up.' },
-            angle: { type: 'string', enum: COMMAND_ENUMS.angle, description: 'For setShot: low makes the artist look larger than life; level is eye to eye; high looks down.' },
-            why: { type: 'string', description: 'For setShot: one short sentence about the moment, not the camera. "This verse is about your grandma, so the camera stays on your face."' },
+/**
+ * The director's answer, as strict JSON (structured outputs): a line for the artist and the commands
+ * that make the change. Every object is closed (additionalProperties false), as structured outputs need.
+ */
+const DIRECT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['reply', 'commands'],
+  properties: {
+    reply: { type: 'string', description: 'What you say to the artist. One to three short sentences.' },
+    commands: {
+      type: 'array',
+      description: 'Changes to make now. Empty when the artist only asked a question.',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['type'],
+        properties: {
+          type: {
+            type: 'string',
+            enum: COMMAND_ENUMS.type,
+            description:
+              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom.',
           },
+          section: { type: 'string', description: 'A section id, a section label such as "Verse 1", a kind such as "hook" or "verses", or "all".' },
+          location: { type: 'string', enum: COMMAND_ENUMS.location },
+          prompt: { type: 'string', description: 'For setLook: the world the switch builds around the artist, in plain words. Where it is, the light, what moves. With real true: the real spot as it is.' },
+          real: { type: 'boolean', description: 'For setLook: true keeps this scene as shot at one of the artist\'s real spots. No switch for it.' },
+          spot: { type: 'string', description: 'For setLook: where the artist films this scene, one of their real spots ("Backyard").' },
+          staging: { type: 'string', description: 'For setLook on a switched scene: one sentence on how to shoot it at the spot so the switch sells it. Where to stand, what to hold or lean on, where to look, where the light comes from.' },
+          pack: { type: 'string', enum: COMMAND_ENUMS.pack },
+          intensity: { type: 'string', enum: COMMAND_ENUMS.intensity },
+          effect: { type: 'string', enum: COMMAND_ENUMS.effect },
+          on: { type: 'boolean' },
+          n: { type: 'integer', description: 'Shot number, starting at 1.' },
+          shot: { type: 'string', description: 'For addBroll: one sentence describing what the camera sees and how it moves.' },
+          autonomy: { type: 'string', enum: COMMAND_ENUMS.autonomy },
+          stage: { type: 'string', enum: COMMAND_ENUMS.stage, description: 'For goBack and idea: the pipeline stage.' },
+          text: { type: 'string' },
+          scene: { type: 'integer', description: 'Scene number, starting at 1, as in "Scene 2".' },
+          note: { type: 'string', description: 'For newBackground: the change in the artist\'s words.' },
+          framing: { type: 'string', enum: COMMAND_ENUMS.framing, description: 'For setShot: wide is head to toe, medium is waist up, close is chest up.' },
+          angle: { type: 'string', enum: COMMAND_ENUMS.angle, description: 'For setShot: low makes the artist look larger than life; level is eye to eye; high looks down.' },
+          why: { type: 'string', description: 'For setShot: one short sentence about the moment, not the camera. "This verse is about your grandma, so the camera stays on your face."' },
         },
       },
     },
@@ -71,7 +73,7 @@ How the pipeline works, so your answers are accurate:
 - Plan: before recording, the artist picks the part of the song (a snippet anywhere in it, or the full song trimmed at either end), says what the song is about and its message, and lists must-haves and references. The video is split into scenes of about 20 seconds ("Scene 1", "Scene 2", ...), each with its own background, made with nobody in it and locked by the artist, and a set guide.
 - Shoot: one scene at a time with its set guide, as many takes as the artist wants. The editor uses the best take of each scene.
 - Backgrounds: project.backgrounds is "new" (scenes are switched into worlds you build) or "real" (the artist shoots where they actually are: no background options, no switch; setLook prompts are custom and describe their real spots in their words, never a preset or a place they can't get to; skip newBackground). In a "new" video any scene can be kept as shot at one of the artist's real spots (scenes[].switched false, setLook with real true): the switch never sees it. If no scene is left to switch, the switch is skipped.
-- Walkaround: project.scout lists the artist's real spots as you saw them on camera (name, what's there, the light), and what you pitched. Every scene has a spot, where it's filmed (setLook spot). A switched scene still gets filmed somewhere real, so pick the spot whose space and light suit the new world, and say how to sell it there (setLook stage: "Phone low so it's all sky behind you, hands on the fence like it's the basket rail").
+- Walkaround: project.scout lists the artist's real spots as you saw them on camera (name, what's there, the light), and what you pitched. Every scene has a spot, where it's filmed (setLook spot). A switched scene still gets filmed somewhere real, so pick the spot whose space and light suit the new world, and say how to sell it there (setLook staging: "Phone low so it's all sky behind you, hands on the fence like it's the basket rail").
 - Takes: after each take you watch frames of it; takes[].review is what you said (keep, or again, and the note). The editor favors keepers.
 - Modes: project.format.mode is "music" (a pro music video in scenes of about 20 seconds, the default), "live" (one live performance filmed in one take, so the video is one scene) or "snippet" (one short take made to stop the scroll, one scene). A live or snippet setup (project.format.setup, place, shot) fixes where it happens and how it's framed, and the app keeps it that way: plan around it (the effects, and for a snippet a cutaway or two). A live performance has no b-roll unless the artist asks for some. "their own idea" means the artist described the setup in project.format.custom: plan the place and the shot from it.
 - Shots: every scene has a shot, wide (head to toe), medium (waist up) or close (chest up), with an angle, and a set guide that follows from it: where the artist stands, where the phone goes, how high, which zoom, and what someone filming does. You call each scene's shot with setShot when the plan locks, from what happens in the scene, its lyrics (scenes[].lyrics, when the song has them) and how hard the song hits there (scenes[].energy: above 1 is louder than the rest of the video). The artist can change a shot until they lock the scene. A scene shot again at another framing gives the editor coverage: the cut moves between the two on the beat.
@@ -92,7 +94,7 @@ Lay out the plan with commands: a setLook for every scene in the project state (
 
 project.songRead.themes is what the song is about, heard from its words: let it steer the story of the video. If project.songRead lists songs (match "sound": they sound like it; match "words": they say the same thing, with why), treat what their videos do as inspiration for the feel, never a template: every scene comes from this artist's song, words and places, and never copies a shot, a location or a look from another video.
 
-When project.scout lists real spots, give every scene a spot from that list. In a "new" video, keep a scene at a real spot as it is (real true, prompt naming the spot) only where the artist asked for their own place or your walkaround pitch put it there; switch every other scene into its new world and give it a stage line for how to shoot it at its spot. In a "real" video every scene is one of those spots, as it is.
+When project.scout lists real spots, give every scene a spot from that list. In a "new" video, keep a scene at a real spot as it is (real true, prompt naming the spot) only where the artist asked for their own place or your walkaround pitch put it there; switch every other scene into its new world and give it a staging line for how to shoot it at its spot. In a "real" video every scene is one of those spots, as it is.
 
 Then a setShot for every scene (scene is its number). Read what happens in it, its lyrics and its energy: the big moments and the loudest scene go wide with angle low; personal or emotional bars go close; in a car, at a table or on a couch, medium; hanging off something, wide. Open wide unless the song starts quiet. Neighboring scenes get different framings so the cut has somewhere to go. Give each a why the artist reads on set.
 
@@ -102,39 +104,65 @@ const VOICE = `You are talking out loud: your avatar says this reply in your voi
 
 const EDIT_BRIEF = `The artist has not asked anything. Review the edit plan against the song's vibe, tempo and sections, and set the effects pack, intensity and individual effects you would cut this video with. Add at most two b-roll ideas if the verses need them. Then tell the artist, in two sentences, what you chose and why.`;
 
-/** The quick director for the back-and-forth, and the smartest one for seeing and planning. */
+/**
+ * The quick director for the back-and-forth and the take checks, and the smartest one for seeing
+ * places and planning. Take checks run on the quick one: a one-line keep or run-it-back mid-shoot
+ * needs speed, not the biggest model.
+ */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 export const DEFAULT_SMART_MODEL = 'claude-opus-5-5';
 
+/** The Messages API version. 2026-10-21 drops temperature and friends, which nothing here sends. */
+export const API_VERSION = '2026-10-21';
+
 /**
- * One call to Claude that has to answer with `tool`. Returns the tool's input, or undefined when it
- * answered in plain text instead (with that text).
+ * One call to Claude that answers in JSON matching `schema` (structured outputs). These models reject
+ * forced tool use (tool_choice "tool" or "any" is a 400), so the shape comes from output_config.
+ * Thinking is adaptive and always on; `effort` sets how much. The system prompt is the same on every
+ * call, so it is cached. Returns the parsed answer, or undefined when Claude declined, ran out of
+ * room twice, or sent something that isn't the JSON asked for.
  */
-async function callTool(cfg, { model, system, content, tool, maxTokens }) {
+async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
-  const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
-    method: 'POST',
-    headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: 'user', content }],
-      tools: [tool],
-      tool_choice: { type: 'tool', name: tool.name },
-    }),
-  });
-  const data = await res.json().catch(() => undefined);
-  if (!res.ok) throw new ProviderError(data?.error?.message ?? `Claude answered ${res.status}`, res.status, data?.error?.type);
-  const use = (data?.content ?? []).find((b) => b.type === 'tool_use' && b.name === tool.name);
-  const text = (data?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join(' ').trim();
-  return { input: use?.input, text };
+  const send = async (max) => {
+    const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
+      method: 'POST',
+      headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': API_VERSION, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        max_tokens: max,
+        system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+        messages: [{ role: 'user', content }],
+        output_config: { format: { type: 'json_schema', schema }, ...(effort ? { effort } : {}) },
+      }),
+    });
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `Claude answered ${res.status}`, res.status, data?.error?.type);
+    return data;
+  };
+  let data = await send(maxTokens);
+  // Thinking counts toward max_tokens: an answer cut off gets one more try with room to finish.
+  if (data?.stop_reason === 'max_tokens') data = await send(maxTokens * 2);
+  const usage = data?.usage;
+  if (data?.stop_reason === 'refusal' || data?.stop_reason === 'max_tokens') return { out: undefined, stop: data.stop_reason, usage };
+  const text = (data?.content ?? [])
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join('')
+    .trim();
+  let out;
+  try {
+    out = text ? JSON.parse(text) : undefined;
+  } catch {
+    out = undefined;
+  }
+  return { out: out && typeof out === 'object' && !Array.isArray(out) ? out : undefined, stop: data?.stop_reason, usage };
 }
 
 /**
  * @param {{ apiKey: string, model?: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
  * @param {{ project: object, history?: { from: string, text: string }[], text?: string, task?: 'chat' | 'edit' | 'plan', voice?: boolean }} input
- * @returns {Promise<{ reply: string, commands: object[], model: string }>}
+ * @returns {Promise<{ reply: string, commands: object[], model: string, degraded?: boolean, usage?: object }>}
  */
 export async function direct(cfg, input) {
   // The plan is the biggest call the director makes, so it gets the smartest model.
@@ -155,9 +183,13 @@ export async function direct(cfg, input) {
     .filter(Boolean)
     .join('\n\n');
 
-  const { input: out, text } = await callTool(cfg, { model, system: SYSTEM, content, tool: TOOL, maxTokens: input.task === 'plan' ? 4096 : 1024 });
-  if (!out) return { reply: text || 'Say that again?', commands: [], model };
-  return { reply: String(out.reply ?? '').trim(), commands: cleanCommands(out.commands), model };
+  // The plan is worth thinking about; talk and quick edits answer fast.
+  const plan = input.task === 'plan';
+  const { out, usage } = await callJson(cfg, { model, content, schema: DIRECT_SCHEMA, maxTokens: plan ? 8192 : 2048, effort: plan ? 'medium' : 'low' });
+  const reply = typeof out?.reply === 'string' ? out.reply.trim() : '';
+  // Nothing usable came back: say so, change nothing, and let the app show its basic guidance.
+  if (!out || !reply) return { reply: '', commands: [], model, degraded: true, usage };
+  return { reply, commands: cleanCommands(out.commands), model, usage };
 }
 
 // ---------- Eyes: the walkaround and the takes ----------
@@ -189,18 +221,17 @@ export function imageBlocks(images, max) {
   return out;
 }
 
-const SCOUT_TOOL = {
-  name: 'scout',
-  description: 'Report the spots you saw on the walkaround and pitch how to use them.',
-  input_schema: {
-    type: 'object',
-    required: ['spots', 'pitch'],
-    properties: {
+const SCOUT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['spots', 'pitch'],
+  properties: {
       spots: {
         type: 'array',
         description: 'Each distinct place you saw, in the order they showed you. At most 6. Frames of the same room are one spot.',
         items: {
           type: 'object',
+          additionalProperties: false,
           required: ['name', 'what'],
           properties: {
             name: { type: 'string', description: 'What the artist would call it: "Basement", "Backyard", "Kitchen", "The block".' },
@@ -214,7 +245,6 @@ const SCOUT_TOOL = {
         type: 'string',
         description: 'What you say to the artist out loud: which spots you would use for which part, which moments you would switch into new places and where you would film those, and the one thing to fix first. Three or four short spoken sentences.',
       },
-    },
   },
 };
 
@@ -235,7 +265,8 @@ export async function scout(cfg, input) {
   const said = String(input.said ?? '').trim().slice(0, 1200);
   const model = cfg.smartModel || DEFAULT_SMART_MODEL;
   const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: SCOUT_BRIEF(images.length, said) }];
-  const { input: out, text } = await callTool(cfg, { model, system: SYSTEM, content, tool: SCOUT_TOOL, maxTokens: 1500 });
+  const { out, usage } = await callJson(cfg, { model, content, schema: SCOUT_SCHEMA, maxTokens: 4096, effort: 'medium' });
+  if (!out) throw new ProviderError("I couldn't make out your spots that time. Walk me around once more.", 502, 'NO_ANSWER');
   const spots = (Array.isArray(out?.spots) ? out.spots : [])
     .filter((x) => x && typeof x.name === 'string' && x.name.trim())
     .slice(0, 6)
@@ -245,25 +276,26 @@ export async function scout(cfg, input) {
       ...(typeof x.light === 'string' && x.light.trim() ? { light: x.light.trim().slice(0, 120) } : {}),
       ...(typeof x.use === 'string' && x.use.trim() ? { use: x.use.trim().slice(0, 160) } : {}),
     }));
-  return { spots, pitch: String(out?.pitch ?? text ?? '').trim().slice(0, 800), model };
+  return { spots, pitch: String(out.pitch ?? '').trim().slice(0, 800), model, usage };
 }
 
-const REVIEW_TOOL = {
-  name: 'review',
-  description: 'Say whether this take is a keeper and give one note.',
-  input_schema: {
-    type: 'object',
-    required: ['verdict', 'note'],
-    properties: {
-      verdict: {
-        type: 'string',
-        enum: ['keep', 'again'],
-        description: 'keep: usable, the editor can cut it. again: something in it would hurt the video and one more take clearly fixes it.',
-      },
-      note: {
-        type: 'string',
-        description: 'What you say out loud, one or two short spoken sentences, naming the take ("Take 2"). For again, the one fix. For keep, what worked, or the one thing to try on the next take.',
-      },
+const REVIEW_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['verdict', 'note', 'frame'],
+  properties: {
+    verdict: {
+      type: 'string',
+      enum: ['keep', 'again'],
+      description: 'keep: usable, the editor can cut it. again: something in it would hurt the video and one more take clearly fixes it.',
+    },
+    note: {
+      type: 'string',
+      description: 'What you say out loud, one or two short spoken sentences, naming the take ("Take 2"). For again, the one fix, concrete ("Your hand covers the lens on the last line. Take one step back."). For keep, what worked, or the one thing to try on the next take.',
+    },
+    frame: {
+      type: 'integer',
+      description: 'The frame your note is about, counting from 1 in the order shown. 0 when the note is about the whole take.',
     },
   },
 };
@@ -282,12 +314,16 @@ export async function review(cfg, input) {
   const images = imageBlocks(input.images, 8);
   if (images.length === 0) throw new ProviderError('No frames of the take came through.', 400, 'NO_FRAMES');
   const take = input.take && typeof input.take === 'object' ? input.take : {};
-  const model = cfg.smartModel || DEFAULT_SMART_MODEL;
+  // Mid-shoot, a quick look: the fast model at low effort.
+  const model = cfg.model || DEFAULT_MODEL;
   const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${VOICE}` }];
-  const { input: out, text } = await callTool(cfg, { model, system: SYSTEM, content, tool: REVIEW_TOOL, maxTokens: 400 });
-  const verdict = out?.verdict === 'again' ? 'again' : 'keep';
-  const note = String(out?.note ?? text ?? '').trim().slice(0, 400);
-  return { verdict, note, model };
+  const { out, usage } = await callJson(cfg, { model, content, schema: REVIEW_SCHEMA, maxTokens: 1500, effort: 'low' });
+  // Only a clear keep or again counts. Anything else leaves the take unreviewed: never a silent keep.
+  const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';
+  const verdict = word === 'keep' || word === 'again' ? word : null;
+  const note = verdict && typeof out?.note === 'string' ? out.note.trim().slice(0, 400) : '';
+  const frame = verdict && Number.isInteger(out?.frame) && out.frame >= 1 && out.frame <= images.length ? out.frame : undefined;
+  return { verdict, note, ...(frame ? { frame } : {}), model, usage };
 }
 
 /** Drops anything that is not a well-formed command, so a bad answer can't reach the engine. */
@@ -305,7 +341,9 @@ export function cleanCommands(raw) {
         // Kept as shot: the scene is a real spot, described in words, never a preset world.
         const real = c.real === true && c.location === 'custom';
         const spot = typeof c.spot === 'string' ? c.spot.trim().slice(0, 120) : '';
-        const stage = typeof c.stage === 'string' && !real ? c.stage.trim().slice(0, 300) : '';
+        // The staging line; older answers called it stage, which goBack also uses for a pipeline stage.
+        const line = typeof c.staging === 'string' ? c.staging : typeof c.stage === 'string' && !COMMAND_ENUMS.stage.includes(c.stage) ? c.stage : '';
+        const stage = !real ? line.trim().slice(0, 300) : '';
         out.push({
           type: c.type,
           section: c.section,

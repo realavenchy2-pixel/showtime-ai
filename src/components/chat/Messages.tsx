@@ -12,6 +12,7 @@ import { coverFor } from '@/lib/preview';
 import { color, radius, space } from '@/theme/tokens';
 
 import { Frame } from '../Frame';
+import { MediaImage } from '../MediaImage';
 import { T } from '../T';
 
 export function DirectorLine({ message, project, showAvatar }: { message: Message; project: Project; showAvatar: boolean }) {
@@ -31,6 +32,7 @@ export function DirectorLine({ message, project, showAvatar }: { message: Messag
           </T>
         ) : null}
         <T v="body">{message.text}</T>
+        {message.frameMediaId ? <MediaImage mediaId={message.frameMediaId} style={styles.frame} label="The frame this note is about" /> : null}
         {message.attachment ? <Attachment kind={message.attachment} project={project} /> : null}
       </View>
     </View>
@@ -241,6 +243,7 @@ function ShotsSummary({ project }: { project: Project }) {
 }
 
 const styles = StyleSheet.create({
+  frame: { width: 200, aspectRatio: 16 / 9, borderRadius: radius.m, marginTop: space.s, backgroundColor: color.flat },
   director: {
     flexDirection: 'row',
     gap: space.m,

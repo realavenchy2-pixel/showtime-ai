@@ -865,11 +865,23 @@ export function setScout(p: Project, scout: Omit<Scout, 'at'>, now = Date.now())
 }
 
 /** The director watched a take. A keeper climbs in the editor's pick; "run it back" drops. The note goes in the chat. */
-export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again'; note: string }, now = Date.now()): Project {
+export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again' | null; note: string; frameMediaId?: string }, now = Date.now()): Project {
+  // No clear verdict: the take stays unreviewed, never a silent keep.
   if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
+  const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
-  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict: review.verdict, note, at: now } } : t)) };
-  return note ? post(next, 'director', note, { stage: 'shoot' }) : next;
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now } } : t)) };
+  return note ? post(next, 'director', note, { stage: 'shoot', ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
+}
+
+/**
+ * The live director didn't answer, so the built-in one did. Said once in a row, so the artist knows
+ * the guidance is basic until the connection is back.
+ */
+export function noteBasicGuidance(p: Project): Project {
+  const last = p.messages.at(-1);
+  if (last?.basic || p.messages.slice(-4).some((m) => m.basic)) return p;
+  return post(p, 'system', "The live director didn't answer, so this is basic guidance until it's back.", { basic: true });
 }
 
 export function addLookRef(p: Project, sectionId: string, ref: Omit<RefImage, 'id'>): Project {

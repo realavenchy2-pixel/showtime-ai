@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addTake, buildShots, createProject, finishShooting, setScout, setSceneSwitch, setTakeReview, settle } from '../actions';
+import { addTake, buildShots, createProject, finishShooting, noteBasicGuidance, setScout, setSceneSwitch, setTakeReview, settle } from '../actions';
 import { applyCommand, settleAuto } from '../agent';
 import { lockPlan } from '../brief';
 import { callOpener } from '../director';
@@ -145,5 +145,22 @@ describe('switch previews', () => {
     expect(previewDue(q, { ...s, takeId: 'another-take' })).toBe(true);
     expect(previewDue(q, { ...s, location: { ...s.location!, id: 'another-bg' } })).toBe(true);
     expect(setPreview(q, s.scene, undefined).previews).toEqual({});
+  });
+});
+
+describe('when the live director falls short', () => {
+  it('leaves a take unreviewed without a clear verdict, and carries the frame behind a note', () => {
+    let p = shootAll(locked());
+    const take = p.takes[0];
+    expect(setTakeReview(p, take.id, { verdict: null, note: 'Hmm.' })).toBe(p);
+    p = setTakeReview(p, take.id, { verdict: 'again', note: 'Your hand covers the lens on the last line.', frameMediaId: 'ref-frame' });
+    expect(p.takes[0].review?.verdict).toBe('again');
+    expect(p.messages.at(-1)).toMatchObject({ from: 'director', frameMediaId: 'ref-frame' });
+  });
+
+  it('says basic guidance once in a row, not on every line', () => {
+    const p = noteBasicGuidance(fresh());
+    expect(p.messages.at(-1)).toMatchObject({ from: 'system', basic: true });
+    expect(noteBasicGuidance(p)).toBe(p);
   });
 });

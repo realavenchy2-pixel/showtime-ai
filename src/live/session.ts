@@ -3,6 +3,7 @@ import { create } from "zustand";
 import {
   addUserMessage,
   approvePlan,
+  noteBasicGuidance,
   connectLive,
   resumeSwitch,
   setScout,
@@ -407,7 +408,10 @@ export async function reviewTake(projectId: string, takeId: string): Promise<voi
       take: { n, scene: take.scene === undefined ? undefined : take.scene + 1, seconds: Math.round(take.end - take.start), plan },
       images,
     });
-    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, out));
+    // The exact frame a correction is about goes with the note.
+    const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
+    const frameMediaId = pickedFrame ? await saveMedia(pickedFrame, "ref").catch(() => undefined) : undefined;
+    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, frameMediaId }));
   } catch {
     // The take stays; the director just didn't get a look at it.
   }
@@ -459,11 +463,11 @@ export function sendToDirector(projectId: string, input: string, opts: { voice?:
     text,
     voice: opts.voice,
   })
-    .then(({ reply, commands }) =>
-      useApp.getState().apply(projectId, (p) => applyReply(p, reply, commands)),
+    .then(({ reply, commands, degraded }) =>
+      useApp.getState().apply(projectId, (p) => (degraded ? noteBasicGuidance(replyLocally(p, text)) : applyReply(p, reply, commands))),
     )
     .catch(() =>
-      useApp.getState().apply(projectId, (p) => replyLocally(p, text)),
+      useApp.getState().apply(projectId, (p) => noteBasicGuidance(replyLocally(p, text))),
     )
     .finally(() => {
       setThinking(false);
@@ -577,18 +581,23 @@ export function lockPlan(
     text: brief,
     task: "plan",
   })
-    .then(({ reply, commands }) =>
+    .then(({ reply, commands, degraded }) => {
+      if (degraded) throw new Error("The director didn't answer");
       useApp
         .getState()
-        .apply(projectId, (p) => approvePlan(applyReply(p, reply, commands))),
-    )
+        .apply(projectId, (p) => approvePlan(applyReply(p, reply, commands)));
+    })
     .catch(() =>
       useApp.getState().apply(projectId, (p) => {
         const places = (input.places ?? brief).trim();
-        return approvePlan(places ? { ...planFromBrief(p, places), brief } : p);
+        return noteBasicGuidance(approvePlan(places ? { ...planFromBrief(p, places), brief } : p));
       }),
     )
-    .finally(() => setThinking(false));
+    .finally(() => {
+      setThinking(false);
+      // The plan is in either way: its backgrounds get made now, once each.
+      makeLocations(projectId);
+    });
 }
 
 /** One line for the Account screen and the studio header. */

@@ -492,7 +492,8 @@ export function createApp(env, deps = {}) {
           task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
           voice: input.voice === true,
         });
-        return json(request, { ...answer, reply: plainWords(answer.reply) });
+        // Cost goes in the server's own log, never to the app.
+        return json(request, { reply: plainWords(answer.reply), commands: answer.commands, model: answer.model, ...(answer.degraded ? { degraded: true } : {}) });
       }
 
       if (method === 'POST' && path === '/v1/director/scout') {
@@ -504,7 +505,8 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/director/review') {
         const input = await body(request);
         const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images });
-        return json(request, { verdict: out.verdict, note: plainWords(out.note) });
+        // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
+        return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}) });
       }
 
       if (method === 'GET' && path === '/v1/director/cast') return json(request, { cast: await need(avatar, "The director's face").cast() });

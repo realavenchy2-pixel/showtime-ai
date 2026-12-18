@@ -310,9 +310,10 @@ describe('Backgrounds', () => {
 });
 
 describe('The director (Claude)', () => {
-  const answer = (input) => ({ content: [{ type: 'tool_use', name: 'direct', id: 't1', input }], stop_reason: 'tool_use' });
+  // Structured outputs: JSON in a text block (forced tool use is a 400 on these models).
+  const answer = (input) => ({ content: [{ type: 'text', text: JSON.stringify(input) }], stop_reason: 'end_turn' });
 
-  it('asks Claude with a forced tool and returns the reply plus clean commands', async () => {
+  it('asks Claude for structured JSON and returns the reply plus clean commands', async () => {
     const fetch = fakeFetch({
       'POST /v1/messages': answer({
         reply: 'Hooks go to the beach.',
@@ -323,8 +324,9 @@ describe('The director (Claude)', () => {
     expect(out.reply).toBe('Hooks go to the beach.');
     expect(out.commands).toEqual([{ type: 'setLook', section: 'hook', location: 'beach' }, { type: 'redoShot', n: 7 }]);
     const call = fetch.calls[0];
-    expect(call.headers).toMatchObject({ 'x-api-key': 'ak', 'anthropic-version': '2023-06-01' });
-    expect(call.body.tool_choice).toEqual({ type: 'tool', name: 'direct' });
+    expect(call.headers).toMatchObject({ 'x-api-key': 'ak', 'anthropic-version': '2026-10-21' });
+    expect(call.body.tool_choice).toBeUndefined();
+    expect(call.body.output_config).toMatchObject({ format: { type: 'json_schema' }, effort: 'low' });
     expect(call.body.model).toBe('claude-sonnet-5-5');
     expect(call.body.messages[0].content).toContain('Out the Mud');
     expect(call.body.messages[0].content).toContain('put the hooks on the beach');
@@ -344,7 +346,7 @@ describe('The director (Claude)', () => {
     expect(content).toContain('rooftop at night then a white room');
     // A look and a shot for every scene: the plan gets room for both.
     expect(content).toContain('setShot for every scene');
-    expect(fetch.calls[0].body.max_tokens).toBe(4096);
+    expect(fetch.calls[0].body.max_tokens).toBe(8192);
   });
 
   it('keeps a shot call for every scene of a long plan, and drops malformed ones', () => {

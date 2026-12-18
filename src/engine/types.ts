@@ -467,6 +467,10 @@ export interface Message {
   at: number;
   stage?: StageId;
   attachment?: AttachmentKind;
+  /** A frame the line is about (the director's note on a take), saved on this device. */
+  frameMediaId?: string;
+  /** Said by the built-in director because the live one didn't answer. */
+  basic?: boolean;
 }
 
 export interface Idea {

@@ -249,8 +249,9 @@ export function makeReference(cfg: ServerConfig, input: { prompt: string; aspect
 export function askDirector(
   cfg: ServerConfig,
   input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean },
-): Promise<{ reply: string; commands: AgentCommand[] }> {
-  return call(cfg, 'POST', '/v1/director', input, 60000);
+): Promise<{ reply: string; commands: AgentCommand[]; degraded?: boolean }> {
+  // The plan is the long one: the director thinks it through.
+  return call(cfg, 'POST', '/v1/director', input, input.task === 'plan' ? 170000 : 60000);
 }
 
 /** The walkaround: frames of the artist's spots (JPEG data URLs, in order) and what they said. */
@@ -262,7 +263,7 @@ export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, u
 export function reviewTakeLive(
   cfg: ServerConfig,
   input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] },
-): Promise<{ verdict: 'keep' | 'again'; note: string }> {
+): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number }> {
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
