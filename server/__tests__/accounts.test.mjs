@@ -167,7 +167,7 @@ describe('payments', () => {
       mode: 'payment',
       metadata: { item: 'pack3' },
       redirect_url: 'https://www.showtimeai.app/paid?item=pack3',
-      variant: { title: 'Showtime credits (3 videos)', billing_type: 'one_time', initial_price: 199, currency: 'usd', visibility: 'hidden' },
+      variant: { title: 'Showtime credits (3 switched minutes)', billing_type: 'one_time', initial_price: 199, currency: 'usd', visibility: 'hidden' },
     });
     expect(whop.calls.at(-1)[3]).toMatchObject({ authorization: 'Bearer whop_test_key', 'api-version-date': '2026-11-13-1' });
     expect((await me(session)).credits).toBe(0);

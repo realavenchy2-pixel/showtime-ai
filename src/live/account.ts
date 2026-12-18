@@ -176,10 +176,7 @@ export function useVideoQuote(p: Project | undefined): Quote | undefined {
   const id = p?.id;
   useEffect(() => {
     const cfg = live && p ? forProject(useServer.getState().config, p) : undefined;
-    if (!cfg) {
-      setQuote(undefined);
-      return;
-    }
+    if (!cfg) return;
     let on = true;
     quoteVideo(cfg, { real, seconds })
       .then((q) => on && setQuote(q))
@@ -190,7 +187,7 @@ export function useVideoQuote(p: Project | undefined): Quote | undefined {
     // The quote follows the video's shape and the balance, not every change to the project.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, id, real, seconds, credits]);
-  return quote;
+  return live ? quote : undefined;
 }
 
 /** The artist's free first video (shot where you are, no switch) is still there to make. */
