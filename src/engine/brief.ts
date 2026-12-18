@@ -217,6 +217,20 @@ function describePlan(
  * The artist locks the plan: snippet or full video, and what they want to shoot. The director reads
  * the description into scenes and locks it. With nothing described, the director's own pitch stands.
  */
+/** Everyday spots anyone has that read well on a phone camera, in the order a short video moves through them. */
+export const REAL_SPOTS = [
+  "By a window. Daylight on your face, the room soft behind you.",
+  "Against a plain wall. One lamp to the side, nothing else in frame.",
+  "Outside your door. The street or the yard behind you.",
+  "In the doorway. The room behind you for depth.",
+  "In the car. Phone on the dash, window light on you.",
+  "Lights low. One light behind you, the rest dark.",
+];
+
+export function realSpot(i: number): string {
+  return REAL_SPOTS[((i % REAL_SPOTS.length) + REAL_SPOTS.length) % REAL_SPOTS.length];
+}
+
 export function lockPlan(
   p: Project,
   input: { brief: string; length: VideoLength; places?: string },
@@ -230,10 +244,12 @@ export function lockPlan(
   if (brief) next = addUserMessage(next, brief);
   if (places) next = planFromBrief(next, places);
   else if (next.backgrounds === "real" && next.song) {
-    // No places said and no switch: every scene is wherever the artist shoots it.
+    // No places said and no switch: everyday spots that look good on camera, a different one each
+    // scene so the cut has somewhere to go. The artist can rename any of them.
+    let n = 0;
     for (const s of next.song.sections) {
       next = setLook(next, s.id, "custom");
-      next = setLookPrompt(next, s.id, "Where you shoot it, as it really is. The camera stays with the performer.");
+      next = setLookPrompt(next, s.id, `${realSpot(s.scene ? n++ : 0)} The camera stays with the performer.`);
     }
   }
   if (brief) next = { ...next, brief: brief.slice(0, 3000) };

@@ -5,6 +5,8 @@ import { videoRange } from '@/engine/actions';
 import { estimateBudget } from '@/engine/agent';
 import { formatTime, lookSummary } from '@/engine/director';
 import { fxPack } from '@/engine/fx';
+import { shootTimeline } from '@/engine/production';
+import { FRAMING_NAME } from '@/engine/shots';
 import type { AttachmentKind, Message, Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
 import { color, radius, space } from '@/theme/tokens';
@@ -74,8 +76,34 @@ function Attachment({ kind, project }: { kind: AttachmentKind; project: Project 
   }
 }
 
-/** Shots that cut well together. Checked off as takes come in. */
+/** Shots that cut well together. Checked off as takes come in. Shot scene by scene, it's the scenes. */
 function TakePlan({ project }: { project: Project }) {
+  const scenes = project.guides?.length ? shootTimeline(project) : [];
+  if (scenes.length) {
+    return (
+      <View style={styles.card}>
+        <T v="micro" c="ash">
+          Your scenes
+        </T>
+        {scenes.map((s) => (
+          <View key={s.index} style={styles.planRow}>
+            <T v="label" c={s.shot ? 'ash' : 'chalk'} style={styles.planNum}>
+              {s.index + 1}
+            </T>
+            <View style={styles.flex}>
+              <T v="callout" c={s.shot ? 'smoke' : 'chalk'}>
+                {s.title}
+              </T>
+              <T v="caption" c="ash">
+                {[`${formatTime(s.start)}–${formatTime(s.end)}`, s.framing ? FRAMING_NAME[s.framing] : '', s.switched ? 'switched' : '', s.takes ? `${s.takes} ${s.takes === 1 ? 'take' : 'takes'}` : ''].filter(Boolean).join(' · ')}
+              </T>
+            </View>
+            {s.shot ? <Check size={18} color={color.chalk} /> : null}
+          </View>
+        ))}
+      </View>
+    );
+  }
   return (
     <View style={styles.card}>
       <T v="micro" c="ash">

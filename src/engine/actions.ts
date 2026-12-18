@@ -10,7 +10,7 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, scenesOf, setPath, smartSnippetStart } from './production';
+import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart } from './production';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -820,6 +820,31 @@ export function setSceneSwitch(p: Project, sceneIndex: number, switched: boolean
     next = { ...next, guides };
   }
   return next;
+}
+
+/**
+ * Put one scene somewhere new, from any video that hasn't been switched yet. On a video shot where
+ * you are, this turns it into a switched one: every other scene stays exactly as shot, and this one
+ * gets the director's pick of a new world, filmed in the spot it was planned for. The video is then
+ * priced as a switched video. Background options are made the same way as the plan's.
+ */
+export function sendToSwitch(p: Project, sceneIndex: number, now = Date.now()): Project {
+  const scene = scenesOf(p)[sceneIndex];
+  if (!scene?.look || !p.song || !looksOpen(p)) return p;
+  if (!isReal(p)) return setSceneSwitch(p, sceneIndex, true, now);
+  let next: Project = { ...p, backgrounds: 'new' };
+  for (const s of scenesOf(next)) if (s.look) next = setLookPlace(next, s.section.id, { real: true });
+  // The spot it was planned in stays as where to film it; the place it ends up is new.
+  const spot = sceneName(scene).split(' · ')[1];
+  const world = suggestedLooks(next.song!.sections)[scene.section.id];
+  next = { ...next, looks: { ...next.looks, [scene.section.id]: { ...world, refs: [], spot } } };
+  next = makeLocations(next, now);
+  if (next.guides?.length) {
+    const guides = next.guides.slice();
+    guides[sceneIndex] = guideFor(scenesOf(next)[sceneIndex], next, guides.slice(0, sceneIndex).map((g) => g.framing));
+    next = { ...next, guides };
+  }
+  return post(next, 'director', `${sceneName(scenesOf(next)[sceneIndex])} goes somewhere new. Film it ${spot.toLowerCase()} like we planned; I build the new place around you. Pick and lock its background before the switch.`, { stage: 'shoot' });
 }
 
 /** The director looked at the artist's spots on the walkaround. Its pitch goes in the chat. */

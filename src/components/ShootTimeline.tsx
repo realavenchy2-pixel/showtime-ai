@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { setSceneSwitch } from '@/engine/actions';
+import { sendToSwitch, setSceneSwitch } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { nothingToSwitch, shootTimeline } from '@/engine/production';
 import { FRAMING_NAME } from '@/engine/shots';
@@ -10,6 +11,7 @@ import { haptic } from '@/lib/haptics';
 import { makeLocations } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
+import { Dialog } from './Dialog';
 import { Press } from './Press';
 import { T } from './T';
 
@@ -19,14 +21,18 @@ import { T } from './T';
  */
 export function ShootTimeline({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
+  // Shot where you are, a scene going somewhere new changes the price: asked first.
+  const [upgrading, setUpgrading] = useState<number | null>(null);
   const scenes = shootTimeline(project);
   if (scenes.length === 0) return null;
   const real = project.backgrounds === 'real';
-  const canFlip = !real && project.plates === 'none' && project.shots.length === 0 && !project.job;
+  const canFlip = project.plates === 'none' && project.shots.length === 0 && !project.job;
   const switched = scenes.filter((s) => s.switched).length;
   const total = Math.max(0.001, scenes[scenes.length - 1].end - scenes[0].start);
   const summary = real
-    ? 'Shot where you are: no switch on this video.'
+    ? canFlip
+      ? 'Shot where you are. Want a scene somewhere new? Tap its tag.'
+      : 'Shot where you are: no switch on this video.'
     : nothingToSwitch(project)
       ? 'Every scene stays as shot, so the switch is skipped.'
       : switched === scenes.length
@@ -63,6 +69,7 @@ export function ShootTimeline({ project }: { project: Project }) {
             disabled={!canFlip}
             onPress={() => {
               haptic.select();
+              if (real) return setUpgrading(s.index);
               apply(project.id, (p) => setSceneSwitch(p, s.index, !s.switched));
               if (!s.switched) makeLocations(project.id);
             }}
@@ -77,6 +84,20 @@ export function ShootTimeline({ project }: { project: Project }) {
           </Press>
         </View>
       ))}
+      <Dialog
+        visible={upgrading !== null}
+        title={upgrading !== null ? `Put scene ${upgrading + 1} somewhere new?` : ''}
+        body="I build a new place around you for that scene and switch you into it. Every other scene stays exactly as shot. The video becomes a switched video: 1 credit instead of free or half."
+        confirmLabel="Put it somewhere new"
+        onCancel={() => setUpgrading(null)}
+        onConfirm={() => {
+          if (upgrading !== null) {
+            apply(project.id, (p) => sendToSwitch(p, upgrading));
+            makeLocations(project.id);
+          }
+          setUpgrading(null);
+        }}
+      />
     </View>
   );
 }

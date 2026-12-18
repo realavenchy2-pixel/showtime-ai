@@ -44,6 +44,8 @@ import { ShootTimeline } from "../ShootTimeline";
 import { JobBar, StageScreen, stageStyles } from "./StageChrome";
 import {
   allLocationsLocked,
+  lockAllLocations,
+  locationsToLock,
   optionCount,
   scenesOf,
   setCameraLook,
@@ -111,9 +113,21 @@ export function LooksStage({ project }: { project: Project }) {
               onPress={() => router.replace(`/project/${project.id}/shoot`)}
             />
           ) : (
-            <T v="caption" c="ash" style={styles.center}>
-              {`Lock every background to start shooting. ${scenesOf(project).filter((sc) => !sc.look?.locationLocked && !(project.versions?.length && project.takes.some((t) => t.scene === sc.index))).length} to go.`}
-            </T>
+            <>
+              {/* One tap for all of them: the picked background, or option 1 where none was picked. */}
+              <Button
+                label={`Lock ${locationsToLock(project) === 1 ? "it" : `all ${locationsToLock(project)}`} and go shoot`}
+                onPress={() => {
+                  apply(project.id, (p) => lockAllLocations(p));
+                  const latest = useApp.getState().projects[project.id];
+                  if (latest && allLocationsLocked(latest)) router.replace(`/project/${project.id}/shoot`);
+                  else showToast("Some backgrounds are still being made. They lock as soon as they're in.");
+                }}
+              />
+              <T v="caption" c="ash" style={styles.center}>
+                Or pick and lock each scene above.
+              </T>
+            </>
           )
         ) : (
           <T v="caption" c="ash" style={styles.center}>

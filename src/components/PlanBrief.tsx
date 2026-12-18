@@ -793,9 +793,11 @@ const styles = StyleSheet.create({
   group: { gap: space.m },
   flex: { flex: 1 },
   center: { textAlign: "center" },
-  steps: { flexDirection: "row", gap: space.s },
+  // Six steps don't fit one row on a phone: they wrap into two rows of three.
+  steps: { flexDirection: "row", flexWrap: "wrap", gap: space.s },
   step: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: "30%",
     paddingVertical: space.s,
     alignItems: "center",
     borderRadius: radius.pill,

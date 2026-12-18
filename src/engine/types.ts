@@ -693,6 +693,8 @@ export interface Project {
   songRead?: SongRead;
   /** The walkaround: the artist's real spots as the director saw them. */
   scout?: Scout;
+  /** Started with one tap from the song: the director answered the plan's questions. */
+  quickStart?: 'real' | 'new';
   /** Change any part: redrawn stretches of the finished video. */
   fills?: Fill[];
   /** Switch previews by scene: the artist's frame from the take put into the scene's background. */

@@ -1,5 +1,5 @@
 import { buildShots, skippedSeconds } from './broll';
-import { nextScene, scenesOf } from './production';
+import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
 import { currentStage, stageStatus } from './stages';
 import { SWITCHX } from './switchx';
@@ -45,6 +45,11 @@ export function nextActions(p: Project): ActionSet {
       // Scene by scene: the next scene to shoot is the one thing to do.
       if (p.guides?.length) {
         const next = nextScene(p);
+        // Switched scenes need their background locked before the camera comes out: that's the one thing.
+        if (next && !isRealLook(p, next.look) && next.look?.options?.length && !next.look.locationLocked) {
+          const left = locationsToLock(p);
+          return { primary: { label: left > 1 ? `Pick your ${left} backgrounds` : 'Pick your background', open: 'looks' } };
+        }
         if (next) return { primary: { label: `Shoot scene ${next.index + 1}`, open: 'shoot' } };
         return { primary: { label: "That's a wrap, cut it", run: 'finishShooting' } };
       }

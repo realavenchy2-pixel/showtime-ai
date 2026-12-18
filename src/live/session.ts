@@ -127,6 +127,14 @@ function reconcile(): void {
   }
 }
 
+/** Puts a new video on the studio server right away, so its very first step already runs live. */
+export function goLive(projectId: string): void {
+  const server = useServer.getState();
+  const cfg = liveConfig();
+  const caps = cfg && server.caps ? toLiveCaps(server.caps) : undefined;
+  if (caps) useApp.getState().apply(projectId, (x) => connectLive(x, caps));
+}
+
 let started = false;
 let scheduled = false;
 

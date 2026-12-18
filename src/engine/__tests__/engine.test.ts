@@ -40,6 +40,7 @@ import {
 } from '../actions';
 import { agentAct, applyCommand, estimateBudget, parseCommands, respond, runAgent, settleAuto } from '../agent';
 import { nextActions } from '../director';
+import { lockAllLocations, scenesOf as scenesOfPlan } from '../production';
 import { buildCues, planForPack } from '../fx';
 import { routeIdea } from '../ideas';
 import { buildSampleProjects } from '../sampleProjects';
@@ -93,8 +94,9 @@ describe('song', () => {
     expect(p.messages.at(-1)?.attachment).toBe('plan');
     const locked = approvePlan(p);
     expect(currentStage(locked)?.id).toBe('shoot');
-    // Shot scene by scene: the button opens the first scene with its set guide.
-    expect(nextActions(locked).primary).toEqual({ label: 'Shoot scene 1', open: 'shoot' });
+    // Switched scenes get their backgrounds locked first, then the button opens the first scene with its set guide.
+    expect(nextActions(locked).primary).toEqual({ label: `Pick your ${scenesOfPlan(locked).length} backgrounds`, open: 'looks' });
+    expect(nextActions(lockAllLocations(locked)).primary).toEqual({ label: 'Shoot scene 1', open: 'shoot' });
     expect(locked.messages.at(-1)?.attachment).toBe('takePlan');
   });
 

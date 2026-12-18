@@ -782,6 +782,27 @@ export function lockLocation(p: Project, sceneIndex: number): Project {
   );
 }
 
+/**
+ * Lock every scene's background in one go: the one picked, or option 1 where nothing was picked.
+ * A live option that hasn't come back as an image yet waits; scenes kept as shot need none.
+ */
+export function lockAllLocations(p: Project): Project {
+  let next = p;
+  for (const scene of scenesOf(p)) {
+    const look = scene.look;
+    if (!look || look.locationLocked || isRealLook(p, look) || !look.options?.length) continue;
+    const picked = locationRef(look) ?? look.options[0];
+    if (p.pipeline === "live" && !picked.uri && !picked.remoteUri) continue;
+    next = updateScene(next, scene.index, (l) => ({ ...withPicked(l, picked, p.switchSettings.maxRefs), locationLocked: true }));
+  }
+  return next;
+}
+
+/** Scenes whose background still has to be locked before the camera comes out. */
+export function locationsToLock(p: Project): number {
+  return scenesOf(p).filter((s) => s.look && !s.look.locationLocked && !isRealLook(p, s.look)).length;
+}
+
 export function unlockLocation(p: Project, sceneIndex: number): Project {
   return updateScene(p, sceneIndex, (look) => ({
     ...look,
