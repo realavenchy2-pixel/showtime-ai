@@ -18,6 +18,7 @@ import { Frame } from '../Frame';
 import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { SetGuide3D } from '../SetGuide3D';
+import { ShootTimeline } from '../ShootTimeline';
 import { ShotPicker } from '../ShotPicker';
 import { T } from '../T';
 
@@ -34,6 +35,7 @@ export function SceneShoot({ project }: { project: Project }) {
   const stills = real ? [] : autoStills(project);
   return (
     <>
+      <ShootTimeline project={project} />
       <View style={styles.explain}>
         <T v="heading">How the shoot works</T>
         <T v="caption" c="smoke">
@@ -91,6 +93,8 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
   const needsBackground = !!scene.look?.options?.length && !scene.look.locationLocked;
   const ref = locationRef(scene.look);
   const kind = scene.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
+  // Kept as shot in a switched video: no background, no switch.
+  const kept = project.backgrounds !== 'real' && !!scene.look?.real;
   const record = () => router.push(`/project/${project.id}/record?scene=${scene.index}`);
   const [allSteps, setAllSteps] = useState(false);
 
@@ -115,6 +119,21 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
           </View>
         ) : null}
       </View>
+
+      {scene.look?.spot || scene.look?.stage || kept ? (
+        <View style={styles.where}>
+          <T v="callout">{kept ? `As shot${scene.look?.spot ? `: ${scene.look.spot}` : ''}` : scene.look?.spot ? `Film it in: ${scene.look.spot}` : 'How to sell it'}</T>
+          {!kept && scene.look?.stage ? (
+            <T v="caption" c="smoke">
+              {scene.look.stage}
+            </T>
+          ) : kept ? (
+            <T v="caption" c="smoke">
+              No switch on this scene: what&apos;s behind you is what people see.
+            </T>
+          ) : null}
+        </View>
+      ) : null}
 
       {open && guide ? (
         <>
@@ -143,6 +162,11 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
           <View style={styles.flex}>
             <T v="callout">{`Take ${takes.indexOf(t) + 1}`}</T>
             <T v="caption" c="smoke">{`${formatTime(t.end - t.start)}${t.framing ? ` · ${FRAMING_NAME[t.framing]}` : ''}${t.flag ? ` · ${t.flag}` : ''}`}</T>
+            {t.review ? (
+              <T v="caption" c={t.review.verdict === 'keep' ? 'chalk' : 'accentText'} numberOfLines={3}>
+                {`${t.review.verdict === 'keep' ? 'Keeper' : 'Run it back'}${t.review.note ? `: ${t.review.note}` : ''}`}
+              </T>
+            ) : null}
           </View>
           {carry.some((c) => c.id === t.id) ? (
             <View style={styles.bestPill}>
@@ -223,5 +247,6 @@ const styles = StyleSheet.create({
   cover: { gap: space.xs },
   stepsToggle: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: space.s },
   matchRow: { flexDirection: 'row', alignItems: 'center', gap: space.s },
+  where: { gap: 2, padding: space.m, borderRadius: radius.m, backgroundColor: color.flat },
   matchThumb: { width: 64, height: 40, borderRadius: radius.s, overflow: 'hidden', backgroundColor: color.flat },
 });

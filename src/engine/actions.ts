@@ -10,7 +10,7 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, isReal, pitchIdeas, prepareShoot, scenesOf, setPath } from './production';
+import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, scenesOf, setPath } from './production';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -30,11 +30,13 @@ import type {
   Job,
   LiveCaps,
   LocationKind,
+  Look,
   Message,
   PlanId,
   Project,
   RefImage,
   Resolution,
+  Scout,
   Shot,
   Song,
   StageId,
@@ -696,9 +698,10 @@ export function lockCut(p: Project): Project {
   if (p.cut.segments.length === 0 || p.cut.locked) return p;
   const before = p;
   let next: Project = pitchPlan({ ...p, cut: { ...p.cut, locked: true } });
-  // Shot where they are: nothing to switch, so the cut goes straight on to b-roll.
-  if (isReal(p) && !next.skipped.includes('switch')) {
-    next = post({ ...next, skipped: [...next.skipped, 'switch'] }, 'director', "No switch on this one: you shot it where you are, so your real spots stay.", { stage: 'switch' });
+  // Shot where they are, or every scene kept as shot: nothing to switch, so the cut goes straight on to b-roll.
+  if (nothingToSwitch(p) && !next.skipped.includes('switch')) {
+    const why = isReal(p) ? 'you shot it where you are, so your real spots stay.' : 'every scene stays the way you shot it.';
+    next = post({ ...next, skipped: [...next.skipped, 'switch'] }, 'director', `No switch on this one: ${why}`, { stage: 'switch' });
   }
   return withIntro(before, next);
 }
@@ -730,6 +733,70 @@ export function setLookPrompt(p: Project, sectionId: string, prompt: string): Pr
   return { ...p, looks: { ...p.looks, [sectionId]: { ...look, prompt: prompt.slice(0, 2000) } }, plates: 'none' };
 }
 
+/**
+ * Where a scene is filmed and whether it's kept as shot (no switch). The plan sets these from the
+ * walkaround; `stage` says how to sell the switch at the spot. A video shot where you are keeps every scene.
+ */
+export function setLookPlace(p: Project, sectionId: string, place: { real?: boolean; spot?: string; stage?: string }): Project {
+  const look = p.looks[sectionId];
+  if (!looksOpen(p) || !look) return p;
+  const spot = place.spot?.trim().slice(0, 120);
+  const stage = place.stage?.trim().slice(0, 300);
+  const real = !isReal(p) && (place.real ?? !!look.real);
+  const next: Look = {
+    ...look,
+    ...(spot !== undefined ? { spot: spot || undefined } : {}),
+    ...(stage !== undefined ? { stage: stage || undefined } : {}),
+    real: real || undefined,
+    // Kept as shot there's nothing to pick, so the scene is ready; sent back to the switch it needs a lock again.
+    ...(real && !look.real ? { locationLocked: true } : !real && look.real ? { locationLocked: false } : {}),
+  };
+  return { ...p, looks: { ...p.looks, [sectionId]: next }, plates: 'none' };
+}
+
+/**
+ * The artist keeps one scene as shot (no switch) or sends it back through the switch. Open until the
+ * switch starts. Scenes kept as shot never go to the switch; when none is left, the switch is skipped.
+ */
+export function setSceneSwitch(p: Project, sceneIndex: number, switched: boolean, now = Date.now()): Project {
+  const scene = scenesOf(p)[sceneIndex];
+  if (!scene?.look || isReal(p) || !looksOpen(p) || switched === !scene.look.real) return p;
+  let next = setLookPlace(p, scene.section.id, { real: !switched });
+  // Back to the switch: it needs background options to pick from, made the same way as the plan's.
+  if (switched && next.planApproved) next = makeLocations(next, now);
+  if (next.guides?.length) {
+    const guides = next.guides.slice();
+    guides[sceneIndex] = guideFor(scenesOf(next)[sceneIndex], next, guides.slice(0, sceneIndex).map((g) => g.framing));
+    next = { ...next, guides };
+  }
+  return next;
+}
+
+/** The director looked at the artist's spots on the walkaround. Its pitch goes in the chat. */
+export function setScout(p: Project, scout: Omit<Scout, 'at'>, now = Date.now()): Project {
+  const spots = scout.spots
+    .filter((s) => s?.name?.trim())
+    .slice(0, 8)
+    .map((s) => ({
+      name: s.name.trim().slice(0, 60),
+      what: (s.what ?? '').trim().slice(0, 200),
+      ...(s.light?.trim() ? { light: s.light.trim().slice(0, 120) } : {}),
+      ...(s.use?.trim() ? { use: s.use.trim().slice(0, 160) } : {}),
+    }));
+  const pitch = plainWords(scout.pitch ?? '').trim().slice(0, 800);
+  const said = scout.said?.trim().slice(0, 1000);
+  const next: Project = { ...p, scout: { spots, pitch, ...(said ? { said } : {}), at: now } };
+  return pitch ? post(next, 'director', pitch, { stage: 'looks' }) : next;
+}
+
+/** The director watched a take. A keeper climbs in the editor's pick; "run it back" drops. The note goes in the chat. */
+export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again'; note: string }, now = Date.now()): Project {
+  if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
+  const note = plainWords(review.note ?? '').trim().slice(0, 400);
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict: review.verdict, note, at: now } } : t)) };
+  return note ? post(next, 'director', note, { stage: 'shoot' }) : next;
+}
+
 export function addLookRef(p: Project, sectionId: string, ref: Omit<RefImage, 'id'>): Project {
   const look = p.looks[sectionId];
   if (!looksOpen(p) || !look || look.refs.length >= p.switchSettings.maxRefs) return p;
@@ -756,12 +823,15 @@ export function approvePlan(p: Project): Project {
   const sections = p.song?.sections ?? [];
   if (p.planApproved || !p.song?.analyzed || !sections.every((s) => p.looks[s.id])) return p;
   const before = p;
+  const kept = scenesOf(p).filter((sc) => sc.look?.real).length;
   const next = post(
     prepareShoot({ ...p, planApproved: true }),
     'director',
     isReal(p)
       ? "Plan's locked. Every scene has its shot and a set guide for where you really are. We shoot one scene at a time."
-      : "Plan's locked. I made the empty location for every scene, so you can see where you're going before you shoot, and a set guide for each one. We shoot one scene at a time.",
+      : kept
+        ? `Plan's locked. ${kept === 1 ? '1 scene stays' : `${kept} scenes stay`} the way you shoot ${kept === 1 ? 'it' : 'them'}, no switch. I made the new places for the rest so you can see where you're going, and a set guide for every scene. We shoot one scene at a time.`
+        : "Plan's locked. I made the empty location for every scene, so you can see where you're going before you shoot, and a set guide for each one. We shoot one scene at a time.",
     { stage: 'looks' },
   );
   return withIntro(before, next);
@@ -785,7 +855,7 @@ export function approvePlates(p: Project): Project {
 // ---------- Switch ----------
 
 export function startSwitch(p: Project, opts: { external?: boolean } = {}): Project {
-  if (isReal(p)) return p;
+  if (nothingToSwitch(p)) return p;
   // Reference frames come first; the switch starts on its own when they are in.
   if (p.plates === 'none' && !p.job && p.shots.length === 0 && p.cut.locked) return makePlates(p);
   if (p.plates === 'ready') p = { ...p, plates: 'approved' };

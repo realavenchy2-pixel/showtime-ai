@@ -5,17 +5,23 @@ import {
   approvePlan,
   connectLive,
   resumeSwitch,
+  setScout,
+  setTakeReview,
   setVideoLength,
 } from "@/engine/actions";
 import { applyReply, replyLocally } from "@/engine/agent";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
 import {
+  isRealLook,
   locationsToMake,
+  nothingToSwitch,
+  scenesOf,
   setLiveSongRead,
   setLocationImage,
   songReadFailed,
   startSongRead,
 } from "@/engine/production";
+import { framesFromVideo } from "@/media/frames";
 import { mediaBlob } from "@/media/library";
 import { useApp } from "@/engine/store";
 import { recentChat, summarize } from "@/engine/summary";
@@ -24,8 +30,12 @@ import type { Project, UpscaleLook, VideoLength } from "@/engine/types";
 import {
   askDirector,
   cleanUrl,
+  getCast,
   makeReference,
   getCaps,
+  openDirectorCall,
+  reviewTakeLive,
+  scoutSpots,
   putFile,
   readSongLive,
   songUpload,
@@ -35,6 +45,7 @@ import {
   saveServer,
   StudioError,
   toLiveCaps,
+  type CastMember,
   type ServerCaps,
   type ServerConfig,
 } from "./client";
@@ -80,12 +91,17 @@ export function paidOnServer(p: Pick<Project, "pipeline"> | undefined): boolean 
   return !!p && p.pipeline === "live" && s.status === "on" && !!s.config?.session && !s.config.key;
 }
 
-/** The server config for one video's live calls: a signed-in artist's first paid step charges it. */
+/**
+ * The server config for one video's live calls: a signed-in artist's first paid step charges it.
+ * A video with nothing to switch (shot where you are, or every scene kept as shot) is priced as one.
+ */
 export function forProject(
   cfg: ServerConfig | undefined,
-  p: Pick<Project, "id" | "backgrounds"> | undefined,
+  p: (Pick<Project, "id" | "backgrounds"> & Partial<Project>) | undefined,
 ): ServerConfig | undefined {
-  return cfg && p ? { ...cfg, project: p.id, real: p.backgrounds === "real" } : cfg;
+  if (!cfg || !p) return cfg;
+  const real = p.backgrounds === "real" || (!!p.song && !!p.looks && nothingToSwitch(p as Project));
+  return { ...cfg, project: p.id, real };
 }
 
 /** Brings projects in line with the server: new work goes live, interrupted switches resume, live jobs get picked up. */
@@ -227,6 +243,100 @@ export function directorIsLive(p: Project | undefined): boolean {
   return !!p && !p.isSample && s.status === "on" && !!s.caps?.director;
 }
 
+/** True when the director can look at the walkaround and the takes. */
+export function directorCanSee(p: Project | undefined): boolean {
+  return directorIsLive(p) && !!useServer.getState().caps?.director?.eyes;
+}
+
+/** True when the connected server can put the director on screen face to face. */
+export function useDirectorFace(): boolean {
+  return useServer((s) => s.status === "on" && !!s.caps?.director?.face);
+}
+
+/** The server config for this video, when the studio server is connected. */
+export function studioFor(projectId: string): ServerConfig | undefined {
+  return forProject(liveConfig(), useApp.getState().projects[projectId]);
+}
+
+/** The directors an artist can pick on this server. Empty when there's no face set up. */
+export async function loadCast(): Promise<CastMember[]> {
+  const cfg = liveConfig();
+  if (!cfg || !useServer.getState().caps?.director?.face) return [];
+  return (await getCast(cfg)).cast;
+}
+
+/** A one-time token to talk to one director face to face, for this video. */
+export function directorCallToken(projectId: string, castId?: string): Promise<{ sessionToken: string; castId: string; name: string }> {
+  const cfg = studioFor(projectId);
+  if (!cfg) return Promise.reject(new StudioError("The studio server isn't connected.", 0, "UNREACHABLE"));
+  return openDirectorCall(cfg, { castId });
+}
+
+function thinkingOn(projectId: string, on: boolean): void {
+  useServer.setState((s) => ({ thinking: { ...s.thinking, [projectId]: on } }));
+}
+
+/**
+ * The walkaround is done: the director looks at the frames (in order) and what the artist said,
+ * then names their spots and pitches how to use them. Its pitch lands in the chat.
+ */
+export async function scoutWalkaround(projectId: string, images: string[], said?: string): Promise<boolean> {
+  const cfg = studioFor(projectId);
+  const project = useApp.getState().projects[projectId];
+  if (!cfg || !project || !directorCanSee(project) || images.length === 0) return false;
+  thinkingOn(projectId, true);
+  try {
+    const out = await scoutSpots(cfg, { project: summarize(project), images: images.slice(0, 16), said: said?.trim() || undefined });
+    useApp.getState().apply(projectId, (p) => setScout(p, { spots: out.spots, pitch: out.pitch, said }));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    thinkingOn(projectId, false);
+  }
+}
+
+/**
+ * A take just landed: the director looks at frames of it against how the scene was planned, then
+ * says keep it or run it back. The note lands in the chat (and is said out loud when on a call).
+ * Web only for now: the phone app doesn't read frames from saved takes yet.
+ */
+export async function reviewTake(projectId: string, takeId: string): Promise<void> {
+  const cfg = studioFor(projectId);
+  const project = useApp.getState().projects[projectId];
+  const take = project?.takes.find((t) => t.id === takeId);
+  if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return;
+  const blob = await mediaBlob(take.mediaId);
+  if (!blob) return;
+  const images = await framesFromVideo(blob, 6, 640).catch(() => [] as string[]);
+  if (images.length === 0) return;
+  const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
+  const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
+  const plan = {
+    framing: guide?.framing ?? take.framing,
+    angle: guide?.angle,
+    pose: guide?.pose,
+    zoom: guide?.zoom,
+    cameraHeight: guide?.camera.height,
+    why: guide?.why,
+    where: scene?.look?.prompt?.slice(0, 200),
+    spot: scene?.look?.spot,
+    switched: scene ? !isRealLook(project, scene.look) : undefined,
+    stage: scene?.look?.stage,
+  };
+  const n = take.scene === undefined ? take.n : project.takes.filter((t) => t.scene === take.scene).findIndex((t) => t.id === take.id) + 1;
+  try {
+    const out = await reviewTakeLive(cfg, {
+      project: summarize(project),
+      take: { n, scene: take.scene === undefined ? undefined : take.scene + 1, seconds: Math.round(take.end - take.start), plan },
+      images,
+    });
+    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, out));
+  } catch {
+    // The take stays; the director just didn't get a look at it.
+  }
+}
+
 const NO_LOOKS: UpscaleLook[] = [];
 
 /** The Topaz looks the connected server can upscale 1440p and 4K with. Empty when there is no such server. */
@@ -245,8 +355,11 @@ export function upscaleServer(
     : undefined;
 }
 
-/** The artist said something. Claude answers when the server has it; the built-in director answers otherwise. */
-export function sendToDirector(projectId: string, input: string): void {
+/**
+ * The artist said something. Claude answers when the server has it; the built-in director answers
+ * otherwise. `voice`: they said it out loud to the director's face, so the answer is written to be said.
+ */
+export function sendToDirector(projectId: string, input: string, opts: { voice?: boolean } = {}): void {
   const text = input.trim();
   if (!text) return;
   const app = useApp.getState();
@@ -268,6 +381,7 @@ export function sendToDirector(projectId: string, input: string): void {
     project: summarize(now),
     history: recentChat(now).slice(0, -1),
     text,
+    voice: opts.voice,
   })
     .then(({ reply, commands }) =>
       useApp.getState().apply(projectId, (p) => applyReply(p, reply, commands)),
@@ -341,6 +455,7 @@ export function makeLocations(projectId: string): void {
       prompt: ref.prompt ?? "",
       aspect: "16:9",
       retry: !!ref.retry,
+      option: ref.option,
     })
       .then(({ uri, dataUrl }) =>
         useApp

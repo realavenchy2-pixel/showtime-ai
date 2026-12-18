@@ -1,6 +1,11 @@
-// B-roll generation. MAGI-2 (the default) runs through the Higgsfield API; MiniMax H3 runs through
-// fal's queue; Gemini Omni (the backup for a redo) runs through fal when FAL_OMNI_MODEL names an
-// endpoint, otherwise straight from Google when GEMINI_API_KEY is set.
+// B-roll generation. Muse Video 2 (the default, #1 on Arena's text-to-video board on 2026-12-16) and
+// MiniMax H3 run through fal's queue; MAGI-2 runs through the Higgsfield API; Gemini Omni (the backup
+// for a redo) runs through fal when FAL_OMNI_MODEL names an endpoint, otherwise straight from Google
+// when GEMINI_API_KEY is set.
+//
+// Muse Video 2 checked against https://fal.ai/models/meta/muse-video-2/text-to-video/llms.txt on
+// 2026-12-18: prompt, duration 4 to 30 s, resolution 720p, aspect_ratio 16:9, 9:16, 1:1, 4:3, 3:4 or
+// 21:9; the clip is video.url; $0.08 a second. It makes sound too, which the edit leaves under the song.
 //
 // MAGI-2 checked against https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference and
 // https://docs.higgsfield.ai (submit, then poll status_url; a finished clip is video.url) on 2026-11-27.
@@ -24,11 +29,12 @@ function unb64url(text) {
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
- * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, fetch?: typeof fetch }} cfg
+ * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, fetch?: typeof fetch }} cfg
  */
 export function createBroll(cfg) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
   const h3 = cfg.falH3Model || 'minimax/h3/text-to-video';
+  const muse = cfg.falMuseModel || 'meta/muse-video-2/text-to-video';
   const magi = cfg.magiModel || 'sand/magi-2/text-to-video';
 
   async function higgsfield(method, url, body) {
@@ -59,6 +65,8 @@ export function createBroll(cfg) {
     /** Which b-roll models this server can run. */
     models() {
       const out = [];
+      // The first one is what runs when the one asked for isn't here.
+      if (cfg.falKey) out.push('muse');
       if (cfg.higgsfieldKey) out.push('magi');
       if (cfg.falKey) out.push('h3');
       if ((cfg.falKey && cfg.falOmniModel) || cfg.geminiKey) out.push('omni');
@@ -66,7 +74,7 @@ export function createBroll(cfg) {
     },
 
     /**
-     * @param {{ model: 'magi' | 'h3' | 'omni', prompt: string, durationSec: number, aspect: string }} job
+     * @param {{ model: 'muse' | 'magi' | 'h3' | 'omni', prompt: string, durationSec: number, aspect: string }} job
      * @returns {Promise<{ id: string, status: string, url?: string, dataUrl?: string, model: string }>}
      */
     async start(job) {
@@ -84,12 +92,14 @@ export function createBroll(cfg) {
         return { id: `h:${b64url(q.status_url)}`, status: 'queued', model };
       }
 
-      if (model === 'h3' || (model === 'omni' && cfg.falKey && cfg.falOmniModel)) {
-        const endpoint = model === 'h3' ? h3 : cfg.falOmniModel;
+      if (model === 'muse' || model === 'h3' || (model === 'omni' && cfg.falKey && cfg.falOmniModel)) {
+        const endpoint = model === 'muse' ? muse : model === 'h3' ? h3 : cfg.falOmniModel;
         const input =
-          model === 'h3'
-            ? { prompt, duration: clamp(Math.round(job.durationSec), 5, 15), resolution: '768P', aspect_ratio: aspect, prompt_expansion_mode: 'fast' }
-            : { prompt, duration: clamp(Math.round(job.durationSec), 3, 15), aspect_ratio: aspect === '1:1' ? '16:9' : aspect };
+          model === 'muse'
+            ? { prompt, duration: clamp(Math.round(job.durationSec), 4, 30), resolution: '720p', aspect_ratio: aspect }
+            : model === 'h3'
+              ? { prompt, duration: clamp(Math.round(job.durationSec), 5, 15), resolution: '768P', aspect_ratio: aspect, prompt_expansion_mode: 'fast' }
+              : { prompt, duration: clamp(Math.round(job.durationSec), 3, 15), aspect_ratio: aspect === '1:1' ? '16:9' : aspect };
         const q = await fal('POST', FAL_QUEUE + endpoint, input);
         return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued', model };
       }

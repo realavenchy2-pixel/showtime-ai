@@ -383,8 +383,20 @@ export function composeBrief(p: Project): string {
     p.planRefs?.length
       ? `The artist attached ${p.planRefs.length} reference image${p.planRefs.length === 1 ? "" : "s"}.`
       : "",
+    scoutBrief(p),
   ];
   return parts.filter(Boolean).join(" ").slice(0, 3000);
+}
+
+/** The artist's real spots from the walkaround, in one line for the brief. */
+export function scoutBrief(p: Pick<Project, "scout">): string {
+  const spots = p.scout?.spots ?? [];
+  if (!spots.length) return "";
+  const list = spots
+    .slice(0, 8)
+    .map((s) => `${s.name} (${[s.what, s.light].filter(Boolean).join("; ")})`)
+    .join(", ");
+  return `Real spots the director saw on the walkaround: ${list}.`;
 }
 
 /** "I know at least one scene I wanna be on the moon" reads as "on the moon". */
@@ -430,10 +442,11 @@ export function applyMustHaves(p: Project): Project {
       taken.add(hit.section.id);
       continue;
     }
+    // A scene kept as shot stays where it is: a must-have place goes to a switched scene.
+    const free = (sc: Scene) => !taken.has(sc.section.id) && !looks[sc.section.id]?.real;
     const target =
-      scenes.find(
-        (sc) => sc.section.kind === "hook" && !taken.has(sc.section.id),
-      ) ?? [...scenes].reverse().find((sc) => !taken.has(sc.section.id));
+      scenes.find((sc) => sc.section.kind === "hook" && free(sc)) ??
+      [...scenes].reverse().find(free);
     const look = target && looks[target.section.id];
     if (!target || !look) continue;
     taken.add(target.section.id);
@@ -582,6 +595,8 @@ function makeOptions(
       ? `${base} Change: ${note.trim().slice(0, 300)}`
       : `${base}${i > 0 ? ` Variation ${i + 1}: a different angle and light on the same place.` : ""}`,
     ...(retry ? { retry: true } : {}),
+    // Option 1 and option 2 come from two different image models on the studio server.
+    option: i + 1,
   }));
 }
 
@@ -626,7 +641,8 @@ export function makeLocations(p: Project, now = Date.now()): Project {
   let library = [...(p.library ?? [])];
   for (const scene of scenesOf(p)) {
     const look = looks[scene.section.id];
-    if (!look || look.options?.length || look.refs.some((r) => r.location))
+    // A scene kept as shot has nothing to switch into.
+    if (!look || look.real || look.options?.length || look.refs.some((r) => r.location))
       continue;
     const options = makeOptions(p, scene, look, optionCount(p));
     looks = {
@@ -933,7 +949,7 @@ export function guideFor(
       : scene.index % 2 === 0
         ? "left"
         : "right";
-  return buildGuide(scene.index, pick, { side, light, real: p ? isReal(p) : false });
+  return buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false });
 }
 
 export function makeGuides(p: Project): Project {
@@ -1011,8 +1027,74 @@ export function prepareShoot(p: Project, now = Date.now()): Project {
 }
 
 /** The artist shoots where they are: no new backgrounds, no switch. */
-export function isReal(p: Project): boolean {
+export function isReal(p: Pick<Project, "backgrounds">): boolean {
   return p.backgrounds === "real";
+}
+
+/** A scene the switch never sees: the whole video is shot where you are, or this scene is kept as shot. */
+export function isRealLook(p: Pick<Project, "backgrounds">, look: Look | undefined): boolean {
+  return isReal(p) || !!look?.real;
+}
+
+export function isRealScene(p: Project, sceneIndex: number): boolean {
+  return isRealLook(p, scenesOf(p)[sceneIndex]?.look);
+}
+
+export function isRealSection(p: Project, sectionId: string): boolean {
+  return isRealLook(p, p.looks[sectionId]);
+}
+
+/** No scene goes through the switch, so the switch step is skipped and nothing is sent to it. */
+export function nothingToSwitch(p: Project): boolean {
+  if (isReal(p)) return true;
+  const scenes = scenesOf(p);
+  return scenes.length > 0 && scenes.every((sc) => !!sc.look?.real);
+}
+
+/** One scene on the shoot timeline: where it happens, whether it's switched, and how far along it is. */
+export interface TimelineScene {
+  index: number;
+  start: number;
+  end: number;
+  /** Where it happens, in a few words. */
+  title: string;
+  /** Goes through the switch into a new place. False: kept as shot. */
+  switched: boolean;
+  /** Where to film it. */
+  spot?: string;
+  framing?: Framing;
+  takes: number;
+  /** The artist locked the scene. */
+  shot: boolean;
+  /** Ready to shoot: its background is locked, or it's kept as shot. */
+  ready: boolean;
+}
+
+/** The planned shoot in order, every scene marked switched or kept as shot. */
+export function shootTimeline(p: Project): TimelineScene[] {
+  return scenesOf(p).map((scene) => {
+    const look = scene.look;
+    const switched = !isRealLook(p, look);
+    const where = !look
+      ? "Not planned yet"
+      : !switched && look.spot
+        ? firstWords(look.spot, 5)
+        : look.location === "custom"
+          ? firstWords(look.prompt, 5)
+          : locationTitle(look.location);
+    return {
+      index: scene.index,
+      start: scene.section.start,
+      end: scene.section.end,
+      title: where,
+      switched,
+      spot: look?.spot,
+      framing: p.guides?.[scene.index]?.framing ?? p.shotCalls?.[scene.section.id]?.framing,
+      takes: takesFor(p, scene.index).length,
+      shot: isSceneLocked(p, scene.index),
+      ready: !switched || !!look?.locationLocked || !look?.options?.length,
+    };
+  });
 }
 
 /**
@@ -1074,7 +1156,9 @@ function rankTakes(p: Project, sceneIndex: number): Take[] {
   const cover = (t: Take) =>
     Math.max(0, Math.min(end, t.end) - Math.max(start, t.start)) /
     Math.max(0.001, end - start);
-  const score = (t: Take) => cover(t) * 100 - (t.flag ? 30 : 0) + t.n * 0.01;
+  // The director watched it: a keeper climbs, "run it back" drops like a flagged take.
+  const review = (t: Take) => (t.review?.verdict === "keep" ? 5 : t.review?.verdict === "again" ? -25 : 0);
+  const score = (t: Take) => cover(t) * 100 - (t.flag ? 30 : 0) + review(t) + t.n * 0.01;
   return takes.slice().sort((a, b) => score(b) - score(a));
 }
 
@@ -1112,6 +1196,8 @@ export interface AutoStill {
 export function autoStills(p: Project): AutoStill[] {
   const out: AutoStill[] = [];
   for (const scene of scenesOf(p)) {
+    // Start frames are for the switch: a scene kept as shot has nothing to match.
+    if (isRealLook(p, scene.look)) continue;
     const take = bestTake(p, scene.index);
     if (!take) continue;
     const from = Math.max(scene.section.start, take.start);

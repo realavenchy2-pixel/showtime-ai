@@ -87,6 +87,8 @@ export function createAccounts(cfg) {
   const { sql, env } = cfg;
   const doFetch = cfg.fetch ?? fetch;
   const now = cfg.now ?? (() => Date.now());
+  /** The free first video is on unless FREE_FIRST_VIDEO is "off". */
+  const freeOffer = () => (env.FREE_FIRST_VIDEO ?? '').toLowerCase() !== 'off';
   let ready;
 
   /** The tables, made once per server start. */
@@ -266,8 +268,38 @@ export function createAccounts(cfg) {
       const owned = await q(`SELECT ref FROM ledger WHERE user_id = $1 AND ref IN ($2, $3)`, [userId, `video:${userId}:${project}`, `real:${userId}:${project}`]);
       if (owned[0]) return { charged: false, kind: owned[0].ref.startsWith('real:') ? 'real' : 'video' };
       const kind = real ? 'real' : 'video';
+      // The offer: every artist's first video shot where they are (no switch) is free, once. The
+      // ledger's unique ref makes "once" hold even when two videos start at the same moment.
+      if (real && freeOffer()) {
+        const free = await spend(userId, `free:${userId}`, 0, 'free');
+        if (free.charged) {
+          await spend(userId, `real:${userId}:${project}`, 0, 'real');
+          return { charged: false, kind, free: true };
+        }
+      }
       const result = await spend(userId, `${kind}:${userId}:${project}`, real ? REAL_VIDEO_CREDITS : VIDEO_CREDITS, kind);
       return { ...result, kind };
+    },
+
+    /** Whether the artist's free first video (shot where they are, no switch) is still there to use. */
+    async freeVideoLeft(user) {
+      if (!freeOffer()) return false;
+      const rows = await q(`SELECT 1 FROM ledger WHERE ref = $1 LIMIT 1`, [`free:${user.id}`]);
+      return !rows[0];
+    },
+
+    /**
+     * The light AI steps (song read, director, walkaround, take checks): for an artist who has paid
+     * for something, who still has the free video to make, or while working on the free video itself.
+     */
+    async canUseStudio(user, projectId) {
+      if (num(user.credits) > 0) return true;
+      const paid = await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]);
+      if (paid[0]) return true;
+      if (await this.freeVideoLeft(user)) return true;
+      if (!projectId) return false;
+      const free = await q(`SELECT 1 FROM ledger WHERE ref = $1 AND delta = 0 LIMIT 1`, [`real:${user.id}:${cleanProject(projectId)}`]);
+      return !!free[0];
     },
 
     /**

@@ -12,7 +12,11 @@ const NAMES: [RegExp, string][] = [
   [/\bomni\b/gi, 'the render service'],
   [/\b(?:minimax(?:\s+h3)?|h3|hailuo|seedance|kling|veo|sora|magi-?2?|sand\.ai|higgsfield)\b/gi, 'the render service'],
   [/\bfal(?:\.ai|\.run|\.media)?\b/gi, 'the render service'],
+  [/\b(?:muse(?:[\s-]+video)?(?:[\s-]*\d+(?:\.\d+)?)?)\b/gi, 'the render service'],
   [/\b(?:anthropic|claude(?:-[\w.-]+)?)\b/gi, 'the director'],
+  [/\banam(?:\.ai)?\b/gi, 'the director'],
+  [/\bcara[\s-]?\d(?:\.\d+)?(?:-\w+)?\b/gi, 'the director'],
+  [/\beleven\s?labs(?:\s+voice)?\b/gi, 'the voice'],
 ];
 
 /** The same sentence with every provider or model name swapped for what it does. */

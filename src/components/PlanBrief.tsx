@@ -25,7 +25,7 @@ import {
 import { useApp } from "@/engine/store";
 import type { Project, VideoLength } from "@/engine/types";
 import { haptic } from "@/lib/haptics";
-import { lockPlan, readSong, useServer } from "@/live/session";
+import { directorCanSee, lockPlan, readSong, useServer } from "@/live/session";
 import { pickImage } from "@/media/pick";
 import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
@@ -34,8 +34,9 @@ import { Button } from "./Button";
 import { CameraLookPicker } from "./CameraLookPicker";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
+import { ScoutCard } from "./ScoutCard";
 import { SongReadCard } from "./SongReadCard";
-import { shortOfCredits } from "@/live/account";
+import { shortOfCredits, useFreeVideo } from "@/live/account";
 import { T } from "./T";
 import { showToast } from "./Toast";
 
@@ -93,6 +94,9 @@ export function PlanBrief({
     if (canRead && audioId) readSong(project.id);
   }, [project.id, audioId, canRead]);
   const { thinking, lock } = usePlanLock(project);
+  const freeVideo = useFreeVideo();
+  // The director can look at the artist's spots when the studio is live.
+  const canScout = useServer((s) => s.status === "on" && !!s.caps?.director?.eyes) && directorCanSee(project);
   const song = project.song;
   const [step, setStep] = useState<Step>(
     !project.backgrounds
@@ -215,15 +219,16 @@ export function PlanBrief({
             You can shoot anywhere either way. This decides if I build new
             places around you.
           </T>
+          {canScout ? <ScoutCard project={project} /> : null}
           <Mode
             title="Put me somewhere new"
-            detail="Shoot in any room. I switch every scene into its own world: rooftops, stages, the moon. You pick and lock each background."
+            detail="Shoot in any room. I switch scenes into their own worlds: rooftops, stages, the moon. Keep any scene as shot if you like it real. You pick and lock each background."
             on={project.backgrounds === "new"}
             onPress={() => chooseWhere("new")}
           />
           <Mode
             title="Shoot where I am"
-            detail="Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, for half a credit."
+            detail={`Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, ${freeVideo ? "and your first one is free" : "for half a credit"}.`}
             on={real}
             onPress={() => chooseWhere("real")}
           />

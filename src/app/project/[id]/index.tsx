@@ -7,6 +7,8 @@ import { ActionBlock } from '@/components/chat/ActionBlock';
 import { Composer } from '@/components/chat/Composer';
 import { DirectorLine, SystemLine, UserBubble } from '@/components/chat/Messages';
 import { Dialog } from '@/components/Dialog';
+import { DirectorCall } from '@/components/director/DirectorCall';
+import { DirectorPicker } from '@/components/director/DirectorPicker';
 import { Images } from '@/components/icons';
 import { PlayerView } from '@/components/player/PlayerView';
 import { Press } from '@/components/Press';
@@ -19,7 +21,9 @@ import { currentStage, STAGE_BY_ID, stagesToRedo } from '@/engine/stages';
 import { useApp, useProject } from '@/engine/store';
 import type { Message, Project, StageId } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
-import { sendToDirector, useServer } from '@/live/session';
+import { callSupported, startCall, useCall } from '@/live/call';
+import { savedDirector } from '@/live/callState';
+import { sendToDirector, useDirectorFace, useServer } from '@/live/session';
 import { versionLabel } from '@/lib/preview';
 import { useRunAction } from '@/lib/useRunAction';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -37,6 +41,11 @@ export default function StudioScreen() {
   const { width, height } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
   const [goingBack, setGoingBack] = useState<StageId | null>(null);
+  const [picking, setPicking] = useState(false);
+  // Face to face: the studio has a director face, the browser can stream it, and this is a real video.
+  const hasFace = useDirectorFace();
+  const callStatus = useCall((s) => (s.projectId === id ? s.status : 'off'));
+  const onCall = callStatus !== 'off';
 
   if (!project) {
     return (
@@ -46,6 +55,15 @@ export default function StudioScreen() {
     );
   }
 
+  const canTalk = hasFace && callSupported() && !project.isSample && project.pipeline === 'live';
+  /** Calls the director picked last, or asks which one first. */
+  const talk = () => {
+    haptic.select();
+    const pick = savedDirector();
+    if (pick) void startCall(project.id, pick.castId);
+    else setPicking(true);
+  };
+  const callCard = <DirectorCall project={project} onChange={() => setPicking(true)} onRetry={talk} />;
   const wide = width >= WIDE;
   const messages = [...project.messages].reverse();
   const redo = goingBack ? stagesToRedo(project, goingBack) : [];
@@ -108,12 +126,17 @@ export default function StudioScreen() {
               </T>
             ) : null}
             <ActionBlock project={project} onAction={runAction} onWatchHow={() => router.push(`/tutorial/${stage?.id ?? 'song'}`)} />
+            {planning && canTalk && !onCall ? (
+              <Press onPress={talk} style={styles.talkRow} accessibilityLabel="Talk to your director face to face">
+                <T v="callout">Talk it through with your director</T>
+              </Press>
+            ) : null}
           </>
         }
         renderItem={({ item, index }) => <Line message={item} prev={messages[index + 1]} project={project} />}
       />
       {/* While the plan box is up it is the place to talk; one box to type in at a time. */}
-      {planning ? <View style={{ height: insets.bottom + space.s }} /> : <Composer onSend={(text) => sendToDirector(project.id, text)} bottomInset={insets.bottom} />}
+      {planning ? <View style={{ height: insets.bottom + space.s }} /> : <Composer onSend={(text) => sendToDirector(project.id, text)} bottomInset={insets.bottom} onTalk={canTalk && !onCall ? talk : undefined} />}
     </>
   );
 
@@ -126,19 +149,31 @@ export default function StudioScreen() {
             <View style={styles.pad}>{player}</View>
           </View>
           <KeyboardAvoidingView style={styles.right} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            <View style={[styles.pad, styles.rightTop]}>{slate}</View>
+            <View style={[styles.pad, styles.rightTop]}>
+              {onCall ? <View style={styles.callWrap}>{callCard}</View> : null}
+              {slate}
+            </View>
             {chat}
           </KeyboardAvoidingView>
         </View>
       ) : (
         <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           {header}
-          {/* The open checklist, or the plan box, takes the video's place on a phone so it all fits. */}
-          {expanded || planning ? null : <View style={styles.pad}>{player}</View>}
+          {/* The open checklist, or the plan box, takes the video's place on a phone so it all fits. On a call, the director does. */}
+          {onCall ? <View style={[styles.pad, styles.callWrap]}>{callCard}</View> : expanded || planning ? null : <View style={styles.pad}>{player}</View>}
           <View style={[styles.pad, styles.slateWrap]}>{slate}</View>
           {chat}
         </KeyboardAvoidingView>
       )}
+
+      <DirectorPicker
+        visible={picking}
+        onClose={() => setPicking(false)}
+        onPick={(member) => {
+          setPicking(false);
+          void startCall(project.id, member.id);
+        }}
+      />
 
       <Dialog
         visible={!!goingBack}
@@ -169,6 +204,7 @@ function Line({ message, prev, project }: { message: Message; prev?: Message; pr
 const styles = StyleSheet.create({
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: space.s },
   libraryBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  talkRow: { alignSelf: 'flex-start', marginLeft: 44, marginTop: space.s, paddingHorizontal: space.m, height: 40, justifyContent: 'center', borderRadius: radius.pill, borderWidth: 1, borderColor: color.hairlineStrong },
   page: {
     flex: 1,
     backgroundColor: color.stage,
@@ -217,6 +253,9 @@ const styles = StyleSheet.create({
   },
   thinking: {
     paddingLeft: 44,
+    paddingBottom: space.s,
+  },
+  callWrap: {
     paddingBottom: space.s,
   },
   auto: {

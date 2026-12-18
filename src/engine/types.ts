@@ -135,6 +135,36 @@ export interface Take {
   scene?: number;
   /** The scene's framing when the take was shot. A scene shot at two framings gives the cut coverage. */
   framing?: Framing;
+  /** The director watched it: keep it or run it back, with one note. */
+  review?: TakeReview;
+}
+
+/** The director watched a take: a keeper, or run it back, and one note in plain words. */
+export interface TakeReview {
+  verdict: 'keep' | 'again';
+  note: string;
+  at: number;
+}
+
+/** One of the artist's real spots, as the director saw it on the walkaround. */
+export interface ScoutSpot {
+  name: string;
+  /** What's there, in a line: "Low ceiling, one lamp, concrete walls". */
+  what: string;
+  /** How the light is there right now. */
+  light?: string;
+  /** What the director would shoot there: "the dark verse", "the sky behind you for the balloon". */
+  use?: string;
+}
+
+/** The walkaround: the director looked at the artist's spots and pitched how to use them. */
+export interface Scout {
+  spots: ScoutSpot[];
+  /** What the director said after looking, in its own words. */
+  pitch: string;
+  /** What the artist said while showing them around. */
+  said?: string;
+  at: number;
 }
 
 /** Uploaded footage that could not be lined up with the song. Used as cutaways. */
@@ -179,6 +209,11 @@ export interface RefImage {
    * server makes these with its backup image model, so a redo is a real second opinion.
    */
   retry?: boolean;
+  /**
+   * Which background option this is, from 1. The studio server paints odd and even options on two
+   * different image models, so every set is a real choice between two takes on the place.
+   */
+  option?: number;
 }
 
 /** Where a section takes place: what SwitchX is asked to build around the artist. */
@@ -194,6 +229,15 @@ export interface Look {
   locationLocked?: boolean;
   /** A touch-up opened this background again; the switch waits until it is locked. */
   reopened?: boolean;
+  /**
+   * Kept as shot: the scene stays where the artist really films it. No background to make, and the
+   * switch never sees it. A switched video can keep some scenes real; one shot where you are keeps all.
+   */
+  real?: boolean;
+  /** Where the artist films this scene: one of their real spots ("the backyard"). */
+  spot?: string;
+  /** How to shoot it at the spot so the switch sells it: where to stand, what to hold, where to look. */
+  stage?: string;
 }
 
 /** How SwitchX decides what to keep from the source. */
@@ -287,7 +331,7 @@ export interface VersionRecipe {
 
 export type BrollStatus = 'idea' | 'clip' | 'approved';
 /** The b-roll engines the studio server can run. Never shown to the artist. */
-export type BrollModel = 'magi' | 'omni' | 'h3';
+export type BrollModel = 'muse' | 'magi' | 'omni' | 'h3';
 
 export interface BrollIdea {
   id: string;
@@ -588,6 +632,8 @@ export interface Project {
   backgrounds?: 'new' | 'real';
   /** The director's read of the song, made when the song is set. */
   songRead?: SongRead;
+  /** The walkaround: the artist's real spots as the director saw them. */
+  scout?: Scout;
   /** The live song read is under way, or didn't come back. */
   songReadState?: 'reading' | 'failed';
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */

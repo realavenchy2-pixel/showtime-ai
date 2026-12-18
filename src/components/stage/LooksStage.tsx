@@ -40,6 +40,7 @@ import { SectionTitle } from "../Screen";
 import { T } from "../T";
 import { showToast } from "../Toast";
 import { LocationCard } from "./LocationCard";
+import { ShootTimeline } from "../ShootTimeline";
 import { JobBar, StageScreen, stageStyles } from "./StageChrome";
 import {
   allLocationsLocked,
@@ -138,7 +139,11 @@ export function LooksStage({ project }: { project: Project }) {
 
       {project.planApproved && scenesOf(project).length ? (
         <View style={stageStyles.block}>
-          <SectionTitle detail="Made before you shoot, with nobody in them: the one you lock is exactly where you get switched to. Pick one per scene, type a change for new options, then lock it.">
+          <SectionTitle detail="Every scene in order. Switch puts you somewhere new; As shot keeps the scene where you film it, no switch. Tap a tag to flip it.">
+            Your shoot
+          </SectionTitle>
+          <ShootTimeline project={project} />
+          <SectionTitle detail="Made before you shoot, with nobody in them: the one you lock is exactly where you get switched to. Option 1 and option 2 are two different takes on the place. Pick one per scene, type a change for new options, then lock it.">
             Your shot list
           </SectionTitle>
           <View style={styles.countRow}>

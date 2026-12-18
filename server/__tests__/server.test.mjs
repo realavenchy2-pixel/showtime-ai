@@ -176,8 +176,8 @@ describe('The studio server', () => {
     expect(await (await get(app, '/v1/capabilities')).json()).toMatchObject({
       ok: true,
       switch: { provider: 'beeble', mode: 'product', model: 'switchx-3.0', maxFrames: 360, maxRefs: 4 },
-      broll: ['h3'],
-      director: { model: 'claude-sonnet-5-5' },
+      broll: ['muse', 'h3'],
+      director: { model: 'claude-sonnet-5-5', smartModel: 'claude-opus-5-5', eyes: true, face: false },
       references: false,
       upscale: ['clean', 'detail'],
       locked: true,
@@ -407,8 +407,8 @@ describe('B-roll', () => {
       'GET /requests/r1': { video: { url: 'https://v3b.fal.media/files/clip.mp4' } },
     });
     const broll = createBroll({ falKey: 'fk', fetch });
-    expect(broll.models()).toEqual(['h3']);
-    const started = await broll.start({ model: 'omni', prompt: 'Rain on a window', durationSec: 3.4, aspect: '9:16' });
+    expect(broll.models()).toEqual(['muse', 'h3']);
+    const started = await broll.start({ model: 'h3', prompt: 'Rain on a window', durationSec: 3.4, aspect: '9:16' });
     expect(started).toMatchObject({ status: 'queued', model: 'h3' });
     expect(fetch.calls[0].headers.Authorization).toBe('Key fk');
     expect(fetch.calls[0].body).toEqual({ prompt: 'Rain on a window', duration: 5, resolution: '768P', aspect_ratio: '9:16', prompt_expansion_mode: 'fast' });
@@ -428,7 +428,7 @@ describe('B-roll', () => {
       'GET /requests/req1/status': () => state,
     });
     const broll = createBroll({ higgsfieldKey: 'kid:secret', falKey: 'fk', geminiKey: 'g', fetch });
-    expect(broll.models()).toEqual(['magi', 'h3', 'omni']);
+    expect(broll.models()).toEqual(['muse', 'magi', 'h3', 'omni']);
     const started = await broll.start({ model: 'magi', prompt: 'Chrome rims spinning in the rain', durationSec: 42, aspect: '9:16' });
     expect(started).toMatchObject({ status: 'queued', model: 'magi' });
     expect(fetch.calls[0].headers.Authorization).toBe('Key kid:secret');
@@ -442,6 +442,22 @@ describe('B-roll', () => {
     const google = fakeFetch({ 'POST generativelanguage.googleapis.com/v1beta/interactions': { steps: [{ content: [{ type: 'video', mime_type: 'video/mp4', data: 'AAAA' }] }] } });
     const backup = await createBroll({ higgsfieldKey: 'kid:secret', geminiKey: 'g', fetch: google }).start({ model: 'omni', prompt: 'Rims again', durationSec: 5, aspect: '9:16' });
     expect(backup).toMatchObject({ status: 'ready', model: 'omni' });
+  });
+
+  it('runs Muse Video 2 on fal by default: 720p, 4 to 30 seconds', async () => {
+    const fetch = fakeFetch({
+      'POST queue.fal.run/meta/muse-video-2/text-to-video': { request_id: 'm1', status_url: 'https://queue.fal.run/meta/muse-video-2/requests/m1/status', response_url: 'https://queue.fal.run/meta/muse-video-2/requests/m1' },
+      'GET /requests/m1/status': { status: 'COMPLETED' },
+      'GET /requests/m1': { video: { url: 'https://v3b.fal.media/files/muse.mp4' } },
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    // Asked for a model this server doesn't have, it runs the default.
+    const started = await broll.start({ model: 'magi', prompt: 'Neon sign flickering', durationSec: 2, aspect: '9:16' });
+    expect(started).toMatchObject({ status: 'queued', model: 'muse' });
+    expect(fetch.calls[0].body).toEqual({ prompt: 'Neon sign flickering', duration: 4, resolution: '720p', aspect_ratio: '9:16' });
+    expect(await broll.status(started.id)).toEqual({ id: started.id, status: 'ready', url: 'https://v3b.fal.media/files/muse.mp4' });
+    await broll.start({ model: 'muse', prompt: 'Long one', durationSec: 45, aspect: '16:9' });
+    expect(fetch.calls.at(-1).body.duration).toBe(30);
   });
 
   it('takes the Higgsfield key as one value or as an id and secret, and passes its clips through', async () => {

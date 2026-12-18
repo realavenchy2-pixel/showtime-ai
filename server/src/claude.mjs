@@ -36,11 +36,14 @@ const TOOL = {
               type: 'string',
               enum: COMMAND_ENUMS.type,
               description:
-                'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom.',
+                'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; stage says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom.',
             },
             section: { type: 'string', description: 'A section id, a section label such as "Verse 1", a kind such as "hook" or "verses", or "all".' },
             location: { type: 'string', enum: COMMAND_ENUMS.location },
-            prompt: { type: 'string', description: 'For setLook: the world SwitchX builds around the artist, in plain words. Where it is, the light, what moves.' },
+            prompt: { type: 'string', description: 'For setLook: the world SwitchX builds around the artist, in plain words. Where it is, the light, what moves. With real true: the real spot as it is.' },
+            real: { type: 'boolean', description: 'For setLook: true keeps this scene as shot at one of the artist\'s real spots. No switch for it.' },
+            spot: { type: 'string', description: 'For setLook: where the artist films this scene, one of their real spots ("Backyard").' },
+            stage: { type: 'string', description: 'For setLook on a switched scene: one sentence on how to shoot it at the spot so the switch sells it. Where to stand, what to hold or lean on, where to look, where the light comes from.' },
             pack: { type: 'string', enum: COMMAND_ENUMS.pack },
             intensity: { type: 'string', enum: COMMAND_ENUMS.intensity },
             effect: { type: 'string', enum: COMMAND_ENUMS.effect },
@@ -67,7 +70,9 @@ const SYSTEM = `You are the director inside Showtime AI, an app that turns an ar
 How the pipeline works, so your answers are accurate:
 - Plan: before recording, the artist picks the part of the song (a snippet anywhere in it, or the full song trimmed at either end), says what the song is about and its message, and lists must-haves and references. The video is split into scenes of about 20 seconds ("Scene 1", "Scene 2", ...), each with its own background, made with nobody in it and locked by the artist, and a set guide.
 - Shoot: one scene at a time with its set guide, as many takes as the artist wants. The editor uses the best take of each scene.
-- Backgrounds: project.backgrounds is "new" (every scene is switched into a world you build) or "real" (the artist shoots where they actually are: no background options, no switch; setLook prompts are custom and describe their real spots in their words, never a preset or a place they can't get to; skip newBackground).
+- Backgrounds: project.backgrounds is "new" (scenes are switched into worlds you build) or "real" (the artist shoots where they actually are: no background options, no switch; setLook prompts are custom and describe their real spots in their words, never a preset or a place they can't get to; skip newBackground). In a "new" video any scene can be kept as shot at one of the artist's real spots (scenes[].switched false, setLook with real true): the switch never sees it. If no scene is left to switch, the switch is skipped.
+- Walkaround: project.scout lists the artist's real spots as you saw them on camera (name, what's there, the light), and what you pitched. Every scene has a spot, where it's filmed (setLook spot). A switched scene still gets filmed somewhere real, so pick the spot whose space and light suit the new world, and say how to sell it there (setLook stage: "Phone low so it's all sky behind you, hands on the fence like it's the basket rail").
+- Takes: after each take you watch frames of it; takes[].review is what you said (keep, or again, and the note). The editor favors keepers.
 - Shots: every scene has a shot, wide (head to toe), medium (waist up) or close (chest up), with an angle, and a set guide that follows from it: where the artist stands, where the phone goes, how high, which zoom, and what someone filming does. You call each scene's shot with setShot when the plan locks, from what happens in the scene, its lyrics (scenes[].lyrics, when the song has them) and how hard the song hits there (scenes[].energy: above 1 is louder than the rest of the video). The artist can change a shot until they lock the scene. A scene shot again at another framing gives the editor coverage: the cut moves between the two on the beat.
 - Cut: takes are lined up with the song and cut on the bar grid. Each shot sent to the switch is capped by the switch's limit (see switch.maxFrames in the project state).
 - Looks: every scene (or section, in older projects) gets a location. The switch rebuilds the world around the artist from a prompt and reference images; the performance stays exactly as shot. Backgrounds are made to match the camera the artist picked and the mood of the song.
@@ -86,20 +91,53 @@ Lay out the plan with commands: a setLook for every scene in the project state (
 
 project.songRead.themes is what the song is about, heard from its words: let it steer the story of the video. If project.songRead lists songs (match "sound": they sound like it; match "words": they say the same thing, with why), treat what their videos do as inspiration for the feel, never a template: every scene comes from this artist's song, words and places, and never copies a shot, a location or a look from another video.
 
+When project.scout lists real spots, give every scene a spot from that list. In a "new" video, keep a scene at a real spot as it is (real true, prompt naming the spot) only where the artist asked for their own place or your walkaround pitch put it there; switch every other scene into its new world and give it a stage line for how to shoot it at its spot. In a "real" video every scene is one of those spots, as it is.
+
 Then a setShot for every scene (scene is its number). Read what happens in it, its lyrics and its energy: the big moments and the loudest scene go wide with angle low; personal or emotional bars go close; in a car, at a table or on a couch, medium; hanging off something, wide. Open wide unless the song starts quiet. Neighboring scenes get different framings so the cut has somewhere to go. Give each a why the artist reads on set.
 
 Then tell the artist, in one or two sentences, how the video moves from scene to scene.`;
 
+const VOICE = `You are talking out loud: your avatar says this reply in your voice, face to face with the artist. Say it the way you would on set: short spoken sentences, contractions, no lists, no symbols, no emoji, nothing in parentheses, numbers as words when they're short. Two sentences at most unless they asked for more.`;
+
 const EDIT_BRIEF = `The artist has not asked anything. Review the edit plan against the song's vibe, tempo and sections, and set the effects pack, intensity and individual effects you would cut this video with. Add at most two b-roll ideas if the verses need them. Then tell the artist, in two sentences, what you chose and why.`;
 
+/** The quick director for the back-and-forth, and the smartest one for seeing and planning. */
+export const DEFAULT_MODEL = 'claude-sonnet-5-5';
+export const DEFAULT_SMART_MODEL = 'claude-opus-5-5';
+
 /**
- * @param {{ apiKey: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project: object, history?: { from: string, text: string }[], text?: string, task?: 'chat' | 'edit' | 'plan' }} input
+ * One call to Claude that has to answer with `tool`. Returns the tool's input, or undefined when it
+ * answered in plain text instead (with that text).
+ */
+async function callTool(cfg, { model, system, content, tool, maxTokens }) {
+  const doFetch = cfg.fetch ?? globalThis.fetch;
+  const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
+    method: 'POST',
+    headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: 'user', content }],
+      tools: [tool],
+      tool_choice: { type: 'tool', name: tool.name },
+    }),
+  });
+  const data = await res.json().catch(() => undefined);
+  if (!res.ok) throw new ProviderError(data?.error?.message ?? `Claude answered ${res.status}`, res.status, data?.error?.type);
+  const use = (data?.content ?? []).find((b) => b.type === 'tool_use' && b.name === tool.name);
+  const text = (data?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join(' ').trim();
+  return { input: use?.input, text };
+}
+
+/**
+ * @param {{ apiKey: string, model?: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
+ * @param {{ project: object, history?: { from: string, text: string }[], text?: string, task?: 'chat' | 'edit' | 'plan', voice?: boolean }} input
  * @returns {Promise<{ reply: string, commands: object[], model: string }>}
  */
 export async function direct(cfg, input) {
-  const doFetch = cfg.fetch ?? globalThis.fetch;
-  const model = cfg.model || 'claude-sonnet-5-5';
+  // The plan is the biggest call the director makes, so it gets the smartest model.
+  const model = input.task === 'plan' ? cfg.smartModel || DEFAULT_SMART_MODEL : cfg.model || DEFAULT_MODEL;
   const history = (input.history ?? [])
     .slice(-12)
     .map((m) => `${m.from === 'user' ? 'Artist' : 'Director'}: ${m.text}`)
@@ -110,31 +148,145 @@ export async function direct(cfg, input) {
     `<project>\n${JSON.stringify(input.project)}\n</project>`,
     history ? `<conversation>\n${history}\n</conversation>` : '',
     ask,
+    // Face to face: the reply is spoken, so it's written to be said.
+    input.voice && input.task !== 'plan' ? VOICE : '',
   ]
     .filter(Boolean)
     .join('\n\n');
 
-  const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
-    method: 'POST',
-    headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      max_tokens: input.task === 'plan' ? 4096 : 1024,
-      system: SYSTEM,
-      messages: [{ role: 'user', content }],
-      tools: [TOOL],
-      tool_choice: { type: 'tool', name: 'direct' },
-    }),
-  });
-  const data = await res.json().catch(() => undefined);
-  if (!res.ok) throw new ProviderError(data?.error?.message ?? `Claude answered ${res.status}`, res.status, data?.error?.type);
+  const { input: out, text } = await callTool(cfg, { model, system: SYSTEM, content, tool: TOOL, maxTokens: input.task === 'plan' ? 4096 : 1024 });
+  if (!out) return { reply: text || 'Say that again?', commands: [], model };
+  return { reply: String(out.reply ?? '').trim(), commands: cleanCommands(out.commands), model };
+}
 
-  const use = (data?.content ?? []).find((b) => b.type === 'tool_use' && b.name === 'direct');
-  if (!use) {
-    const text = (data?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text).join(' ').trim();
-    return { reply: text || 'Say that again?', commands: [], model };
+// ---------- Eyes: the walkaround and the takes ----------
+
+/** Biggest picture the director looks at, as base64 (about 450 KB of JPEG). */
+export const MAX_IMAGE_B64 = 600_000;
+
+/**
+ * Frames the app sent, as image blocks for Claude: JPEG, PNG or WebP, as a data URL or { mime, data }.
+ * Anything else is dropped, so a bad frame can't break the call.
+ */
+export function imageBlocks(images, max) {
+  const out = [];
+  for (const img of (Array.isArray(images) ? images : []).slice(0, max)) {
+    let mime;
+    let data;
+    if (typeof img === 'string') {
+      const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/s.exec(img);
+      if (!m) continue;
+      mime = m[1];
+      data = m[2];
+    } else if (img && typeof img === 'object') {
+      mime = img.mime;
+      data = img.data;
+    }
+    if (!/^image\/(jpeg|png|webp)$/.test(mime ?? '') || typeof data !== 'string' || data.length === 0 || data.length > MAX_IMAGE_B64 || !/^[A-Za-z0-9+/=]+$/.test(data)) continue;
+    out.push({ type: 'image', source: { type: 'base64', media_type: mime, data } });
   }
-  return { reply: String(use.input?.reply ?? '').trim(), commands: cleanCommands(use.input?.commands), model };
+  return out;
+}
+
+const SCOUT_TOOL = {
+  name: 'scout',
+  description: 'Report the spots you saw on the walkaround and pitch how to use them.',
+  input_schema: {
+    type: 'object',
+    required: ['spots', 'pitch'],
+    properties: {
+      spots: {
+        type: 'array',
+        description: 'Each distinct place you saw, in the order they showed you. At most 6. Frames of the same room are one spot.',
+        items: {
+          type: 'object',
+          required: ['name', 'what'],
+          properties: {
+            name: { type: 'string', description: 'What the artist would call it: "Basement", "Backyard", "Kitchen", "The block".' },
+            what: { type: 'string', description: "What's there in one line: how much space, what's behind them, anything in the way." },
+            light: { type: 'string', description: 'The light there right now and where it comes from. Say so if it is too dark to shoot.' },
+            use: { type: 'string', description: 'What you would shoot there: a scene kept as it is, or a switched scene that needs this space.' },
+          },
+        },
+      },
+      pitch: {
+        type: 'string',
+        description: 'What you say to the artist out loud: which spots you would use for which part, which moments you would switch into new places and where you would film those, and the one thing to fix first. Three or four short spoken sentences.',
+      },
+    },
+  },
+};
+
+const SCOUT_BRIEF = (frames, said) => `The artist just walked you around where they can shoot, filming with their phone so you can see. Above are ${frames} frames from that walkaround, in order.${said ? ` While walking they said: "${said}"` : ''}
+
+Name each distinct spot you saw and describe it like a director scouting a location: how much space, what's behind them, the light and where it comes from, anything in the way. Only what you can see; if a frame is too dark or blurry to read, say so.
+
+Then pitch how to use them for this song (project.song, project.songRead, project.about). Unless project.backgrounds is "real", say which moments you would switch into new worlds and which of these spots each should be filmed in, because a switched scene still needs the right space and light. Talk the way you would out loud on set: ${VOICE.slice(VOICE.indexOf('short spoken'))}`;
+
+/**
+ * The walkaround: Claude looks at frames of the artist's spots and pitches how to use them.
+ * @param {{ apiKey: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
+ * @param {{ project: object, images: unknown[], said?: string }} input
+ */
+export async function scout(cfg, input) {
+  const images = imageBlocks(input.images, 16);
+  if (images.length === 0) throw new ProviderError('Show me your spots first: no frames came through.', 400, 'NO_FRAMES');
+  const said = String(input.said ?? '').trim().slice(0, 1200);
+  const model = cfg.smartModel || DEFAULT_SMART_MODEL;
+  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: SCOUT_BRIEF(images.length, said) }];
+  const { input: out, text } = await callTool(cfg, { model, system: SYSTEM, content, tool: SCOUT_TOOL, maxTokens: 1500 });
+  const spots = (Array.isArray(out?.spots) ? out.spots : [])
+    .filter((x) => x && typeof x.name === 'string' && x.name.trim())
+    .slice(0, 6)
+    .map((x) => ({
+      name: x.name.trim().slice(0, 60),
+      what: typeof x.what === 'string' ? x.what.trim().slice(0, 200) : '',
+      ...(typeof x.light === 'string' && x.light.trim() ? { light: x.light.trim().slice(0, 120) } : {}),
+      ...(typeof x.use === 'string' && x.use.trim() ? { use: x.use.trim().slice(0, 160) } : {}),
+    }));
+  return { spots, pitch: String(out?.pitch ?? text ?? '').trim().slice(0, 800), model };
+}
+
+const REVIEW_TOOL = {
+  name: 'review',
+  description: 'Say whether this take is a keeper and give one note.',
+  input_schema: {
+    type: 'object',
+    required: ['verdict', 'note'],
+    properties: {
+      verdict: {
+        type: 'string',
+        enum: ['keep', 'again'],
+        description: 'keep: usable, the editor can cut it. again: something in it would hurt the video and one more take clearly fixes it.',
+      },
+      note: {
+        type: 'string',
+        description: 'What you say out loud, one or two short spoken sentences, naming the take ("Take 2"). For again, the one fix. For keep, what worked, or the one thing to try on the next take.',
+      },
+    },
+  },
+};
+
+const REVIEW_BRIEF = (take, frames) => `The artist just recorded take ${take.n ?? '?'}${take.scene ? ` of scene ${take.scene}` : ''}. Above are ${frames} frames from it, in order${take.seconds ? `, across ${take.seconds} seconds` : ''}.
+How the scene was planned: ${JSON.stringify(take.plan ?? {}).slice(0, 1500)}
+
+Check what you can actually see: are they framed the way the shot was called, is anything important cut off, is there light on their face, is it sharp, is the phone steady enough, and does the performance read (energy, presence, looking where it should). If the scene gets switched into a new world, check they're clear of the background and doing what the stage line says. You only see stills: never judge lip sync, timing or sound. Keep it if it's usable; say again only when one more take would clearly fix something that hurts the video.`;
+
+/**
+ * A take just landed: Claude looks at frames of it against the scene's plan. Keep it, or run it back.
+ * @param {{ apiKey: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
+ * @param {{ project: object, take: object, images: unknown[] }} input
+ */
+export async function review(cfg, input) {
+  const images = imageBlocks(input.images, 8);
+  if (images.length === 0) throw new ProviderError('No frames of the take came through.', 400, 'NO_FRAMES');
+  const take = input.take && typeof input.take === 'object' ? input.take : {};
+  const model = cfg.smartModel || DEFAULT_SMART_MODEL;
+  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${VOICE}` }];
+  const { input: out, text } = await callTool(cfg, { model, system: SYSTEM, content, tool: REVIEW_TOOL, maxTokens: 400 });
+  const verdict = out?.verdict === 'again' ? 'again' : 'keep';
+  const note = String(out?.note ?? text ?? '').trim().slice(0, 400);
+  return { verdict, note, model };
 }
 
 /** Drops anything that is not a well-formed command, so a bad answer can't reach the engine. */
@@ -149,7 +301,19 @@ export function cleanCommands(raw) {
       case 'setLook': {
         const prompt = typeof c.prompt === 'string' ? c.prompt.trim().slice(0, 600) : '';
         if (typeof c.section !== 'string' || !inSet('location') || (c.location === 'custom' && !prompt)) break;
-        out.push(prompt ? { type: c.type, section: c.section, location: c.location, prompt } : { type: c.type, section: c.section, location: c.location });
+        // Kept as shot: the scene is a real spot, described in words, never a preset world.
+        const real = c.real === true && c.location === 'custom';
+        const spot = typeof c.spot === 'string' ? c.spot.trim().slice(0, 120) : '';
+        const stage = typeof c.stage === 'string' && !real ? c.stage.trim().slice(0, 300) : '';
+        out.push({
+          type: c.type,
+          section: c.section,
+          location: c.location,
+          ...(prompt ? { prompt } : {}),
+          ...(real ? { real: true } : {}),
+          ...(spot ? { spot } : {}),
+          ...(stage ? { stage } : {}),
+        });
         break;
       }
       case 'setFxPack':

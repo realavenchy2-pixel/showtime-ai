@@ -54,6 +54,8 @@ const ENV = {
   WHOP_WEBHOOK_SECRET: WEBHOOK_SECRET,
   WHOP_ENVIRONMENT: 'sandbox',
   APP_URL: 'https://www.showtimeai.app',
+  // The free first video has its own tests below; the rest test paying.
+  FREE_FIRST_VIDEO: 'off',
 };
 
 let app, whop, mail, db;
@@ -110,7 +112,7 @@ describe('signing in', () => {
     const session = await signIn('Artist@Example.com ');
     expect(mail.sent[0]).toMatchObject({ to: ['artist@example.com'], from: 'Showtime AI <hello@showtimeai.app>', subject: 'Your Showtime AI sign-in link' });
     expect(mail.sent[0].text).toContain('https://www.showtimeai.app/signin?token=');
-    expect(await me(session)).toEqual({ email: 'artist@example.com', plan: undefined, credits: 0 });
+    expect(await me(session)).toEqual({ email: 'artist@example.com', plan: undefined, credits: 0, freeVideo: false });
     // The link works once.
     const token = new URL(mail.sent[0].text.match(/https:\S+/)[0]).searchParams.get('token');
     const again = await call('/v1/auth/verify', { method: 'POST', body: { token } });
@@ -268,5 +270,35 @@ describe('paying for a video', () => {
 
   it('never charges the owner’s access code', async () => {
     expect((await call('/v1/switch/abc', { key: 'owner-code', project: 'p-owner' })).status).toBe(501);
+  });
+});
+
+describe('the free first video (shot where you are, no switch)', () => {
+  beforeEach(() => {
+    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined }, { sql: db, fetch: mail.fn });
+  });
+
+  it('is free once, keeps the studio open while it is made, and asks for credits after', async () => {
+    const session = await signIn('new@example.com');
+    expect((await me(session)).freeVideo).toBe(true);
+    // Before paying anything, the light steps answer (the provider isn't set up here, so not 402).
+    expect((await call('/v1/song/read', { method: 'POST', session, body: {} })).status).not.toBe(402);
+    // The first heavy step of a no-switch video is free.
+    expect([402, 409]).not.toContain((await call('/v1/broll/abc', { session, project: 'free-1', real: true })).status);
+    expect(await me(session)).toMatchObject({ credits: 0, freeVideo: false });
+    // Working on it, the studio still answers; the same video again costs nothing.
+    expect((await call('/v1/song/read', { method: 'POST', session, project: 'free-1', body: {} })).status).not.toBe(402);
+    expect([402, 409]).not.toContain((await call('/v1/broll/abc', { session, project: 'free-1', real: true })).status);
+    // A second video, and the studio for it, need credits.
+    expect((await call('/v1/broll/abc', { session, project: 'free-2', real: true })).status).toBe(402);
+    expect((await call('/v1/song/read', { method: 'POST', session, project: 'free-2', body: {} })).status).toBe(402);
+  });
+
+  it('never covers a switched video, and two at once get one free', async () => {
+    const session = await signIn('switch@example.com');
+    expect((await call('/v1/switch/abc', { session, project: 'sw-1' })).status).toBe(402);
+    expect((await me(session)).freeVideo).toBe(true);
+    const both = await Promise.all([call('/v1/broll/a', { session, project: 'real-a', real: true }), call('/v1/broll/b', { session, project: 'real-b', real: true })]);
+    expect(both.filter((r) => r.status === 402)).toHaveLength(1);
   });
 });

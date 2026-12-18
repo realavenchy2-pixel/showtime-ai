@@ -3,7 +3,7 @@ import { create } from 'zustand';
 
 import { useApp } from '@/engine/store';
 import { exportCost } from '@/engine/actions';
-import { isReal } from '@/engine/production';
+import { isReal, nothingToSwitch } from '@/engine/production';
 import type { Project } from '@/engine/types';
 
 import {
@@ -154,5 +154,13 @@ export function shortOfCredits(p: Project | undefined): boolean {
   const a = useAccount.getState();
   if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user) return false;
   const base = exportCost({ ...p, versions: [], exportState: { ...p.exportState, resolution: '1080p' } });
-  return a.user.credits < (isReal(p) ? Math.min(base, 0.5) : base);
+  const real = isReal(p) || nothingToSwitch(p);
+  // The first video shot where you are is free.
+  if (real && a.user.freeVideo) return false;
+  return a.user.credits < (real ? Math.min(base, 0.5) : base);
+}
+
+/** The artist's free first video (shot where you are, no switch) is still there to make. */
+export function useFreeVideo(): boolean {
+  return useAccount((s) => s.status === 'in' && !!s.user?.freeVideo);
 }

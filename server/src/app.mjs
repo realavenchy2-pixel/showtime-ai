@@ -8,7 +8,11 @@
 //   POST /v1/switch                 start one SwitchX generation        GET /v1/switch/:id   where it stands
 //   POST /v1/broll                  start one b-roll clip               GET /v1/broll/:id    where it stands
 //   POST /v1/references             paint a background for a scene (default image model; a redo goes to the backup)
-//   POST /v1/director               the director's answer plus commands (Claude)
+//   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
+//   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
+//   POST /v1/director/review        a take just landed: Claude looks at frames of it, keep it or run it back
+//   GET  /v1/director/cast          the directors an artist can pick (name and face)
+//   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
@@ -37,10 +41,11 @@
 import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, publicUser } from './accounts.mjs';
+import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createWhop } from './whop.mjs';
 import { createBroll } from './broll.mjs';
-import { direct } from './claude.mjs';
+import { DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout } from './claude.mjs';
 import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 
@@ -58,7 +63,11 @@ const NAMES = [
   [/\b(?:minimax(?:\s+h3)?|h3|hailuo|seedance|kling|veo|sora|magi-?2?|sand\.ai|higgsfield)\b/gi, 'the render service'],
   [/\bfal(?:\.ai|\.run|\.media)?\b/gi, 'the render service'],
   [/\byoutube\b/gi, 'the video search'],
+  [/\b(?:muse(?:[\s-]+video)?(?:[\s-]*\d+(?:\.\d+)?)?)\b/gi, 'the render service'],
   [/\b(?:anthropic|claude(?:-[\w.-]+)?)\b/gi, 'the director'],
+  [/\banam(?:\.ai)?\b/gi, 'the director'],
+  [/\bcara[\s-]?\d(?:\.\d+)?(?:-\w+)?\b/gi, 'the director'],
+  [/\beleven\s?labs(?:\s+voice)?\b/gi, 'the voice'],
 ];
 
 export function plainWords(text) {
@@ -98,10 +107,12 @@ export function createApp(env, deps = {}) {
   const doFetch = deps.fetch ?? globalThis.fetch;
   const beeble = env.BEEBLE_API_KEY ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
-  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, fetch: doFetch });
+  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
-  const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, fetch: doFetch } : undefined;
+  const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, fetch: doFetch } : undefined;
+  // The director's face and voice, live. Optional: without it the director talks in the chat.
+  const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
   const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
@@ -202,9 +213,14 @@ export function createApp(env, deps = {}) {
     return { b64: image.data, mime: image.mime_type ?? 'image/png' };
   }
 
-  /** Paints one background, default model first (backup first on a redo), within the request's time. */
-  async function paint(prompt, aspect, retry) {
-    const order = (retry ? ['google', 'openai'] : ['openai', 'google']).filter((name) => painters[name]);
+  /**
+   * Paints one background within the request's time. Scenes get one option from each model, labeled
+   * only "Option 1" and "Option 2": odd options start on Google's, even ones on OpenAI's. Without an
+   * option number, the default model goes first (the backup first on a redo). Either covers for the other.
+   */
+  async function paint(prompt, aspect, retry, option) {
+    const googleFirst = Number.isInteger(option) && option > 0 ? option % 2 === 1 : retry;
+    const order = (googleFirst ? ['google', 'openai'] : ['openai', 'google']).filter((name) => painters[name]);
     if (order.length === 0) throw new ProviderError('Backgrounds are not set up on this server yet.', 501, 'NOT_CONFIGURED');
     let last;
     for (let i = 0; i < order.length; i++) {
@@ -237,7 +253,8 @@ export function createApp(env, deps = {}) {
       ok: true,
       switch: sw ?? null,
       broll: broll.models(),
-      director: claude ? { model: claude.model || 'claude-sonnet-5-5' } : null,
+      // eyes: it can look at the walkaround and the takes; face: it can talk face to face.
+      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
       songRead: songRead.caps(),
@@ -249,7 +266,7 @@ export function createApp(env, deps = {}) {
     const b = need(beeble, 'The switch');
     const prompt = String(input.prompt ?? '').trim().slice(0, 4000);
     if (!prompt) throw new ProviderError('A reference needs a prompt.', 400);
-    const { b64, mime } = await paint(`A cinematic still for a music video, no people in frame. ${prompt}`, input.aspect, input.retry === true);
+    const { b64, mime } = await paint(`A cinematic still for a music video, no people in frame. ${prompt}`, input.aspect, input.retry === true, Number(input.option) || undefined);
     const ext = /jpe?g/.test(mime) ? 'jpg' : /webp/.test(mime) ? 'webp' : 'png';
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const slot = await b.createUpload(`reference.${ext}`);
@@ -295,7 +312,7 @@ export function createApp(env, deps = {}) {
 
       if (ACCOUNT.has(path)) {
         if (!user) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
-        if (method === 'GET' && path === '/v1/me') return json(request, { user: publicUser(user), payments: !!billing });
+        if (method === 'GET' && path === '/v1/me') return json(request, { user: { ...publicUser(user), freeVideo: await accounts.freeVideoLeft(user) }, payments: !!billing });
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
         if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(user, await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/billing/portal') return json(request, await need(billing, 'Payments').portal(user, appUrl(request, url)));
@@ -309,12 +326,12 @@ export function createApp(env, deps = {}) {
           if (charge.kind === 'real' && SWITCH_ONLY.some((re) => re.test(path)))
             throw new ProviderError('This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
           if (method === 'POST' && path === '/v1/upscale') await accounts.chargeUpscale(user, request.headers.get('x-showtime-project'), await request.clone().json().catch(() => ({})));
-        } else if (!(await accounts.hasPaid(user))) {
+        } else if (!(await accounts.canUseStudio(user, request.headers.get('x-showtime-project')))) {
           throw new ProviderError('Get credits to use the live studio.', 402, 'NO_CREDITS');
         }
       }
 
-      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: user ? publicUser(user) : undefined, admin });
+      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: user ? { ...publicUser(user), freeVideo: await accounts.freeVideoLeft(user) } : undefined, admin });
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);
@@ -373,8 +390,27 @@ export function createApp(env, deps = {}) {
           history: Array.isArray(input.history) ? input.history : [],
           text: input.text,
           task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
+          voice: input.voice === true,
         });
-        return json(request, answer);
+        return json(request, { ...answer, reply: plainWords(answer.reply) });
+      }
+
+      if (method === 'POST' && path === '/v1/director/scout') {
+        const input = await body(request);
+        const out = await scout(need(claude, 'The director'), { project: input.project ?? {}, images: input.images, said: input.said });
+        return json(request, { spots: out.spots, pitch: plainWords(out.pitch) });
+      }
+
+      if (method === 'POST' && path === '/v1/director/review') {
+        const input = await body(request);
+        const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images });
+        return json(request, { verdict: out.verdict, note: plainWords(out.note) });
+      }
+
+      if (method === 'GET' && path === '/v1/director/cast') return json(request, { cast: await need(avatar, "The director's face").cast() });
+      if (method === 'POST' && path === '/v1/director/call') {
+        const input = await body(request);
+        return json(request, await need(avatar, "The director's face").session({ castId: typeof input.castId === 'string' ? input.castId : undefined, minutes: input.minutes }));
       }
 
       if (method === 'GET' && path === '/v1/fetch') {
