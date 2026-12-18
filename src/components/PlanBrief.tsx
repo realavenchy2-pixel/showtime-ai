@@ -306,6 +306,13 @@ export function PlanBrief({
                   accessibilityLabel="Where it's shot"
                 />
               ) : null}
+              {preset?.address ? (
+                <T v="caption" c="smoke">
+                  {project.backgrounds === "real"
+                    ? "Shoot it right there and it's the real block. The address goes in the plan so the director knows the spot."
+                    : "The address steers the background. For the exact block, snap a photo standing there and use it as that scene's background with Use my own image."}
+                </T>
+              ) : null}
               <Button
                 label="Next"
                 disabled={!project.format?.preset || (project.format.preset === "custom" && !custom.trim())}
