@@ -1,3 +1,4 @@
+import { priceLine } from '@/engine/pricing';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
@@ -26,7 +27,13 @@ import { color, radius, space } from '@/theme/tokens';
 export default function NewVideoScreen() {
   const createProject = useApp((s) => s.createProject);
   const apply = useApp((s) => s.apply);
-  const [choice, setChoice] = useState<SongChoice>({ formats: ['16:9', '9:16'] });
+  // Vertical first: most artists post to TikTok and Reels. The other frame still exports.
+  const [choice, setChoice] = useState<SongChoice>({ formats: ['9:16', '16:9'] });
+  const vertical = choice.formats[0] === '9:16';
+  const frame = (v: boolean) => {
+    haptic.select();
+    setChoice((c) => ({ ...c, formats: v ? ['9:16', '16:9'] : ['16:9', '9:16'] }));
+  };
   const freeVideo = useFreeVideo();
   const hasFace = useDirectorFace() && callSupported();
   const song = choice.song;
@@ -51,7 +58,7 @@ export default function NewVideoScreen() {
     if (!latest) return;
     if (shortOfCredits(latest)) {
       // The plan is filled in and waits: after buying, one tap locks it.
-      showToast(where === 'real' ? 'This video takes half a credit. Get credits and your plan is ready.' : 'This video takes 1 credit. Get credits and your plan is ready.');
+      showToast(`${priceLine(latest)}. Get credits and your plan is ready.`);
       router.push('/paywall');
       return;
     }
@@ -113,6 +120,17 @@ export default function NewVideoScreen() {
             {"Your director's plan"}
           </T>
           <T v="body">{pitch.line}</T>
+          <T v="heading">How will people watch it?</T>
+          <View style={styles.frames} accessibilityRole="radiogroup">
+            {[true, false].map((v) => (
+              <Press key={String(v)} onPress={() => frame(v)} style={[styles.frame, vertical === v && styles.frameOn]} accessibilityRole="radio" accessibilityState={{ selected: vertical === v }} accessibilityLabel={v ? 'Vertical, for TikTok and Reels' : 'Wide, for YouTube'}>
+                <T v="callout">{v ? 'Vertical' : 'Wide'}</T>
+                <T v="caption" c="smoke">
+                  {v ? 'TikTok · Reels' : 'YouTube'}
+                </T>
+              </Press>
+            ))}
+          </View>
           <T v="heading">Where does it happen?</T>
           {option(recommended)}
           {option(recommended === 'real' ? 'new' : 'real')}
@@ -133,6 +151,9 @@ export default function NewVideoScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
+  frames: { flexDirection: 'row', gap: space.s },
+  frame: { flex: 1, minHeight: 56, padding: space.m, borderRadius: radius.m, borderWidth: 1, borderColor: color.hairline, gap: 2 },
+  frameOn: { borderColor: color.chalk, backgroundColor: color.flat },
   plan: {
     gap: space.m,
     padding: space.l,

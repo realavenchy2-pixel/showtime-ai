@@ -864,6 +864,8 @@ export function locationsToMake(p: Project): RefImage[] {
         r.source !== "generated" ||
         !r.prompt ||
         r.uri ||
+        r.mediaId ||
+        r.failed ||
         seen.has(r.id)
       )
         return false;
@@ -876,13 +878,14 @@ export function locationsToMake(p: Project): RefImage[] {
 export function setLocationImage(
   p: Project,
   refId: string,
-  image: { uri: string; remoteUri?: string },
+  image: { uri?: string; remoteUri?: string; mediaId?: string },
 ): Project {
   let found = false;
   const patch = (r: RefImage) => {
-    if (r.id !== refId) return r;
+    // Only an image still waiting takes the result: a late answer never replaces a newer choice.
+    if (r.id !== refId || r.uri || r.mediaId) return r;
     found = true;
-    return { ...r, uri: image.uri, remoteUri: image.remoteUri };
+    return { ...r, uri: image.uri, remoteUri: image.remoteUri, mediaId: image.mediaId, failed: undefined };
   };
   const looks = Object.fromEntries(
     Object.entries(p.looks).map(([id, look]) => [
@@ -896,9 +899,36 @@ export function setLocationImage(
   );
   if (!found) return p;
   const library = (p.library ?? []).map((i) =>
-    i.refId === refId ? { ...i, uri: image.uri } : i,
+    i.refId === refId ? { ...i, uri: image.uri, mediaId: image.mediaId ?? i.mediaId } : i,
   );
   return { ...p, looks, library };
+}
+
+/** Patches one background option wherever it appears. */
+function patchRef(p: Project, refId: string, fn: (r: RefImage) => RefImage): Project {
+  let found = false;
+  const patch = (r: RefImage) => {
+    if (r.id !== refId) return r;
+    found = true;
+    return fn(r);
+  };
+  const looks = Object.fromEntries(Object.entries(p.looks).map(([id, look]) => [id, { ...look, refs: look.refs.map(patch), options: look.options?.map(patch) }]));
+  return found ? { ...p, looks } : p;
+}
+
+/** A background couldn't be made: the option says so and offers a retry. */
+export function setLocationFailed(p: Project, refId: string, why: string): Project {
+  return patchRef(p, refId, (r) => (r.uri || r.mediaId ? r : { ...r, failed: why || "It didn't come back." }));
+}
+
+/** Try a failed background again. */
+export function retryLocation(p: Project, refId: string): Project {
+  return patchRef(p, refId, (r) => ({ ...r, failed: undefined }));
+}
+
+/** The shape backgrounds are made in: the video's main frame (its first format). */
+export function locationAspect(p: Pick<Project, "formats">): "9:16" | "16:9" {
+  return p.formats[0] === "9:16" || p.formats[0] === "4:5" ? "9:16" : "16:9";
 }
 
 export function locationRef(look: Look | undefined): RefImage | undefined {

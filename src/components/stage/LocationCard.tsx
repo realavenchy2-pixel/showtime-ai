@@ -16,7 +16,9 @@ import {
   setOwnLocation,
   unlockLocation,
   type Scene,
+  retryLocation,
 } from '@/engine/production';
+import { MediaImage } from '../MediaImage';
 import { useApp } from '@/engine/store';
 import type { Project, RefImage } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
@@ -58,12 +60,45 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
   };
 
   const art = (o: RefImage, i: number) =>
-    o.uri ? (
+    o.mediaId ? (
+      <MediaImage mediaId={o.mediaId} uri={o.uri} style={StyleSheet.absoluteFill} />
+    ) : o.uri ? (
       <Image source={{ uri: o.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
     ) : (
       <>
         <Frame kind={kind} noArtist relit rounded={false} />
         <View style={[StyleSheet.absoluteFill, { backgroundColor: TINTS[i % TINTS.length] }]} />
+        {o.failed ? (
+          <View style={styles.failed}>
+            <T v="micro" c="chalk" numberOfLines={2} style={styles.centerText}>
+              {"Didn't come back"}
+            </T>
+            <Press
+              onPress={() => {
+                haptic.select();
+                apply(project.id, (p) => retryLocation(p, o.id));
+                makeLocations(project.id);
+              }}
+              style={styles.retry}
+              accessibilityLabel={`Try option ${i + 1} again`}>
+              <T v="micro" c="stage">
+                Try again
+              </T>
+            </Press>
+          </View>
+        ) : o.source === 'generated' && project.pipeline === 'live' ? (
+          <View style={styles.making}>
+            <T v="micro" c="smoke">
+              Making it…
+            </T>
+          </View>
+        ) : (
+          <View style={styles.making}>
+            <T v="micro" c="smoke">
+              Preview
+            </T>
+          </View>
+        )}
       </>
     );
 
@@ -229,6 +264,10 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
 }
 
 const styles = StyleSheet.create({
+  failed: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: space.s, backgroundColor: color.scrim, padding: space.s },
+  making: { position: 'absolute', left: 0, right: 0, bottom: space.s, alignItems: 'center' },
+  retry: { minHeight: 44, paddingHorizontal: space.m, borderRadius: radius.pill, backgroundColor: color.chalk, alignItems: 'center', justifyContent: 'center' },
+  centerText: { textAlign: 'center' },
   flex: { flex: 1 },
   card: { gap: space.m, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
   cardLocked: { borderColor: color.hairlineStrong },

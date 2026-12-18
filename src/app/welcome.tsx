@@ -43,7 +43,7 @@ export default function WelcomeScreen() {
           Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.
         </T>
         <Button
-          label="Get started"
+          label="Make my first video"
           onPress={() => {
             markWelcomed();
             // Straight to making the first video: the price shows when there's something to pay for.
@@ -51,7 +51,10 @@ export default function WelcomeScreen() {
             router.push('/new');
           }}
         />
-        <Button label="See what it can do" variant="quiet" onPress={() => router.push('/examples')} />
+        <T v="caption" c="ash" style={styles.center}>
+          Your first edit is free when you keep your own background.
+        </T>
+        <Button label="Watch examples" variant="quiet" onPress={() => router.push('/examples')} />
         {canSignIn ? <Button label="I have an account" variant="quiet" onPress={() => router.push('/signin')} /> : null}
       </View>
     </View>

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Check, Clock, Flag, X } from '@/components/icons';
-import { approveAllShots, approveShot, redoShot, setSwitchSettings, startSwitch } from '@/engine/actions';
+import { approveAllShots, approveCleanShots, approveShot, redoShot, setSwitchSettings, startSwitch } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { scenesOf } from '@/engine/production';
 import { locationTitle } from '@/engine/samples';
@@ -49,6 +49,7 @@ export function SwitchStage({ project }: { project: Project }) {
   const look = shot ? project.looks[shot.sectionId] : undefined;
   const working = project.job?.stage === 'switch';
   const ready = shots.filter((s) => s.status === 'ready').length;
+  const flaggedReady = shots.filter((s) => s.status === 'ready' && s.flag).length;
   const failed = shots.filter((s) => s.status === 'failed');
   const editable = shots.length === 0 && !project.job;
   // A touch-up opened a scene's background: the switch waits until it's locked again.
@@ -58,6 +59,8 @@ export function SwitchStage({ project }: { project: Project }) {
     setSelectedId(s.id);
     setCue((c) => ({ time: s.start, key: (c?.key ?? 0) + 1, play: true, until: s.end }));
   };
+  // Review opens on the shot it's about: the player starts at that stretch, not at 0:00.
+  const playerCue = cue ?? (shot ? { time: shot.start, key: 0, until: shot.end } : undefined);
 
   return (
     <StageScreen
@@ -73,12 +76,26 @@ export function SwitchStage({ project }: { project: Project }) {
         ) : shots.length === 0 ? (
           // Reference frames are built first, then the shots go up on their own.
           <Button label="Start the switch" disabled={!project.cut.locked} onPress={() => apply(project.id, (p) => startSwitch(p))} />
+        ) : flaggedReady && shot && shot.status === 'ready' && shot.flag ? (
+          // A flagged shot is never approved unseen: the artist keeps it here, one at a time.
+          <Button
+            label="Keep & next"
+            onPress={() => {
+              haptic.select();
+              apply(project.id, (p) => approveShot(p, shot.id));
+              const next = shots.find((s) => s.id !== shot.id && s.status === 'ready' && s.flag);
+              if (next) select(next);
+            }}
+          />
         ) : ready > 0 ? (
           <Button
-            label={ready === 1 ? (failed.length ? 'Approve the shot that’s back' : 'Approve the last shot') : `Approve all ${ready} shots`}
+            label={flaggedReady ? `Approve the ${ready - flaggedReady} without notes` : ready === 1 ? (failed.length ? 'Approve the shot that’s back' : 'Approve the last shot') : `Approve all ${ready} shots`}
+            disabled={flaggedReady > 0 && ready === flaggedReady}
             onPress={() => {
               haptic.success();
-              apply(project.id, approveAllShots);
+              apply(project.id, flaggedReady ? approveCleanShots : approveAllShots);
+              const next = shots.find((s) => s.status === 'ready' && s.flag);
+              if (next) select(next);
             }}
           />
         ) : failed.length ? (
@@ -90,7 +107,7 @@ export function SwitchStage({ project }: { project: Project }) {
       }>
       {shot && take ? (
         <>
-          <PlayerView project={project} effects={false} cue={cue} label={shot.status === 'queued' || shot.status === 'rendering' ? 'Your take' : look ? locationTitle(look.location) : undefined} />
+          <PlayerView project={project} effects={false} cue={playerCue} label={shot.status === 'queued' || shot.status === 'rendering' ? 'Your take' : look ? locationTitle(look.location) : undefined} />
 
           <View style={stageStyles.card}>
             <View style={stageStyles.row}>
@@ -114,7 +131,7 @@ export function SwitchStage({ project }: { project: Project }) {
                     }}
                   />
                 ) : null}
-                <Button label="Redo" variant={shot.status === 'failed' ? 'secondary' : 'quiet'} style={shot.status === 'failed' ? stageStyles.flex : undefined} onPress={() => apply(project.id, (p) => redoShot(p, shot.id))} />
+                <Button label="Redo this shot" variant={shot.status === 'failed' ? 'secondary' : 'quiet'} style={shot.status === 'failed' ? stageStyles.flex : undefined} onPress={() => apply(project.id, (p) => redoShot(p, shot.id))} />
               </View>
             ) : shot.status === 'approved' && !working ? (
               <Button label="Redo this shot" variant="quiet" onPress={() => apply(project.id, (p) => redoShot(p, shot.id))} />

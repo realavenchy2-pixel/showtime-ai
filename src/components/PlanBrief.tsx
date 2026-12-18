@@ -398,11 +398,11 @@ export function PlanBrief({
                     );
                   }}
                   style={styles.smart}
-                  accessibilityLabel="Smart pick: the strongest part"
+                  accessibilityLabel="High energy: the loudest stretch of the song"
                 >
                   <Sparkles size={14} color={color.accentText} />
                   <T v="callout" c="accentText">
-                    Smart pick
+                    High energy
                   </T>
                 </Press>
               </View>

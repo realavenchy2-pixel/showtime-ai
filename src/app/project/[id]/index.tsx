@@ -12,6 +12,7 @@ import { DirectorPicker } from '@/components/director/DirectorPicker';
 import { Images, Video } from '@/components/icons';
 import { PlayerView } from '@/components/player/PlayerView';
 import { Press } from '@/components/Press';
+import { SaveBanner } from '@/components/SaveBanner';
 import { Header } from '@/components/Screen';
 import { Slate } from '@/components/Slate';
 import { T } from '@/components/T';
@@ -169,6 +170,7 @@ export default function StudioScreen() {
       ) : (
         <KeyboardAvoidingView style={styles.column} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           {header}
+          <SaveBanner />
           {/* The open checklist, or the plan box, takes the video's place on a phone so it all fits. On a call, the director does. */}
           {onCall ? <View style={[styles.pad, styles.callWrap]}>{callCard}</View> : expanded || planning || noFootage ? null : <View style={styles.pad}>{player}</View>}
           <View style={[styles.pad, styles.slateWrap]}>{slate}</View>

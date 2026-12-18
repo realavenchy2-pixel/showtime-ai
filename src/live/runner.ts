@@ -155,14 +155,17 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   if (!p0) return;
   // Only cutaways with a place in the video: anything else would be paid for and never shown.
   const ideas = p0.broll.ideas.filter((i) => i.keep && i.status === 'idea' && !i.clipId && i.at !== undefined);
-  const aspect = p0.formats.includes('16:9') || p0.formats.length === 0 ? '16:9' : p0.formats[0];
+  // Cutaways come in the video's main frame.
+  const aspect = p0.formats[0] ?? '16:9';
   let finished = 0;
   const failures: string[] = [];
 
   await pool(ideas, 2, async (idea) => {
     if (!alive()) return;
     try {
-      let job = await startBroll(cfg, { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect });
+      // A clip already started (the tab reloaded mid-render) is picked back up, never paid for twice.
+      let job: RemoteJob = idea.remoteId ? { id: idea.remoteId, status: 'rendering' } : await startBroll(cfg, { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect });
+      if (!idea.remoteId && job.status !== 'ready') host.apply(projectId, (p) => updateBroll(p, idea.id, { remoteId: job.id }));
       if (job.status !== 'ready') {
         const id = job.id;
         const done = await waitFor(() => brollStatus(cfg, id), alive, () => undefined, pollMs);

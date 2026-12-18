@@ -26,7 +26,7 @@ const PLANS: { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; 
     item: 'standard',
     price: '$149 a month',
     credits: 2,
-    perks: ['2 credits a month: 2 minutes of switched video, or 4 videos shot where you are', 'Free touch-ups on every video', 'Switched at 720p, exported at 1080p', 'All VFX packs'],
+    perks: ['2 credits a month: 2 minutes of switched video, or 4 videos shot where you are', 'Free touch-ups on every video', 'Switched at 720p. Exports at 1080p from a computer, 720p from a phone', 'All VFX packs'],
   },
   {
     id: 'Premium',

@@ -51,7 +51,9 @@ describe('change any part', () => {
     expect(buildComposition(p, { fills: false })!.sources.some((s) => s.id.startsWith('fill:'))).toBe(false);
 
     const again = addFill(p, { start: t + 1, end: t + 4, box: BOX, prompt: 'Smoke everywhere' }, 2000);
-    expect(again.fills!.map((f) => f.prompt)).toEqual(['Smoke everywhere']);
+    // The older change stays until the new one is back.
+    expect(again.fills!.map((f) => f.prompt)).toEqual(['A black Lambo instead of the white car', 'Smoke everywhere']);
+    expect(again.fills!.at(-1)!.replaces).toEqual([fill.id]);
     expect(removeFill(p, fill.id).fills).toEqual([]);
   });
 
@@ -63,5 +65,21 @@ describe('change any part', () => {
     expect(p.fills![0].state).toBe('failed');
     expect(p.messages.at(-1)!.text).toMatch(/didn't work \(blocked by the filter\)/);
     expect(readyFills(p)).toEqual([]);
+  });
+
+  it('keeps the earlier change in the video when a replacement fails, and brings it back on undo', () => {
+    let p = shot();
+    const t = videoRange(p).start + 4;
+    p = addFill(p, { start: t, end: t + 4, box: BOX, prompt: 'Make it rain' }, 1);
+    const first = p.fills!.at(-1)!.id;
+    p = setFillResult(p, first, { mediaId: 'm1' });
+    p = addFill(p, { start: t + 1, end: t + 3, box: BOX, prompt: 'Snow instead' }, 2);
+    const second = p.fills!.at(-1)!.id;
+    expect(readyFills(p).map((f) => f.id)).toEqual([first]);
+    const failed = setFillResult(p, second, { error: 'busy' });
+    expect(readyFills(failed).map((f) => f.id)).toEqual([first]);
+    const worked = setFillResult(p, second, { mediaId: 'm2' });
+    expect(readyFills(worked).map((f) => f.id)).toEqual([second]);
+    expect(readyFills(removeFill(worked, second)).map((f) => f.id)).toEqual([first]);
   });
 });

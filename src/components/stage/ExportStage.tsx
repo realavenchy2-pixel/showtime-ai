@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Check, Monitor, Smartphone } from '@/components/icons';
 import { exportCost, formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
+import { formatTime } from '@/engine/director';
 import { videoCredits } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
@@ -79,6 +80,11 @@ export function ExportStage({ project }: { project: Project }) {
 
   const latest = latestVersion(project);
   const exportLabel = latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : `Export, ${cost === 0 ? 'paid' : formatCredits(cost)}`;
+  // Crop, exact size, length and price together, right above the button.
+  const main = state.formats[0];
+  const dims = main ? deliveredDimensions(main, state.resolution) : undefined;
+  const range = project.range ?? { start: 0, end: project.song?.durationSec ?? 0 };
+  const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)} · ${cost === 0 ? 'nothing due' : `${formatCredits(cost)} due`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
   const paidLine = quote?.free ? 'Your first video is on us.' : quote && quote.paid > 0 && quote.due === 0 ? 'This video is paid for.' : '';
   const priceNote = `${paidLine ? `${paidLine} ` : ''}You have ${formatCredits(credits)}.${latest ? ' Touch-ups are free; only new switched minutes use credits.' : ''}`;
 
@@ -96,6 +102,9 @@ export function ExportStage({ project }: { project: Project }) {
           <WrappedNote text={`${latest ? `v${latest.n} is exported.` : 'Exported.'} Touch it up below, or tap Export on the slate to render it again in other sizes.`} />
         ) : status === 'locked' ? null : (
           <>
+            <T v="caption" c="chalk" style={styles.center}>
+              {summaryLine}
+            </T>
             <Button label={exportLabel} disabled={state.formats.length === 0 || blocked(state.resolution)} onPress={() => void start()} />
             <T v="caption" c="ash" style={styles.center}>
               {blocked(state.resolution)

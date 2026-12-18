@@ -181,10 +181,31 @@ function saveNow(state: AppState): void {
     preview: state.preview || undefined,
   };
   try {
-    storage()?.setItem(KEY, JSON.stringify(saved));
+    const s = storage();
+    if (!s) return;
+    s.setItem(KEY, JSON.stringify(saved, slim));
+    if (useSaveStatus.getState().status !== 'saved') useSaveStatus.setState({ status: 'saved' });
   } catch {
-    // Storage is full or blocked. The session still works; it just won't survive a reload.
+    // Storage is full or blocked. The session still works, but the artist has to know it won't
+    // survive a reload, and gets a backup to download.
+    if (useSaveStatus.getState().status !== 'failed') useSaveStatus.setState({ status: 'failed' });
   }
+}
+
+/** An image kept in the media store is saved by its id, never again as a big data URL. */
+function slim(this: Record<string, unknown>, key: string, value: unknown): unknown {
+  if (key === 'uri' && typeof value === 'string' && value.startsWith('data:') && typeof this.mediaId === 'string') return undefined;
+  return value;
+}
+
+/** Whether the newest save reached this device's storage. */
+export const useSaveStatus = create<{ status: 'unknown' | 'saved' | 'failed' }>(() => ({ status: 'unknown' }));
+
+/** The projects as a file the artist can keep: plans, edits and settings (the footage stays in the browser's media store). */
+export function backupBlob(): Blob {
+  const state = useApp.getState();
+  const projects = state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample);
+  return new Blob([JSON.stringify({ v: 2, at: new Date().toISOString(), projects }, slim)], { type: 'application/json' });
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;

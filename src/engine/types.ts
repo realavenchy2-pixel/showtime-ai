@@ -214,6 +214,8 @@ export interface RefImage {
    * different image models, so every set is a real choice between two takes on the place.
    */
   option?: number;
+  /** It couldn't be made: what went wrong, said plainly. Retry clears it. */
+  failed?: string;
 }
 
 /** Where a section takes place: what SwitchX is asked to build around the artist. */
@@ -380,6 +382,10 @@ export interface Fill {
   url?: string;
   error?: string;
   at: number;
+  /** Older changes over the same moment. They stay in the video until this one works, then come back on Undo. */
+  replaces?: string[];
+  /** The changes this one replaced, kept for Undo. */
+  replaced?: Fill[];
 }
 
 /** What a scene will look like switched: made from one take's frame and the locked background. */

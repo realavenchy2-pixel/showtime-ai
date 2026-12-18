@@ -15,11 +15,13 @@ import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
 import {
   autoStills,
   isRealLook,
+  locationAspect,
   locationsToMake,
   nothingToSwitch,
   previewDue,
   scenesOf,
   setLiveSongRead,
+  setLocationFailed,
   setLocationImage,
   setPreview,
   songReadFailed,
@@ -310,7 +312,7 @@ export function makeSwitchPreviews(projectId: string): void {
   const p0 = useApp.getState().projects[projectId];
   if (!cfg || !p0 || !useServer.getState().caps?.preview || typeof document === "undefined") return;
   const apply = useApp.getState().apply;
-  const aspect = p0.formats.includes("9:16") && !p0.formats.includes("16:9") ? "9:16" : "16:9";
+  const aspect = locationAspect(p0);
   for (const still of autoStills(p0)) {
     const key = `${projectId}:${still.scene}`;
     if (previewing.has(key) || !previewDue(p0, still) || !still.location) continue;
@@ -520,6 +522,13 @@ export function readSong(projectId: string): void {
  * Has the studio server paint the empty location for every scene that doesn't have a picture yet.
  * Without a server (or without an image key on it) the app shows drawn stand-ins.
  */
+const makingLocations = new Set<string>();
+
+/** True while this background option is being made. */
+export function isMakingLocation(refId: string): boolean {
+  return makingLocations.has(refId);
+}
+
 export function makeLocations(projectId: string): void {
   const cfg = forProject(liveConfig(), useApp.getState().projects[projectId]);
   const project = useApp.getState().projects[projectId];
@@ -531,21 +540,24 @@ export function makeLocations(projectId: string): void {
     project.backgrounds === "real"
   )
     return;
+  const apply = useApp.getState().apply;
   for (const ref of locationsToMake(project)) {
+    // Each image is asked for once, however many screens call this.
+    if (makingLocations.has(ref.id)) continue;
+    makingLocations.add(ref.id);
     makeReference(cfg, {
       prompt: ref.prompt ?? "",
-      aspect: "16:9",
+      aspect: locationAspect(project),
       retry: !!ref.retry,
       option: ref.option,
     })
-      .then(({ uri, dataUrl }) =>
-        useApp
-          .getState()
-          .apply(projectId, (p) =>
-            setLocationImage(p, ref.id, { uri: dataUrl, remoteUri: uri }),
-          ),
-      )
-      .catch(() => {});
+      .then(async ({ uri, dataUrl }) => {
+        // Kept in the media store, so the project itself stays small enough to save.
+        const mediaId = await saveMedia(dataUrl, "ref").catch(() => undefined);
+        apply(projectId, (p) => setLocationImage(p, ref.id, mediaId ? { mediaId, remoteUri: uri } : { uri: dataUrl, remoteUri: uri }));
+      })
+      .catch((err) => apply(projectId, (p) => setLocationFailed(p, ref.id, plainWords((err as Error)?.message || "It didn't come back."))))
+      .finally(() => makingLocations.delete(ref.id));
   }
 }
 

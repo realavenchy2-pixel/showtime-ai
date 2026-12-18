@@ -19,6 +19,7 @@ import { color, radius, space, type } from '@/theme/tokens';
 
 import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
+import { Button } from '../Button';
 import { T } from '../T';
 import { showToast } from '../Toast';
 import { FillPanel } from './FillPanel';
@@ -199,9 +200,12 @@ export function VersionFiles({ project, version }: { project: Project; version: 
       </T>
     );
   }
+  const [first, ...rest] = version.files;
   return (
     <>
-      {version.files.map((file) => (
+      {/* The main frame is the one big pink action; the other formats sit under it. */}
+      <Button label={saving === first.format ? 'Saving…' : `Save video, ${FORMAT_TITLE[first.format]}`} icon={Download} disabled={saving !== null} onPress={() => void save(first)} />
+      {rest.map((file) => (
         <Press key={file.format} onPress={() => void save(file)} disabled={saving !== null} scaleTo={0.99} style={styles.file} accessibilityLabel={`Save ${versionTitle(version)}, ${FORMAT_TITLE[file.format]}`}>
           <Download size={20} color={color.chalk} />
           <View style={stageStyles.flex}>

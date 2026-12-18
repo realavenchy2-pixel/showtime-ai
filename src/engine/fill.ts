@@ -44,17 +44,23 @@ export function addFill(p: Project, input: { start: number; end: number; box: Fi
   const box = cleanBox(input.box);
   const prompt = input.prompt.trim().slice(0, 500);
   if (!span || !box || !prompt) return p;
-  const fill: Fill = { id: `fill-${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...span, box, prompt, state: 'making', at: now };
-  // A change over the same moment replaces the older one.
-  const kept = (p.fills ?? []).filter((f) => f.end <= span.start || f.start >= span.end);
-  return addDirectorMessage({ ...p, fills: [...kept, fill] }, `Changing ${formatTime(span.start)} to ${formatTime(span.end)}: ${prompt}. Everything outside the box stays the way it is.`);
+  // A change over the same moment replaces the older one, but only once it works: until then the
+  // older change stays in the video.
+  const replaces = (p.fills ?? []).filter((f) => !(f.end <= span.start || f.start >= span.end)).map((f) => f.id);
+  const fill: Fill = { id: `fill-${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...span, box, prompt, state: 'making', at: now, ...(replaces.length ? { replaces } : {}) };
+  return addDirectorMessage({ ...p, fills: [...(p.fills ?? []), fill] }, `Changing ${formatTime(span.start)} to ${formatTime(span.end)}: ${prompt}. Everything outside the box stays the way it is.`);
 }
 
 export function setFillResult(p: Project, id: string, patch: { mediaId?: string; url?: string; error?: string }): Project {
   const fill = p.fills?.find((f) => f.id === id);
   if (!fill || fill.state !== 'making') return p;
   const done: Fill = patch.mediaId ? { ...fill, state: 'ready', mediaId: patch.mediaId, url: patch.url } : { ...fill, state: 'failed', error: patch.error ?? "It didn't come back." };
-  const next = { ...p, fills: p.fills!.map((f) => (f.id === id ? done : f)) };
+  let fills = p.fills!.map((f) => (f.id === id ? done : f));
+  if (done.state === 'ready' && fill.replaces?.length) {
+    const replaced = fills.filter((f) => fill.replaces!.includes(f.id));
+    fills = fills.filter((f) => !fill.replaces!.includes(f.id)).map((f) => (f.id === id ? { ...f, replaces: undefined, replaced } : f));
+  }
+  const next = { ...p, fills };
   const when = `${formatTime(fill.start)} to ${formatTime(fill.end)}`;
   return addDirectorMessage(
     next,
@@ -62,9 +68,11 @@ export function setFillResult(p: Project, id: string, patch: { mediaId?: string;
   );
 }
 
+/** Takes a change out. Undo: whatever it replaced comes back. */
 export function removeFill(p: Project, id: string): Project {
-  if (!p.fills?.some((f) => f.id === id)) return p;
-  return { ...p, fills: p.fills.filter((f) => f.id !== id) };
+  const fill = p.fills?.find((f) => f.id === id);
+  if (!fill) return p;
+  return { ...p, fills: [...p.fills!.filter((f) => f.id !== id), ...(fill.replaced ?? [])] };
 }
 
 /** Finished changes, in order, for the composition. */
