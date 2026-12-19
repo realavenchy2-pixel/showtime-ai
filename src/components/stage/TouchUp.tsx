@@ -8,7 +8,7 @@ import { formatName, isSubscribed } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { sceneName, scenesOf } from '@/engine/production';
 import { useApp } from '@/engine/store';
-import { makeFullSong, newBackground, reshootScene, touchUpBroll, touchUpEdit, touchUpOptions } from '@/engine/touchup';
+import { makeFullSong, newBackground, reshootScene, reshootScenes, touchUpBroll, touchUpEdit, touchUpOptions } from '@/engine/touchup';
 import type { Format, Project, Version } from '@/engine/types';
 import { partTitle, versionTitle } from '@/engine/versions';
 import { exportFileName } from '@/lib/exportRun';
@@ -39,6 +39,12 @@ export function TouchUpCard({ project }: { project: Project }) {
   const subscribed = isSubscribed(plan);
   const [picking, setPicking] = useState<Pick>(null);
   const [text, setText] = useState('');
+  // Reshoot: tap every scene to redo, then one button lines them up.
+  const [retakes, setRetakes] = useState<number[]>([]);
+  const toggleRetake = (i: number) => {
+    haptic.select();
+    setRetakes((r) => (r.includes(i) ? r.filter((x) => x !== i) : [...r, i]));
+  };
   const options = touchUpOptions(project);
   const scenes = scenesOf(project);
   const song = project.song;
@@ -82,8 +88,8 @@ export function TouchUpCard({ project }: { project: Project }) {
     {
       key: 'reshoot',
       icon: Video,
-      title: 'Reshoot a scene',
-      detail: 'Back to the camera with the same set guide. The editor picks the best take, old or new.',
+      title: 'Retake scenes',
+      detail: 'Pick every part to redo. I line them up by spot so you shoot them back to back, and the editor keeps the best take.',
       on: options.reshoot,
       onPress: () => setPicking((x) => (x === 'reshoot' ? null : 'reshoot')),
       open: picking === 'reshoot',
@@ -145,14 +151,28 @@ export function TouchUpCard({ project }: { project: Project }) {
                   {scenes.map((scene) => (
                     <Press
                       key={scene.section.id}
-                      onPress={() => (r.key === 'background' ? run((p) => newBackground(p, scene.index), 'looks') : run((p) => reshootScene(p, scene.index), 'shoot'))}
-                      style={styles.scene}
-                      accessibilityLabel={`${r.key === 'background' ? 'New background for' : 'Reshoot'} ${sceneName(scene)}`}>
+                      onPress={() => (r.key === 'background' ? run((p) => newBackground(p, scene.index), 'looks') : toggleRetake(scene.index))}
+                      style={[styles.scene, r.key === 'reshoot' && retakes.includes(scene.index) && styles.sceneOn]}
+                      accessibilityRole={r.key === 'reshoot' ? 'checkbox' : 'button'}
+                      accessibilityState={r.key === 'reshoot' ? { checked: retakes.includes(scene.index) } : undefined}
+                      accessibilityLabel={`${r.key === 'background' ? 'New background for' : 'Retake'} ${sceneName(scene)}`}>
                       <T v="caption" c="chalk" numberOfLines={1}>
                         {sceneName(scene)}
                       </T>
                     </Press>
                   ))}
+                  {r.key === 'reshoot' ? (
+                    <Button
+                      label={retakes.length ? `Retake ${retakes.length === 1 ? 'this scene' : `these ${retakes.length} scenes`}` : 'Tap the scenes to retake'}
+                      disabled={retakes.length === 0}
+                      style={styles.retakeBtn}
+                      onPress={() => {
+                        const picked = retakes;
+                        setRetakes([]);
+                        run((p) => (picked.length === 1 ? reshootScene(p, picked[0]) : reshootScenes(p, picked)), 'shoot');
+                      }}
+                    />
+                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -264,6 +284,8 @@ export function latestTitle(v: Version): string {
 }
 
 const styles = StyleSheet.create({
+  sceneOn: { borderColor: color.chalk, backgroundColor: color.flat },
+  retakeBtn: { width: '100%' },
   option: {
     borderRadius: radius.m,
     backgroundColor: color.curtain,

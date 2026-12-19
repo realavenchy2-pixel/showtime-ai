@@ -1201,7 +1201,10 @@ export function allScenesLocked(p: Project): boolean {
 
 /** The next scene still to shoot, in order. */
 export function nextScene(p: Project): Scene | undefined {
-  return scenesOf(p).find((s) => !isSceneLocked(p, s.index));
+  const scenes = scenesOf(p);
+  // Retakes go in the order the director lined them up: everything at one spot, then the next.
+  for (const i of p.retakeOrder ?? []) if (scenes[i] && !isSceneLocked(p, i)) return scenes[i];
+  return scenes.find((s) => !isSceneLocked(p, s.index));
 }
 
 /**

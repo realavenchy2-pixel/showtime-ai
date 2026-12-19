@@ -35,7 +35,7 @@ import { lockLocation, lockScene, nextScene, reviseLocation, scenesOf, setBackgr
 import { setupList } from '../shots';
 import { DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import { currentStage, isStageDone, stageNumber, stagesFor, trackerView } from '../stages';
-import { makeFullSong, newBackground, remakeBroll, reshootScene, touchUpBroll, touchUpEdit, touchUpOptions } from '../touchup';
+import { makeFullSong, newBackground, remakeBroll, reshootScene, reshootScenes, touchUpBroll, touchUpEdit, touchUpOptions } from '../touchup';
 import { switchedSeconds, videoCredits } from '../pricing';
 import type { Project } from '../types';
 import { latestVersion, versionSlug } from '../versions';
@@ -354,3 +354,26 @@ describe('shooting where you are', () => {
 function exportedFrom(p: Project): Project {
   return toExport(shootAll(p));
 }
+
+describe('retakes', () => {
+  it('opens every picked scene and lines them up by spot, so nothing is shot twice at one place', () => {
+    const done = exported();
+    const scenes = scenesOf(done);
+    expect(scenes.length).toBe(2);
+    const picked = [1, 0];
+    const next = reshootScenes(done, picked);
+    expect(next.retakeOrder?.slice().sort()).toEqual(picked.slice().sort());
+    // Scenes at the same spot sit next to each other in the order.
+    const spot = (i: number) => scenesOf(next)[i].look?.spot ?? scenesOf(next)[i].look?.location;
+    const order = next.retakeOrder!;
+    const seen: unknown[] = [];
+    for (const i of order) {
+      if (seen.length && seen.at(-1) !== spot(i)) expect(seen).not.toContain(spot(i));
+      seen.push(spot(i));
+    }
+    expect(nextScene(next)?.index).toBe(order[0]);
+    expect(next.messages.at(-1)?.text).toMatch(/2 retakes, lined up/);
+    // Every other scene keeps its lock.
+    for (const s of scenesOf(next)) if (!picked.includes(s.index)) expect(next.sceneLocks?.[s.index]).toBeTruthy();
+  });
+});

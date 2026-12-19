@@ -703,6 +703,8 @@ export interface Project {
   songRead?: SongRead;
   /** The walkaround: the artist's real spots as the director saw them. */
   scout?: Scout;
+  /** Scenes picked for retakes, in the order to shoot them (grouped by spot). */
+  retakeOrder?: number[];
   /** Video credits paid so far (on the device's own count): a touch-up pays only for what it adds. */
   creditsPaid?: number;
   /** Started with one tap from the song: the director answered the plan's questions. */
