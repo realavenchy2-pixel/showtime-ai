@@ -41,7 +41,7 @@ Never paste a key into chat or commit one. They live only in the host's settings
 With `DATABASE_URL` set, artists sign in (email link or Google) and their credits live on the server. Stripe Checkout sells the plans and packs (prices are in `server/src/stripe.mjs` as inline prices, so nothing is set up by hand in Stripe); the webhook is the only thing that adds credits, and a fully refunded pack takes its credits back. A video is charged on its first paid step (by the switched minute, half a credit for one shot where the artist is), bigger sizes and max detail as the upscale starts. The access code still works for you and testers and is never charged.
 
 Stripe setup, once:
-1. Developers, Webhooks, Add endpoint: `https://showtimeai.app/api/v1/stripe/webhook`.
+1. Developers, Webhooks, Add endpoint: `https://www.showtimeai.app/api/v1/stripe/webhook` (the `www` address: the bare domain redirects, and Stripe does not follow redirects).
 2. Events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`.
 3. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 4. Settings, Billing, Customer portal: save it once (turn on cancel and update payment method) so Manage subscription opens.
