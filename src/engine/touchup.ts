@@ -71,6 +71,31 @@ export function reshootScene(p: Project, sceneIndex: number): Project {
   return addDirectorMessage(next, `${name} is open. Shoot it again with the same guide. My editor picks the best take, old or new, and every other scene stays as it is.`, { stage: 'shoot' });
 }
 
+/** Where a scene is filmed, for grouping retakes: its real spot, else its place. */
+function spotOf(p: Project, sceneIndex: number): string {
+  const look = scenesOf(p)[sceneIndex]?.look;
+  return (look?.spot || (look?.location === 'custom' ? look?.prompt : look?.location) || 'your spot').trim();
+}
+
+/**
+ * Back to the camera for several scenes at once. They're lined up so everything at one spot is shot
+ * back to back (in song order within a spot), then the next spot. Every other scene stays as it is.
+ */
+export function reshootScenes(p: Project, sceneIndices: number[]): Project {
+  const scenes = scenesOf(p);
+  const picked = [...new Set(sceneIndices)].filter((i) => scenes[i]).sort((a, b) => a - b);
+  if (!canTouchUp(p) || !isStageDone(p, 'shoot') || picked.length === 0) return p;
+  if (picked.length === 1) return reshootScene(p, picked[0]);
+  const spots: string[] = [];
+  for (const i of picked) if (!spots.includes(spotOf(p, i))) spots.push(spotOf(p, i));
+  const order = spots.flatMap((s) => picked.filter((i) => spotOf(p, i) === s));
+  let next = revisit(p, 'shoot', { quiet: true });
+  for (const i of order) next = unlockScene(next, i);
+  next = { ...next, retakeOrder: order };
+  const plan = spots.map((s) => `${order.filter((i) => spotOf(p, i) === s).map((i) => sceneLabel(next, i)).join(' and ')} at ${s.charAt(0).toLowerCase()}${s.slice(1)}`).join(', then ');
+  return addDirectorMessage(next, `${order.length} retakes, lined up so you don't move twice: ${plan}. My editor picks the best take, old or new, and every other scene stays as it is.`, { stage: 'shoot' });
+}
+
 /** A sliver of song shorter than this joins the scene next to it instead of being its own scene. */
 const MIN_NEW_SCENE_SEC = 8;
 

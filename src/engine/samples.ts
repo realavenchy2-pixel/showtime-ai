@@ -223,13 +223,17 @@ export const SCENE_SEC = 20;
  * Lays the video out in scenes by time, on whole bars: no verse or hook needed.
  * `range` is where recording starts and stops; song outside it is kept as unused "Before" and "After".
  */
-export function scenesFor(song: Song, range?: { start: number; end: number }): Section[] {
+/**
+ * The video laid out in scenes of about 20 seconds on whole bars. `oneTake`: a live performance or a
+ * snippet is one scene, filmed in one take.
+ */
+export function scenesFor(song: Song, range?: { start: number; end: number }, oneTake = false): Section[] {
   const duration = song.durationSec;
   const start = Math.max(0, Math.min(range?.start ?? 0, duration));
   const end = Math.max(start, Math.min(range?.end ?? duration, duration));
   const bar = barSec(song.bpm);
   const totalBars = Math.max(1, Math.round((end - start) / bar));
-  const count = Math.max(1, Math.round((end - start) / SCENE_SEC));
+  const count = oneTake ? 1 : Math.max(1, Math.round((end - start) / SCENE_SEC));
   const perScene = Math.max(1, Math.ceil(totalBars / count));
   const out: Section[] = [];
   if (start > 0.05) out.push({ id: 'before', kind: 'intro', label: 'Before', start: 0, end: round(start) });
@@ -246,8 +250,8 @@ export function scenesFor(song: Song, range?: { start: number; end: number }): S
   return out;
 }
 
-export function withScenes(song: Song, range?: { start: number; end: number }): Song {
-  return { ...song, sections: scenesFor(song, range) };
+export function withScenes(song: Song, range?: { start: number; end: number }, oneTake = false): Song {
+  return { ...song, sections: scenesFor(song, range, oneTake) };
 }
 
 const BROLL_BY_VIBE: Record<Vibe, string[]> = {
@@ -285,12 +289,14 @@ export function brollShots(vibe: Vibe | undefined): string[] {
 
 /** B-roll the director pitches: lyric-matched for the demo songs, vibe-matched otherwise. */
 /**
- * B-roll runs on a default model (MAGI-2: 1080p, up to 30 seconds, second on Higgsfield's blind arena),
- * and a clip the artist asks to make again goes to the backup, the best Google video model, for a
- * real second take. When the server lacks one, it runs whatever it has. The artist never sees a name.
+ * B-roll runs on a default model (Muse Video 2: #1 on Arena's text-to-video board on Dec 16, 2026,
+ * 4 to 30 seconds). A clip the artist asks to make again stays on Muse (Avery's call, Dec 18: it's the
+ * only one that sells real speed, like a car flying by); the redo is a new render with a new seed.
+ * When the server lacks Muse, it runs whatever it has (MAGI-2, H3, then Google's Omni).
+ * The artist never sees a name.
  */
-export const BROLL_MODEL: BrollIdea['model'] = 'magi';
-export const BROLL_RETRY_MODEL: BrollIdea['model'] = 'omni';
+export const BROLL_MODEL: BrollIdea['model'] = 'muse';
+export const BROLL_RETRY_MODEL: BrollIdea['model'] = 'muse';
 
 export function pitchBroll(song: Song, vibe: Vibe | undefined, model: BrollIdea['model'] = BROLL_MODEL): BrollIdea[] {
   const bar = barSec(song.bpm);

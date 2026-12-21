@@ -12,11 +12,11 @@ import { useAccount } from '@/live/account';
 import { HERO_WIPE, SWITCH_EXAMPLES } from '@/lib/examples';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
-/** First open: a real before and after, playing. Every video is paid, so people see it work first. */
+/** First open: a real before and after, playing, then straight into making the first video. */
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
   const markWelcomed = useApp((s) => s.markWelcomed);
-  // From the preview link, the walkthrough goes straight into the app: no paywall.
+  // The preview link is for reviewers: no sign-in offered there.
   const preview = useApp((s) => s.preview);
   const canSignIn = useAccount((a) => a.status === 'out') && !preview;
   return (
@@ -43,13 +43,18 @@ export default function WelcomeScreen() {
           Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.
         </T>
         <Button
-          label="Get started"
+          label="Make my first video"
           onPress={() => {
             markWelcomed();
-            router.replace(preview ? '/' : '/paywall');
+            // Straight to making the first video: the price shows when there's something to pay for.
+            router.replace('/');
+            router.push('/new');
           }}
         />
-        <Button label="See what it can do" variant="quiet" onPress={() => router.push('/examples')} />
+        <T v="caption" c="ash" style={styles.center}>
+          Your first edit is free when you keep your own background.
+        </T>
+        <Button label="Watch examples" variant="quiet" onPress={() => router.push('/examples')} />
         {canSignIn ? <Button label="I have an account" variant="quiet" onPress={() => router.push('/signin')} /> : null}
       </View>
     </View>

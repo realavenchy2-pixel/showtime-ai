@@ -1,5 +1,5 @@
 import { buildShots, skippedSeconds } from './broll';
-import { nextScene, scenesOf } from './production';
+import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
 import { currentStage, stageStatus } from './stages';
 import { SWITCHX } from './switchx';
@@ -45,6 +45,11 @@ export function nextActions(p: Project): ActionSet {
       // Scene by scene: the next scene to shoot is the one thing to do.
       if (p.guides?.length) {
         const next = nextScene(p);
+        // Switched scenes need their background locked before the camera comes out: that's the one thing.
+        if (next && !isRealLook(p, next.look) && next.look?.options?.length && !next.look.locationLocked) {
+          const left = locationsToLock(p);
+          return { primary: { label: left > 1 ? `Pick your ${left} backgrounds` : 'Pick your background', open: 'looks' } };
+        }
         if (next) return { primary: { label: `Shoot scene ${next.index + 1}`, open: 'shoot' } };
         return { primary: { label: "That's a wrap, cut it", run: 'finishShooting' } };
       }
@@ -170,6 +175,37 @@ export function jobResult(p: Project, stage: StageId): { text: string; attachmen
     }
     default:
       return null;
+  }
+}
+
+/** What the director says first when the artist starts talking to it face to face. */
+export function callOpener(p: Project): string {
+  const stage = currentStage(p);
+  if (!stage) return "We're wrapped. Want to touch something up, or start the next one?";
+  switch (stage.id) {
+    case 'song':
+      return "I'm here. Bring me the song and tell me where it posts.";
+    case 'looks':
+      if (!p.planApproved) {
+        return p.scout
+          ? "I saw your spots. Tell me what you're feeling and we'll lock the plan."
+          : "I'm here. Show me where you're at and I'll plan the scenes around it, or just tell me what you see.";
+      }
+      return "Plan's locked. Let's lock the backgrounds and get you on camera.";
+    case 'shoot': {
+      const next = nextScene(p);
+      return next ? `Scene ${next.index + 1} is up. Run it and I'll tell you if we got it.` : "That's every scene. Say the word and I'll cut it.";
+    }
+    case 'cut':
+      return "I'm cutting it on the beat. Tell me if you want a different feel.";
+    case 'switch':
+      return "Your scenes are going into their new worlds. I'll flag anything that needs a second look.";
+    case 'broll':
+      return 'B-roll time. Tell me any shots you want and I make them.';
+    case 'edit':
+      return "The edit's next. Tell me what to change, harder or cleaner.";
+    case 'export':
+      return "Pick where it posts and how sharp. Then it's yours.";
   }
 }
 

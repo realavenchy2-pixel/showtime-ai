@@ -57,6 +57,7 @@ export default function RootLayout() {
         <Stack.Screen name="project/[id]/index" />
         <Stack.Screen name="project/[id]/[stage]" />
         <Stack.Screen name="project/[id]/record" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
+        <Stack.Screen name="project/[id]/scout" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
         <Stack.Screen name="new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
         <Stack.Screen name="signin" options={{ presentation: 'modal' }} />

@@ -21,7 +21,10 @@ export default function VideosScreen() {
   const order = useApp((s) => s.order);
   const projects = useApp((s) => s.projects);
   const credits = useApp((s) => s.credits);
-  const items = order.map((id) => projects[id]).filter(Boolean);
+  // Your own videos first, the newest on top; the samples sit under them as demos.
+  const all = order.map((id) => projects[id]).filter(Boolean);
+  const items = [...all.filter((p) => !p.isSample), ...all.filter((p) => p.isSample)];
+  const last = items.find((p) => !p.isSample);
   const seenWelcome = useApp((s) => s.seenWelcome);
   // First open: show it working before anything else.
   if (!seenWelcome) return <Redirect href="/welcome" />;
@@ -57,9 +60,10 @@ export default function VideosScreen() {
                 See what it can do
               </T>
             </Press>
-            <Button label="New video" icon={Plus} onPress={() => router.push('/new')} />
+            {last ? <Button label={`Continue ${last.song?.title ?? 'your video'}`} onPress={() => router.push(`/project/${last.id}`)} /> : null}
+            <Button label="New video" icon={Plus} variant={last ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
             <T v="heading" style={styles.sectionTitle}>
-              Your videos
+              {last ? 'Your videos' : 'Try a demo'}
             </T>
           </View>
         }

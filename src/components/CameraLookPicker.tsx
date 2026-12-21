@@ -40,7 +40,7 @@ export function CameraLookPicker({ value, onChange, compact }: { value?: CameraL
                 <Image source={LOOK_PREVIEW[look.id]} style={StyleSheet.absoluteFill} contentFit="cover" />
                 {on ? (
                   <View style={styles.check}>
-                    <Check size={14} color={color.ink} strokeWidth={3} />
+                    <Check size={14} color={color.stage} strokeWidth={3} />
                   </View>
                 ) : null}
               </View>
@@ -83,7 +83,7 @@ const styles = StyleSheet.create({
     backgroundColor: color.flat,
   },
   previewCompact: { borderRadius: radius.s },
-  previewOn: { borderColor: color.accent },
+  previewOn: { borderColor: color.chalk },
   check: {
     position: 'absolute',
     top: 8,
@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: color.accent,
+    backgroundColor: color.chalk,
     alignItems: 'center',
     justifyContent: 'center',
   },

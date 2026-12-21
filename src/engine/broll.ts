@@ -1,4 +1,4 @@
-import { backgroundStyle } from './production';
+import { backgroundStyle, isRealSection } from './production';
 import { barSec, BROLL_MODEL, brollShots } from './samples';
 import { framesFor, HANDLE_SEC } from './switchx';
 import type { BrollIdea, Project, SavedRender, Shot } from './types';
@@ -337,8 +337,13 @@ function shotsFrom(p: Project, pieces: PerformancePiece[], maxFrames: number, fi
  * The switch jobs for the cut: only performance that will be on screen. Seconds under a planned
  * cutaway are skipped, which is where most of the savings come from.
  */
+/** Only performance in switched scenes goes to the switch: a scene kept as shot plays as it was filmed. */
+function switchedPieces(p: Project, pieces: PerformancePiece[]): PerformancePiece[] {
+  return pieces.filter((x) => !isRealSection(p, x.sectionId));
+}
+
 export function buildShots(p: Project, maxFrames: number = p.switchSettings.maxFrames): Shot[] {
-  const pieces = performancePieces(p, cutawayWindows(p, 'planned'));
+  const pieces = switchedPieces(p, performancePieces(p, cutawayWindows(p, 'planned')));
   const reused = reusedShots(p, pieces, []);
   const fresh = shotsFrom(p, notCovered(pieces, reused), maxFrames, 1, false);
   return numbered([...reused, ...fresh]);
@@ -350,7 +355,7 @@ export function buildShots(p: Project, maxFrames: number = p.switchSettings.maxF
  * A render kept from an earlier version fills the spot for free when it still fits.
  */
 export function missingShots(p: Project): Shot[] {
-  const need = notCovered(performancePieces(p, cutawayWindows(p, 'shown')), p.shots);
+  const need = notCovered(switchedPieces(p, performancePieces(p, cutawayWindows(p, 'shown'))), p.shots);
   const reused = reusedShots(p, need, p.shots);
   const fresh = shotsFrom(p, notCovered(need, reused), p.switchSettings.maxFrames, 1, true);
   const n = p.shots.length;
@@ -427,7 +432,7 @@ function numbered(shots: Shot[]): Shot[] {
 
 /** Seconds of performance that never go to the switch because a cutaway covers them. */
 export function skippedSeconds(p: Project): number {
-  const all = performancePieces(p, []).reduce((sum, x) => sum + (x.end - x.start), 0);
-  const shown = performancePieces(p, cutawayWindows(p, 'planned')).reduce((sum, x) => sum + (x.end - x.start), 0);
+  const all = switchedPieces(p, performancePieces(p, [])).reduce((sum, x) => sum + (x.end - x.start), 0);
+  const shown = switchedPieces(p, performancePieces(p, cutawayWindows(p, 'planned'))).reduce((sum, x) => sum + (x.end - x.start), 0);
   return round(Math.max(0, all - shown));
 }

@@ -3,6 +3,7 @@ import type { Song } from '@/engine/types';
 import { audioContext, playPrimed, primeElement, songUrlNow } from './audio.web';
 import { Compositor } from './compositor.web';
 import type { Composition } from './composition';
+import { mediaBlob } from './library';
 import { frameSize, sourceUrls } from './player.web';
 import { recordingMime } from './recorder.web';
 
@@ -88,6 +89,32 @@ export async function exportComposition(comp: Composition, songUrl: string, opts
   }
   source.connect(dest);
 
+  // Premium sound effects: decoded up front, then started on the audio clock under the song.
+  const sfxGain = ac.createGain();
+  sfxGain.gain.value = 0.5;
+  sfxGain.connect(dest);
+  const sfx: { at: number; dur: number; buffer: AudioBuffer }[] = [];
+  for (const cue of comp.sfx ?? []) {
+    try {
+      const blob = await mediaBlob(cue.mediaId);
+      if (blob) sfx.push({ at: cue.at, dur: cue.dur, buffer: await ac.decodeAudioData(await blob.arrayBuffer()) });
+    } catch {
+      // That cutaway plays with the song alone.
+    }
+  }
+  const startSfx = () => {
+    const t0 = ac.currentTime - (audio.currentTime - comp.startSec);
+    for (const x of sfx) {
+      const when = t0 + (x.at - comp.startSec);
+      if (when + x.dur < ac.currentTime) continue;
+      const node = ac.createBufferSource();
+      node.buffer = x.buffer;
+      node.connect(sfxGain);
+      const skip = Math.max(0, ac.currentTime - when);
+      node.start(Math.max(ac.currentTime, when), skip, Math.max(0.05, x.dur - skip));
+    }
+  };
+
   const stream = new MediaStream([...canvas.captureStream(fps).getVideoTracks(), ...dest.stream.getAudioTracks()]);
   const pixels = width * height;
   const recorder = new MediaRecorder(stream, {
@@ -114,6 +141,11 @@ export async function exportComposition(comp: Composition, songUrl: string, opts
       audio.load();
     }
     stream.getTracks().forEach((t) => t.stop());
+    try {
+      sfxGain.disconnect();
+    } catch {
+      // Already disconnected.
+    }
     compositor.dispose();
   };
 
@@ -147,7 +179,13 @@ export async function exportComposition(comp: Composition, songUrl: string, opts
     compositor.render(start, false);
     const begin = () => {
       recorder.start(1000);
-      playPrimed(audio).then(() => (raf = requestAnimationFrame(draw)), () => fail(new Error('The export could not start playing the song.')));
+      playPrimed(audio).then(
+        () => {
+          startSfx();
+          raf = requestAnimationFrame(draw);
+        },
+        () => fail(new Error('The export could not start playing the song.')),
+      );
     };
     // Give the first footage file a moment to decode its opening frame.
     const waitStart = performance.now();

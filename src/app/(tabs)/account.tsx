@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Bell, ChevronRight, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
+import { Bell, ChevronRight, Flame, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -12,7 +12,7 @@ import { showToast } from '@/components/Toast';
 import { formatCredits } from '@/engine/actions';
 import { useApp } from '@/engine/store';
 import { manageBilling, signOut, useAccount } from '@/live/account';
-import { useServer } from '@/live/session';
+import { directorTone, setUnfiltered, useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
 export default function AccountScreen() {
@@ -23,6 +23,7 @@ export default function AccountScreen() {
   const hasCode = useServer((s) => !!s.config?.key);
   const [showCode, setShowCode] = useState(false);
 
+  const [unfiltered, setUnfilteredState] = useState(() => directorTone() === 'unfiltered');
   return (
     <Screen>
       <View style={styles.head}>
@@ -77,12 +78,13 @@ export default function AccountScreen() {
       <View>
         <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />
         <Row icon={Bell} label="Notifications" detail="When a stage is done" onPress={() => showToast('Notification settings come in the app build.')} />
+        <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
         <Row icon={LifeBuoy} label="Help" detail="Tutorials and support" onPress={() => router.push('/tutorials')} />
       </View>
 
       <T v="caption" c="ash">
         {account === 'in' || account === 'out'
-          ? 'Payments are secure on Whop. Cancel a plan any time from Manage subscription.'
+          ? 'Payments are secure with Stripe. Cancel a plan any time from Manage subscription.'
           : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
       </T>
     </Screen>

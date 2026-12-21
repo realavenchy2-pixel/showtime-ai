@@ -1,11 +1,12 @@
 import { Platform } from 'react-native';
 
-import { deliverAt, exportCost, exportVideo, failJob, finishJob, needsUpscale, setExportFiles, setJobProgress, upscaleFailed } from '@/engine/actions';
+import { deliverAt, exportCost, exportNotSettled, exportVideo, failJob, finishJob, needsUpscale, setExportFiles, setJobProgress, upscaleFailed } from '@/engine/actions';
 import { useApp } from '@/engine/store';
-import type { Format, Resolution, Version } from '@/engine/types';
+import type { Format, Project, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
 import { refreshAccount } from '@/live/account';
-import { paidOnServer, upscaleServer } from '@/live/session';
+import { chargeVideoNow, StudioError } from '@/live/client';
+import { forProject, paidOnServer, upscaleServer, useServer } from '@/live/session';
 import { upscaleVideo, type UpscalePhase } from '@/live/upscale';
 import { songUrl } from '@/media/audio';
 import { aspectOf, buildComposition } from '@/media/composition';
@@ -73,6 +74,26 @@ export function cancelExport(projectId: string): void {
 
 export type ExportOutcome = 'done' | 'needCredits' | 'needServer' | 'failed' | 'cancelled' | 'busy';
 
+/**
+ * A signed-in artist's video is settled on the studio server before it renders: the free first one,
+ * half a credit shot where you are, or what's left of its switched minutes. Charged once per video,
+ * so an export again, or a touch-up, settles nothing new. A second try covers a dropped connection.
+ */
+async function settleOnServer(project: Project): Promise<'ok' | 'needCredits' | 'unreachable'> {
+  const cfg = forProject(useServer.getState().config, project);
+  if (!cfg) return 'unreachable';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await chargeVideoNow(cfg);
+      return 'ok';
+    } catch (err) {
+      if (err instanceof StudioError && err.status === 402) return 'needCredits';
+      if (err instanceof StudioError && err.status < 500) return 'unreachable';
+    }
+  }
+  return 'unreachable';
+}
+
 /** `audio` is the song player woken up inside the tap; one player carries every format. */
 export async function runExport(projectId: string, audio?: ExportAudio): Promise<ExportOutcome> {
   const app = useApp.getState();
@@ -97,9 +118,18 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
   if (upscale && !server) return 'needServer';
 
   const plan = app.plan;
-  // A signed-in artist's video was paid for on the server when its live work started; the server
-  // charges any bigger size or max detail as the upscale starts.
+  // A signed-in artist's video is paid on the server (when its live work started, or here before it
+  // renders); the server charges any bigger size or max detail as the upscale starts.
   const onServer = paidOnServer(project);
+  if (onServer) {
+    running.set(projectId, new AbortController());
+    const settled = await settleOnServer(project).finally(() => running.delete(projectId));
+    if (settled === 'needCredits') return 'needCredits';
+    if (settled === 'unreachable') {
+      app.apply(projectId, exportNotSettled);
+      return 'failed';
+    }
+  }
   const cost = onServer ? 0 : app.chargeExport(projectId);
   if (cost === null) return 'needCredits';
   const exportId = `${projectId}-${Date.now()}`;

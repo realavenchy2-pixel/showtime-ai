@@ -1,9 +1,9 @@
+import { useEffect, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { useApp } from '@/engine/store';
-import { exportCost } from '@/engine/actions';
-import { isReal } from '@/engine/production';
+import { isAsShot, switchedSeconds, videoCredits } from '@/engine/pricing';
 import type { Project } from '@/engine/types';
 
 import {
@@ -12,6 +12,7 @@ import {
   emailSignIn,
   getMe,
   googleSignIn,
+  quoteVideo,
   portalUrl,
   sameOriginServer,
   savedSession,
@@ -22,8 +23,9 @@ import {
   type AccountOptions,
   type AccountUser,
   type BuyItem,
+  type Quote,
 } from './client';
-import { connectServer, useServer } from './session';
+import { connectServer, forProject, paidOnServer, useServer } from './session';
 
 // The signed-in artist: their email, plan and credits, which live on the studio server. Signing in
 // is what turns the live studio on for an artist; signed out, the app runs as the demo.
@@ -117,12 +119,12 @@ export async function signOut(): Promise<void> {
 }
 
 function open(url: string): void {
-  // The web app goes to Whop's checkout in the same tab and Whop brings the artist back.
+  // The web app goes to Stripe Checkout in the same tab and Stripe brings the artist back.
   if (Platform.OS === 'web' && typeof window !== 'undefined') window.location.assign(url);
   else void Linking.openURL(url);
 }
 
-/** Opens Whop's checkout for a plan or a credit pack. */
+/** Opens Stripe Checkout for a plan or a credit pack. */
 export async function buy(item: BuyItem): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
@@ -130,7 +132,7 @@ export async function buy(item: BuyItem): Promise<void> {
   open(url);
 }
 
-/** Opens the artist's Whop page for their plan: cancel, change the card, see receipts. */
+/** Opens the artist's Stripe billing page for their plan: cancel, change the card, see receipts. */
 export async function manageBilling(): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
@@ -138,7 +140,7 @@ export async function manageBilling(): Promise<void> {
   open(url);
 }
 
-/** Payments are real here: the server takes them, so the paywall opens Whop's checkout instead of the demo purchase. */
+/** Payments are real here: the server takes them, so the paywall opens Stripe Checkout instead of the demo purchase. */
 export function paymentsLive(): boolean {
   const s = useAccount.getState();
   // The preview link keeps the demo's simulated purchases.
@@ -153,6 +155,42 @@ export function shortOfCredits(p: Project | undefined): boolean {
   const s = useServer.getState();
   const a = useAccount.getState();
   if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user) return false;
-  const base = exportCost({ ...p, versions: [], exportState: { ...p.exportState, resolution: '1080p' } });
-  return a.user.credits < (isReal(p) ? Math.min(base, 0.5) : base);
+  // The same price the server charges (pricing.ts): half shot where you are, or a credit a started
+  // minute of switched footage. The first video shot where you are is free.
+  const real = isAsShot(p);
+  if (real && a.user.freeVideo) return false;
+  return a.user.credits < videoCredits(p);
+}
+
+/**
+ * The studio's price for a signed-in artist's live video as it stands: what it has cost so far and
+ * what's still due. Undefined for the demo and the owner's code, and until the server answers.
+ */
+export function useVideoQuote(p: Project | undefined): Quote | undefined {
+  const [quote, setQuote] = useState<Quote>();
+  const status = useServer((s) => s.status);
+  const credits = useApp((s) => s.credits);
+  const live = status === 'on' && paidOnServer(p);
+  const real = p ? isAsShot(p) : false;
+  const seconds = p ? Math.round(switchedSeconds(p)) : 0;
+  const id = p?.id;
+  useEffect(() => {
+    const cfg = live && p ? forProject(useServer.getState().config, p) : undefined;
+    if (!cfg) return;
+    let on = true;
+    quoteVideo(cfg, { real, seconds })
+      .then((q) => on && setQuote(q))
+      .catch(() => on && setQuote(undefined));
+    return () => {
+      on = false;
+    };
+    // The quote follows the video's shape and the balance, not every change to the project.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, id, real, seconds, credits]);
+  return live ? quote : undefined;
+}
+
+/** The artist's free first video (shot where you are, no switch) is still there to make. */
+export function useFreeVideo(): boolean {
+  return useAccount((s) => s.status === 'in' && !!s.user?.freeVideo);
 }

@@ -1,4 +1,4 @@
-import { ArrowUp } from '@/components/icons';
+import { ArrowUp, Video } from '@/components/icons';
 import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
@@ -9,10 +9,12 @@ import { Press } from '../Press';
 interface Props {
   onSend: (text: string) => void;
   bottomInset: number;
+  /** Talk to the director face to face. Only when the studio has a face for them. */
+  onTalk?: () => void;
 }
 
 /** Talk to the director. Ideas get filed to the stage where they're used. */
-export function Composer({ onSend, bottomInset }: Props) {
+export function Composer({ onSend, bottomInset, onTalk }: Props) {
   const [text, setText] = useState('');
   const ready = text.trim().length > 0;
   const send = () => {
@@ -23,6 +25,11 @@ export function Composer({ onSend, bottomInset }: Props) {
 
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(bottomInset, space.m) }]}>
+      {onTalk ? (
+        <Press onPress={onTalk} accessibilityLabel="Talk to your director face to face" style={[styles.send, styles.sendIdle]} hitSlop={6}>
+          <Video size={20} color={color.chalk} strokeWidth={2.2} />
+        </Press>
+      ) : null}
       <TextInput
         nativeID="director-input"
         value={text}

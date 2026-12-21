@@ -135,6 +135,36 @@ export interface Take {
   scene?: number;
   /** The scene's framing when the take was shot. A scene shot at two framings gives the cut coverage. */
   framing?: Framing;
+  /** The director watched it: keep it or run it back, with one note. */
+  review?: TakeReview;
+}
+
+/** The director watched a take: a keeper, or run it back, and one note in plain words. */
+export interface TakeReview {
+  verdict: 'keep' | 'again';
+  note: string;
+  at: number;
+}
+
+/** One of the artist's real spots, as the director saw it on the walkaround. */
+export interface ScoutSpot {
+  name: string;
+  /** What's there, in a line: "Low ceiling, one lamp, concrete walls". */
+  what: string;
+  /** How the light is there right now. */
+  light?: string;
+  /** What the director would shoot there: "the dark verse", "the sky behind you for the balloon". */
+  use?: string;
+}
+
+/** The walkaround: the director looked at the artist's spots and pitched how to use them. */
+export interface Scout {
+  spots: ScoutSpot[];
+  /** What the director said after looking, in its own words. */
+  pitch: string;
+  /** What the artist said while showing them around. */
+  said?: string;
+  at: number;
 }
 
 /** Uploaded footage that could not be lined up with the song. Used as cutaways. */
@@ -179,6 +209,13 @@ export interface RefImage {
    * server makes these with its backup image model, so a redo is a real second opinion.
    */
   retry?: boolean;
+  /**
+   * Which background option this is, from 1. The studio server paints odd and even options on two
+   * different image models, so every set is a real choice between two takes on the place.
+   */
+  option?: number;
+  /** It couldn't be made: what went wrong, said plainly. Retry clears it. */
+  failed?: string;
 }
 
 /** Where a section takes place: what SwitchX is asked to build around the artist. */
@@ -194,6 +231,15 @@ export interface Look {
   locationLocked?: boolean;
   /** A touch-up opened this background again; the switch waits until it is locked. */
   reopened?: boolean;
+  /**
+   * Kept as shot: the scene stays where the artist really films it. No background to make, and the
+   * switch never sees it. A switched video can keep some scenes real; one shot where you are keeps all.
+   */
+  real?: boolean;
+  /** Where the artist films this scene: one of their real spots ("the backyard"). */
+  spot?: string;
+  /** How to shoot it at the spot so the switch sells it: where to stand, what to hold, where to look. */
+  stage?: string;
 }
 
 /** How SwitchX decides what to keep from the source. */
@@ -287,7 +333,7 @@ export interface VersionRecipe {
 
 export type BrollStatus = 'idea' | 'clip' | 'approved';
 /** The b-roll engines the studio server can run. Never shown to the artist. */
-export type BrollModel = 'magi' | 'omni' | 'h3';
+export type BrollModel = 'muse' | 'magi' | 'omni' | 'h3';
 
 export interface BrollIdea {
   id: string;
@@ -313,6 +359,43 @@ export interface BrollIdea {
   remoteId?: string;
   url?: string;
   mediaId?: string;
+  /** Premium sound effects for this cutaway, made from the clip itself and mixed under the song. */
+  sfxMediaId?: string;
+  sfxState?: 'making' | 'failed';
+}
+
+/**
+ * Change any part: one stretch of the finished video (1 to 10 s) where a box the artist marked gets
+ * redrawn from a prompt (swap the car, take out the sign, add smoke). Everything outside the box stays.
+ * The changed clip replaces that stretch in the next export.
+ */
+export interface Fill {
+  id: string;
+  /** Song time. */
+  start: number;
+  end: number;
+  /** The part to change, 0 to 1 of the frame. */
+  box: { x: number; y: number; w: number; h: number };
+  prompt: string;
+  state: 'making' | 'ready' | 'failed';
+  mediaId?: string;
+  url?: string;
+  error?: string;
+  at: number;
+  /** Older changes over the same moment. They stay in the video until this one works, then come back on Undo. */
+  replaces?: string[];
+  /** The changes this one replaced, kept for Undo. */
+  replaced?: Fill[];
+}
+
+/** What a scene will look like switched: made from one take's frame and the locked background. */
+export interface SwitchPreview {
+  takeId: string;
+  /** Which background image it was made with. */
+  refId: string;
+  state: 'making' | 'ready' | 'failed';
+  mediaId?: string;
+  at: number;
 }
 
 export type FxPackId = 'drill' | 'trapHype' | 'melodic' | 'boomBap' | 'dark' | 'copied';
@@ -347,6 +430,8 @@ export interface FxPlan {
   copied?: CopiedFx;
   intensity: FxIntensity;
   effects: Record<FxEffectId, boolean>;
+  /** Premium sound effects on the cutaways, under the song. */
+  sfx?: boolean;
 }
 
 /** One effect hit on the timeline. The player and the exporter both read these. */
@@ -388,6 +473,10 @@ export interface Message {
   at: number;
   stage?: StageId;
   attachment?: AttachmentKind;
+  /** A frame the line is about (the director's note on a take), saved on this device. */
+  frameMediaId?: string;
+  /** Said by the built-in director because the live one didn't answer. */
+  basic?: boolean;
 }
 
 export interface Idea {
@@ -399,6 +488,24 @@ export interface Idea {
 
 /** How the artist wants to work. `ai`: the director pitches and runs it. `vision`: the artist brings the idea and agrees the plan with the director. */
 export type CreativePath = 'ai' | 'vision';
+
+/**
+ * What the artist is making. `music`: a pro music video in scenes. `live`: one live performance,
+ * filmed in one take (the booth freestyle, the lunch table, the block, the stage). `snippet`: one
+ * short take made to stop the scroll.
+ */
+export type VideoMode = 'music' | 'live' | 'snippet';
+
+/** The mode, and for a live performance or a snippet, its setup: a preset or the artist's own. */
+export interface FormatPick {
+  mode: VideoMode;
+  /** A preset setup id (`booth`, `walkup`...), or `custom` for the artist's own idea. */
+  preset?: string;
+  /** The artist's own idea, in their words, for `custom`. */
+  custom?: string;
+  /** For a setup on the artist's own street: the address or the place, in their words. */
+  address?: string;
+}
 
 /** A direction for the video, before it's locked into scenes. */
 export interface PlanIdea {
@@ -425,6 +532,10 @@ export type CameraMove = 'still' | 'push' | 'pull' | 'arc' | 'sway';
 export interface ShotCall {
   framing: Framing;
   angle?: ShotAngle;
+  /** How the artist is placed, when a format fixes it (a seat at the lunch table). */
+  pose?: Pose;
+  /** What someone filming does, when a format fixes it (circling for the spin). */
+  move?: CameraMove;
   by: 'director' | 'artist';
   /** The director's reason, one sentence the artist reads on set. */
   why?: string;
@@ -561,6 +672,8 @@ export interface Project {
   skipped: StageId[];
   /** Picked right after the song. Unset on projects made before paths existed. */
   path?: CreativePath;
+  /** What the artist is making: a pro music video, a live performance, or a snippet. Unset means a music video. */
+  format?: FormatPick;
   /** Directions for the video: pitched from the song, the artist's own, or from a video they like. */
   planIdeas?: PlanIdea[];
   /** A link to a video the artist wants it to feel like. */
@@ -588,6 +701,18 @@ export interface Project {
   backgrounds?: 'new' | 'real';
   /** The director's read of the song, made when the song is set. */
   songRead?: SongRead;
+  /** The walkaround: the artist's real spots as the director saw them. */
+  scout?: Scout;
+  /** Scenes picked for retakes, in the order to shoot them (grouped by spot). */
+  retakeOrder?: number[];
+  /** Video credits paid so far (on the device's own count): a touch-up pays only for what it adds. */
+  creditsPaid?: number;
+  /** Started with one tap from the song: the director answered the plan's questions. */
+  quickStart?: 'real' | 'new';
+  /** Change any part: redrawn stretches of the finished video. */
+  fills?: Fill[];
+  /** Switch previews by scene: the artist's frame from the take put into the scene's background. */
+  previews?: Record<number, SwitchPreview>;
   /** The live song read is under way, or didn't come back. */
   songReadState?: 'reading' | 'failed';
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */

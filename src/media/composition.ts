@@ -1,5 +1,6 @@
 import { videoRange } from '@/engine/actions';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
+import { readyFills } from '@/engine/fill';
 import { cameraLook } from '@/engine/cameraLooks';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
 import type { Format, FxCue, LyricLine, Project, Shot, Take, TakeAngle } from '@/engine/types';
@@ -52,6 +53,8 @@ export interface Composition {
   letterbox: boolean;
   lyrics: LyricLine[];
   kineticLyrics: boolean;
+  /** Premium sound effects under the song: where each starts, how long it plays, and its file on this device. */
+  sfx: { at: number; dur: number; mediaId: string }[];
 }
 
 export function aspectOf(format: Format): number {
@@ -69,6 +72,8 @@ export interface CompositionOptions {
   effects?: boolean;
   /** Show only this take, start to finish. */
   soloTakeId?: string;
+  /** Put the finished "change any part" clips in. Off when rendering the stretch to change. */
+  fills?: boolean;
 }
 
 /**
@@ -145,6 +150,7 @@ export function buildComposition(p: Project, opts: CompositionOptions = {}): Com
       }
     }
     segments = withBroll(p, windows, segments, sources);
+    if (opts.fills !== false) segments = withFills(p, segments, sources);
   } else if (p.takes.length) {
     // Before the cut exists: the latest take that covers each moment.
     const last = p.takes[p.takes.length - 1];
@@ -169,6 +175,12 @@ export function buildComposition(p: Project, opts: CompositionOptions = {}): Com
     letterbox: !!pack?.letterbox && (opts.format ?? previewFormat(p)) === '16:9',
     lyrics: song.lyrics,
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
+    sfx: p.fx.sfx
+      ? cutawayWindows(p, 'shown').flatMap((w) => {
+          const idea = p.broll.ideas.find((i) => i.id === w.ideaId);
+          return idea?.sfxMediaId ? [{ at: w.start, dur: w.end - w.start, mediaId: idea.sfxMediaId }] : [];
+        })
+      : [],
   };
 }
 
@@ -197,6 +209,27 @@ function withBroll(p: Project, windows: CutawayWindow[], segments: CompSegment[]
       if (seg.end > w.end) next.push({ ...seg, start: w.end, source: seg.source ? { ...seg.source, mediaAt: seg.source.mediaAt + (w.end - seg.start) } : undefined });
     }
     next.push({ start: w.start, end: w.end, kind: 'broll', source, caption: idea.shot });
+    out = next.sort((a, b) => a.start - b.start);
+  }
+  return out;
+}
+
+/** A changed stretch replaces whatever was on screen there: the clip was made from that exact stretch. */
+function withFills(p: Project, segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
+  let out = segments;
+  for (const f of readyFills(p)) {
+    const id = `fill:${f.id}`;
+    sources.set(id, { id, mediaId: f.mediaId, url: f.url, angle: 'Wide' });
+    const next: CompSegment[] = [];
+    for (const seg of out) {
+      if (seg.end <= f.start || seg.start >= f.end) {
+        next.push(seg);
+        continue;
+      }
+      if (seg.start < f.start) next.push({ ...seg, end: f.start });
+      if (seg.end > f.end) next.push({ ...seg, start: f.end, source: seg.source ? { ...seg.source, mediaAt: seg.source.mediaAt + (f.end - seg.start) } : undefined });
+    }
+    next.push({ start: f.start, end: f.end, kind: 'take', source: { id, mediaAt: 0 } });
     out = next.sort((a, b) => a.start - b.start);
   }
   return out;

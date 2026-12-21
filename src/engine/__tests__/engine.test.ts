@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { switchCredits, switchedSeconds } from '../pricing';
 
 import {
   addSampleTake,
@@ -40,6 +41,7 @@ import {
 } from '../actions';
 import { agentAct, applyCommand, estimateBudget, parseCommands, respond, runAgent, settleAuto } from '../agent';
 import { nextActions } from '../director';
+import { lockAllLocations, scenesOf as scenesOfPlan } from '../production';
 import { buildCues, planForPack } from '../fx';
 import { routeIdea } from '../ideas';
 import { buildSampleProjects } from '../sampleProjects';
@@ -93,8 +95,9 @@ describe('song', () => {
     expect(p.messages.at(-1)?.attachment).toBe('plan');
     const locked = approvePlan(p);
     expect(currentStage(locked)?.id).toBe('shoot');
-    // Shot scene by scene: the button opens the first scene with its set guide.
-    expect(nextActions(locked).primary).toEqual({ label: 'Shoot scene 1', open: 'shoot' });
+    // Switched scenes get their backgrounds locked first, then the button opens the first scene with its set guide.
+    expect(nextActions(locked).primary).toEqual({ label: `Pick your ${scenesOfPlan(locked).length} backgrounds`, open: 'looks' });
+    expect(nextActions(lockAllLocations(locked)).primary).toEqual({ label: 'Shoot scene 1', open: 'shoot' });
     expect(locked.messages.at(-1)?.attachment).toBe('takePlan');
   });
 
@@ -640,14 +643,25 @@ describe('money', () => {
     expect(b.totalCredits).toBe(b.switchCredits + b.referenceCredits + b.brollCredits);
   });
 
-  it('charges one credit per video and one more for 4K, which Premium includes', () => {
+  it('charges a credit a started minute of switched footage, and one more for 4K, which Premium includes', () => {
     const p = lockEdit(settleAuto(approveAllShots(settleAuto(approvePlan(planned())))));
-    expect(exportCost(p)).toBe(1);
-    expect(exportCost(p, 'Standard')).toBe(1);
+    const seconds = switchedSeconds(p);
+    expect(seconds).toBeGreaterThan(60);
+    expect(seconds).toBeLessThanOrEqual(120);
+    expect(exportCost(p)).toBe(2);
+    expect(exportCost(p, 'Standard')).toBe(2);
     const k = setResolution(p, '4K');
-    expect(exportCost(k)).toBe(2);
-    expect(exportCost(k, 'Standard')).toBe(2);
-    expect(exportCost(k, 'Premium')).toBe(1);
+    expect(exportCost(k)).toBe(3);
+    expect(exportCost(k, 'Standard')).toBe(3);
+    expect(exportCost(k, 'Premium')).toBe(2);
+  });
+
+  it('rounds switched minutes up, and never charges less than one', () => {
+    expect(switchCredits(0)).toBe(1);
+    expect(switchCredits(30)).toBe(1);
+    expect(switchCredits(60)).toBe(1);
+    expect(switchCredits(60.2)).toBe(2);
+    expect(switchCredits(180)).toBe(3);
   });
 });
 

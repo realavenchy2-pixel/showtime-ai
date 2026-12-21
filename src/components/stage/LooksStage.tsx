@@ -40,9 +40,12 @@ import { SectionTitle } from "../Screen";
 import { T } from "../T";
 import { showToast } from "../Toast";
 import { LocationCard } from "./LocationCard";
+import { ShootTimeline } from "../ShootTimeline";
 import { JobBar, StageScreen, stageStyles } from "./StageChrome";
 import {
   allLocationsLocked,
+  lockAllLocations,
+  locationsToLock,
   optionCount,
   scenesOf,
   setCameraLook,
@@ -110,9 +113,21 @@ export function LooksStage({ project }: { project: Project }) {
               onPress={() => router.replace(`/project/${project.id}/shoot`)}
             />
           ) : (
-            <T v="caption" c="ash" style={styles.center}>
-              {`Lock every background to start shooting. ${scenesOf(project).filter((sc) => !sc.look?.locationLocked && !(project.versions?.length && project.takes.some((t) => t.scene === sc.index))).length} to go.`}
-            </T>
+            <>
+              {/* One tap for all of them: the picked background, or option 1 where none was picked. */}
+              <Button
+                label={`Lock ${locationsToLock(project) === 1 ? "it" : locationsToLock(project) === 2 ? "both" : `all ${locationsToLock(project)}`} and go shoot`}
+                onPress={() => {
+                  apply(project.id, (p) => lockAllLocations(p));
+                  const latest = useApp.getState().projects[project.id];
+                  if (latest && allLocationsLocked(latest)) router.replace(`/project/${project.id}/shoot`);
+                  else showToast("Some backgrounds are still being made. They lock as soon as they're in.");
+                }}
+              />
+              <T v="caption" c="ash" style={styles.center}>
+                Or pick and lock each scene above.
+              </T>
+            </>
           )
         ) : (
           <T v="caption" c="ash" style={styles.center}>
@@ -138,7 +153,11 @@ export function LooksStage({ project }: { project: Project }) {
 
       {project.planApproved && scenesOf(project).length ? (
         <View style={stageStyles.block}>
-          <SectionTitle detail="Made before you shoot, with nobody in them: the one you lock is exactly where you get switched to. Pick one per scene, type a change for new options, then lock it.">
+          <SectionTitle detail="Every scene in order. Switch puts you somewhere new; As shot keeps the scene where you film it, no switch. Tap a tag to flip it.">
+            Your shoot
+          </SectionTitle>
+          <ShootTimeline project={project} />
+          <SectionTitle detail="Made before you shoot, with nobody in them: the one you lock is exactly where you get switched to. Option 1 and option 2 are two different takes on the place. Pick one per scene, type a change for new options, then lock it.">
             Your shot list
           </SectionTitle>
           <View style={styles.countRow}>
@@ -158,7 +177,7 @@ export function LooksStage({ project }: { project: Project }) {
                 ]}
                 accessibilityLabel={`${n} ${n === 1 ? "option" : "options"} per scene`}
               >
-                <T v="callout" c={optionCount(project) === n ? "ink" : "chalk"}>
+                <T v="callout" c="chalk">
                   {String(n)}
                 </T>
               </Press>
@@ -469,7 +488,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     backgroundColor: color.flat,
   },
-  countOn: { backgroundColor: color.accent },
+  // Pink is only for the one thing to do now; a picked count is a plain selection.
+  countOn: { backgroundColor: color.rig, borderWidth: 1, borderColor: color.chalk },
   center: {
     textAlign: "center",
   },

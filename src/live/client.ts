@@ -1,5 +1,5 @@
 import type { AgentCommand } from '@/engine/agent';
-import type { BrollModel, LiveCaps, UpscaleLook } from '@/engine/types';
+import type { BrollModel, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
 
 // Talks to the studio server (server/README.md). The server holds the provider keys;
 // this app only ever holds the server's address and an access code, or a signed-in artist's session.
@@ -29,7 +29,14 @@ export interface ServerCaps {
   ok: boolean;
   switch: { provider: string; mode?: string; model?: string; maxFrames?: number; maxRefs?: number; resolutions?: number[]; note?: string; error?: string } | null;
   broll: BrollModel[];
-  director: { model: string } | null;
+  /** Premium sound effects for cutaways. Missing on older servers. */
+  sfx?: boolean;
+  /** Change any part of the finished video. Missing on older servers. */
+  fill?: boolean;
+  /** Previews of the artist switched into a scene's background. Missing on older servers. */
+  preview?: boolean;
+  /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. Missing on older servers. */
+  director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean } | null;
   references: boolean;
   /** Topaz looks the server can upscale 1440p and 4K with. Missing on servers from before the upscale. */
   upscale?: UpscaleLook[];
@@ -189,9 +196,31 @@ export async function putFile(cfg: ServerConfig, uploadUrl: string, blob: Blob, 
 
 export function startSwitch(
   cfg: ServerConfig,
-  job: { sourceUri: string; prompt: string; referenceUris: string[]; alphaMode: string; resolution: number; idempotencyKey: string },
+  job: { sourceUri: string; prompt: string; referenceUris: string[]; alphaMode: string; resolution: number; idempotencyKey: string; seconds?: number; meterKey?: string },
 ): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/switch', job, 60000);
+}
+
+/** What this video costs and what's paid, from the server's ledger: the one price to show. */
+export interface Quote {
+  kind: 'real' | 'video' | null;
+  free: boolean;
+  paid: number;
+  due: number;
+  switchedSeconds: number;
+  credits: number;
+  /** The owner's access code: nothing is charged. */
+  owner?: boolean;
+}
+
+/** `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched. */
+export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number }): Promise<Quote> {
+  return call(cfg, 'POST', '/v1/quote', input);
+}
+
+/** Charges a video made on the device as it exports, once: the free first one, or half a credit. */
+export function chargeVideoNow(cfg: ServerConfig): Promise<{ charged?: boolean; kind?: 'real' | 'video'; free?: boolean; owner?: boolean }> {
+  return call(cfg, 'POST', '/v1/videos/charge', {});
 }
 
 export function switchStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
@@ -207,16 +236,76 @@ export function brollStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/broll/${encodeURIComponent(id)}`);
 }
 
-/** `retry`: the artist asked for something different, so the server uses its backup image model first. */
-export function makeReference(cfg: ServerConfig, input: { prompt: string; aspect: string; retry?: boolean }): Promise<{ uri: string; dataUrl: string }> {
+/** The artist's frame put into a scene's background. Both are data URLs. */
+export function makeSwitchPreview(cfg: ServerConfig, input: { person: string; place: string; aspect: string }): Promise<{ dataUrl: string }> {
+  return call(cfg, 'POST', '/v1/preview', input, 280000);
+}
+
+/** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */
+export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string }): Promise<RemoteJob> {
+  return call(cfg, 'POST', '/v1/fill', job, 60000);
+}
+
+export function fillStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
+  return call(cfg, 'GET', `/v1/fill/${encodeURIComponent(id)}`);
+}
+
+/** Sound effects made from one finished b-roll clip (its provider link). */
+export function startSfx(cfg: ServerConfig, job: { videoUrl: string; prompt?: string; durationSec: number }): Promise<RemoteJob> {
+  return call(cfg, 'POST', '/v1/sfx', job);
+}
+
+export function sfxStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
+  return call(cfg, 'GET', `/v1/sfx/${encodeURIComponent(id)}`);
+}
+
+/**
+ * `option`: which background option this is; option 1 and option 2 are painted by two different
+ * image models. `retry`: the artist asked for something different.
+ */
+export function makeReference(cfg: ServerConfig, input: { prompt: string; aspect: string; retry?: boolean; option?: number }): Promise<{ uri: string; dataUrl: string }> {
   return call(cfg, 'POST', '/v1/references', input, 120000);
 }
 
+/** `voice`: the artist is talking to the director face to face, so the reply is written to be said. */
 export function askDirector(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan' },
-): Promise<{ reply: string; commands: AgentCommand[] }> {
-  return call(cfg, 'POST', '/v1/director', input, 60000);
+  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean; tone?: 'unfiltered' },
+): Promise<{ reply: string; commands: AgentCommand[]; degraded?: boolean }> {
+  // The plan is the long one: the director thinks it through.
+  return call(cfg, 'POST', '/v1/director', input, input.task === 'plan' ? 170000 : 60000);
+}
+
+/** The walkaround: frames of the artist's spots (JPEG data URLs, in order) and what they said. */
+export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, unknown>; images: string[]; said?: string }): Promise<{ spots: ScoutSpot[]; pitch: string }> {
+  return call(cfg, 'POST', '/v1/director/scout', input, 120000);
+}
+
+/** A take just landed: frames of it and how the scene was planned. */
+export function reviewTakeLive(
+  cfg: ServerConfig,
+  input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] },
+): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number }> {
+  return call(cfg, 'POST', '/v1/director/review', input, 90000);
+}
+
+/** One director the artist can pick: a name and a face. */
+export interface CastMember {
+  id: string;
+  name: string;
+  /** A still of their face. The link expires after about an hour. */
+  image?: string;
+  /** A few seconds of them idle, for the picker. */
+  video?: string;
+}
+
+export function getCast(cfg: ServerConfig): Promise<{ cast: CastMember[] }> {
+  return call(cfg, 'GET', '/v1/director/cast', undefined, 20000);
+}
+
+/** A one-time token to talk to a director face to face. */
+export function openDirectorCall(cfg: ServerConfig, input: { castId?: string; minutes?: number }): Promise<{ sessionToken: string; castId: string; name: string }> {
+  return call(cfg, 'POST', '/v1/director/call', input, 20000);
 }
 
 /** Downloads a finished render through the server, so the player can read its pixels. */
@@ -278,6 +367,8 @@ export interface AccountUser {
   email?: string;
   plan?: 'Standard' | 'Premium';
   credits: number;
+  /** The free first video (shot where you are, no switch) is still there to make. */
+  freeVideo?: boolean;
 }
 
 export type BuyItem = 'standard' | 'premium' | 'pack1' | 'pack3';

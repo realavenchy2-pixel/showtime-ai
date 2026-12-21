@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { buildEdit, lockEdit, setCopiedFx, setFxIntensity, setFxPack, toggleEffect } from '@/engine/actions';
+import { buildEdit, lockEdit, setCopiedFx, setFxIntensity, setFxPack, setSfx, toggleEffect } from '@/engine/actions';
+import { cutawayWindows } from '@/engine/broll';
+import { canMakeSfx, makeSoundEffects } from '@/live/session';
 import { copyFxFromVideo } from '@/media/copyFx';
 import { Upload } from '@/components/icons';
 import { showToast } from '../Toast';
@@ -30,6 +32,21 @@ export function EditStage({ project }: { project: Project }) {
   const hasLyrics = (project.song?.lyrics.length ?? 0) > 0;
   // Effects that sit behind or around the artist need the matte that comes back with a real switched shot.
   const hasMatte = project.shots.some((s) => !!s.alphaUrl);
+  // Premium sound effects: made from each cutaway's clip, mixed under the song.
+  const shown = cutawayWindows(project, 'shown').map((w) => project.broll.ideas.find((i) => i.id === w.ideaId)).filter((i) => !!i);
+  const sfxReady = shown.filter((i) => !!i.sfxMediaId).length;
+  const sfxMaking = shown.some((i) => i.sfxState === 'making');
+  const sfxServer = canMakeSfx(project.id);
+  const sfxWhy =
+    shown.length === 0
+      ? 'Needs cutaways in the video'
+      : !sfxServer
+        ? 'Needs the studio server'
+        : project.fx.sfx
+          ? sfxMaking
+            ? `Making the sound, ${sfxReady} of ${shown.length} ready`
+            : `${sfxReady} of ${shown.length} cutaways have sound, mixed in on export`
+          : 'Real sound on each cutaway, made from what is in it';
 
   return (
     <StageScreen
@@ -165,6 +182,25 @@ export function EditStage({ project }: { project: Project }) {
             </View>
           );
         })}
+        <View style={styles.row}>
+          <View style={stageStyles.flex}>
+            <T v="callout" c={shown.length === 0 || !sfxServer ? 'smoke' : 'chalk'}>
+              Sound effects
+            </T>
+            <T v="caption" c="ash">
+              {sfxWhy}
+            </T>
+          </View>
+          <Toggle
+            value={!!project.fx.sfx && shown.length > 0 && sfxServer}
+            onChange={(v) => {
+              apply(project.id, (p) => setSfx(p, v));
+              if (v) makeSoundEffects(project.id);
+            }}
+            label="Sound effects"
+            disabled={locked || shown.length === 0 || !sfxServer}
+          />
+        </View>
       </View>
     </StageScreen>
   );

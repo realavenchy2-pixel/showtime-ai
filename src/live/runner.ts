@@ -1,9 +1,10 @@
-import { failJob, finishJob, setJobProgress, switchProgress, updateBroll, updateShot } from '@/engine/actions';
+import { failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
 import { brollPrompt } from '@/engine/broll';
 import type { Project } from '@/engine/types';
+import { HANDLE_SEC } from '@/engine/switchx';
 import { mediaBlob, saveMedia } from '@/media/library';
 
-import { brollStatus, createUpload, fetchRender, putFile, startBroll, startSwitch, switchStatus, type RemoteJob, type ServerConfig } from './client';
+import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, startBroll, startSfx, startSwitch, switchStatus, type RemoteJob, type ServerConfig } from './client';
 import { trimShot } from './trim';
 
 // Runs a project's live jobs against the studio server and reports back through the engine.
@@ -116,6 +117,10 @@ export async function runSwitch(host: RunnerHost, cfg: ServerConfig, projectId: 
         alphaMode,
         resolution: p.switchSettings.resolution,
         idempotencyKey: `${projectId}:${shotId}:${jobId}`,
+        // The seconds of video this shot covers (its handles aside) count toward the switched
+        // minutes once per shot: a redo of the same shot counts nothing more.
+        seconds: Math.max(0.5, Math.round((shot.end - shot.start - 2 * HANDLE_SEC) * 10) / 10),
+        meterKey: shotId,
       });
       remoteId = started.id;
       report(shotId, { remoteId, progress: 0.2 });
@@ -150,14 +155,17 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   if (!p0) return;
   // Only cutaways with a place in the video: anything else would be paid for and never shown.
   const ideas = p0.broll.ideas.filter((i) => i.keep && i.status === 'idea' && !i.clipId && i.at !== undefined);
-  const aspect = p0.formats.includes('16:9') || p0.formats.length === 0 ? '16:9' : p0.formats[0];
+  // Cutaways come in the video's main frame.
+  const aspect = p0.formats[0] ?? '16:9';
   let finished = 0;
   const failures: string[] = [];
 
   await pool(ideas, 2, async (idea) => {
     if (!alive()) return;
     try {
-      let job = await startBroll(cfg, { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect });
+      // A clip already started (the tab reloaded mid-render) is picked back up, never paid for twice.
+      let job: RemoteJob = idea.remoteId ? { id: idea.remoteId, status: 'rendering' } : await startBroll(cfg, { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect });
+      if (!idea.remoteId && job.status !== 'ready') host.apply(projectId, (p) => updateBroll(p, idea.id, { remoteId: job.id }));
       if (job.status !== 'ready') {
         const id = job.id;
         const done = await waitFor(() => brollStatus(cfg, id), alive, () => undefined, pollMs);
@@ -179,6 +187,46 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   if (!alive()) return;
   if (ideas.length > 0 && failures.length === ideas.length) host.apply(projectId, (p) => failJob(p, `the b-roll did not render (${failures[0]}). Cutting without it.`));
   else host.apply(projectId, (p) => finishJob(p));
+  if (host.project(projectId)?.fx.sfx) void runSfx(host, cfg, projectId, pollMs).catch(() => undefined);
+}
+
+const sounding = new Set<string>();
+
+/**
+ * Premium sound effects: for each kept cutaway that has a generated clip and no sound yet, the server
+ * makes sound from the clip and it's saved on this device for the export to mix under the song.
+ * A cutaway whose sound doesn't come back just plays with the song alone.
+ */
+export async function runSfx(host: RunnerHost, cfg: ServerConfig, projectId: string, pollMs = POLL_MS): Promise<void> {
+  const p0 = host.project(projectId);
+  if (!p0) return;
+  const todo = sfxToMake(p0).filter((i) => /^https:\/\//.test(i.url ?? '') && !sounding.has(`${projectId}:${i.id}`));
+  if (todo.length === 0) return;
+  const still = () => !!host.project(projectId)?.fx.sfx;
+  await pool(todo, 2, async (idea) => {
+    const key = `${projectId}:${idea.id}`;
+    sounding.add(key);
+    host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxState: 'making' }));
+    try {
+      let job = await startSfx(cfg, { videoUrl: idea.url!, prompt: idea.shot, durationSec: idea.durationSec });
+      if (job.status !== 'ready') {
+        const id = job.id;
+        const done = await waitFor(() => sfxStatus(cfg, id), still, () => undefined, pollMs);
+        if (!done) {
+          host.apply(projectId, (p) => setBrollSfx(p, idea.id, {}));
+          return;
+        }
+        job = done;
+      }
+      if (!job.url) throw new Error('The sound came back empty.');
+      const sfxMediaId = await saveMedia(await fetchRender(cfg, job.url), 'sound');
+      host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxMediaId }));
+    } catch {
+      host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxState: 'failed' }));
+    } finally {
+      sounding.delete(key);
+    }
+  });
 }
 
 const running = new Map<string, string>();

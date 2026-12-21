@@ -168,26 +168,67 @@ export const useApp = create<AppState>((set, get) => ({
   },
 }));
 
-// Save real projects (not the samples) a moment after they change.
+// Save real projects (not the samples) a moment after they change. At most one save every 600 ms,
+// always of the newest state: a running job ticks many times a second, and a save that waited for
+// the ticks to stop would never happen, so closing the app mid-job lost everything since it started.
+function saveNow(state: AppState): void {
+  const saved: Saved = {
+    v: 2,
+    projects: state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample),
+    credits: state.credits,
+    plan: state.plan,
+    seenWelcome: state.seenWelcome,
+    preview: state.preview || undefined,
+  };
+  try {
+    const s = storage();
+    if (!s) return;
+    s.setItem(KEY, JSON.stringify(saved, slim));
+    if (useSaveStatus.getState().status !== 'saved') useSaveStatus.setState({ status: 'saved' });
+  } catch {
+    // Storage is full or blocked. The session still works, but the artist has to know it won't
+    // survive a reload, and gets a backup to download.
+    if (useSaveStatus.getState().status !== 'failed') useSaveStatus.setState({ status: 'failed' });
+  }
+}
+
+/** An image kept in the media store is saved by its id, never again as a big data URL. */
+function slim(this: Record<string, unknown>, key: string, value: unknown): unknown {
+  if (key === 'uri' && typeof value === 'string' && value.startsWith('data:') && typeof this.mediaId === 'string') return undefined;
+  return value;
+}
+
+/** Whether the newest save reached this device's storage. */
+export const useSaveStatus = create<{ status: 'unknown' | 'saved' | 'failed' }>(() => ({ status: 'unknown' }));
+
+/** The projects as a file the artist can keep: plans, edits and settings (the footage stays in the browser's media store). */
+export function backupBlob(): Blob {
+  const state = useApp.getState();
+  const projects = state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample);
+  return new Blob([JSON.stringify({ v: 2, at: new Date().toISOString(), projects }, slim)], { type: 'application/json' });
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
-useApp.subscribe((state) => {
-  if (saveTimer) clearTimeout(saveTimer);
+useApp.subscribe(() => {
+  if (saveTimer) return;
   saveTimer = setTimeout(() => {
-    const saved: Saved = {
-      v: 2,
-      projects: state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample),
-      credits: state.credits,
-      plan: state.plan,
-      seenWelcome: state.seenWelcome,
-      preview: state.preview || undefined,
-    };
-    try {
-      storage()?.setItem(KEY, JSON.stringify(saved));
-    } catch {
-      // Storage is full or blocked. The session still works; it just won't survive a reload.
-    }
-  }, 400);
+    saveTimer = undefined;
+    saveNow(useApp.getState());
+  }, 600);
 });
+
+// In a browser, whatever changed in the last moment is saved when the page goes away.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && typeof document !== 'undefined') {
+  const flush = () => {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = undefined;
+    saveNow(useApp.getState());
+  };
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flush();
+  });
+}
 
 export function useProject(id: string | undefined): Project | undefined {
   return useApp((s) => (id ? s.projects[id] : undefined));
