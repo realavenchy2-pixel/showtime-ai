@@ -110,3 +110,5 @@ Keep the checklist current. A session can end without warning.
 - [ ] First run with real keys: `npm run server:doctor`, then one short switch
 - [ ] Offline export (every frame, any device speed), generated reference frames, Select/custom mattes, native live switch
 - [ ] v2 merged to main
+
+- [x] Payments moved from Whop to Stripe (Dec 21, 2026, `server/src/stripe.mjs`): Stripe Checkout with inline prices for the plans and packs, the Stripe customer portal for Manage subscription, and a signed webhook at `/api/v1/stripe/webhook` as the only thing that adds credits (packs on a paid Checkout Session, plans on `invoice.paid` for create and cycle). A fully refunded pack takes its credits back once, never below zero (`accounts.reverse`). Keys: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`. Setup steps in `server/README.md`.

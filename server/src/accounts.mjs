@@ -5,7 +5,7 @@
 // app keeps; only its hash is stored here.
 //
 // Credits live on this server, never in the app. Every change goes through the ledger, whose
-// `ref` is unique: a Whop payment can only grant once, and a video is only charged
+// `ref` is unique: a Stripe payment can only grant once, and a video is only charged
 // once, however many times the same request arrives.
 
 import { ProviderError } from './beeble.mjs';
@@ -56,7 +56,7 @@ const SCHEMA = [
      reason text NOT NULL,
      created_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS ledger_user ON ledger (user_id)`,
-  // The artist's Whop membership, for the Manage subscription link.
+  // The artist's Stripe customer, for the Manage subscription link.
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS billing_ref text`,
   // What each video actually used and what it cost us, by provider: the switched seconds that set
   // the price, and the cost log for margins. A ref counts once, so retries never count twice.
@@ -271,6 +271,24 @@ export function createAccounts(cfg) {
     },
 
     /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
+    /**
+     * Takes back what a payment granted (a refund), once: `reversal:<ref>`. Never takes the balance
+     * below zero; credits already spent on videos stay spent.
+     */
+    async reverse(userId, ref, reason = 'refund') {
+      const granted = await q(`SELECT delta FROM ledger WHERE ref = $1 AND user_id = $2`, [ref, userId]);
+      const amount = num(granted[0]?.delta);
+      if (!(amount > 0)) return undefined;
+      const rows = await q(
+        `WITH bal AS (SELECT LEAST(credits, $3) AS take FROM users WHERE id = $2),
+         ins AS (
+           INSERT INTO ledger (ref, user_id, delta, reason) SELECT $1, $2, -take, $4 FROM bal ON CONFLICT (ref) DO NOTHING RETURNING delta)
+         UPDATE users SET credits = credits + (SELECT delta FROM ins) WHERE id = $2 AND EXISTS (SELECT 1 FROM ins) RETURNING credits`,
+        [`reversal:${ref}`, userId, amount, reason],
+      );
+      return rows[0] ? num(rows[0].credits) : undefined;
+    },
+
     async grant(userId, ref, credits, reason) {
       const rows = await q(
         `WITH ins AS (

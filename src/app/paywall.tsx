@@ -17,7 +17,7 @@ import type { BuyItem } from '@/live/client';
 import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
-// The same items and prices the server sells (server/src/whop.mjs). A credit covers a started minute
+// The same items and prices the server sells (server/src/stripe.mjs). A credit covers a started minute
 // of switched video, or two videos shot where you are (src/engine/pricing.ts).
 
 const PLANS: { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; credits: number; perks: string[] }[] = [
@@ -47,7 +47,7 @@ export default function PaywallScreen() {
   const addCredits = useApp((s) => s.addCredits);
   const setPlan = useApp((s) => s.setPlan);
 
-  // Real payments when the server takes them: sign in, then Whop's checkout. The demo's purchases are simulated.
+  // Real payments when the server takes them: sign in, then Stripe Checkout. The demo's purchases are simulated.
   const preview = useApp((s) => s.preview);
   const live = useAccount((a) => !preview && a.status !== 'none' && a.status !== 'unknown' && !!a.options?.payments);
   const signedIn = useAccount((a) => a.status === 'in');
@@ -102,7 +102,7 @@ export default function PaywallScreen() {
       <T v="caption" c="ash">
         {live
           ? signedIn
-            ? 'Checkout is secure on Whop. Plans renew monthly; cancel any time from your account.'
+            ? 'Checkout is secure with Stripe. Plans renew monthly; cancel any time from your account.'
             : 'Sign in first, so your credits follow you to any device.'
           : 'Demo prices. Purchases here are simulated, nothing is charged.'}
       </T>
