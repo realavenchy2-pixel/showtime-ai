@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
@@ -16,11 +16,11 @@ import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
-import { clipThat, dismissCall, endCall, flipCamera, say, setBig, setCamera, setMuted, setTyping, setView, startCall, useCall } from '@/live/call';
+import { clipThat, dismissCall, endCall, flipCamera, say, setBig, setCamera, setMuted, setTyping, setView, startCall, stillTyping, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
 
-import { CallWork, useCallStep } from './CallWork';
+import { CallWork, useCallStep, useSetup } from './CallWork';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
 import { DirectorPicker } from './DirectorPicker';
 
@@ -48,6 +48,10 @@ export function CallScreen() {
   // Coming back from a take, what you're on is still on the screen while they get back on the line.
   const back = !live && !!project && project.takes.length > 0 && !!onSet(project);
   const mine = live && s.big === 'me' && s.camera;
+  // With room at the side, what you're working on goes there and leaves their face alone.
+  const side = useWindowDimensions().width >= 900;
+  // On a phone the setup in 3D takes the room your camera was in, until it's closed.
+  const setup = useSetup(project);
   const name = s.name ?? member?.name ?? 'Your director';
   const left = useTimeLeft(live ? s.until : undefined);
   const [picking, setPicking] = useState(false);
@@ -85,7 +89,7 @@ export function CallScreen() {
         </Press>
       </View>
 
-      {live ? (
+      {live && (side || !setup.open) ? (
         <View style={[styles.corner, { top: insets.top + 72 }]}>
           <View style={styles.me}>
             {s.camera ? (
@@ -109,12 +113,18 @@ export function CallScreen() {
         </View>
       ) : null}
 
+      {side && project && (live || back) ? (
+        <View pointerEvents="box-none" style={[styles.side, { bottom: insets.bottom + space.l }]}>
+          <CallWork project={project} setup={setup} />
+        </View>
+      ) : null}
+
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]}>
         {s.status === 'error' ? (
           <CallError name={name} />
         ) : (
           <>
-            {project && (live || back) ? <CallWork project={project} /> : null}
+            {!side && project && (live || back) ? <CallWork project={project} setup={setup} /> : null}
             {live ? (
               <View style={styles.captionBox} accessibilityLiveRegion="polite">
                 {s.caption ? (
@@ -173,7 +183,10 @@ function TypeBox({ name }: { name: string }) {
     <View style={styles.typeRow}>
       <TextInput
         value={text}
-        onChangeText={setText}
+        onChangeText={(x) => {
+          setText(x);
+          stillTyping();
+        }}
         onSubmitEditing={send}
         submitBehavior="submit"
         returnKeyType="send"
@@ -261,6 +274,7 @@ const styles = StyleSheet.create({
   me: { width: 104, height: 146, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   meOff: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.s, padding: space.s },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.l, gap: space.m, width: '100%', maxWidth: 560, alignSelf: 'center', marginHorizontal: 'auto' },
+  side: { position: 'absolute', left: space.l, width: 380, paddingHorizontal: space.l, overflow: 'hidden' },
   captionBox: { minHeight: 52, justifyContent: 'flex-end' },
   caption: { textAlign: 'center' },
   getting: { alignItems: 'center', gap: space.m, paddingBottom: space.l },

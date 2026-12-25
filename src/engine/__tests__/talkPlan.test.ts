@@ -4,7 +4,7 @@ import { addTake, connectLive, createProject, exportVideo, failJob, lockEdit, pi
 import { lockPlan } from '../brief';
 import { settleAuto } from '../agent';
 import { dingLine, nextActions } from '../director';
-import { approvePhone, approveSpot, nextOnSet, onSet, onSetFor } from '../onSet';
+import { approvePhone, approveSpot, nextOnSet, onSet, onSetFor, quietLimits } from '../onSet';
 import { planReady, planSoFar, writePlan } from '../planTalk';
 import { composeBrief, isSceneLocked, scenesOf, setSceneShot } from '../production';
 import { DEMO_TRACKS, songFromDemo } from '../samples';
@@ -198,6 +198,20 @@ describe('on set', () => {
     expect(p.shootLocked).toBe(true);
     expect(onSet(p)).toBeUndefined();
     expect(p.job?.stage).toBe('cut');
+  });
+
+  it('gives hands that are busy more time before the director hops off', () => {
+    const talking = quietLimits(undefined);
+    expect(quietLimits(planned())).toEqual(talking);
+    const spot = nextOnSet(planned());
+    // Walking to the spot, then standing the phone up: longer than a minute, quiet the whole time.
+    for (const p of [spot, approveSpot(spot)]) {
+      expect(quietLimits(p).nudge).toBeGreaterThan(talking.nudge);
+      expect(quietLimits(p).leave).toBeGreaterThan(120);
+    }
+    expect(quietLimits(approvePhone(spot))).toEqual(talking);
+    // Typing is slower than talking.
+    expect(quietLimits(undefined, true).leave).toBeGreaterThan(talking.leave);
   });
 
   it('dings when it is their move again, and not before', () => {

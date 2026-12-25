@@ -136,6 +136,17 @@ export function nextOnSet(p: Project): Project {
   return lockScene(p, now.scene);
 }
 
+/**
+ * How long a call can be quiet before the director says something, and before they hop off, in seconds.
+ * Face time is billed, so it isn't long, except when hands are busy: walking to the spot, standing the
+ * phone up, or typing instead of talking.
+ */
+export function quietLimits(p: Project | undefined, typing = false): { nudge: number; leave: number } {
+  const step = p && onSet(p)?.step;
+  if (step === 'spot' || step === 'phone') return { nudge: 45, leave: 150 };
+  return typing ? { nudge: 45, leave: 120 } : { nudge: 24, leave: 55 };
+}
+
 /** The scene that's up and what to do, for the director to say out loud. */
 export function onSetFor(p: Project): Record<string, unknown> | undefined {
   const now = onSet(p);

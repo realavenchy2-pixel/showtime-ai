@@ -114,15 +114,24 @@ export function useCallStep(project: Project | undefined): { main?: Step; other?
     : {};
 }
 
+/** The scene's setup in 3D, open or not. It closes by itself when the shoot moves on to another scene. */
+export function useSetup(project: Project | undefined): { open: boolean; toggle: () => void } {
+  const [openFor, setOpenFor] = useState<number>();
+  const now = project && onSet(project);
+  const here = now && now.step !== 'board' && now.step !== 'wrap' && project.guides?.[now.scene] ? now.scene : undefined;
+  const open = here !== undefined && openFor === here;
+  return { open, toggle: () => setOpenFor(open ? undefined : here) };
+}
+
 /** The card above the captions: the plan so far, the board, or the scene that's up. */
-export function CallWork({ project }: { project: Project }) {
+export function CallWork({ project, setup }: { project: Project; setup: ReturnType<typeof useSetup> }) {
   const writing = useServer((s) => !!s.thinking[project.id]);
   if (currentStage(project)?.id === 'looks' && !project.planApproved) return <PlanChips project={project} writing={writing} />;
   const now = onSet(project);
   if (!now) return project.job ? <Working label={project.job.label} progress={project.job.progress} /> : null;
   if (now.step === 'board') return <BoardStrip board={storyboard(project)} format={project.formats[0] ?? '9:16'} height={152} />;
   if (now.step === 'wrap') return null;
-  return <SetCard key={now.scene} project={project} now={now} />;
+  return <SetCard project={project} now={now} setup={setup} />;
 }
 
 /** The plan filling in while they talk. What's still missing shows as an open outline, not as a to-do list. */
@@ -153,15 +162,14 @@ const STEPS = [
 ] as const;
 
 /** The scene that's up: which step it's on, and the one line that matters for it. The full setup in 3D is a tap away. */
-function SetCard({ project, now }: { project: Project; now: OnSet }) {
-  const [setup, setSetup] = useState(false);
+function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup: ReturnType<typeof useSetup> }) {
   const guide = project.guides?.[now.scene];
   const at = now.step === 'check' ? STEPS.length : Math.max(0, STEPS.findIndex((x) => x.id === now.step));
   const line = now.step === 'spot' ? now.stand : now.step === 'phone' ? now.phone : now.step === 'check' ? now.note : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
-  const Icon = setup ? ChevronUp : ChevronDown;
+  const Icon = setup.open ? ChevronUp : ChevronDown;
   return (
     <View style={styles.card}>
-      <Press onPress={() => setSetup((v) => !v)} disabled={!guide} style={styles.cardTop} accessibilityRole="button" accessibilityState={{ expanded: setup }} accessibilityLabel={`Scene ${now.scene + 1} of ${now.of}, ${now.title}. ${setup ? 'Hide' : 'See'} the setup`}>
+      <Press onPress={setup.toggle} disabled={!guide} style={styles.cardTop} accessibilityRole="button" accessibilityState={{ expanded: setup.open }} accessibilityLabel={`Scene ${now.scene + 1} of ${now.of}, ${now.title}. ${setup.open ? 'Hide' : 'See'} the setup`}>
         <View style={styles.flex}>
           <T v="micro" c="smoke">{`Scene ${now.scene + 1} of ${now.of}${now.shot ? ` · ${now.shot}` : ''}`}</T>
           <T v="callout" numberOfLines={1}>
@@ -170,7 +178,7 @@ function SetCard({ project, now }: { project: Project; now: OnSet }) {
         </View>
         {guide ? <Icon size={18} color={color.smoke} /> : null}
       </Press>
-      {setup && guide ? <SetGuide3D guide={guide} height={190} /> : null}
+      {setup.open && guide ? <SetGuide3D key={now.scene} guide={guide} height={210} /> : null}
       <View style={styles.steps}>
         {STEPS.map((x, i) => (
           <View key={x.id} style={[styles.step, i === at && styles.stepOn]} accessibilityLabel={`${x.label}${i < at ? ', done' : i === at ? ', now' : ''}`}>

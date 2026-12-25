@@ -3,6 +3,7 @@ import { AnamEvent, createClient, MessageRole, type AnamClient, type Message as 
 import { applyCallTurn, replyLocally } from '@/engine/agent';
 import { addUserMessage } from '@/engine/actions';
 import { callOpener } from '@/engine/director';
+import { quietLimits } from '@/engine/onSet';
 import { writePlan } from '@/engine/planTalk';
 import { useApp } from '@/engine/store';
 import { boardIsNext } from '@/engine/storyboard';
@@ -30,7 +31,8 @@ import { runSetCall, type SetCall } from './setCalls';
 //   dropped, and what they say next gets answered.
 // - Things that happen in the app (a take check, a plan locked) wait for a quiet moment, then the
 //   director says them in its own words.
-// - When nobody talks, the director gives one nudge, then says goodbye: face time is billed.
+// - When nobody talks, the director gives one nudge, then says goodbye: face time is billed. Hands
+//   busy on set, or typing, they get longer (quietLimits).
 // - The director can call things on set (setCalls.ts): the plan gets locked, the spot approved, the
 //   camera rolled. Rolling waits for the end of their line, since the recorder takes the mic.
 // - Someone who can't talk types, and gets the same director answering out loud, with captions.
@@ -64,9 +66,6 @@ interface Line {
   over?: boolean;
 }
 
-/** A quiet spell before the director says something, and before it says goodbye. */
-const NUDGE_SEC = 24;
-const LEAVE_SEC = 55;
 /** The page can be in the background this long before the call hangs up. */
 const AWAY_MS = 20_000;
 /** Goodbye starts this long before the time runs out. */
@@ -471,6 +470,11 @@ export function say(text: string): void {
   if (words && useCall.getState().status === 'live') took(words);
 }
 
+/** They're in the middle of typing something: that's not a quiet spell. */
+export function stillTyping(): void {
+  touched();
+}
+
 export function setTyping(typing: boolean): void {
   touched();
   useCall.setState({ typing });
@@ -608,10 +612,13 @@ function tick(): void {
   if (s.until && !leaving && s.until - now < WRAP_SEC * 1000) {
     leaving = 'time';
     void speak('bye', "that's the time you have on camera for now");
-  } else if (quiet > LEAVE_SEC && nudged && !leaving) {
+    return;
+  }
+  const limit = quietLimits(project(), s.typing || s.noMic);
+  if (quiet > limit.leave && nudged && !leaving) {
     leaving = 'quiet';
     void speak('bye', job ? `you're busy with this: ${job.label}` : 'they stopped talking');
-  } else if (quiet > NUDGE_SEC && !nudged) {
+  } else if (quiet > limit.nudge && !nudged) {
     nudged = true;
     void speak('nudge');
   }

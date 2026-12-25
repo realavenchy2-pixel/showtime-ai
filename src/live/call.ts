@@ -39,6 +39,8 @@ export function setBig(_big: 'director' | 'me'): void {}
 
 export function setTyping(_typing: boolean): void {}
 
+export function stillTyping(): void {}
+
 /** What they typed instead of saying it. */
 export function say(_text: string): void {}
 

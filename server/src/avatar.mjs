@@ -261,9 +261,9 @@ export function createAvatar(cfg) {
             ...(model ? { avatarModel: model } : {}),
             ...(expressive ? { directorNotes: { presetStyle: pick.personality.style, expressivity: pick.personality.expressivity } } : {}),
             ...(pick.moves && !plain ? { voiceGenerationOptions: { stability: pick.personality.steady } } : {}),
-            // Quick to answer, like a person. The app handles the quiet moments itself; the long silence
-            // here is only a safety net that hangs up a call nobody is on.
-            voiceDetectionOptions: { endOfSpeechSensitivity: 0.7, silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 240 },
+            // Quick to answer, like a person. The app handles the quiet moments itself, and someone who
+            // types never makes a sound, so silence alone doesn't end it here. The length of the call does.
+            voiceDetectionOptions: { endOfSpeechSensitivity: 0.7, silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 0 },
             languageCode: 'en',
             skipGreeting: true,
             maxSessionLengthSeconds: Math.round(minutes * 60),
