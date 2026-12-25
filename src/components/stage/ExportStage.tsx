@@ -83,14 +83,17 @@ export function ExportStage({ project }: { project: Project }) {
   };
 
   const latest = latestVersion(project);
-  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : `Export, ${cost === 0 ? 'paid' : formatCredits(cost)}`;
+  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : cost === 0 ? 'Export' : `Export, ${formatCredits(cost)}`;
   // Crop, exact size, length and price together, right above the button.
   const main = state.formats[0];
   const dims = main ? deliveredDimensions(main, state.resolution) : undefined;
   const range = project.range ?? { start: 0, end: project.song?.durationSec ?? 0 };
   const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)} · ${cost === 0 ? 'nothing due' : `${formatCredits(cost)} due`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
   const paidLine = quote?.free ? 'Your first video is on us.' : quote && quote.paid > 0 && quote.due === 0 ? 'This video is paid for.' : '';
-  const priceNote = owner ? 'Your studio: nothing is charged.' : `${paidLine ? `${paidLine} ` : ''}You have ${formatCredits(credits)}.${latest ? ' Touch-ups are free; only new switched minutes use credits.' : ''}`;
+  // The balance only matters when something's due.
+  const priceNote = owner
+    ? 'Your studio: nothing is charged.'
+    : [paidLine, cost > 0 ? `You have ${formatCredits(credits)}.` : '', latest && cost === 0 ? 'Touch-ups are free.' : ''].filter(Boolean).join(' ');
 
   return (
     <StageScreen
@@ -113,7 +116,7 @@ export function ExportStage({ project }: { project: Project }) {
             <T v="caption" c="ash" style={styles.center}>
               {blocked(state.resolution)
                 ? `${state.resolution} is upscaled on the studio server. Connect it under Account, or pick 1080p.`
-                : `${priceNote}${onDevice ? ' It renders on this device in about the length of the song per format.' : ''}${upscaling ? ' Then it gets upscaled, a few minutes per format.' : ''}`}
+                : [priceNote, onDevice ? 'It renders on this device, so keep this tab open.' : '', upscaling ? 'Then it gets upscaled, a few minutes per format.' : ''].filter(Boolean).join(' ')}
             </T>
           </>
         )

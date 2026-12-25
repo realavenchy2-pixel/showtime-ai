@@ -14,6 +14,8 @@ import { canExport, exportComposition, type ExportAudio } from '@/media/exporter
 import { keepAudio } from '@/media/keepAudio';
 import { saveMedia } from '@/media/library';
 
+import { stayAwake } from './awake';
+
 // Renders the finished video on this device, one format at a time, then for 1440p and 4K has Topaz
 // upscale each one on the studio server. It lives outside any screen, so the render keeps going if
 // the artist looks at something else in the app.
@@ -136,6 +138,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
   const formats = project.exportState.formats;
   const controller = new AbortController();
   running.set(projectId, controller);
+  const sleep = stayAwake('export');
   app.apply(projectId, (p) => exportVideo(p, cost, { external: true }));
 
   let lastReport = 0;
@@ -231,6 +234,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     return cancelled ? 'cancelled' : 'failed';
   } finally {
     running.delete(projectId);
+    sleep();
     // The server may have charged a bigger size or max detail: show the balance it has now.
     if (onServer) void refreshAccount();
   }

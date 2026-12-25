@@ -14,6 +14,7 @@ import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
 import { playShutter } from '@/lib/shutter';
 import type { Song } from '@/engine/types';
+import { stayAwake } from '@/lib/awake';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
 import { pauseCall, resumeCall } from '@/live/call';
@@ -87,6 +88,9 @@ export default function RecordScreen() {
     elapsedSec: Math.max(0, songTime - from),
     hidden: phase === 'opening' || phase === 'blocked',
   });
+
+  // A phone that locks itself mid-take loses the take.
+  useEffect(() => stayAwake('record'), []);
 
   // The director's call steps aside while the camera rolls (the recorder needs the mic and the song
   // plays), and comes back after, saying whatever it noticed about the takes.

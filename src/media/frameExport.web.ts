@@ -128,6 +128,17 @@ function breathe(): Promise<void> {
   });
 }
 
+/** A decoder or encoder that goes quiet has stalled: give up on it, so the recorder can take over. */
+const STALL_MS = 20_000;
+
+function within<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The export stalled.')), STALL_MS);
+  });
+  return Promise.race([work, stalled]).finally(() => clearTimeout(timer));
+}
+
 /** The finished video, or undefined when this browser can't write it this way. */
 export async function exportFrames(comp: Composition, songUrl: string, opts: ExportOptions & { fps: number }): Promise<ExportResult | undefined> {
   const { fps } = opts;
@@ -184,13 +195,13 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Exp
       }
       let shown: Picture | null | undefined;
       if (frames) {
-        const next = await frames.next();
+        const next = await within(frames.next());
         const c = next.done ? undefined : next.value?.canvas;
         // Nothing at this moment: the last frame stays up.
         shown = c ? { image: c, width: c.width, height: c.height } : null;
       }
       compositor.render(t, false, shown);
-      await picture.add(i / fps, 1 / fps);
+      await within(picture.add(i / fps, 1 / fps));
       if (i % 6 === 0) {
         opts.onProgress?.(i / total);
         await breathe();
