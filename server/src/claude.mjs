@@ -266,8 +266,8 @@ export async function* talk(cfg, input, opts = {}) {
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
       tools: [CHANGE_TOOL],
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
-      // Talk is fast talk: the least thinking the model does.
-      output_config: { effort: 'low' },
+      // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.
+      ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : { output_config: { effort: 'low' } }),
     }),
     signal: opts.signal,
   });

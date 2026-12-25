@@ -39,13 +39,14 @@
 // The switch opens when SWITCH is "on" (and its key is set). Until then nothing can be charged for it and
 // the app says when it opens (SWITCH_WHEN, "early January"). Everything else runs live without it.
 //
-// Who may call the rest: the access code (header `x-showtime-key`, SHOWTIME_APP_KEY) for the owner
-// and testers, a signed-in owner (their email in OWNER_EMAILS: never charged), or a signed-in artist (`authorization: Bearer <session>`). For an artist, the heavy
-// steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named in
-// `x-showtime-project` the first time, 1 credit or half for a video shot where they are
-// (`x-showtime-real: 1`, which then can't use the switch); the light steps (song read, director,
-// downloads) need an account that has paid for something. With no access code and no database the
-// server is open, for local development.
+// Who may call the rest (all of it signed in with `authorization: Bearer <session>` unless said):
+//   - testers and the owner with the access code (header `x-showtime-key`, SHOWTIME_APP_KEY)
+//   - the owner signed in with an email in OWNER_EMAILS: full access, never charged
+//   - an artist. The heavy steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named
+//     in `x-showtime-project` the first time: 1 credit, or half for a video shot where they are
+//     (`x-showtime-real: 1`, which then can't use the switch). The light steps (song read, director,
+//     downloads) need an account that has paid for something or still has the free video to make.
+// With no access code and no database the server is open, for local development.
 
 import { neon } from '@neondatabase/serverless';
 
@@ -124,7 +125,8 @@ const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGL
 export function createApp(env, deps = {}) {
   const doFetch = deps.fetch ?? globalThis.fetch;
   // Off until the provider's API is ready, so nobody is ever charged for a switch that can't run.
-  const switchOn = !!env.BEEBLE_API_KEY && (env.SWITCH ?? '').trim().toLowerCase() === 'on';
+  const switchAsked = (env.SWITCH ?? '').trim().toLowerCase() === 'on';
+  const switchOn = switchAsked && !!env.BEEBLE_API_KEY;
   const switchWhen = env.SWITCH_WHEN?.trim() || 'early January';
   const beeble = switchOn ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
@@ -195,7 +197,7 @@ export function createApp(env, deps = {}) {
 
   /** The switch, or when it opens. */
   function needSwitch() {
-    if (!switchOn) throw new ProviderError(`Putting you somewhere new opens in ${switchWhen}. Nothing was charged.`, 501, 'SWITCH_SOON');
+    if (!switchAsked) throw new ProviderError(`Putting you somewhere new opens in ${switchWhen}. Nothing was charged.`, 501, 'SWITCH_SOON');
     return need(beeble, 'The switch');
   }
 
@@ -454,6 +456,13 @@ export function createApp(env, deps = {}) {
       };
       /** Cost log: what each paid call used, once per ref. Never blocks the work if the log fails. */
       const meter = (entry) => (accounts ? accounts.meter({ userId: user?.id, project: projectId ?? undefined, ...entry }).catch(() => false) : Promise.resolve(false));
+      if (method === 'GET' && path === '/v1/checkup') {
+        // Real company names and what's unpaid: the owner's eyes only.
+        if (!admin && !open) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
+        return json(request, {
+          services: await checkup({ env, fetch: doFetch, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
+        });
+      }
       if (user && path !== '/v1/capabilities' && !HEAVY.some((re) => re.test(path)) && !QUOTE.has(path) && !(await accounts.canUseStudio(user, projectId))) {
         throw new ProviderError('Get credits to use the live studio.', 402, 'NO_CREDITS');
       }
@@ -473,14 +482,6 @@ export function createApp(env, deps = {}) {
       }
 
       if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? { ...publicUser(account), freeVideo: await accounts.freeVideoLeft(account), ...(owner ? { owner: true } : {}) } : undefined, admin });
-
-      if (method === 'GET' && path === '/v1/checkup') {
-        // Real company names and what's unpaid: the owner's eyes only.
-        if (!admin) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
-        return json(request, {
-          services: await checkup({ env, fetch: doFetch, sql: db, switchOn, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
-        });
-      }
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);
