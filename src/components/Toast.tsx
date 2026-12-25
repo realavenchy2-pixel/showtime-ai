@@ -54,6 +54,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
+    // Over a call too.
+    zIndex: 80,
     alignItems: 'center',
     paddingHorizontal: space.xl,
   },

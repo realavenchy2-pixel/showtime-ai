@@ -61,9 +61,9 @@ export function aspectOf(format: Format): number {
   return format === '16:9' ? 16 / 9 : format === '9:16' ? 9 / 16 : format === '4:5' ? 4 / 5 : 1;
 }
 
-/** The format the studio previews in: wide when the artist posts wide, otherwise the first one picked. */
+/** The format the studio previews in: the one the video is shot for. */
 export function previewFormat(p: Project): Format {
-  return p.formats.includes('16:9') || p.formats.length === 0 ? '16:9' : p.formats[0];
+  return p.formats[0] ?? '16:9';
 }
 
 export interface CompositionOptions {

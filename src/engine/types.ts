@@ -477,6 +477,8 @@ export interface Message {
   frameMediaId?: string;
   /** Said by the built-in director because the live one didn't answer. */
   basic?: boolean;
+  /** Said out loud on a call with the director, so it's never read out again. */
+  call?: boolean;
 }
 
 export interface Idea {
@@ -625,6 +627,10 @@ export interface LiveCaps {
   director: boolean;
   /** The server can listen to the song for the director's read. */
   songRead?: boolean;
+  /** False while scenes can't be switched into new places on this server. Everything else still runs live. */
+  switch?: boolean;
+  /** When that opens, in words ("early January"). Set while `switch` is false. */
+  switchSoon?: string;
 }
 
 export interface Project {

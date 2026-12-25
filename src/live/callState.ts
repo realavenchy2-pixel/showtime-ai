@@ -1,68 +1,104 @@
 import { create } from 'zustand';
 
-// The face-to-face director call: where it stands, for every screen. The call itself lives in
+// The call with the director: where it stands, for every screen. The call itself lives in
 // call.web.ts (the web app); the phone app has no live face yet (call.ts).
 
-export type CallStatus = 'off' | 'connecting' | 'live' | 'paused' | 'error';
+/**
+ * `ringing`: the director is calling and the artist hasn't picked up. `ended`: they hung up, and the
+ * wrap-up card is showing. `paused`: the recorder has the camera and mic.
+ */
+export type CallStatus = 'off' | 'ringing' | 'connecting' | 'live' | 'paused' | 'ended' | 'error';
+
+/** Why a call ended, when it wasn't the artist hanging up. */
+export type CallEnd = 'hangup' | 'quiet' | 'time' | 'away' | 'dropped';
+
+/** A moment of the call the artist kept: the last seconds, as a vertical video. In memory until they save it. */
+export interface CallClip {
+  id: string;
+  at: number;
+  /** Seconds of call this clip can go back. */
+  seconds: number;
+  /** A frame from it. */
+  thumb?: string;
+  /** Writes the last `seconds` as a video file. */
+  render: (seconds: number) => Promise<{ blob: Blob; extension: 'mp4' | 'webm' }>;
+}
 
 export interface CallState {
   status: CallStatus;
-  /** The video the call is about. */
+  /** The whole screen, or a face floating over whatever the artist is doing. */
+  view: 'full' | 'mini';
+  /** The video the call is about. None before the first one. */
   projectId?: string;
   castId?: string;
-  /** The director's name, as picked. */
   name?: string;
   /** The director is talking. */
   talking: boolean;
   /** The artist is talking. */
   hearing: boolean;
+  /** The director heard them and hasn't answered yet. */
+  thinking: boolean;
   /** The artist's mic is off. */
   muted: boolean;
+  /** What's being said right now, a few words at a time. */
+  caption?: { from: 'user' | 'director'; text: string };
+  /** The artist's own camera, for the corner of the call. */
+  me?: MediaStream;
+  /** The camera is on and the director can see. */
+  camera: boolean;
+  /** Which way the artist's camera points. */
+  facing: 'user' | 'environment';
+  /** The director's face. Web only. */
+  video?: MediaStream;
+  /** When the call went live, and when its time is up. */
+  since?: number;
+  until?: number;
+  /** Seconds the last call ran. */
+  ran?: number;
+  end?: CallEnd;
+  /** This browser can save moments of the call. */
+  canClip: boolean;
+  clips: CallClip[];
   /** The walkaround is running: what the artist says is kept for it instead of answered. */
   scouting: boolean;
   error?: string;
-  /** The director's face, for any video element on screen. Web only. */
-  video?: MediaStream;
+  /** What to do about the error, when it isn't trying again. */
+  fix?: 'signin' | 'credits' | 'tomorrow';
 }
 
-export const useCall = create<CallState>(() => ({ status: 'off', talking: false, hearing: false, muted: false, scouting: false }));
+export const IDLE: Omit<CallState, 'view' | 'clips'> = {
+  status: 'off',
+  projectId: undefined,
+  castId: undefined,
+  name: undefined,
+  talking: false,
+  hearing: false,
+  thinking: false,
+  muted: false,
+  caption: undefined,
+  me: undefined,
+  camera: false,
+  facing: 'user',
+  video: undefined,
+  since: undefined,
+  until: undefined,
+  ran: undefined,
+  end: undefined,
+  canClip: false,
+  scouting: false,
+  error: undefined,
+  fix: undefined,
+};
 
-// ---------- The director the artist picked ----------
+export const useCall = create<CallState>(() => ({ ...IDLE, view: 'full', clips: [] }));
 
-const KEY = 'showtime:director';
-
-export interface DirectorPick {
-  castId: string;
-  name: string;
-  image?: string;
-}
-
-function storage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The director this device picked last, if any. */
-export function savedDirector(): DirectorPick | undefined {
-  try {
-    const raw = storage()?.getItem(KEY);
-    const pick = raw ? (JSON.parse(raw) as DirectorPick) : undefined;
-    return pick?.castId ? pick : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function saveDirector(pick: DirectorPick | undefined): void {
-  try {
-    if (pick) storage()?.setItem(KEY, JSON.stringify({ castId: pick.castId, name: pick.name }));
-    else storage()?.removeItem(KEY);
-  } catch {
-    // Kept for this visit only.
-  }
+/**
+ * The director calls the artist: a tap to pick up. It's how a call starts when there was no tap to
+ * start it from, such as coming back from signing in (browsers only play a voice after one).
+ */
+export function ring(projectId?: string): void {
+  if (useCall.getState().status !== 'off') return;
+  useCall.setState({ ...IDLE, status: 'ringing', view: 'full', projectId, clips: [] });
 }
 
 /** The director's words, cleaned up to be said out loud. */

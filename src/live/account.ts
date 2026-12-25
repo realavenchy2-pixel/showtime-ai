@@ -154,7 +154,7 @@ export function paymentsLive(): boolean {
 export function shortOfCredits(p: Project | undefined): boolean {
   const s = useServer.getState();
   const a = useAccount.getState();
-  if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user) return false;
+  if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return false;
   // The same price the server charges (pricing.ts): half shot where you are, or a credit a started
   // minute of switched footage. The first video shot where you are is free.
   const real = isAsShot(p);
@@ -190,7 +190,34 @@ export function useVideoQuote(p: Project | undefined): Quote | undefined {
   return live ? quote : undefined;
 }
 
-/** The artist's free first video (shot where you are, no switch) is still there to make. */
+/**
+ * The artist's first video (shot where they are, no switch) is free and still there to make. Someone
+ * who hasn't signed in yet gets it with their account, so they see it too.
+ */
 export function useFreeVideo(): boolean {
-  return useAccount((s) => s.status === 'in' && !!s.user?.freeVideo);
+  const preview = useApp((s) => s.preview);
+  return useAccount((s) => (s.status === 'in' && !!s.user?.freeVideo) || (s.status === 'out' && !preview));
+}
+
+/** Making a real video here takes an account, and this visitor doesn't have one yet. The preview link and the demo never ask. */
+export function useNeedsAccount(): boolean {
+  const preview = useApp((s) => s.preview);
+  const open = useServer((s) => s.status === 'on');
+  return useAccount((s) => s.status === 'out') && !preview && !open;
+}
+
+/** This is the owner: signed in with their own email or the access code. Everything's open, nothing's charged. */
+export function useOwner(): boolean {
+  const code = useServer((s) => s.status === 'on' && !!s.caps?.admin);
+  return useAccount((s) => s.status === 'in' && !!s.user?.owner) || code;
+}
+
+/** When scenes can be switched into new places, if they can't yet. Undefined when they can, and in the demo. */
+export function useSwitchOpens(): string | undefined {
+  const preview = useApp((s) => s.preview);
+  const caps = useServer((s) => (s.status === 'on' ? s.caps : undefined));
+  const asked = useAccount((s) => s.options?.switch);
+  if (preview) return undefined;
+  if (caps) return caps.switch && !caps.switch.error ? undefined : (caps.switchSoon ?? 'a few weeks');
+  return asked && !asked.on ? (asked.when ?? 'a few weeks') : undefined;
 }

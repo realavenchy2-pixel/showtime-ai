@@ -15,6 +15,7 @@ import type {
   Autonomy,
   CameraLookId,
   CreativePath,
+  Format,
   Framing,
   LibraryItem,
   LocationKind,
@@ -1182,12 +1183,37 @@ export function shootTimeline(p: Project): TimelineScene[] {
 }
 
 /**
+ * When scenes can be switched into new places, if they can't yet on the studio this video runs on
+ * ("early January"). Undefined when the switch is open, and in the demo, where it's simulated.
+ */
+export function switchOpens(p: Pick<Project, "pipeline" | "live">): string | undefined {
+  return p.pipeline === "live" && p.live?.switch === false ? p.live.switchSoon || "soon" : undefined;
+}
+
+/**
  * Switch backgrounds or shoot where you are. Asked first in the plan, since everything after it
  * depends on it: the backgrounds to pick, the set guide, and whether there's a switch at all.
+ * Until the switch opens there's only one answer.
  */
 export function setBackgrounds(p: Project, mode: "new" | "real"): Project {
-  if (p.planApproved || p.backgrounds === mode) return p;
+  if (p.planApproved || p.backgrounds === mode || (mode === "new" && switchOpens(p))) return p;
   return { ...p, backgrounds: mode };
+}
+
+/**
+ * The frame the video is shot for: phone upright or phone sideways. It goes first in the video's
+ * formats, so the set guides, the preview and the export all follow it; the finished video still
+ * exports to any other. Open until there's footage, or backgrounds made for the other shape.
+ */
+export function canChangeFormat(p: Project): boolean {
+  return !p.job && p.takes.length === 0 && p.clips.length === 0 && (!p.planApproved || isReal(p));
+}
+
+export function setShootFormat(p: Project, format: Format): Project {
+  if (p.formats[0] === format || !canChangeFormat(p)) return p;
+  const next: Project = { ...p, formats: [format], exportState: { ...p.exportState, formats: [format] } };
+  // Where the phone goes depends on how it's held.
+  return p.guides?.length ? makeGuides(next) : next;
 }
 
 // ---------- Shooting scene by scene ----------

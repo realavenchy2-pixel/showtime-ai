@@ -2,7 +2,7 @@ import { coverage, videoLength, videoRange } from './actions';
 import { estimateBudget } from './agent';
 import { nextActions } from './director';
 import { formatSummary } from './formats';
-import { isRealLook, isSceneLocked, readScene, scenesOf } from './production';
+import { isRealLook, isSceneLocked, readScene, scenesOf, switchOpens } from './production';
 import { currentStage, stageStatus } from './stages';
 import type { Project } from './types';
 
@@ -95,6 +95,8 @@ export function summarize(p: Project): Record<string, unknown> {
     ideas: p.ideas.map((i) => ({ stage: i.stage, text: i.text })),
     // 'real': the artist shoots where they are. No backgrounds, no switch.
     backgrounds: p.backgrounds ?? 'new',
+    // Set while scenes can't be switched into new places: when that opens.
+    switchOpens: switchOpens(p),
     // What they're making: a pro music video, a live performance or a snippet, and its setup.
     format: formatSummary(p),
     // The walkaround: the artist's real spots as the director saw them.

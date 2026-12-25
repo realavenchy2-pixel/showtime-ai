@@ -197,7 +197,7 @@ describe('the director on a call', () => {
   it('knows who it is, sees the camera, hears the call so far, and never says a line the same way twice', async () => {
     const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Run it back.']) });
     const ask = async (input) => {
-      await listen(talk({ apiKey: 'ak', fetch }, { project: {}, ...input }));
+      await listen(talk({ apiKey: 'ak', fetch }, { project: { title: 'x' }, ...input }));
       return fetch.calls.at(-1).body.messages[0].content;
     };
     const full = await ask({ text: 'say that again', persona: { name: 'Dre', brief: 'Dry, hard to impress.' }, cues: true, image: JPEG, history: [{ from: 'user', text: 'how was it' }, { from: 'director', text: 'Clean.' }], tone: 'unfiltered' });
@@ -216,7 +216,28 @@ describe('the director on a call', () => {
     expect(plain).toContain('Never write words in square brackets.');
     expect(plain).toContain('Keep the language clean.');
     expect((await ask({ kind: 'open' })).at(-1).text).toContain('The call just connected');
+    expect(fetch.calls.at(-1).body.tools).toHaveLength(1);
     expect((await ask({ kind: 'nudge' })).at(-1).text).toContain('quiet for a while');
+  });
+
+  it('tells them what just happened in its own words, and changes nothing while it does', async () => {
+    const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Scene two, run it back.']) });
+    const ask = async (input) => {
+      await listen(talk({ apiKey: 'ak', fetch }, input));
+      return fetch.calls.at(-1).body;
+    };
+    const event = await ask({ project: {}, kind: 'event', text: 'Take 2 of scene 2: step back two feet.' });
+    expect(event.messages[0].content.at(-1).text).toContain('Take 2 of scene 2: step back two feet.');
+    expect(event.messages[0].content.at(-1).text).toContain('in your words');
+    expect(event.tools).toBeUndefined();
+    expect((await ask({ project: {}, kind: 'bye', text: "that's the time we had" })).messages[0].content.at(-1).text).toContain("that's the time we had");
+    // Being cut off is part of the conversation it remembers.
+    const after = await ask({ project: {}, text: 'nah listen', history: [{ from: 'director', text: 'So what I want is a wide', cut: true }] });
+    expect(after.messages[0].content.at(-1).text).toContain('You: So what I want is a wide ... (they cut you off here)');
+    // Before the first video there's nothing to change, only a song to ask about.
+    const lounge = await ask({ kind: 'open' });
+    expect(lounge.tools).toBeUndefined();
+    expect(lounge.messages[0].content.at(-1).text).toContain("There's no video started yet");
   });
 
   it('can run on a faster voice with no thinking, says so when it had nothing to say, and passes real errors up', async () => {

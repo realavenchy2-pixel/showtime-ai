@@ -4,9 +4,11 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
+import { DirectorStage } from '@/components/director/DirectorStage';
 import { ToastHost } from '@/components/Toast';
 import { useApp } from '@/engine/store';
 import { refreshAccount } from '@/live/account';
+import { loadCast } from '@/live/cast';
 import { startSession } from '@/live/session';
 import { useAppFonts } from '@/theme/fonts';
 import { color } from '@/theme/tokens';
@@ -41,6 +43,8 @@ export default function RootLayout() {
   useEffect(() => startSession(), []);
   useEffect(() => {
     void refreshAccount();
+    // Their faces are on the first screen, before anyone signs in.
+    void loadCast();
   }, []);
 
   useEffect(() => {
@@ -67,6 +71,7 @@ export default function RootLayout() {
         <Stack.Screen name="project/[id]/library" />
         <Stack.Screen name="tutorial/[stage]" options={{ presentation: 'modal' }} />
       </Stack>
+      <DirectorStage />
       <ToastHost />
     </ThemeProvider>
   );

@@ -3,8 +3,9 @@ import { Image } from "expo-image";
 import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 
-import { Check, ImagePlus, Pause, Play, Sparkles, X } from "@/components/icons";
+import { Check, ChevronLeft, ImagePlus, Pause, Play, Sparkles, X } from "@/components/icons";
 import {
+  approvePlan,
   pickPart,
   setFormat,
   snippetRange,
@@ -16,11 +17,13 @@ import { priceLine, switchCredits } from "@/engine/pricing";
 import { MODES, presetOf, presetsFor } from "@/engine/formats";
 import {
   addPlanRef,
+  canChangeFormat,
   composeBrief,
   removePlanRef,
   setInspiration,
   setBackgrounds,
   setMustHaves,
+  setShootFormat,
   setSongAbout,
   smartSnippetStart,
   setCameraLook,
@@ -35,11 +38,13 @@ import { color, radius, space } from "@/theme/tokens";
 
 import { Button } from "./Button";
 import { CameraLookPicker } from "./CameraLookPicker";
+import { FormatPick } from "./FormatPick";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
 import { ScoutCard } from "./ScoutCard";
 import { SongReadCard } from "./SongReadCard";
-import { shortOfCredits, useFreeVideo } from "@/live/account";
+import { useStepBack } from "./StepBack";
+import { shortOfCredits, useFreeVideo, useSwitchOpens } from "@/live/account";
 import { T } from "./T";
 import { showToast } from "./Toast";
 
@@ -69,11 +74,13 @@ export function usePlanLock(project: Project) {
 }
 
 type Step = "make" | "where" | "part" | "about" | "musts" | "camera";
+const ORDER: Step[] = ["make", "where", "part", "about", "musts", "camera"];
+const STEP_NAME: Record<Step, string> = { make: "Make", where: "Where", part: "Part", about: "Song", musts: "Musts", camera: "Camera" };
 const SNIPPETS = [15, 30, 45, 60];
 
 /**
- * Lock in the shoot plan, one question at a time:
- * 0. Where it happens: switched into new backgrounds, or shot where the artist really is. Asked
+ * Lock in the shoot plan, one question at a time, with the way back on every one:
+ * 0. The format it's shot in and what we're making. Then where it happens: switched into new backgrounds, or shot where the artist really is. Asked
  *    first because everything after depends on it: backgrounds to pick, the set guide, the switch.
  * 1. Which part of the song: a snippet (smart pick, drag or type it) or the full song with the ends trimmed.
  * 2. What the song is about and its message, in your words. Explicit is fine.
@@ -97,12 +104,14 @@ export function PlanBrief({
     if (canRead && audioId) readSong(project.id);
   }, [project.id, audioId, canRead]);
   const { thinking, lock } = usePlanLock(project);
+  const back = useStepBack(project);
+  const opens = useSwitchOpens();
   const freeVideo = useFreeVideo();
   // The director can look at the artist's spots when the studio is live.
   const canScout = useServer((s) => s.status === "on" && !!s.caps?.director?.eyes) && directorCanSee(project);
   const song = project.song;
   const [step, setStep] = useState<Step>(
-    !project.format && !project.backgrounds
+    !project.format && !project.partPicked
       ? "make"
       : !project.backgrounds
       ? "where"
@@ -230,15 +239,43 @@ export function PlanBrief({
     }, 0);
   };
 
+  const before = ORDER[ORDER.indexOf(step) - 1];
+
   return (
     <View style={styles.wrap}>
       <T v="title" accessibilityRole="header">
         {"Let's lock in the shoot plan"}
       </T>
+      {back.dialog}
+      {/* Came back to look at the plan: the one you had is still good. */}
+      {project.guides?.length && !busy ? (
+        <View style={styles.kept}>
+          <T v="callout">You have a plan already</T>
+          <T v="caption" c="smoke">
+            Keep it and go back to the shoot, or change anything below and I write a new one.
+          </T>
+          <Button label="Keep my plan" variant="secondary" onPress={() => apply(project.id, approvePlan)} />
+        </View>
+      ) : null}
       {/* What the director heard, before anything is asked: it shapes every answer below. */}
       {project.songRead && step !== "camera" ? (
         <SongReadCard read={project.songRead} reading={project.songReadState === "reading"} />
       ) : null}
+      <Press
+        onPress={() => {
+          preview.pause();
+          haptic.select();
+          if (before) setStep(before);
+          else back.ask("song");
+        }}
+        disabled={busy}
+        hitSlop={6}
+        style={styles.back}
+        accessibilityLabel={before ? `Back to ${STEP_NAME[before].toLowerCase()}` : "Back to the song"}
+      >
+        <ChevronLeft size={16} color={color.chalk} strokeWidth={2.4} />
+        <T v="caption">{before ? "Back" : "Change the song"}</T>
+      </Press>
       <Steps
         step={step}
         onStep={(s) =>
@@ -253,6 +290,9 @@ export function PlanBrief({
 
       {step === "make" ? (
         <View style={styles.group}>
+          {canChangeFormat(project) ? (
+            <FormatPick value={project.formats[0] ?? "9:16"} onChange={(f) => apply(project.id, (p) => setShootFormat(p, f))} />
+          ) : null}
           <T v="heading">What are we making?</T>
           {MODES.map((m) => (
             <Mode
@@ -334,22 +374,31 @@ export function PlanBrief({
         <View style={styles.group}>
           <T v="heading">Where does your video happen?</T>
           <T v="caption" c="smoke">
-            You can shoot anywhere either way. This decides if I build new
-            places around you.
+            {opens ? "Pick the spots you have. I make them look like a video." : "You can shoot anywhere either way. This decides if I build new places around you."}
           </T>
           {canScout ? <ScoutCard project={project} /> : null}
-          <Mode
-            title="Put me somewhere new"
-            detail="Shoot in any room. I switch scenes into their own worlds: rooftops, stages, the moon. Keep any scene as shot if you like it real. You pick and lock each background."
-            on={project.backgrounds === "new"}
-            onPress={() => chooseWhere("new")}
-          />
+          {opens ? null : (
+            <Mode
+              title="Put me somewhere new"
+              detail="Shoot in any room. I switch scenes into their own worlds: rooftops, stages, the moon. Keep any scene as shot if you like it real. You pick and lock each background."
+              on={project.backgrounds === "new"}
+              onPress={() => chooseWhere("new")}
+            />
+          )}
           <Mode
             title="Shoot where I am"
             detail={`Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, ${freeVideo ? "and your first one is free" : "for half a credit"}.`}
             on={real}
             onPress={() => chooseWhere("real")}
           />
+          {opens ? (
+            <View style={styles.soon}>
+              <T v="label" c="smoke">
+                Put me somewhere new
+              </T>
+              <T v="caption" c="ash">{`Rooftops, stages, the moon, from any room. Opens in ${opens}.`}</T>
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -677,14 +726,7 @@ export function PlanBrief({
 }
 
 function Steps({ step, onStep }: { step: Step; onStep: (s: Step) => void }) {
-  const all: { id: Step; label: string }[] = [
-    { id: "make", label: "Make" },
-    { id: "where", label: "Where" },
-    { id: "part", label: "Part" },
-    { id: "about", label: "Song" },
-    { id: "musts", label: "Musts" },
-    { id: "camera", label: "Camera" },
-  ];
+  const all = ORDER.map((id) => ({ id, label: STEP_NAME[id] }));
   return (
     <View style={styles.steps}>
       {all.map((s) => (
@@ -815,6 +857,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: color.chalk,
   },
+  back: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 2, minHeight: 36, paddingLeft: space.s, paddingRight: space.m, borderRadius: radius.pill, borderWidth: 1, borderColor: color.hairlineStrong },
+  kept: { gap: space.s, padding: space.l, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  soon: { gap: 4, padding: space.m, borderRadius: radius.m, borderWidth: 1, borderColor: color.hairline, borderStyle: "dashed" },
   modes: { flexDirection: "row", gap: space.m },
   mode: {
     flex: 1,

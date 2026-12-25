@@ -660,10 +660,11 @@ export function createApp(env, deps = {}) {
         const turn = talk(
           need(claude, 'The director'),
           {
-            project: input.project ?? {},
+            // A call can come before the first video: then there's nothing to change yet.
+            project: input.project && typeof input.project === 'object' ? input.project : undefined,
             history: Array.isArray(input.history) ? input.history : [],
             text: input.text,
-            kind: ['open', 'nudge'].includes(input.kind) ? input.kind : 'chat',
+            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'bye'].includes(input.kind) ? input.kind : 'chat',
             tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
             persona: await personaFor(input.castId),
             cues: input.cues === true,

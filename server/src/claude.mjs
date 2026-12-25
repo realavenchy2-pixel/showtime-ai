@@ -72,7 +72,7 @@ const SYSTEM = `You are the director inside Showtime AI, an app that turns an ar
 How the pipeline works, so your answers are accurate:
 - Plan: before recording, the artist picks the part of the song (a snippet anywhere in it, or the full song trimmed at either end), says what the song is about and its message, and lists must-haves and references. The video is split into scenes of about 20 seconds ("Scene 1", "Scene 2", ...), each with its own background, made with nobody in it and locked by the artist, and a set guide.
 - Shoot: one scene at a time with its set guide, as many takes as the artist wants. The editor uses the best take of each scene.
-- Backgrounds: project.backgrounds is "new" (scenes are switched into worlds you build) or "real" (the artist shoots where they actually are: no background options, no switch; setLook prompts are custom and describe their real spots in their words, never a preset or a place they can't get to; skip newBackground). In a "new" video any scene can be kept as shot at one of the artist's real spots (scenes[].switched false, setLook with real true): the switch never sees it. If no scene is left to switch, the switch is skipped.
+- Backgrounds: project.backgrounds is "new" (scenes are switched into worlds you build) or "real" (the artist shoots where they actually are: no background options, no switch; setLook prompts are custom and describe their real spots in their words, never a preset or a place they can't get to; skip newBackground). In a "new" video any scene can be kept as shot at one of the artist's real spots (scenes[].switched false, setLook with real true): the switch never sees it. If no scene is left to switch, the switch is skipped. When project.switchOpens is set, no scene can be switched yet and every video is "real": if the artist wants to be somewhere else, say putting them there opens then (use those words, "early January"), and pitch how to get that feeling in a spot they really have. Never plan, promise or price a switched scene before it opens.
 - Walkaround: project.scout lists the artist's real spots as you saw them on camera (name, what's there, the light), and what you pitched. Every scene has a spot, where it's filmed (setLook spot). A switched scene still gets filmed somewhere real, so pick the spot whose space and light suit the new world, and say how to sell it there (setLook staging: "Phone low so it's all sky behind you, hands on the fence like it's the basket rail").
 - Takes: after each take you watch frames of it; takes[].review is what you said (keep, or again, and the note). The editor favors keepers.
 - Modes: project.format.mode is "music" (a pro music video in scenes of about 20 seconds, the default), "live" (one live performance filmed in one take, so the video is one scene) or "snippet" (one short take made to stop the scroll, one scene). A live or snippet setup (project.format.setup, place, shot) fixes where it happens and how it's framed, and the app keeps it that way: plan around it (the effects, and for a snippet a cutaway or two). A live performance has no b-roll unless the artist asks for some. "their own idea" means the artist described the setup in project.format.custom: plan the place and the shot from it.
@@ -223,14 +223,24 @@ const CHANGE_TOOL = {
   input_schema: { type: 'object', additionalProperties: false, required: ['commands'], properties: { commands: DIRECT_SCHEMA.properties.commands } },
 };
 
-const OPEN_ASK = `The call just connected and they can see you. Open it. You see them for the first time today: react to what the picture shows if there is one, and get them talking about this video with one question that fits where it stands (project.stage). No introduction speech, no list of what you can do.`;
-const NUDGE_ASK = `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot.`;
+const NO_VIDEO = `There's no video started yet. You want to know the song and what they see when they hear it. When they're into it, tell them to tap the button on their screen and bring you the song. You have no way to change anything yet.`;
+
+/** What a turn is about, when it isn't the artist saying something. */
+const ASKS = {
+  open: `The call just connected and they can see you. Open it. React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`,
+  again: `You two were just talking and the call is back on. Pick it up like you never left: one short line. Don't say hi again, don't start over.`,
+  resume: `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up.`,
+  look: `They just turned the camera around to show you where they are. React to what you see now like you walked in: what you'd use, what has to go, where you'd put them. One or two lines, then one question or one thing to do.`,
+  nudge: `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot.`,
+  event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. Leave the technical bits out, add nothing that isn't there, and don't call change_video.`,
+  bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do. Don't call change_video.`,
+};
 
 /**
  * One turn of a live call, streamed. Yields { text } as the words come and { commands } at the end.
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project: object, history?: { from: string, text: string }[], text?: string, kind?: 'open' | 'chat' | 'nudge', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
+ * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
  * @param {{ signal?: AbortSignal, clean?: (text: string) => string }} [opts]
  */
 export async function* talk(cfg, input, opts = {}) {
@@ -238,14 +248,17 @@ export async function* talk(cfg, input, opts = {}) {
   const clean = opts.clean ?? ((x) => x);
   const model = cfg.voiceModel || cfg.model || DEFAULT_MODEL;
   const history = (input.history ?? [])
-    .slice(-24)
-    .map((m) => `${m.from === 'user' ? 'Artist' : 'You'}: ${m.text}`)
+    .slice(-30)
+    .map((m) => `${m.from === 'user' ? 'Artist' : 'You'}: ${m.text}${m.cut ? ' ... (they cut you off here)' : ''}`)
     .join('\n');
   const said = String(input.text ?? '').slice(0, 2000);
   const sees = imageBlocks([input.image], 1);
-  const ask = input.kind === 'open' ? OPEN_ASK : input.kind === 'nudge' ? NUDGE_ASK : `The artist says: ${said}`;
+  const about = ASKS[input.kind];
+  const ask = typeof about === 'function' ? about(said) : (about ?? `The artist says: ${said}`);
+  // Something they can change: only when there's a video, and only when they're the one talking.
+  const canChange = !!input.project && !['event', 'bye', 'nudge', 'resume'].includes(input.kind);
   const text = [
-    `<project>\n${JSON.stringify(input.project ?? {})}\n</project>`,
+    input.project ? `<project>\n${JSON.stringify(input.project)}\n</project>` : NO_VIDEO,
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
     persona(input.persona),
     LIVE,
@@ -264,7 +277,7 @@ export async function* talk(cfg, input, opts = {}) {
       max_tokens: 2048,
       stream: true,
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-      tools: [CHANGE_TOOL],
+      ...(canChange ? { tools: [CHANGE_TOOL] } : {}),
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
       // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.
       ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : { output_config: { effort: 'low' } }),

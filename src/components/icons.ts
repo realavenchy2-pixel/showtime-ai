@@ -54,3 +54,8 @@ export { default as MicOff } from 'lucide-react-native/icons/mic-off';
 export { default as PhoneOff } from 'lucide-react-native/icons/phone-off';
 export { default as ScanEye } from 'lucide-react-native/icons/scan-eye';
 export { default as Flame } from 'lucide-react-native/icons/flame';
+export { default as Phone } from 'lucide-react-native/icons/phone';
+export { default as SwitchCamera } from 'lucide-react-native/icons/switch-camera';
+export { default as VideoOff } from 'lucide-react-native/icons/video-off';
+export { default as Volume2 } from 'lucide-react-native/icons/volume-2';
+export { default as Minimize2 } from 'lucide-react-native/icons/minimize-2';

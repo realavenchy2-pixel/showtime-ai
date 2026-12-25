@@ -456,13 +456,18 @@ export function connectLive(p: Project, caps: LiveCaps): Project {
   const looks = Object.fromEntries(Object.entries(p.looks).map(([id, look]) => [id, { ...look, refs: look.refs.slice(0, caps.maxRefs) }]));
   const model = p.broll.ideas.length && !caps.broll.includes(p.broll.ideas[0].model) && caps.broll.length ? caps.broll[0] : undefined;
   const broll = model ? { ...p.broll, ideas: p.broll.ideas.map((i) => ({ ...i, model })) } : p.broll;
-  const next: Project = { ...p, pipeline: 'live', live: caps, switchSettings: settings, looks, broll };
-  const secs = Math.floor(caps.maxFrames / RECORD_FPS);
+  let next: Project = { ...p, pipeline: 'live', live: caps, switchSettings: settings, looks, broll };
   // White label: the artist hears what's on, never whose model it is.
-  const parts = [`Live: the switch is on, up to ${secs} seconds a shot.`];
+  const parts: string[] = [];
+  if (caps.switch === false) {
+    // Nothing gets planned, promised or charged that can't run yet: the video is shot where they are.
+    if (next.backgrounds !== 'real') next = { ...next, backgrounds: 'real', guides: next.guides?.length ? makeGuides({ ...next, backgrounds: 'real' }).guides : next.guides };
+    if (p.backgrounds === 'new') parts.push(`Putting you somewhere new opens in ${caps.switchSoon || 'a few weeks'}, so this one is shot where you are.`);
+  } else parts.push(`Live: the switch is on, up to ${Math.floor(caps.maxFrames / RECORD_FPS)} seconds a shot.`);
   if (caps.broll.length === 0) parts.push('B-roll is not set up on the server yet.');
-  if (caps.director) parts.push('The AI director is on.');
-  return post(next, 'system', parts.join(' '));
+  if (caps.director) parts.push('Your director is live.');
+  // The same studio again (a limit moved, a stage came on) isn't news.
+  return parts.length && p.pipeline !== 'live' ? post(next, 'system', parts.join(' ')) : next;
 }
 
 /** Back to simulated renders, e.g. when the server is disconnected. */
@@ -474,9 +479,9 @@ export function disconnectLive(p: Project): Project {
 /** True when this stage's job runs on the studio server instead of the simulation. */
 export function liveStage(p: Project, stage: StageId): boolean {
   if (p.pipeline !== 'live' || !p.live) return false;
-  if (stage === 'switch') return true;
+  if (stage === 'switch') return p.live.switch !== false;
   if (stage === 'broll') return p.live.broll.length > 0;
-  if (stage === 'looks') return p.live.references;
+  // Each scene's background is painted as the plan locks, one at a time, so there's no job for them here.
   return false;
 }
 
@@ -986,7 +991,7 @@ export function makePlates(p: Project): Project {
   const sections = p.song?.sections ?? [];
   if (p.job || !p.planApproved || p.plates !== 'none' || !sections.every((s) => p.looks[s.id])) return p;
   if (p.pipeline === 'live' && !liveStage(p, 'looks')) {
-    // No reference generator on the server: SwitchX works from the prompts and the artist's own images.
+    // The backgrounds were painted and locked with the plan: the switch works from those and the prompts.
     return startSwitch({ ...p, plates: 'approved' });
   }
   return startJob(p, 'looks', 'Building a reference frame for each look', 3200, liveStage(p, 'looks'));
@@ -1335,8 +1340,8 @@ export function exportVideo(p: Project, cost = exportCost(p), opts: { external?:
 
 // ---------- Ideas and chat ----------
 
-export function addUserMessage(p: Project, text: string): Project {
-  return post(p, 'user', text);
+export function addUserMessage(p: Project, text: string, extra: Partial<Message> = {}): Project {
+  return post(p, 'user', text, extra);
 }
 
 export function addDirectorMessage(p: Project, text: string, extra: Partial<Message> = {}): Project {
