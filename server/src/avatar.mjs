@@ -39,6 +39,10 @@ const CAST_TTL_MS = 30 * 60 * 1000;
 const PARTIAL_TTL_MS = 60 * 1000;
 /** A voice and its sample don't change. */
 const VOICE_TTL_MS = 24 * 60 * 60 * 1000;
+/** Moving to a bigger plan shows within this long. */
+const PLAN_TTL_MS = 10 * 60 * 1000;
+/** Minutes a call can run on a plan with a single line (Free). The line just drops at that point. */
+const ONE_LINE_MINUTES = 3;
 const MAX_CAST = 12;
 const NEWEST = 'cara-4.1-express';
 
@@ -121,6 +125,7 @@ export function createAvatar(cfg) {
     ...pictures(avatar),
   });
 
+  let plan;
   let faces;
   /** Our faces by id, with picture links that still work, each dressed for the set when the account has that version. */
   async function ourFaces() {
@@ -345,6 +350,16 @@ export function createAvatar(cfg) {
         throw err;
       });
       return { sessionToken: line.sessionToken, castId: pick.id, name: pick.name, expressive: line.expressive, seconds: Math.round(minutes * 60) };
+    },
+
+    /**
+     * The most one call can run on this plan, in minutes, or undefined when it's longer than the app's own
+     * limit. The plan's cut is a dead line, so the app has to know: the director says goodbye before it.
+     */
+    async callMinutes() {
+      if (Number(cfg.callMinutes) > 0) return Number(cfg.callMinutes);
+      if (!plan || now() - plan.at > PLAN_TTL_MS) plan = { at: now(), lines: (await anam('GET', '/v1/sessions/concurrency').catch(() => undefined))?.limit };
+      return plan.lines === 1 ? ONE_LINE_MINUTES : undefined;
     },
 
     /** For the owner's checkup: who's in, and whether a call can really be opened. A token costs nothing until someone uses it. */

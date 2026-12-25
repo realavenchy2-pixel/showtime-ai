@@ -453,8 +453,10 @@ describe('the owner', () => {
 describe('face time with the director', () => {
   it('gives each artist a share a day, counts what a call really ran, and leaves the owner alone', async () => {
     const minutes = [];
+    let lines = 3;
     const fetch = async (url, init) => {
       const u = String(url);
+      if (u.includes('/v1/sessions/concurrency')) return Response.json({ limit: lines });
       if (u.includes('/v1/personas')) return Response.json({ data: [{ id: 'p1', name: 'Dre', avatar: { id: 'a1', renderStyle: 'realistic' }, voice: { id: 'v1' } }] });
       if (u.includes('/v1/auth/session-token')) {
         minutes.push(JSON.parse(init.body).personaConfig.maxSessionLengthSeconds / 60);
@@ -467,7 +469,7 @@ describe('face time with the director', () => {
     const start = () => call('/v1/director/call', { method: 'POST', session, body: { castId: 'p1' } });
     // Before paying for anything: 8 minutes a day.
     const first = await (await start()).json();
-    expect(first).toMatchObject({ sessionToken: 'jwt', seconds: 480 });
+    expect(first).toMatchObject({ sessionToken: 'jwt', seconds: 480, more: false });
     // While it runs the whole share is spoken for, so two calls at once can't run past it.
     const second = await start();
     expect(second.status).toBe(429);
@@ -485,6 +487,15 @@ describe('face time with the director', () => {
     const boss = await signIn('boss@example.com');
     for (let i = 0; i < 6; i++) expect((await call('/v1/director/call', { method: 'POST', session: boss, body: {} })).status).toBe(200);
     expect(minutes).toEqual([8, 6.5, 10, 10, 10, 10, 10, 10]);
+    // On a plan that cuts calls at 3 minutes, a call is 3 minutes and they can call right back.
+    lines = 1;
+    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an' }, { sql: db, fetch });
+    const fresh = await signIn('third@example.com');
+    const short = () => call('/v1/director/call', { method: 'POST', session: fresh, body: {} }).then((r) => r.json());
+    expect(await short()).toMatchObject({ seconds: 180, more: true });
+    expect(await short()).toMatchObject({ seconds: 180, more: true });
+    // The last of the day's 8: two minutes, and that's it for today.
+    expect(await short()).toMatchObject({ seconds: 120, more: false });
   });
 });
 

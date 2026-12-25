@@ -366,6 +366,8 @@ export interface DirectorCallToken {
   expressive: boolean;
   /** How long this call can run. */
   seconds: number;
+  /** When it's up, there's time left today to call right back. */
+  more?: boolean;
 }
 
 /** `tall`: the screen is upright, like a phone, so the picture should be too. */

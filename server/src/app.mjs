@@ -136,7 +136,7 @@ export function createApp(env, deps = {}) {
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
-  const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
+  const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
   /** The owner signs in like anyone else; their email makes them the owner. */
@@ -704,14 +704,15 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         const face = need(avatar, "The director's face");
         // Face time is billed by the minute, so each artist gets a share a day. The owner has no limit.
-        const left = user ? await accounts.faceMinutesLeft(user) : MAX_CALL_MINUTES;
+        const [left, longest = MAX_CALL_MINUTES] = await Promise.all([user ? accounts.faceMinutesLeft(user) : MAX_CALL_MINUTES, face.callMinutes()]);
         if (left < 1) throw new ProviderError("That's all your face time for today. Your director's still in the chat, and back on camera tomorrow.", 429, 'FACE_LIMIT');
-        const minutes = Math.min(MAX_CALL_MINUTES, left);
+        const minutes = Math.min(MAX_CALL_MINUTES, longest, left);
         const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, own: input.own, tall: input.tall === true, minutes });
         const callId = crypto.randomUUID();
         // Counted in full now, and brought down to what it really was when the app says the call ended.
         if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd: minutes * 0.14 });
-        return json(request, { ...call, callId });
+        // `more`: this call has an end, but the day's share doesn't run out with it, so they can call right back.
+        return json(request, { ...call, callId, more: !user || left - minutes >= 1 });
       }
       if (method === 'POST' && path === '/v1/director/call/end') {
         const input = await body(request);

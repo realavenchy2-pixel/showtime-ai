@@ -596,7 +596,7 @@ function tick(): void {
   if (caption?.text !== s.caption?.text || caption?.from !== s.caption?.from) useCall.setState({ caption: caption?.text ? caption : undefined });
 
   if (s.until && now >= s.until) {
-    endCall('time');
+    endCall(token?.more ? 'limit' : 'time');
     return;
   }
   // Writing the shot list takes up to a minute: that quiet is theirs, not the artist's.
@@ -610,8 +610,8 @@ function tick(): void {
   const job = project()?.job;
   if (job) nudged = true;
   if (s.until && !leaving && s.until - now < WRAP_SEC * 1000) {
-    leaving = 'time';
-    void speak('bye', "that's the time you have on camera for now");
+    leaving = token?.more ? 'limit' : 'time';
+    void speak('bye', token?.more ? 'one call only runs so long, and they can call you right back and pick up where you left off' : "that's the time you have on camera for now");
     return;
   }
   const limit = quietLimits(project(), s.typing || s.noMic);

@@ -445,10 +445,28 @@ describe("the director's face", () => {
         maxSessionLengthSeconds: 3600,
         directorNotes: { presetStyle: PERSONALITIES[0].style, expressivity: PERSONALITIES[0].expressivity },
         voiceGenerationOptions: { stability: PERSONALITIES[0].steady },
-        // Never prompts the artist on its own: that line would come from a brain that's off.
-        voiceDetectionOptions: { silenceBeforeSkipTurnSeconds: 0 },
+        // Never prompts the artist on its own: that line would come from a brain that's off. And someone
+        // who types never makes a sound, so quiet alone doesn't hang up on them.
+        voiceDetectionOptions: { silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 0 },
       },
     });
+  });
+
+  it('knows how long the plan lets a call run, so the director says goodbye before the line drops', async () => {
+    let lines = 1;
+    let clock = 0;
+    const fetch = fakeFetch({ 'GET /v1/sessions/concurrency': () => ({ limit: lines, active: 0, canStartSession: true, estimatedWaitSeconds: 0 }) });
+    const face = createAvatar({ apiKey: 'an', fetch, now: () => clock });
+    expect(await face.callMinutes()).toBe(3);
+    // A bigger plan is noticed on its own, without asking before every call.
+    lines = 3;
+    expect(await face.callMinutes()).toBe(3);
+    expect(fetch.calls).toHaveLength(1);
+    clock = 11 * 60 * 1000;
+    expect(await face.callMinutes()).toBeUndefined();
+    // Not allowed to ask, or set by hand.
+    expect(await createAvatar({ apiKey: 'an', fetch: fakeFetch({ 'GET /v1/sessions/concurrency': { __status: 403, body: {} } }) }).callMinutes()).toBeUndefined();
+    expect(await createAvatar({ apiKey: 'an', fetch: fakeFetch({}), callMinutes: '5' }).callMinutes()).toBe(5);
   });
 
   it('sends no acting notes to a face that would read them out loud, and says it nicely when every line is busy', async () => {

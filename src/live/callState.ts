@@ -9,8 +9,8 @@ import { create } from 'zustand';
  */
 export type CallStatus = 'off' | 'ringing' | 'connecting' | 'live' | 'paused' | 'ended' | 'error';
 
-/** Why a call ended, when it wasn't the artist hanging up. */
-export type CallEnd = 'hangup' | 'quiet' | 'time' | 'away' | 'dropped';
+/** Why a call ended, when it wasn't the artist hanging up. `time`: the day's share is used up. `limit`: only this call is, and they can call right back. */
+export type CallEnd = 'hangup' | 'quiet' | 'time' | 'limit' | 'away' | 'dropped';
 
 /** A moment of the call the artist kept: the last seconds, as a vertical video. In memory until they save it. */
 export interface CallClip {

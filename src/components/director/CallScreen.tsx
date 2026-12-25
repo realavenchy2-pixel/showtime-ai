@@ -64,8 +64,12 @@ export function CallScreen() {
 
   return (
     <View style={styles.page} accessibilityViewIsModal accessibilityLabel={`On a call with ${name}, your AI director`}>
-      <DirectorLoop member={member} style={[StyleSheet.absoluteFill, !live && styles.waiting]} />
-      {mine ? <MyCamera style={StyleSheet.absoluteFill} /> : s.video ? <DirectorFace style={StyleSheet.absoluteFill} /> : null}
+      {/* On a phone the bottom half is the work and the buttons, so their face sits a little higher. */}
+      <View style={[StyleSheet.absoluteFill, !side && styles.lift]}>
+        <DirectorLoop member={member} style={[StyleSheet.absoluteFill, !live && styles.waiting]} />
+        {!mine && s.video ? <DirectorFace style={StyleSheet.absoluteFill} /> : null}
+      </View>
+      {mine ? <MyCamera style={StyleSheet.absoluteFill} /> : null}
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)']} locations={[0, 0.2, 0.5, 1]} style={StyleSheet.absoluteFill} />
 
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
@@ -264,6 +268,7 @@ function useTimeLeft(until: number | undefined): number | undefined {
 const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFill, backgroundColor: '#000', zIndex: 60 },
   waiting: { opacity: 0.55 },
+  lift: { transform: [{ translateY: -56 }] },
   top: { position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.m, paddingHorizontal: space.l },
   who: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.s, flexWrap: 'wrap' },
   tag: { paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.pill, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
