@@ -12,7 +12,7 @@ import { T } from './T';
 
 // The set guide in 3D: your mark on the floor, the wall behind you, where the phone stands, how
 // high, what it sees, and you in the scene's pose: standing, seated, hanging on, leaning back.
-// Flip to "Someone filming" to see the person holding the phone and the move they make.
+// Flip to "A friend films" to see the person holding the phone and the move they make.
 // Drag to walk around the set. Drawn with SVG so it runs the same on the phone and the web.
 
 type Vec = [number, number, number];
@@ -36,6 +36,9 @@ interface Props {
   height?: number;
   /** Small, no labels or hint: for lists. */
   compact?: boolean;
+  /** A friend has the phone, and what to do when that changes. Left out, the switch is only a way to look. */
+  filming?: boolean;
+  onFilming?: (on: boolean) => void;
 }
 
 /** You, in the scene's pose: joints from the floor up, so it reads as a person from any side. */
@@ -93,12 +96,14 @@ function figureFor(guide: SetGuide): Figure {
   }
 }
 
-export function SetGuide3D({ guide, height = 240, compact }: Props) {
+export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }: Props) {
   const [width, setWidth] = useState(0);
   const [yaw, setYaw] = useState(0.75);
   const [pitch, setPitch] = useState(0.5);
   const [zoom, setZoom] = useState(1);
-  const [mode, setMode] = useState<Mode>('stand');
+  const [looking, setLooking] = useState<Mode>('stand');
+  const mode: Mode = filming === undefined ? looking : filming ? 'film' : 'stand';
+  const setMode = (m: Mode) => (onFilming ? onFilming(m === 'film') : setLooking(m));
   /** The set from outside, or what the phone itself sees from where the guide puts it. */
   const [view, setView] = useState<'set' | 'phone'>('set');
   const drag = useRef({ x: 0, y: 0, yaw: 0.75, pitch: 0.5, zoom: 1, pinch: 0 });
@@ -315,9 +320,9 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
               style={[styles.mode, mode === m && styles.modeOn]}
               accessibilityRole="radio"
               accessibilityState={{ selected: mode === m }}
-              accessibilityLabel={m === 'stand' ? 'Phone on a stand' : 'Someone filming'}>
+              accessibilityLabel={m === 'stand' ? 'Phone on a stand' : 'A friend films'}>
               <T v="micro" c={mode === m ? 'stage' : 'smoke'}>
-                {m === 'stand' ? 'Phone on a stand' : 'Someone filming'}
+                {m === 'stand' ? 'Phone on a stand' : 'A friend films'}
               </T>
             </Press>
           ))}

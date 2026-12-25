@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Check, ChevronDown, ChevronUp, Lock, Sparkles, X } from '@/components/icons';
+import { filmLine, friendFilms, friendName, moveLine, setCrew } from '@/engine/crew';
 import { removeTake } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { autoStills, canChangeShot, coverageTakes, isRealLook, isSceneLocked, locationRef, lockScene, sceneName, scenesOf, setSceneShot, shotList, takesFor, unlockScene, type Scene } from '@/engine/production';
@@ -213,7 +214,8 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
       {guide && !locked && !project.shootLocked ? (
         <>
           <ShotPicker project={project} scene={scene} guide={guide} />
-          <SetGuide3D guide={guide} height={240} />
+          <SetGuide3D guide={guide} height={240} filming={friendFilms(project)} onFilming={(on) => apply(project.id, (p) => setCrew(p, on))} />
+          {friendFilms(project) ? <T v="body">{`${friendName(project)}: ${filmLine(guide)} ${moveLine(guide)}`}</T> : null}
           {/* The 3D and the list above show most of it: the full steps are one tap away. */}
           <Press onPress={() => setAllSteps((v) => !v)} style={styles.stepsToggle} accessibilityRole="button" accessibilityState={{ expanded: allSteps }}>
             <T v="callout" c="chalk">
@@ -239,7 +241,7 @@ export function SceneFooter({ project, index, next, onGo }: { project: Project; 
   const n = index + 1;
   const takes = takesFor(project, index).length;
   const locked = isSceneLocked(project, index);
-  const record = () => router.push(`/project/${project.id}/record?scene=${index}`);
+  const record = () => router.push(`/project/${project.id}/record?scene=${index}${friendFilms(project) ? '&cam=back' : ''}`);
   if (locked) {
     return (
       <>

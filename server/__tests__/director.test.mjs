@@ -280,6 +280,25 @@ describe('the director on a call', () => {
     expect(fetch.calls.at(-1).body.messages[0].content.at(-1).text).toContain('storyboard');
   });
 
+  it('runs two people when a friend holds the phone, and says who each note is for', async () => {
+    const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Dre, get low.']) });
+    const onSet = { scene: 1, of: 2, step: 'phone', phone: 'Stand about 6 feet away (2 big steps).', move: 'Walk in slowly, about a step over the scene.' };
+    const asked = async (project) => {
+      await listen(talk({ apiKey: 'ak', fetch }, { project, text: 'we ready' }));
+      return fetch.calls.at(-1).body.messages[0].content.at(-1).text;
+    };
+    const named = await asked({ onSet, crew: { filming: 'a friend', name: 'Dre' } });
+    expect(named).toContain('Dre, their friend, who holds the phone');
+    expect(named).toContain('"Dre, take two steps back"');
+    expect(named).not.toContain("don't know the friend's name");
+    const unnamed = await asked({ onSet, crew: { filming: 'a friend' } });
+    expect(unnamed).toContain('"Camera, take two steps back"');
+    expect(unnamed).toContain("don't know the friend's name");
+    expect(await asked({ onSet })).not.toContain('two people');
+    // And it can note who's filming the moment they say it.
+    expect(cleanCommands([{ type: 'setCrew', friend: true, name: '  Dre ' }, { type: 'setCrew', friend: false }, { type: 'setCrew', name: 'Dre' }])).toEqual([{ type: 'setCrew', friend: true, name: 'Dre' }, { type: 'setCrew', friend: false }]);
+  });
+
   it('knows the same setups and set calls as the app', () => {
     expect([...SETUPS].sort()).toEqual(PRESETS.map((x) => x.id).sort());
     expect([...SET_CALLS].sort()).toEqual([...SET_CALLS_APP].sort());

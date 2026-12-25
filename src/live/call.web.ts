@@ -3,7 +3,8 @@ import { AnamEvent, createClient, MessageRole, type AnamClient, type Message as 
 import { applyCallTurn, replyLocally } from '@/engine/agent';
 import { addUserMessage } from '@/engine/actions';
 import { callOpener } from '@/engine/director';
-import { quietLimits } from '@/engine/onSet';
+import { friendFilms } from '@/engine/crew';
+import { onSet, quietLimits } from '@/engine/onSet';
 import { writePlan } from '@/engine/planTalk';
 import { useApp } from '@/engine/store';
 import { boardIsNext } from '@/engine/storyboard';
@@ -246,6 +247,18 @@ export async function faceMe(): Promise<void> {
   await setCamera(true);
 }
 
+/**
+ * A friend has the phone: the back camera, with what they're framing on the whole screen, so they can
+ * line up the shot while the director talks to them.
+ */
+export async function filmThem(): Promise<void> {
+  const s = useCall.getState();
+  if (s.status !== 'live') return;
+  if (s.facing === 'environment' && s.camera) return setBig('me');
+  if (s.facing === 'environment') useCall.setState({ facing: 'user' });
+  await flipCamera();
+}
+
 export function setBig(big: 'director' | 'me'): void {
   touched();
   useCall.setState({ big });
@@ -393,9 +406,14 @@ async function speak(kind: Kind, said = ''): Promise<void> {
     useCall.setState({ thinking: false });
     if (!mine.stream) line = undefined;
     // What came of the talk goes in the chat. A nudge or a goodbye was only for the moment.
+    const alone = !!p && !friendFilms(useApp.getState().projects[p.id]);
     if (kind === 'chat') settle(mine, reply, commands);
     else if ((reply && kind === 'open') || commands?.length) settle(mine, kind === 'open' ? reply : '', commands);
     if (set && p) callIt(set, p.id);
+    const here = p && useApp.getState().projects[p.id];
+    const step = here && onSet(here)?.step;
+    // A friend just took the phone: the picture turns to what they're filming.
+    if (alone && friendFilms(here) && !after && (step === 'spot' || step === 'phone')) after = () => void filmThem();
   } catch (err) {
     if (line !== mine || session !== run) return;
     await stumble(mine, err);
@@ -412,7 +430,8 @@ function callIt(set: SetCall, projectId: string): void {
     return;
   }
   runSetCall(set, projectId);
-  if (set === 'spot_good') after = () => void faceMe();
+  // A friend keeps the phone on the artist; alone, it gets set down facing them.
+  if (set === 'spot_good' && !friendFilms(useApp.getState().projects[projectId])) after = () => void faceMe();
 }
 
 /** The director's brain didn't answer. The call goes on with the built-in lines, or says why it can't. */

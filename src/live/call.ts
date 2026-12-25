@@ -35,6 +35,8 @@ export async function flipCamera(): Promise<void> {}
 
 export async function faceMe(): Promise<void> {}
 
+export async function filmThem(): Promise<void> {}
+
 export function setBig(_big: 'director' | 'me'): void {}
 
 export function setTyping(_typing: boolean): void {}

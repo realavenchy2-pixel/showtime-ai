@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { BoardStrip } from '@/components/board/Storyboard';
-import { Check, ChevronDown, ChevronUp, RotateCcw, type LucideIcon } from '@/components/icons';
+import { Check, ChevronDown, ChevronUp, RotateCcw, UsersRound, type LucideIcon } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { SetGuide3D } from '@/components/SetGuide3D';
 import { T } from '@/components/T';
 import { currentStage } from '@/engine/stages';
+import { friendFilms, friendName, setCrew } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
 import { approvePhone, approveSpot, onSet, type OnSet } from '@/engine/onSet';
 import { planReady, planSoFar } from '@/engine/planTalk';
@@ -18,7 +19,7 @@ import { haptic } from '@/lib/haptics';
 import { lockPlanNow } from '@/lib/planLock';
 import { nextStep, rollTake } from '@/lib/runSet';
 import { runAction } from '@/lib/useRunAction';
-import { faceMe, flipCamera, setView, useCall } from '@/live/call';
+import { faceMe, filmThem, flipCamera, setView, useCall } from '@/live/call';
 import { useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -54,6 +55,7 @@ export function useCallStep(project: Project | undefined): { main?: Step; other?
   }
 
   const now = onSet(project);
+  const friend = friendFilms(project);
   switch (now?.step) {
     case 'board':
       return { main: { label: "Let's shoot", run: () => nextStep(id) }, other: { label: 'See the whole board', run: go(`/project/${id}/board`) } };
@@ -70,7 +72,8 @@ export function useCallStep(project: Project | undefined): { main?: Step; other?
                 run: () => {
                   haptic.success();
                   apply(id, approveSpot);
-                  void faceMe();
+                  // A friend keeps the phone on them. Alone, it gets set down facing them.
+                  if (!friend) void faceMe();
                 },
               },
         other: { label: `Just roll scene ${now.scene + 1}`, run: () => rollTake(id) },
@@ -78,7 +81,7 @@ export function useCallStep(project: Project | undefined): { main?: Step; other?
     case 'phone':
       return {
         main: {
-          label: "Phone's set",
+          label: friend ? "We're set" : "Phone's set",
           icon: Check,
           run: () => {
             haptic.success();
@@ -161,10 +164,35 @@ const STEPS = [
   { id: 'roll', label: 'Roll' },
 ] as const;
 
+/** Alone or with a friend holding the phone, one tap either way. */
+function changeHands(project: Project) {
+  const on = !friendFilms(project);
+  haptic.select();
+  useApp.getState().apply(project.id, (p) => setCrew(p, on));
+  if (on) void filmThem();
+  else if (onSet(project)?.step === 'phone') void faceMe();
+}
+
+/** A line and who it's for, once there are two of them. */
+function Says({ to, children }: { to?: string; children: string }) {
+  return (
+    <T v="body">
+      {to ? (
+        <T v="body" c="smoke">
+          {`${to}: `}
+        </T>
+      ) : null}
+      {children}
+    </T>
+  );
+}
+
 /** The scene that's up: which step it's on, and the one line that matters for it. The full setup in 3D is a tap away. */
 function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup: ReturnType<typeof useSetup> }) {
   const guide = project.guides?.[now.scene];
   const at = now.step === 'check' ? STEPS.length : Math.max(0, STEPS.findIndex((x) => x.id === now.step));
+  const friend = friendFilms(project);
+  const them = friendName(project);
   const line = now.step === 'spot' ? now.stand : now.step === 'phone' ? now.phone : now.step === 'check' ? now.note : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
   const Icon = setup.open ? ChevronUp : ChevronDown;
   return (
@@ -178,7 +206,7 @@ function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup:
         </View>
         {guide ? <Icon size={18} color={color.smoke} /> : null}
       </Press>
-      {setup.open && guide ? <SetGuide3D key={now.scene} guide={guide} height={210} /> : null}
+      {setup.open && guide ? <SetGuide3D key={now.scene} guide={guide} height={friend ? 180 : 210} filming={friend} onFilming={(on) => on !== friend && changeHands(project)} /> : null}
       <View style={styles.steps}>
         {STEPS.map((x, i) => (
           <View key={x.id} style={[styles.step, i === at && styles.stepOn]} accessibilityLabel={`${x.label}${i < at ? ', done' : i === at ? ', now' : ''}`}>
@@ -189,12 +217,21 @@ function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup:
           </View>
         ))}
       </View>
-      {line ? <T v="body">{line}</T> : null}
-      {now.step === 'phone' && now.light ? (
+      {line ? <Says to={!friend || now.step === 'check' ? undefined : now.step === 'phone' ? them : 'You'}>{line}</Says> : null}
+      {friend && now.move && !setup.open && (now.step === 'phone' || now.step === 'roll') ? <Says to={now.step === 'roll' ? them : undefined}>{now.move}</Says> : null}
+      {now.step === 'phone' && now.light && !(friend && setup.open) ? (
         <T v="caption" c="smoke">
           {`${now.light.charAt(0).toUpperCase()}${now.light.slice(1)}.`}
         </T>
       ) : null}
+      {setup.open ? null : (
+        <Press onPress={() => changeHands(project)} hitSlop={6} style={[styles.hands, friend && styles.handsOn]} accessibilityRole="switch" accessibilityState={{ checked: friend }} accessibilityLabel="A friend is filming">
+          <UsersRound size={14} color={friend ? color.stage : color.chalk} />
+          <T v="micro" c={friend ? 'stage' : 'chalk'}>
+            {friend ? (project.crew?.name ? `${them} films` : 'A friend films') : 'Got a friend to film?'}
+          </T>
+        </Press>
+      )}
     </View>
   );
 }
@@ -231,6 +268,8 @@ const styles = StyleSheet.create({
   steps: { flexDirection: 'row', gap: 6 },
   step: { flex: 1, minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: radius.s },
   stepOn: { backgroundColor: color.rig },
+  hands: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32, paddingHorizontal: space.m, borderRadius: radius.pill, borderWidth: 1, borderColor: color.hairlineStrong },
+  handsOn: { backgroundColor: color.chalk, borderColor: color.chalk },
   workTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   track: { height: 4, borderRadius: 2, backgroundColor: color.rig, overflow: 'hidden' },
   fill: { height: 4, borderRadius: 2, backgroundColor: color.accent },

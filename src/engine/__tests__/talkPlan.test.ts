@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { addTake, connectLive, createProject, exportVideo, failJob, lockEdit, pickPart, revisit, setScout, setTakeReview, settle } from '../actions';
 import { lockPlan } from '../brief';
-import { settleAuto } from '../agent';
+import { applyCommand, parseCommands, settleAuto } from '../agent';
 import { dingLine, nextActions } from '../director';
 import { approvePhone, approveSpot, nextOnSet, onSet, onSetFor, quietLimits } from '../onSet';
+import { filmLine, friendFilms, friendName, setCrew } from '../crew';
 import { planReady, planSoFar, writePlan } from '../planTalk';
 import { composeBrief, isSceneLocked, scenesOf, setSceneShot } from '../production';
 import { DEMO_TRACKS, songFromDemo } from '../samples';
@@ -238,5 +239,56 @@ describe('on set', () => {
   it('says nothing about a set when there is none', () => {
     expect(onSet(fresh())).toBeUndefined();
     expect(summarize(fresh()).onSet).toBeUndefined();
+  });
+});
+
+describe('a friend filming', () => {
+  it('gives each of them their own setup, in the scene that is up', () => {
+    const alone = nextOnSet(planned());
+    const p = setCrew(alone, true, ' Dre ');
+    expect(friendFilms(alone)).toBe(false);
+    expect(friendName(p)).toBe('Dre');
+    const now = onSetFor(p)!;
+    expect(now.stand).toBe(onSetFor(alone)!.stand);
+    expect(now.phone).toMatch(/^Stand about \d+ feet away \(\d big steps?\)\. Phone (upright|sideways) in both hands at .+\.$/);
+    expect(now.move).toBeTruthy();
+    expect(onSetFor(alone)!.move).toBeUndefined();
+    expect(summarize(p).crew).toEqual({ filming: 'a friend', name: 'Dre' });
+    expect(summarize(alone).crew).toBeUndefined();
+    // Down low for a low phone, said to the person holding it.
+    expect(filmLine({ ...p.guides![0], angle: 'low', camera: { ...p.guides![0].camera, height: 0.5 } })).toMatch(/knee height, so get low, tilted up at them\.$/);
+  });
+
+  it('checks the frame again when the phone changes hands, and leaves takes alone', () => {
+    const set = approvePhone(nextOnSet(planned()));
+    expect(onSet(set)?.step).toBe('roll');
+    expect(onSet(setCrew(set, true))?.step).toBe('phone');
+    // The name alone moves nothing, and they keep it when they come back.
+    const named = setCrew(approvePhone(setCrew(set, true)), true, 'Dre');
+    expect(onSet(named)?.step).toBe('roll');
+    expect(friendName(setCrew(setCrew(named, false), true))).toBe('Dre');
+    expect(setCrew(named, true)).toBe(named);
+    const taken = shoot(set, 0);
+    expect(setCrew(taken, true).takes).toBe(taken.takes);
+    expect(onSet(setCrew(taken, true))?.step).toBe('phone');
+  });
+
+  it('is an answer in the plan, never something that holds it up', () => {
+    const p = fresh();
+    expect(value(p, 'crew')).toBeUndefined();
+    expect(value(setCrew(p, false), 'crew')).toBe('Just you');
+    expect(value(setCrew(p, true, 'Dre'), 'crew')).toBe('Dre');
+    expect(planSoFar(p).find((x) => x.id === 'crew')?.needed).toBe(false);
+  });
+
+  it('is noted from what the artist says, by the director or without one', () => {
+    const p = nextOnSet(planned());
+    expect(friendFilms(applyCommand(p, { type: 'setCrew', friend: true, name: 'Dre' }).project)).toBe(true);
+    // Said twice: still true, and nothing to announce.
+    const once = setCrew(p, true, 'Dre');
+    expect(applyCommand(once, { type: 'setCrew', friend: true, name: 'Dre' })).toEqual({ project: once, ok: true, note: '' });
+    for (const said of ['my cousin is filming today', "my homie's holding the phone", 'my girl Tasha is on camera']) expect(parseCommands(said, p)).toContainEqual({ type: 'setCrew', friend: true });
+    expect(parseCommands("nah it's just me", p)).toContainEqual({ type: 'setCrew', friend: false });
+    expect(parseCommands('my cousin is in the hook with me', p).some((c) => c.type === 'setCrew')).toBe(false);
   });
 });

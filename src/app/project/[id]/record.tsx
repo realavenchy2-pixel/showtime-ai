@@ -12,6 +12,7 @@ import { RecorderChrome, type RecorderPhase } from '@/components/record/Recorder
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { friendFilms, moveLine } from '@/engine/crew';
 import { recordLabel, takesFor } from '@/engine/production';
 import { RECORD_FPS } from '@/engine/switchx';
 import { useApp, useProject } from '@/engine/store';
@@ -329,6 +330,7 @@ export default function RecordScreen() {
       onFlip={granted ? () => setFacing((f) => (f === 'front' ? 'back' : 'front')) : undefined}
       onClose={() => goBack(`/project/${project.id}`)}
       sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        cue={friendFilms(project) && sceneIndex !== undefined && project.guides?.[sceneIndex] ? moveLine(project.guides[sceneIndex]) : undefined}
         takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
       viewfinder={pro.viewfinder}
       status={pro.status}

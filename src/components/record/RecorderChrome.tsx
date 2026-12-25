@@ -45,6 +45,8 @@ interface Props {
   note?: string;
   /** The phone is held the wrong way for this video: how to turn it. */
   turn?: string;
+  /** What the friend holding the phone does during the take. */
+  cue?: string;
   peaks?: number[];
   blocked?: { title: string; body: string };
   /** The song is playing so the artist can hear where to start. */
@@ -106,7 +108,7 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, lookLabel, onLook, viewfinder, status, tools, readout } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, lookLabel, onLook, viewfinder, status, tools, readout } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
@@ -197,6 +199,17 @@ export function RecorderChrome(props: Props) {
           </View>
         ) : null}
       </LinearGradient>
+
+      {/* A friend has the phone: the move they make, right where they're looking. */}
+      {cue && (idle || recording || phase === 'countin') ? (
+        <View style={[styles.cue, { top: insets.top + 142 }]} pointerEvents="none">
+          <View style={styles.pill}>
+            <T v="callout" style={styles.turnText}>
+              {cue}
+            </T>
+          </View>
+        </View>
+      ) : null}
 
       {phase === 'countin' ? (
         <View style={styles.centerFill} pointerEvents="none">
@@ -463,6 +476,7 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0,0,0,0.5)',
     textShadowRadius: 24,
   },
+  cue: { position: 'absolute', left: space.l, right: space.l, alignItems: 'center' },
   getSet: { fontSize: 56, lineHeight: 64, textAlign: 'center' },
   turn: { maxWidth: 300 },
   turnText: { flexShrink: 1 },
