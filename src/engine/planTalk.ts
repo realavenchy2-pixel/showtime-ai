@@ -1,0 +1,155 @@
+import { pickPart, setBrief, setFormat, snippetRange, videoRange } from './actions';
+import { formatTime } from './director';
+import { MODES, modeOf, presetOf, PRESETS } from './formats';
+import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
+import type { Project, VideoLength, VideoMode } from './types';
+
+// Planning the video by talking it through with the director. The director writes down what the artist
+// says as they say it, the plan fills in on screen, and it's the same plan the questions make: what
+// they typed before the call counts, and what they said on it is there to change by hand after.
+
+/** What the director writes down from the talk. Only what's in it changes; the rest of the plan stays. */
+export interface PlanNotes {
+  make?: VideoMode;
+  /** A live or snippet setup by its id (`booth`, `walkup`). */
+  setup?: string;
+  /** Their own setup, in their words. */
+  idea?: string;
+  /** The street or the corner, for a setup on their own block. */
+  address?: string;
+  /** Switched into new places, or shot where they really are. */
+  where?: 'new' | 'real';
+  part?: VideoLength;
+  /** The part of the song, in song seconds. */
+  from?: number;
+  to?: number;
+  seconds?: number;
+  about?: string;
+  message?: string;
+  musts?: string[];
+  /** The video they see, scene by scene, in their words. */
+  vision?: string;
+}
+
+const SETUP_IDS = PRESETS.map((x) => x.id);
+
+export function writePlan(p: Project, notes: PlanNotes): Project {
+  if (p.planApproved || p.job || !p.song?.analyzed) return p;
+  let next = p;
+  // With nowhere new to go yet there's one answer, so nobody has to be asked.
+  const where = switchOpens(p) ? 'real' : notes.where;
+  if (where && next.backgrounds !== where) next = setBackgrounds(next, where);
+
+  const setup = PRESETS.find((x) => x.id === notes.setup);
+  if (notes.make || setup || notes.idea?.trim() || notes.address?.trim()) {
+    const now = next.format;
+    // A setup says what it's for; their own idea goes with whatever they're making.
+    const mode = setup?.mode ?? notes.make ?? now?.mode ?? 'music';
+    const same = now?.mode === mode;
+    next = setFormat(next, {
+      mode,
+      preset: setup?.id ?? (notes.idea?.trim() ? 'custom' : same ? now?.preset : undefined),
+      custom: notes.idea ?? (same ? now?.custom : undefined),
+      address: notes.address ?? (same ? now?.address : undefined),
+    });
+    // A music video is what a plan starts as: now it's an answer, not a default.
+    if (mode === 'music' && !next.format) next = { ...next, format: { mode } };
+  }
+
+  const song = next.song!;
+  // A snippet setup has its own length: from where they said to start, or the strongest stretch of it.
+  if (setup?.seconds && setup.id !== p.format?.preset) {
+    next = pickPart(next, 'snippet', snippetRange(song, p.partPicked && p.range ? p.range.start : smartSnippetStart(song, setup.seconds), setup.seconds));
+  }
+  if (notes.part || notes.from !== undefined || notes.to !== undefined || notes.seconds) {
+    const length = notes.part ?? (next.partPicked ? next.length : undefined) ?? 'snippet';
+    if (length === 'full') next = pickPart(next, 'full', { start: notes.from ?? 0, end: notes.to ?? song.durationSec });
+    else {
+      const asked = notes.seconds ?? (notes.from !== undefined && notes.to !== undefined ? notes.to - notes.from : (presetOf(next)?.seconds ?? 30));
+      const seconds = Math.max(5, Math.min(song.durationSec, asked));
+      next = pickPart(next, 'snippet', snippetRange(song, notes.from ?? smartSnippetStart(song, seconds), seconds));
+    }
+  }
+
+  if (notes.about?.trim() || notes.message?.trim()) next = setSongAbout(next, notes.about?.trim() || (next.songAbout ?? ''), notes.message?.trim() || (next.songMessage ?? ''));
+  if (notes.musts?.length) next = setMustHaves(next, notes.musts.map((x) => x.trim()).filter(Boolean).join('\n'));
+  if (notes.vision?.trim()) next = setBrief(next, notes.vision.trim());
+  return next;
+}
+
+export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'musts';
+
+export interface PlanItem {
+  id: PlanItemId;
+  /** What it's called on the plan. */
+  label: string;
+  /** What they said, in a few words. Missing until they've said it. */
+  value?: string;
+  /** What the director still has to ask. */
+  ask: string;
+  /** The plan can't be written without it. */
+  needed: boolean;
+}
+
+const short = (text: string | undefined, max = 60): string | undefined => {
+  const t = text?.replace(/\s+/g, ' ').trim();
+  if (!t) return undefined;
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  return `${cut.slice(0, Math.max(20, cut.lastIndexOf(' ')))}...`;
+};
+
+/** The plan as it stands while they talk: what's in, and what's still to ask, in the order it's asked. */
+export function planSoFar(p: Project): PlanItem[] {
+  const mode = modeOf(p);
+  const setup = presetOf(p);
+  const own = p.format?.preset === 'custom' ? short(p.format.custom, 40) : undefined;
+  const oneTake = mode !== 'music';
+  const range = videoRange(p);
+  const whole = !p.range || (range.start < 0.05 && !!p.song && range.end > p.song.durationSec - 0.05);
+  return [
+    {
+      id: 'make',
+      label: 'Making',
+      value: !p.format ? undefined : oneTake ? (setup?.title ?? own) : MODES[0].title,
+      ask: oneTake ? 'which setup' : "what they're making: a music video, a live performance or a snippet",
+      needed: true,
+    },
+    {
+      id: 'part',
+      label: 'Part',
+      value: p.partPicked ? (whole ? `Full song, ${formatTime(range.end)}` : `${formatTime(range.start)} to ${formatTime(range.end)}`) : undefined,
+      ask: 'which part of the song: all of it, or a snippet and where it starts',
+      needed: true,
+    },
+    {
+      id: 'where',
+      label: 'Where',
+      value: switchOpens(p) || p.backgrounds === 'real' ? (p.scout?.spots.length ? short(p.scout.spots.map((s) => s.name).join(', '), 48) : 'Where you are') : p.backgrounds === 'new' ? 'Somewhere new' : undefined,
+      ask: 'where it happens: the spots they really have, or somewhere new',
+      needed: true,
+    },
+    { id: 'about', label: 'The song', value: short(p.songAbout), ask: 'what the song is about', needed: !p.brief?.trim() },
+    { id: 'vision', label: 'You see', value: short(p.brief), ask: 'what they see when they hear it: places, moments, the outfit', needed: false },
+    { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
+  ];
+}
+
+/** Enough to write the shot list from. */
+export function planReady(p: Project): boolean {
+  return !!p.song?.analyzed && !p.planApproved && planSoFar(p).every((x) => !x.needed || !!x.value);
+}
+
+/** The same, for the director: what it has, what it still needs, and whether it can ask to lock it. */
+export function planNotesFor(p: Project): Record<string, unknown> | undefined {
+  if (p.planApproved || !p.song?.analyzed) return undefined;
+  const items = planSoFar(p);
+  return {
+    has: Object.fromEntries(items.filter((x) => x.value).map((x) => [x.id, x.id === 'about' ? p.songAbout?.slice(0, 400) : x.id === 'vision' ? p.brief?.slice(0, 600) : x.id === 'musts' ? mustHaveList(p) : x.value])),
+    message: p.songMessage?.trim() ? p.songMessage.trim().slice(0, 240) : undefined,
+    stillToAsk: items.filter((x) => !x.value).map((x) => (x.needed ? x.ask : `${x.ask} (nice to have)`)),
+    readyToLock: planReady(p),
+  };
+}
+
+export { SETUP_IDS };

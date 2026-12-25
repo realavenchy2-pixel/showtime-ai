@@ -23,7 +23,7 @@ export type RecorderPhase = 'opening' | 'blocked' | 'idle' | 'countin' | 'record
 
 interface Props {
   phase: RecorderPhase;
-  /** Count-in number on screen, 4 down to 1. */
+  /** Count-in number on screen, 4 down to 1. Higher is the bar before it: time to get on the mark. */
   beat: number;
   song: Song;
   /** Song time under the playhead. */
@@ -201,8 +201,8 @@ export function RecorderChrome(props: Props) {
       {phase === 'countin' ? (
         <View style={styles.centerFill} pointerEvents="none">
           <Animated.View key={beat} entering={ZoomIn.duration(140)}>
-            <T v="display" style={styles.count} accessibilityLiveRegion="assertive">
-              {String(beat)}
+            <T v="display" style={beat > 4 ? styles.getSet : styles.count} accessibilityLiveRegion="assertive">
+              {beat > 4 ? 'Get set' : String(beat)}
             </T>
           </Animated.View>
         </View>
@@ -463,6 +463,7 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0,0,0,0.5)',
     textShadowRadius: 24,
   },
+  getSet: { fontSize: 56, lineHeight: 64, textAlign: 'center' },
   turn: { maxWidth: 300 },
   turnText: { flexShrink: 1 },
   pill: {

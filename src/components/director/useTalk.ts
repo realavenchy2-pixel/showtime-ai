@@ -6,12 +6,15 @@ import { useAccount } from '@/live/account';
 import { callSupported, setView, startCall, useCall } from '@/live/call';
 import { pickDirector, useDirector } from '@/live/cast';
 import { useDirectorFace } from '@/live/session';
+import { useTalking } from '@/live/talking';
 
 import { stopSample } from './sample';
 
 export interface Talk {
-  /** There's a director to talk to: the studio has a face and this browser can put it on. */
+  /** There's a director to talk to: the studio has a face, this browser can put it on, and talking isn't turned off. */
   can: boolean;
+  /** They could be called if talking were on. */
+  possible: boolean;
   /** They have to sign in first. */
   signIn: boolean;
   /** On the line about this right now. */
@@ -30,12 +33,15 @@ export function useTalk(): Talk {
   const out = useAccount((a) => a.status === 'out');
   const onCall = useCall((s) => s.status === 'live' || s.status === 'connecting');
   const supported = callSupported();
+  const talking = useTalking();
   const preview = useApp((s) => s.preview);
   // Their faces are there for everyone; talking takes an account, so the minutes have an owner. The
   // preview link is for reviewers: nothing paid runs there and nobody's asked to sign in.
   const signIn = !face && out && !!director && !preview;
+  const possible = supported && !!director && (face || signIn);
   return {
-    can: supported && !!director && (face || signIn),
+    can: possible && talking,
+    possible,
     signIn,
     onCall,
     talk: (projectId, castId, opts) => {

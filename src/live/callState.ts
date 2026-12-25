@@ -48,6 +48,12 @@ export interface CallState {
   camera: boolean;
   /** Which way the artist's camera points. */
   facing: 'user' | 'environment';
+  /** Whose picture fills the screen: the director's, or what the artist's camera sees (showing a spot, checking the frame). */
+  big: 'director' | 'me';
+  /** They're typing instead of talking: the director answers out loud either way. */
+  typing: boolean;
+  /** No microphone, or it's not allowed: the call runs on typing. */
+  noMic: boolean;
   /** The director's face. Web only. */
   video?: MediaStream;
   /** When the call went live, and when its time is up. */
@@ -79,6 +85,9 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   me: undefined,
   camera: false,
   facing: 'user',
+  big: 'director',
+  typing: false,
+  noMic: false,
   video: undefined,
   since: undefined,
   until: undefined,

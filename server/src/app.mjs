@@ -670,7 +670,7 @@ export function createApp(env, deps = {}) {
             project: input.project && typeof input.project === 'object' ? input.project : undefined,
             history: Array.isArray(input.history) ? input.history : [],
             text: input.text,
-            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'bye'].includes(input.kind) ? input.kind : 'chat',
+            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
             tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
             persona: await personaFor(input),
             cues: input.cues === true,

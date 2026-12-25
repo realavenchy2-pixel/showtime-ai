@@ -1,6 +1,9 @@
 import type { AgentCommand } from '@/engine/agent';
+import type { PlanNotes } from '@/engine/planTalk';
 import { SWITCHX } from '@/engine/switchx';
 import type { BrollModel, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
+
+import type { SetCall } from './setCalls';
 
 // Talks to the studio server (server/README.md). The server holds the provider keys;
 // this app only ever holds the server's address and an access code, or a signed-in artist's session.
@@ -385,15 +388,18 @@ export interface LiveTurnInput extends DirectorRef {
   project?: Record<string, unknown>;
   history: { from: 'user' | 'director'; text: string; cut?: boolean }[];
   text?: string;
-  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'bye';
+  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'board' | 'bye';
   tone?: 'unfiltered';
   cues?: boolean;
   /** What the artist's camera shows right now, as a JPEG data URL. */
   image?: string;
 }
 
-/** What the director says, piece by piece as it's thought up, then the changes that come with it. */
-export type LivePiece = { text: string } | { commands: AgentCommand[]; silent?: boolean };
+/**
+ * What the director says, piece by piece as it's thought up, then what comes with it: changes to the
+ * video, what it wrote down in the plan, and what it called on set.
+ */
+export type LivePiece = { text: string } | { commands: AgentCommand[]; plan?: PlanNotes; set?: SetCall; silent?: boolean };
 
 /** How long the director may think before the first word. */
 const FIRST_WORD_MS = 20_000;
@@ -429,11 +435,11 @@ export async function* directorLive(cfg: ServerConfig, input: LiveTurnInput, sig
         const line = rest.slice(0, at).trim();
         rest = rest.slice(at + 1);
         if (!line) continue;
-        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; silent?: boolean; error?: boolean; end?: boolean };
+        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; plan?: PlanNotes; set?: SetCall; silent?: boolean; error?: boolean; end?: boolean };
         if (piece.error) throw new StudioError('The director lost the thread.', 502, 'LIVE_DROPPED');
         if (piece.end) return;
         if (piece.text !== undefined) yield { text: piece.text };
-        else if (piece.commands) yield { commands: piece.commands, ...(piece.silent ? { silent: true } : {}) };
+        else if (piece.commands) yield { commands: piece.commands, plan: piece.plan, set: piece.set, ...(piece.silent ? { silent: true } : {}) };
       }
     }
   } catch (err) {

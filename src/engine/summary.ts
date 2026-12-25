@@ -2,6 +2,8 @@ import { coverage, videoLength, videoRange } from './actions';
 import { estimateBudget } from './agent';
 import { nextActions } from './director';
 import { formatSummary } from './formats';
+import { onSetFor } from './onSet';
+import { planNotesFor } from './planTalk';
 import { isRealLook, isSceneLocked, readScene, scenesOf, switchOpens } from './production';
 import { currentStage, stageStatus } from './stages';
 import type { Project } from './types';
@@ -67,6 +69,10 @@ export function summarize(p: Project): Record<string, unknown> {
       ]),
     ),
     planApproved: p.planApproved,
+    // While it's being planned: what they've said, what's still to ask, and whether it's ready to lock.
+    plan: planNotesFor(p),
+    // While it's being shot: the scene that's up, which step it's on, and how it's set up.
+    onSet: onSetFor(p),
     switch: {
       model: p.switchSettings.model,
       maxFrames: p.switchSettings.maxFrames,

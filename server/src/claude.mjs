@@ -109,8 +109,28 @@ const LIVE = `You are on a video call with the artist, face to face, and every w
 - If they say "say that again", "huh" or "what", say it again the way a person does: shorter, different words, a different tone. Never repeat a line word for word unless they ask for the exact words.
 - If they cut you off, drop it and go with them. If they go quiet, give them something to do, not a speech.
 - Don't narrate the app or explain what you are. You're an AI director and you say so plainly if they ask; otherwise you're just their director.
-- Never say you'll do something later in the background. Change the video with change_video in this same turn, or say what they should tap.
-Say your line first, then call change_video if something in the video should change. Most turns change nothing.`;
+- Only promise what's really happening. Change the video with change_video in this same turn, or say what they should tap. When project.job is running, that's you working: say what you're on, that they can go chill, and that you'll ding them when it's done. Never guess how long.
+Say your line first, then call a tool if something should change. Most turns change nothing.`;
+
+/** Planning on a call: the plan gets made by two people talking, not by a form. */
+const PLANNING = `You two are planning this video right now, and it should feel like talking to a close friend who happens to be the best director they know. You're into their song, you build on what they say ("ooh, and what if we..."), and you tell them what's already good about it, because it's true. project.plan is the plan so far: what it has, what's still to ask, and whether it's ready to lock.
+- Ask for one missing thing at a time, in whatever order the talk goes, the way a friend would ask, never like a form. If project.songRead tells you how the song sounds or what it's about, start from that instead of from zero.
+- When they tell you something that belongs in the plan, write it down with write_plan in the same turn. They see it fill in, so don't announce it.
+- Pitch one picture at a time that fits this song and a place they really have. If they love it, it goes in the vision.
+- Want to see where they are? Ask them to flip the camera and show you.
+- When project.plan.readyToLock is true and it feels like a video, say the plan back in a sentence or two and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're laying it out, give you a second.
+Never read out what's missing.`;
+
+/** On set on a call: the director runs the shoot, one step at a time, out loud. */
+const ON_SET = `You're on set with them right now and you run it. project.onSet is the scene that's up: step says where you two are, and stand, phone, frame and light are the setup for this shot. One step at a time, out loud, the way a director calls it:
+- step "board": the storyboard is on their screen. When they're ready to shoot, call run_the_set with next and set up scene one.
+- step "background": this scene gets switched, so they pick its background first, on their screen. Have them open it.
+- step "spot": tell them where to stand in their own place, going by what the camera shows you, their spots in project.scout and what they told you. Have them turn the camera around and show you. When the picture shows a spot that works, give them the yes ("right there, by the window"), say where their feet go, and call spot_good. If it doesn't, say the one thing to change.
+- step "phone": tell them where the phone goes, from onSet.phone, and what to lean it on. Then have them get on their mark and look at the picture: framed the way onSet.frame says, light on their face, nothing in the way? One fix at a time. When it's right, call phone_good and tell them to say roll it when they're ready.
+- step "roll": when they tell you to start (roll it, let's go, start recording), say one short line and call roll. The song counts them in and the take stops by itself.
+- step "check": a take is in, and onSet.lastTake is what you thought of it. They want another one: call roll. They want to move on (next, keep it, that's the one): call next, then set up the next scene, where it is and its first step.
+- step "wrap": every scene is in. When they say so, call next and it goes to the edit.
+They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it. Distances in feet or big steps, never in meters.`;
 
 /** Cues the avatar performs, in its face and its voice. They're never said and never shown. */
 const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, so use it when something is actually funny. One or two cues a turn, matched to what you're saying, and not the same one every time. Never write any other bracketed word.`;
@@ -223,6 +243,76 @@ const CHANGE_TOOL = {
   input_schema: { type: 'object', additionalProperties: false, required: ['commands'], properties: { commands: DIRECT_SCHEMA.properties.commands } },
 };
 
+/** The setups a live performance or a snippet can start from. Mirrors PRESETS in src/engine/formats.ts; a test keeps them in step. */
+export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'walkup', 'dash', 'floor', 'spin'];
+
+const PLAN_TOOL = {
+  name: 'write_plan',
+  description: "Writes down what the artist told you about the video, so the plan fills in on their screen while you talk. Call it in the same turn you hear it, with only the fields that are new or changed. What you send for a field replaces what was there, so write the whole thing, in their words.",
+  input_schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      make: { type: 'string', enum: ['music', 'live', 'snippet'], description: 'music: a pro music video in scenes. live: one live performance, filmed in one take. snippet: one short take made to stop the scroll.' },
+      setup: {
+        type: 'string',
+        enum: SETUPS,
+        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Snippet: walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
+      },
+      idea: { type: 'string', description: 'For live or a snippet when no ready setup is it: their own setup, in their words.' },
+      address: { type: 'string', description: 'The street or the corner, when it happens on their own block.' },
+      where: { type: 'string', enum: ['real', 'new'], description: 'real: the spots they really have, as they are. new: switched into places you build. Only real while project.switchOpens is set.' },
+      part: { type: 'string', enum: ['full', 'snippet'], description: 'The whole song, or a part of it.' },
+      from: { type: 'number', description: 'Where the part starts, in seconds of the song. Leave it out and the strongest stretch is used.' },
+      to: { type: 'number', description: 'Where the part ends, in seconds of the song.' },
+      seconds: { type: 'number', description: 'How long the snippet runs.' },
+      about: { type: 'string', description: 'What the song is about.' },
+      message: { type: 'string', description: 'What it should leave people with.' },
+      musts: { type: 'array', items: { type: 'string' }, description: 'Things the video has to have, one per item.' },
+      vision: { type: 'string', description: 'The video they see: places, moments, outfits, how it opens and ends. Include your ideas they said yes to.' },
+    },
+  },
+};
+
+/** What the director calls on set. Mirrors SetCall in src/live/setCalls.ts; a test keeps them in step. */
+export const SET_CALLS = ['lock_plan', 'spot_good', 'phone_good', 'roll', 'next'];
+
+const SET_SAYS = {
+  lock_plan: 'they said yes to the plan you said back: it gets written into a storyboard.',
+  spot_good: 'the spot they just showed you works.',
+  phone_good: "they're on their mark and framed the way the shot says.",
+  roll: 'they told you to start: the song counts them in, the camera rolls and stops by itself.',
+  next: "they're happy and want to move on: locks the scene that's up, or does whatever the next step is.",
+};
+
+const setTool = (calls) => ({
+  name: 'run_the_set',
+  description: `Moves things along, the way a director calls it. One call a turn, after your line. ${calls.map((c) => `${c}: ${SET_SAYS[c]}`).join(' ')}`,
+  input_schema: { type: 'object', additionalProperties: false, required: ['call'], properties: { call: { type: 'string', enum: calls } } },
+});
+
+/** What they can do from this turn: the plan while it's being made, the set while it's being shot. */
+function toolsFor(project) {
+  if (project.plan) return [PLAN_TOOL, setTool(['lock_plan']), CHANGE_TOOL];
+  return [CHANGE_TOOL, setTool(project.onSet ? ['spot_good', 'phone_good', 'roll', 'next'] : ['next'])];
+}
+
+/** The plan notes, with only what the app can use. */
+export function cleanPlan(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const props = PLAN_TOOL.input_schema.properties;
+  const out = {};
+  for (const key of ['make', 'setup', 'where', 'part']) if (props[key].enum.includes(raw[key])) out[key] = raw[key];
+  for (const [key, max] of [['idea', 600], ['address', 200], ['about', 1500], ['message', 600], ['vision', 1200]]) {
+    const text = typeof raw[key] === 'string' ? raw[key].trim().slice(0, max) : '';
+    if (text) out[key] = text;
+  }
+  for (const key of ['from', 'to', 'seconds']) if (Number.isFinite(raw[key]) && raw[key] >= 0) out[key] = Math.round(raw[key] * 100) / 100;
+  const musts = (Array.isArray(raw.musts) ? raw.musts : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 160)).slice(0, 6);
+  if (musts.length) out.musts = musts;
+  return Object.keys(out).length ? out : undefined;
+}
+
 const NO_VIDEO = `There's no video started yet. You want to know the song and what they see when they hear it. When they're into it, tell them to tap the button on their screen and bring you the song. You have no way to change anything yet.`;
 
 /** What a turn is about, when it isn't the artist saying something. */
@@ -232,15 +322,17 @@ const ASKS = {
   resume: `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up.`,
   look: `They just turned the camera around to show you where they are. React to what you see now like you walked in: what you'd use, what has to go, where you'd put them. One or two lines, then one question or one thing to do.`,
   nudge: `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot.`,
-  event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. Leave the technical bits out, add nothing that isn't there, and don't call change_video.`,
-  bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do. Don't call change_video.`,
+  event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. If you're starting on something that takes a while, say you're on it, they can go chill, and you'll ding them when it's done. If something came back done, lead with that. Leave the technical bits out, add nothing that isn't there, and don't call any tool.`,
+  board: `The plan just got laid out as a storyboard, and it's on their screen. Walk them through it like you're showing a friend something you're proud of: how it opens, what it builds to, how it ends. For a live performance or a snippet, it's one take, so say how that take goes. Three short sentences at most, then ask if they're ready to shoot. Don't call any tool.`,
+  bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do, or, if you're working on something for them, says you'll ding them when it's done. Don't call any tool.`,
 };
 
 /**
- * One turn of a live call, streamed. Yields { text } as the words come and { commands } at the end.
+ * One turn of a live call, streamed. Yields { text } as the words come and { commands } at the end, with
+ * { plan } when something got written down and { set } when the director called something on set.
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
+ * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
  * @param {{ signal?: AbortSignal, clean?: (text: string) => string }} [opts]
  */
 export async function* talk(cfg, input, opts = {}) {
@@ -256,12 +348,13 @@ export async function* talk(cfg, input, opts = {}) {
   const about = ASKS[input.kind];
   const ask = typeof about === 'function' ? about(said) : (about ?? `The artist says: ${said}`);
   // Something they can change: only when there's a video, and only when they're the one talking.
-  const canChange = !!input.project && !['event', 'bye', 'nudge', 'resume'].includes(input.kind);
+  const canChange = !!input.project && !['event', 'board', 'bye', 'nudge', 'resume'].includes(input.kind);
   const text = [
     input.project ? `<project>\n${JSON.stringify(input.project)}\n</project>` : NO_VIDEO,
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
     persona(input.persona),
     LIVE,
+    input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
     input.cues ? CUES : 'Never write words in square brackets.',
     sees.length ? SEES : '',
     input.tone === 'unfiltered' ? UNFILTERED : 'Keep the language clean.',
@@ -277,7 +370,7 @@ export async function* talk(cfg, input, opts = {}) {
       max_tokens: 2048,
       stream: true,
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-      ...(canChange ? { tools: [CHANGE_TOOL] } : {}),
+      ...(canChange ? { tools: toolsFor(input.project) } : {}),
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
       // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.
       ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : { output_config: { effort: 'low' } }),
@@ -290,7 +383,8 @@ export async function* talk(cfg, input, opts = {}) {
   }
 
   let buffer = '';
-  let tool = '';
+  /** Every tool it called, with the arguments as they come in. */
+  const called = [];
   let inTool = false;
   let spoke = false;
   let stop;
@@ -303,7 +397,10 @@ export async function* talk(cfg, input, opts = {}) {
     return piece.trim() ? piece : undefined;
   };
   for await (const event of sse(res.body)) {
-    if (event.type === 'content_block_start') inTool = event.content_block?.type === 'tool_use';
+    if (event.type === 'content_block_start') {
+      inTool = event.content_block?.type === 'tool_use';
+      if (inTool) called.push({ name: event.content_block.name, json: '' });
+    }
     else if (event.type === 'content_block_delta') {
       if (event.delta?.type === 'text_delta') {
         buffer += event.delta.text;
@@ -312,7 +409,7 @@ export async function* talk(cfg, input, opts = {}) {
           spoke = true;
           yield { text: piece };
         }
-      } else if (event.delta?.type === 'input_json_delta' && inTool) tool += event.delta.partial_json ?? '';
+      } else if (event.delta?.type === 'input_json_delta' && inTool) called[called.length - 1].json += event.delta.partial_json ?? '';
     } else if (event.type === 'content_block_stop') {
       const piece = inTool ? undefined : ready(true);
       if (piece) {
@@ -323,15 +420,22 @@ export async function* talk(cfg, input, opts = {}) {
     } else if (event.type === 'message_delta') stop = event.delta?.stop_reason ?? stop;
     else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
   }
-  let commands = [];
-  if (tool && stop === 'tool_use') {
+  const commands = [];
+  let plan;
+  let set;
+  // Cut off mid-call, the arguments aren't whole: nothing is done with half an instruction.
+  for (const { name, json } of stop === 'tool_use' ? called : []) {
+    let args;
     try {
-      commands = cleanCommands(JSON.parse(tool).commands);
+      args = JSON.parse(json || '{}');
     } catch {
-      commands = [];
+      continue;
     }
+    if (name === 'change_video') commands.push(...cleanCommands(args.commands));
+    else if (name === 'write_plan') plan = { ...plan, ...cleanPlan(args) };
+    else if (name === 'run_the_set' && SET_CALLS.includes(args.call)) set ??= args.call;
   }
-  yield { commands, ...(spoke ? {} : { silent: true }) };
+  yield { commands, ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(spoke ? {} : { silent: true }) };
 }
 
 /** Server-sent events from a response body, as the JSON each one carries. */

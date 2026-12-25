@@ -6,6 +6,8 @@ import { StyleSheet, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { CheckupCard } from '@/components/CheckupCard';
 import { DirectorCard } from '@/components/director/DirectorCard';
+import { TalkingSwitch } from '@/components/director/TalkingSwitch';
+import { useTalk } from '@/components/director/useTalk';
 import { Press } from '@/components/Press';
 import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
@@ -31,6 +33,7 @@ export default function AccountScreen() {
   const opens = useSwitchOpens();
   const director = useDirector();
   const made = useCast((s) => !!s.own);
+  const { possible } = useTalk();
 
   const [unfiltered, setUnfilteredState] = useState(() => directorTone() === 'unfiltered');
   return (
@@ -66,6 +69,7 @@ export default function AccountScreen() {
       {owner ? <CheckupCard /> : null}
 
       {director ? <DirectorCard kicker={`${director.name}${director.style ? `, ${director.style.toLowerCase()}` : ''}`} line={director.line ?? 'Your director on every video.'} /> : null}
+      {director && possible ? <TalkingSwitch /> : null}
 
       {account === 'in' || account === 'out' ? (
         <View style={styles.balance}>

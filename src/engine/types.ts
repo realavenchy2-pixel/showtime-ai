@@ -733,6 +733,10 @@ export interface Project {
   shotCalls?: Record<string, ShotCall>;
   /** Scenes the artist is happy with, by scene number. */
   sceneLocks?: Record<number, boolean>;
+  /** The storyboard was looked at, so the shoot is next. */
+  boardSeen?: boolean;
+  /** On set: what the artist and the director agreed on for a scene (0-based), before the camera rolls. */
+  setUp?: { scene: number; spot?: boolean; phone?: boolean };
   /** Every image this project generated. */
   library?: LibraryItem[];
   /** Every export, oldest first. */
@@ -740,6 +744,8 @@ export interface Project {
   /** Switch renders kept from earlier versions. */
   renders?: SavedRender[];
   job?: Job;
+  /** How the last job ended: it came back, it didn't, or the artist called it off. */
+  lastJob?: { stage: StageId; how: 'done' | 'failed' | 'stopped' };
   ideas: Idea[];
   messages: Message[];
 }

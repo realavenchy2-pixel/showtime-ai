@@ -23,6 +23,7 @@ import { color, gutter, radius, space, type } from '@/theme/tokens';
 import { DirectorHero } from './DirectorHero';
 import { HearVoice } from './HearVoice';
 import { canHear, stopSample, toggleSample, useSample } from './sample';
+import { playTag } from './tag';
 import { useTalk } from './useTalk';
 
 /** The three ways to be pushed. The middle one is just their attitude. */
@@ -134,6 +135,7 @@ export function DirectorMaker({ options, projectId }: { options: DirectorOptions
                 onPress={() => {
                   haptic.select();
                   setDraft((d) => withFace(d, options, f.id, heard));
+                  playTag(f.name);
                 }}
                 style={[styles.face, on && styles.faceOn]}
                 accessibilityRole="radio"

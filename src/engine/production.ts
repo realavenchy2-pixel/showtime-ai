@@ -109,7 +109,8 @@ export function sceneName(scene: Scene): string {
   return `Scene ${scene.index + 1} · ${where}`;
 }
 
-function firstWords(text: string, n: number): string {
+/** A few words of a longer line, cut where it still reads: for titles. */
+export function firstWords(text: string, n: number): string {
   const kept = text
     .replace(/[.,!?].*$/, "")
     .trim()
@@ -1069,6 +1070,8 @@ export function setSceneShot(
   const next: Project = {
     ...p,
     shotCalls: { ...(p.shotCalls ?? {}), [scene.section.id]: call },
+    // The phone goes somewhere else now: whatever was set up for the old shot gets set again.
+    ...(p.setUp?.scene === sceneIndex && p.setUp.phone ? { setUp: { ...p.setUp, phone: false } } : {}),
   };
   if (!p.guides?.length) return next;
   const guides = p.guides.slice();

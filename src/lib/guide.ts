@@ -13,15 +13,16 @@ export const GUIDE: Record<StageId, { line: string; steps: string[] }> = {
   looks: {
     line: "Tell me what you see. If you don't see anything yet, that's my job.",
     steps: [
-      'Get me on a call and show me the place, or answer five quick questions.',
-      'Pick the part of the song: a snippet or the whole thing.',
-      'I lay it out scene by scene. Change anything, go back a step, then lock it.',
+      'Get me on a call and talk it through like you would with a friend, or answer a few quick questions.',
+      'Pick what it is: a music video, a live performance or a snippet, all of the song or a part.',
+      'I lay the whole shoot out as a storyboard. Change anything, then we shoot.',
     ],
   },
   shoot: {
     line: 'One scene at a time. We get that one right, then we move.',
     steps: [
       'Every scene comes with its shot: close or wide, where the phone goes and where you stand.',
+      'On a call I walk you through it: show me the spot, set the phone, then say "roll it". Say "next" and we move.',
       'Slide the song to start anywhere, then record with it playing.',
       "I watch every take back and tell you if it's a keeper. You have the last word.",
       'Already shot it? Upload your clips and I line them up with the song.',

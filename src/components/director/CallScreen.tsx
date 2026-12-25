@@ -1,25 +1,26 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
-import { ChevronDown, Mic, MicOff, Minimize2, PhoneOff, Scissors, SwitchCamera, Video, VideoOff, X, type LucideIcon } from '@/components/icons';
+import { ArrowUp, ChevronDown, Keyboard, Mic, MicOff, Minimize2, PhoneOff, Scissors, SwitchCamera, Video, VideoOff, X, type LucideIcon } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { formatTime, nextActions, type NextAction } from '@/engine/director';
+import { onSet } from '@/engine/onSet';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
-import { useRunAction } from '@/lib/useRunAction';
 import { firstName } from '@/lib/names';
-import { clipThat, dismissCall, endCall, flipCamera, setCamera, setMuted, setView, startCall, useCall } from '@/live/call';
+import { clipThat, dismissCall, endCall, flipCamera, say, setBig, setCamera, setMuted, setTyping, setView, startCall, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
-import { color, radius, space } from '@/theme/tokens';
+import { color, radius, space, type } from '@/theme/tokens';
 
+import { CallWork, useCallStep } from './CallWork';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
 import { DirectorPicker } from './DirectorPicker';
 
@@ -32,29 +33,21 @@ export function nextFromCall(p: Project | undefined): (NextAction & { go?: strin
   return nextActions(p).primary;
 }
 
-/** Runs the next step and leaves the director floating over it. */
-export function useNextStep(project: Project | undefined): { label: string; run: () => void } | undefined {
-  const run = useRunAction(project?.id ?? '');
-  const next = nextFromCall(project);
-  if (!next) return undefined;
-  return {
-    label: next.label,
-    run: () => {
-      setView('mini');
-      if (next.go) router.push(next.go as never);
-      else run(next);
-    },
-  };
-}
-
-/** The director, face to face, over the whole screen: their face, you in the corner, and what's next. */
+/**
+ * The director, face to face, over the whole screen: their face, you in the corner, what you're working
+ * on, and what's next. Showing them a room or checking the frame, it's your camera that's big and them in
+ * the corner.
+ */
 export function CallScreen() {
   const insets = useSafeAreaInsets();
   const s = useCall();
   const project = useApp((a) => (s.projectId ? a.projects[s.projectId] : undefined));
   const member = useDirector();
-  const next = useNextStep(project);
+  const step = useCallStep(project);
   const live = s.status === 'live';
+  // Coming back from a take, what you're on is still on the screen while they get back on the line.
+  const back = !live && !!project && project.takes.length > 0 && !!onSet(project);
+  const mine = live && s.big === 'me' && s.camera;
   const name = s.name ?? member?.name ?? 'Your director';
   const left = useTimeLeft(live ? s.until : undefined);
   const [picking, setPicking] = useState(false);
@@ -68,7 +61,7 @@ export function CallScreen() {
   return (
     <View style={styles.page} accessibilityViewIsModal accessibilityLabel={`On a call with ${name}, your AI director`}>
       <DirectorLoop member={member} style={[StyleSheet.absoluteFill, !live && styles.waiting]} />
-      {s.video ? <DirectorFace style={StyleSheet.absoluteFill} /> : null}
+      {mine ? <MyCamera style={StyleSheet.absoluteFill} /> : s.video ? <DirectorFace style={StyleSheet.absoluteFill} /> : null}
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)']} locations={[0, 0.2, 0.5, 1]} style={StyleSheet.absoluteFill} />
 
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
@@ -93,62 +86,107 @@ export function CallScreen() {
       </View>
 
       {live ? (
-        <View style={[styles.me, { top: insets.top + 72 }]}>
-          {s.camera ? (
-            <>
-              <MyCamera style={StyleSheet.absoluteFill} />
-              <Press onPress={() => void flipCamera()} hitSlop={8} style={styles.flip} accessibilityLabel={s.facing === 'user' ? 'Turn the camera around and show your director the room' : 'Turn the camera back to you'}>
-                <SwitchCamera size={16} color={color.chalk} />
+        <View style={[styles.corner, { top: insets.top + 72 }]}>
+          <View style={styles.me}>
+            {s.camera ? (
+              <Press onPress={() => setBig(mine ? 'director' : 'me')} style={StyleSheet.absoluteFill} accessibilityLabel={mine ? `Make ${firstName(name)} big again` : 'Make your camera big'}>
+                {mine ? <DirectorFace style={StyleSheet.absoluteFill} /> : <MyCamera style={StyleSheet.absoluteFill} />}
               </Press>
-            </>
-          ) : (
-            <Press onPress={() => void setCamera(true)} style={styles.meOff} accessibilityLabel="Turn your camera on so your director can see you">
-              <VideoOff size={20} color={color.smoke} />
-              <T v="caption" c="smoke" style={styles.center}>
-                {"They can't see you"}
-              </T>
+            ) : (
+              <Press onPress={() => void setCamera(true)} style={styles.meOff} accessibilityLabel="Turn your camera on so your director can see you">
+                <VideoOff size={20} color={color.smoke} />
+                <T v="caption" c="smoke" style={styles.center}>
+                  {"They can't see you"}
+                </T>
+              </Press>
+            )}
+          </View>
+          {s.camera ? (
+            <Press onPress={() => void flipCamera()} hitSlop={8} style={styles.round} accessibilityLabel={s.facing === 'user' ? 'Turn the camera around and show your director the room' : 'Turn the camera back to you'}>
+              <SwitchCamera size={18} color={color.chalk} />
             </Press>
-          )}
+          ) : null}
         </View>
       ) : null}
 
-      <View style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]}>
         {s.status === 'error' ? (
           <CallError name={name} />
         ) : (
           <>
+            {project && (live || back) ? <CallWork project={project} /> : null}
             {live ? (
               <View style={styles.captionBox} accessibilityLiveRegion="polite">
                 {s.caption ? (
-                  <T v={s.caption.from === 'director' ? 'title' : 'body'} c={s.caption.from === 'director' ? 'chalk' : 'smoke'} style={styles.caption}>
+                  <T v={s.caption.from === 'director' ? 'heading' : 'body'} c={s.caption.from === 'director' ? 'chalk' : 'smoke'} style={styles.caption}>
                     {s.caption.text}
                   </T>
                 ) : (
                   <T v="body" c="smoke" style={styles.caption}>
-                    {s.thinking ? '' : s.muted ? 'Your mic is off' : s.hearing ? '' : `Go ahead, ${firstName(name)}'s listening`}
+                    {s.thinking ? '' : s.noMic ? 'Your mic is off for this site. Type, or allow it and call back.' : s.muted ? 'Your mic is off' : s.hearing || s.typing ? '' : `Go ahead, ${firstName(name)}'s listening`}
                   </T>
                 )}
               </View>
             ) : (
               <View style={styles.getting}>
                 <ActivityIndicator color={color.chalk} />
-                <T v="heading">{`Getting ${firstName(name)} on`}</T>
-                <T v="caption" c="smoke" style={styles.center}>
-                  They see and hear you live. The call isn&apos;t recorded: a clip only leaves this device if you share it.
-                </T>
+                <T v="heading">{back ? `${firstName(name)}'s coming back on` : `Getting ${firstName(name)} on`}</T>
+                {back ? null : (
+                  <T v="caption" c="smoke" style={styles.center}>
+                    They see and hear you live. The call isn&apos;t recorded: a clip only leaves this device if you share it.
+                  </T>
+                )}
               </View>
             )}
-            {live && next ? <Button label={next.label} onPress={next.run} /> : null}
+            {live && s.typing ? <TypeBox name={firstName(name)} /> : null}
+            {live || back ? (
+              <View>
+                {step.main ? <Button label={step.main.label} icon={step.main.icon} busy={step.main.busy} onPress={step.main.run} /> : null}
+                {step.other && !s.typing ? <Button label={step.other.label} icon={step.other.icon} variant="quiet" onPress={step.other.run} /> : null}
+              </View>
+            ) : null}
             <View style={styles.controls}>
-              <Control icon={s.muted ? MicOff : Mic} label={s.muted ? 'Unmute' : 'Mute'} off={s.muted} disabled={!live} onPress={() => setMuted(!s.muted)} />
+              {s.noMic ? null : <Control icon={s.muted ? MicOff : Mic} label={s.muted ? 'Unmute' : 'Mute'} off={s.muted} disabled={!live} onPress={() => setMuted(!s.muted)} />}
+              <Control icon={Keyboard} label="Type" off={s.typing} disabled={!live} onPress={() => setTyping(!s.typing)} hint="Type to your director instead of talking. They still answer out loud, with captions." />
               <Control icon={s.camera ? Video : VideoOff} label="Camera" off={!s.camera} disabled={!live} onPress={() => void setCamera(!s.camera)} />
               {s.canClip ? <Control icon={Scissors} label={s.clips.length ? `Clip it (${s.clips.length})` : 'Clip it'} disabled={!live} onPress={() => void clip()} hint="Keeps what just happened as a video you can post" /> : null}
               <Control icon={PhoneOff} label="Hang up" onPress={() => endCall()} />
             </View>
           </>
         )}
-      </View>
+      </KeyboardAvoidingView>
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} projectId={s.projectId} />
+    </View>
+  );
+}
+
+/** For anyone who can't talk, or can't right now: they type, the director answers out loud. */
+function TypeBox({ name }: { name: string }) {
+  const [text, setText] = useState('');
+  const send = () => {
+    if (!text.trim()) return;
+    haptic.select();
+    say(text);
+    setText('');
+  };
+  return (
+    <View style={styles.typeRow}>
+      <TextInput
+        value={text}
+        onChangeText={setText}
+        onSubmitEditing={send}
+        submitBehavior="submit"
+        returnKeyType="send"
+        autoFocus
+        maxLength={500}
+        placeholder={`Type to ${name}`}
+        placeholderTextColor={color.smoke}
+        style={styles.typeBox}
+        accessibilityLabel={`Type to ${name}`}
+      />
+      <Press onPress={send} disabled={!text.trim()} style={[styles.send, !!text.trim() && styles.sendOn]} accessibilityLabel="Send">
+        <ArrowUp size={20} color={text.trim() ? color.stage : color.ash} strokeWidth={2.4} />
+      </Press>
     </View>
   );
 }
@@ -219,18 +257,22 @@ const styles = StyleSheet.create({
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32 },
   tabular: { fontVariant: ['tabular-nums'] },
   round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: color.scrim },
-  me: { position: 'absolute', right: space.l, width: 104, height: 146, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  corner: { position: 'absolute', right: space.l, alignItems: 'flex-end', gap: space.s },
+  me: { width: 104, height: 146, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   meOff: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.s, padding: space.s },
-  flip: { position: 'absolute', right: 6, bottom: 6, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: color.scrim },
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.l, gap: space.l, width: '100%', maxWidth: 560, alignSelf: 'center', marginHorizontal: 'auto' },
-  captionBox: { minHeight: 72, justifyContent: 'flex-end' },
+  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.l, gap: space.m, width: '100%', maxWidth: 560, alignSelf: 'center', marginHorizontal: 'auto' },
+  captionBox: { minHeight: 52, justifyContent: 'flex-end' },
   caption: { textAlign: 'center' },
   getting: { alignItems: 'center', gap: space.m, paddingBottom: space.l },
   center: { textAlign: 'center' },
   controls: { flexDirection: 'row', justifyContent: 'space-evenly' },
-  control: { alignItems: 'center', gap: 6, minWidth: 68 },
+  control: { alignItems: 'center', gap: 6, minWidth: 60 },
   controlDim: { opacity: 0.4 },
   controlIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
   controlOff: { backgroundColor: color.chalk },
+  typeRow: { flexDirection: 'row', alignItems: 'center', gap: space.s },
+  typeBox: { ...type.body, flex: 1, minHeight: 48, color: color.chalk, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong, borderRadius: radius.pill, paddingHorizontal: space.l, paddingVertical: space.m },
+  send: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: color.rig },
+  sendOn: { backgroundColor: color.chalk },
   error: { gap: space.m },
 });

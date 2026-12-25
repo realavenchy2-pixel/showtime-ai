@@ -12,6 +12,7 @@ import { pickDirector, useCast, useDirector } from '@/live/cast';
 import { color, space } from '@/theme/tokens';
 
 import { DirectorHero } from './DirectorHero';
+import { playTag } from './tag';
 
 /**
  * Meet your director: one of them big and moving, what they're like in their own line, and the rest
@@ -47,6 +48,7 @@ export function DirectorLineup({ children, short, onMake = () => router.push('/d
                 onPress={() => {
                   haptic.select();
                   pickDirector(m.id);
+                  playTag(m.id);
                 }}
                 style={styles.member}
                 accessibilityRole="radio"

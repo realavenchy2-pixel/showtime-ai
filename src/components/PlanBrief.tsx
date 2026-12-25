@@ -1,4 +1,3 @@
-import { router } from "expo-router";
 import { Image } from "expo-image";
 import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
@@ -9,16 +8,14 @@ import {
   pickPart,
   setFormat,
   snippetRange,
-  suggestedLength,
   videoRange,
 } from "@/engine/actions";
 import { formatTime } from "@/engine/director";
-import { priceLine, switchCredits } from "@/engine/pricing";
+import { switchCredits } from "@/engine/pricing";
 import { MODES, presetOf, presetsFor } from "@/engine/formats";
 import {
   addPlanRef,
   canChangeFormat,
-  composeBrief,
   removePlanRef,
   setInspiration,
   setBackgrounds,
@@ -31,7 +28,8 @@ import {
 import { useApp } from "@/engine/store";
 import type { Project, VideoLength, VideoMode } from "@/engine/types";
 import { haptic } from "@/lib/haptics";
-import { directorCanSee, lockPlan, readSong, useServer } from "@/live/session";
+import { lockPlanNow } from "@/lib/planLock";
+import { directorCanSee, readSong, useServer } from "@/live/session";
 import { pickImage } from "@/media/pick";
 import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
@@ -44,33 +42,14 @@ import { RangeBar } from "./RangeBar";
 import { ScoutCard } from "./ScoutCard";
 import { SongReadCard } from "./SongReadCard";
 import { useStepBack } from "./StepBack";
-import { shortOfCredits, useFreeVideo, useSwitchOpens } from "@/live/account";
+import { useFreeVideo, useSwitchOpens } from "@/live/account";
 import { T } from "./T";
 import { showToast } from "./Toast";
 
 /** Locks the plan from everything the artist said: the vision or idea, what the song is about, the must-haves. */
 export function usePlanLock(project: Project) {
   const thinking = useServer((s) => !!s.thinking[project.id]);
-  const length = project.length ?? suggestedLength(project);
-  return {
-    thinking,
-    lock: () => {
-      // Read the newest copy: the artist may have just typed into the plan.
-      const latest = useApp.getState().projects[project.id] ?? project;
-      // A live video takes its credit when its paid work starts: check there's one before locking.
-      if (shortOfCredits(latest)) {
-        showToast(`${priceLine(latest)}. Get credits to lock the plan.`);
-        router.push("/paywall");
-        return;
-      }
-      haptic.confirm();
-      lockPlan(project.id, {
-        brief: composeBrief(latest),
-        places: latest.path === "vision" ? (latest.brief ?? "") : "",
-        length: latest.length ?? length,
-      });
-    },
-  };
+  return { thinking, lock: () => void lockPlanNow(project.id) };
 }
 
 type Step = "make" | "where" | "part" | "about" | "musts" | "camera";

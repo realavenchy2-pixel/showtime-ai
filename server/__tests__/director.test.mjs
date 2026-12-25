@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { createApp, plainWords } from '../src/app.mjs';
 import { createAvatar, PERSONALITIES } from '../src/avatar.mjs';
 import { FACES, LINEUP, ownDirector, VOICES } from '../src/directors.mjs';
-import { cleanCommands, direct, imageBlocks, review, scout, talk } from '../src/claude.mjs';
+import { cleanCommands, cleanPlan, direct, imageBlocks, review, scout, SET_CALLS, SETUPS, talk } from '../src/claude.mjs';
+import { PRESETS } from '../../src/engine/formats.ts';
+import { SET_CALLS as SET_CALLS_APP } from '../../src/live/setCalls.ts';
 
 /** A fake provider: answers from a route table and remembers every call. */
 function fakeFetch(routes) {
@@ -149,7 +151,7 @@ describe('the director sees', () => {
 
 describe('the director on a call', () => {
   /** Claude's streamed answer: words in the pieces given, then a tool call if there is one. */
-  const streamed = (pieces, commands, extra = []) => {
+  const streamed = (pieces, commands, extra = [], tools = commands ? [{ name: 'change_video', input: { commands } }] : []) => {
     const events = [
       { type: 'message_start', message: { id: 'm1' } },
       { type: 'content_block_start', index: 0, content_block: { type: 'thinking' } },
@@ -158,16 +160,14 @@ describe('the director on a call', () => {
       { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
       ...pieces.map((text) => ({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } })),
       { type: 'content_block_stop', index: 1 },
-      ...(commands
-        ? [
-            { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 't1', name: 'change_video', input: {} } },
-            // The arguments come in broken pieces, as they really do.
-            ...JSON.stringify({ commands }).match(/.{1,9}/gs).map((partial_json) => ({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json } })),
-            { type: 'content_block_stop', index: 2 },
-          ]
-        : []),
+      ...tools.flatMap(({ name, input }, i) => [
+        { type: 'content_block_start', index: 2 + i, content_block: { type: 'tool_use', id: `t${i}`, name, input: {} } },
+        // The arguments come in broken pieces, as they really do.
+        ...JSON.stringify(input).match(/.{1,9}/gs).map((partial_json) => ({ type: 'content_block_delta', index: 2 + i, delta: { type: 'input_json_delta', partial_json } })),
+        { type: 'content_block_stop', index: 2 + i },
+      ]),
       ...extra,
-      { type: 'message_delta', delta: { stop_reason: commands ? 'tool_use' : 'end_turn' } },
+      { type: 'message_delta', delta: { stop_reason: tools.length ? 'tool_use' : 'end_turn' } },
       { type: 'message_stop' },
     ];
     return events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
@@ -217,7 +217,7 @@ describe('the director on a call', () => {
     expect(plain).toContain('Never write words in square brackets.');
     expect(plain).toContain('Keep the language clean.');
     expect((await ask({ kind: 'open' })).at(-1).text).toContain('The call just connected');
-    expect(fetch.calls.at(-1).body.tools).toHaveLength(1);
+    expect(fetch.calls.at(-1).body.tools.map((t) => t.name)).toEqual(['change_video', 'run_the_set']);
     expect((await ask({ kind: 'nudge' })).at(-1).text).toContain('quiet for a while');
   });
 
@@ -239,6 +239,50 @@ describe('the director on a call', () => {
     const lounge = await ask({ kind: 'open' });
     expect(lounge.tools).toBeUndefined();
     expect(lounge.messages[0].content.at(-1).text).toContain("There's no video started yet");
+  });
+
+  it('plans the video by talking: writes down what they say, and locks it only through its own call', async () => {
+    const fetch = fakeFetch({
+      'POST /v1/messages': streamed(['Ooh, the porch at night? ', 'That one opens it.'], undefined, [], [
+        { name: 'write_plan', input: { make: 'music', where: 'real', part: 'full', about: ' Coming up from nothing ', musts: ['My chain in a close-up', '', 4], vision: 'The porch at night, then the block.', setup: 'yacht', seconds: -3, extra: 'x' } },
+        { name: 'run_the_set', input: { call: 'lock_plan' } },
+      ]),
+    });
+    const { end } = await listen(talk({ apiKey: 'ak', fetch }, { project: { plan: { has: {}, stillToAsk: ['which part of the song'], readyToLock: false } }, text: 'start on the porch at night' }));
+    expect(end).toEqual({ commands: [], plan: { make: 'music', where: 'real', part: 'full', about: 'Coming up from nothing', musts: ['My chain in a close-up'], vision: 'The porch at night, then the block.' }, set: 'lock_plan' });
+    const sent = fetch.calls[0].body;
+    expect(sent.tools.map((t) => t.name)).toEqual(['write_plan', 'run_the_set', 'change_video']);
+    // Nothing to roll yet: while they plan, the only thing it can call is the lock.
+    expect(sent.tools[1].input_schema.properties.call.enum).toEqual(['lock_plan']);
+    expect(sent.messages[0].content.at(-1).text).toContain('Ask for one missing thing at a time');
+    expect(cleanPlan({ setup: 'yacht', about: '  ' })).toBeUndefined();
+  });
+
+  it('runs the set: where to stand, the yes, the phone, roll it, next', async () => {
+    const answers = [
+      streamed(['Right there, by the window.'], undefined, [], [{ name: 'run_the_set', input: { call: 'spot_good' } }]),
+      streamed(['Rolling.'], undefined, [], [{ name: 'run_the_set', input: { call: 'roll' } }, { name: 'run_the_set', input: { call: 'next' } }]),
+      streamed(['Hm.'], undefined, [], [{ name: 'run_the_set', input: { call: 'fire_everyone' } }]),
+    ];
+    const fetch = fakeFetch({ 'POST /v1/messages': () => answers.shift() });
+    const project = { onSet: { scene: 1, of: 3, step: 'spot', stand: "Bedroom window: stand a step or two out from what's behind you.", phone: 'Phone upright, about 7 feet away (3 big steps), chest height.' } };
+    expect((await listen(talk({ apiKey: 'ak', fetch }, { project, kind: 'look', image: JPEG }))).end).toEqual({ commands: [], set: 'spot_good' });
+    const brief = fetch.calls[0].body.messages[0].content.at(-1).text;
+    expect(brief).toContain('Never call roll or next unless they asked for it');
+    expect(brief).toContain('about 7 feet away');
+    // One call a turn: the first one it made.
+    expect((await listen(talk({ apiKey: 'ak', fetch }, { project, text: 'roll it' }))).end.set).toBe('roll');
+    expect((await listen(talk({ apiKey: 'ak', fetch }, { project, text: 'huh' }))).end).toEqual({ commands: [] });
+    // Showing them the board is only words.
+    answers.push(streamed(['We open on the porch.']));
+    await listen(talk({ apiKey: 'ak', fetch }, { project, kind: 'board' }));
+    expect(fetch.calls.at(-1).body.tools).toBeUndefined();
+    expect(fetch.calls.at(-1).body.messages[0].content.at(-1).text).toContain('storyboard');
+  });
+
+  it('knows the same setups and set calls as the app', () => {
+    expect([...SETUPS].sort()).toEqual(PRESETS.map((x) => x.id).sort());
+    expect([...SET_CALLS].sort()).toEqual([...SET_CALLS_APP].sort());
   });
 
   it('can run on a faster voice with no thinking, says so when it had nothing to say, and passes real errors up', async () => {
@@ -326,6 +370,46 @@ describe("the director's face", () => {
     await avatar.cast();
     expect(fetch.calls.filter((c) => c.url.includes('/v1/avatars?'))).toHaveLength(2);
     expect(voices()).toBe(before);
+  });
+
+  it('dresses its directors for the set: the outfit we know, or the newest one on the account with their name', async () => {
+    const outfit = (id, name, createdAt, opts = {}) => ({ ...stock(id), displayName: name, createdByOrganizationId: 'org-avery', renderStyle: 'unknown', createdAt, ...opts });
+    const of = (name) => FACES.find((f) => f.name === name);
+    const fetch = fakeFetch({
+      'GET /v1/personas?': { data: [] },
+      ...library,
+      'GET /v1/avatars?': {
+        data: [...library['GET /v1/avatars?'].data, outfit('sol-old', 'Sol', '2026-12-25T10:00:00Z'), outfit('sol-new', ' sol ', '2026-12-26T10:00:00Z'), outfit('dez-draft', 'Dez', '2026-12-26T10:00:00Z', { portraitImageUrl: null, imageUrl: null })],
+      },
+      // Not in the list, but the server knows this one by id.
+      [`GET /v1/avatars/${of('Mack').dressed}`]: outfit(of('Mack').dressed, 'Mack', '2026-12-25T09:00:00Z'),
+      'POST /v1/auth/session-token': ({ body }) => (body.personaConfig.avatarId === 'sol-new' ? { __status: 400, body: { message: 'Avatar is not ready' } } : { sessionToken: 'jwt' }),
+    });
+    const avatar = createAvatar({ apiKey: 'an', fetch });
+    const cast = await avatar.cast();
+    const face = (name) => cast.find((c) => c.name === name);
+    expect(face('Mack').image).toBe(`https://lab.anam.ai/${of('Mack').dressed}.jpg`);
+    expect(face('Sol').image).toBe('https://lab.anam.ai/sol-new.jpg');
+    // A draft has nothing to show, and nobody else's outfit is worn: they keep the clothes they came in.
+    expect(face('Dez').image).toBe(`https://lab.anam.ai/${of('Dez').id}.jpg`);
+    // Who they are never changes with the clothes, so a director somebody made keeps their face.
+    expect(face('Sol').from.face).toBe(of('Sol').id);
+    expect((await avatar.options()).faces.find((f) => f.name === 'Sol')).toMatchObject({ id: of('Sol').id, image: 'https://lab.anam.ai/sol-new.jpg' });
+    const used = () => fetch.calls.filter((c) => c.url.includes('/v1/auth/session-token')).map((c) => c.body.personaConfig.avatarId);
+    await avatar.session({ castId: 'mack' });
+    expect(used()).toEqual([of('Mack').dressed]);
+    // An outfit that can't get on a call doesn't cost the call.
+    await avatar.session({ castId: 'sol' });
+    expect(used().slice(1)).toEqual(['sol-new', 'sol-new', 'sol-new', of('Sol').id]);
+  });
+
+  it('has a director for everybody: Rafa slips into Spanish, Cody is all in and keeps it safe', async () => {
+    const avatar = createAvatar({ apiKey: 'an', fetch: fakeFetch({ 'GET /v1/personas?': { data: [] }, ...library }) });
+    expect((await avatar.persona('rafa')).brief).toMatch(/Spanish/);
+    expect((await avatar.persona('cody')).brief).toMatch(/Never ask for anything dangerous/);
+    // What's true of Rafa isn't true of everyone with his attitude.
+    expect(ownDirector({ face: FACES[0].id, voice: VOICES[0].id, style: 'cool' }).personality.brief).not.toMatch(/Spanish/);
+    for (const d of LINEUP) expect((await avatar.persona(d.id)).brief.length).toBeLessThan(1400);
   });
 
   it('keeps going with half a lineup, asks again soon, and only gives up when nothing answers', async () => {

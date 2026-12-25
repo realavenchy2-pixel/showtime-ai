@@ -7,6 +7,7 @@ import type { Project } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
 import { Button } from '../Button';
+import { DingMe } from '../DingMe';
 import { PlanBrief } from '../PlanBrief';
 import { T } from '../T';
 
@@ -36,8 +37,9 @@ export function ActionBlock({ project, onAction, onHow }: Props) {
           <View style={[styles.fill, { width: `${pct}%` }]} />
         </View>
         <T v="caption" c="ash">
-          {project.autonomy === 'auto' ? "Keep talking to me while this runs. I'll stop when I need you." : 'Keep talking to me while this runs.'}
+          {"Go chill, or keep talking to me while this runs. I'll ding you when it's done."}
         </T>
+        <DingMe />
       </View>
     );
   }

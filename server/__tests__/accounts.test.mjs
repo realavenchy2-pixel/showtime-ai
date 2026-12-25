@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createAccounts } from '../src/accounts.mjs';
 import { createApp } from '../src/app.mjs';
-import { FACES } from '../src/directors.mjs';
+import { FACES, LINEUP } from '../src/directors.mjs';
 import { formEncode, signStripe, verifyStripeSignature } from '../src/stripe.mjs';
 
 // Accounts, credits and payments against a real Postgres (in memory) and Stripe's signatures.
@@ -437,7 +437,7 @@ describe('the owner', () => {
     const boss = await signIn('boss@example.com');
     const out = Object.fromEntries((await (await call('/v1/checkup', { session: boss })).json()).services.map((x) => [x.id, x]));
     expect(out.director.state).toBe('ok');
-    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining(`6 directors ready and ${FACES.length} faces`) });
+    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining(`${LINEUP.length} directors ready and ${FACES.length} faces`) });
     expect(out.broll.state).toBe('billing');
     expect(out.google.state).toBe('billing');
     expect(out.openai.state).toBe('key');

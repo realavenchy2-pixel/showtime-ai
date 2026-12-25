@@ -1,0 +1,157 @@
+import { finishShooting } from './actions';
+import { allScenesLocked, isRealLook, isSceneLocked, lockScene, nextScene, sceneName, scenesOf, type Scene } from './production';
+import { feet, FRAMING_NAME, heightWord, shotTitle } from './shots';
+import { currentStage } from './stages';
+import { boardIsNext, markBoardSeen } from './storyboard';
+import type { Project, SetGuide } from './types';
+
+// On set, one step at a time, the way a director runs it: where you stand (you show it, they say yes),
+// where the phone goes (they look at the frame), roll, then keep it or run it back. The steps are a
+// guide, never a gate: the artist can roll whenever they want.
+
+/** `board`: look over the storyboard. `background`: pick where this scene ends up, when it's switched. `spot`: find where to stand. `phone`: set the phone. `roll`: ready for the take. `check`: a take is in. `wrap`: every scene is in. */
+export type SetStep = 'board' | 'background' | 'spot' | 'phone' | 'roll' | 'check' | 'wrap';
+
+export interface OnSet {
+  /** 0-based index of the scene that's up. */
+  scene: number;
+  of: number;
+  step: SetStep;
+  /** Where it happens, in a few words. */
+  title: string;
+  /** "Wide · low angle". */
+  shot?: string;
+  /** Where to stand, in a line. */
+  stand?: string;
+  /** Where the phone goes, in a line. */
+  phone?: string;
+  /** What has to be in the frame. */
+  frame?: string;
+  light?: string;
+  /** Takes shot for this scene. */
+  takes: number;
+  /** What the director said about the last one. */
+  verdict?: 'keep' | 'again';
+  note?: string;
+}
+
+const ownTakes = (p: Project, scene: number) => p.takes.filter((t) => t.scene === scene);
+
+/** What the artist agreed on for this scene. The same spot as the scene before stays agreed. */
+function agreed(p: Project, scene: Scene): { spot: boolean; phone: boolean } {
+  const s = p.setUp;
+  if (!s) return { spot: false, phone: false };
+  if (s.scene === scene.index) return { spot: !!s.spot, phone: !!s.phone };
+  const before = scenesOf(p)[s.scene];
+  const here = scene.look?.spot?.trim().toLowerCase();
+  return { spot: !!s.spot && !!here && before?.look?.spot?.trim().toLowerCase() === here, phone: false };
+}
+
+/** About three big steps: distances a person can walk off without a tape measure. */
+const paces = (m: number) => Math.max(1, Math.round(m / 0.75));
+
+const POSE: Record<SetGuide['pose'], string> = {
+  stand: 'stand',
+  lean: 'lean on it',
+  sit: 'take a seat',
+  hang: 'both hands on it, arms up',
+};
+
+function standLine(scene: Scene, guide: SetGuide, real: boolean): string {
+  const spot = scene.look?.spot?.trim();
+  const room = real ? "a step or two out from what's behind you" : `about ${feet(guide.backroomM)} feet out from the wall`;
+  const how = guide.pose === 'stand' ? `stand ${room}` : guide.pose === 'sit' ? POSE.sit : `${POSE[guide.pose]}, ${room}`;
+  return spot ? `${spot}: ${how}.` : `${how.charAt(0).toUpperCase()}${how.slice(1)}.`;
+}
+
+function phoneLine(guide: SetGuide): string {
+  const n = paces(guide.camera.z);
+  const tilt = guide.angle === 'low' ? ', tilted up at you' : guide.angle === 'high' ? ', tilted down at you' : '';
+  return `Phone ${guide.upright ? 'upright' : 'sideways'}, about ${feet(guide.camera.z)} feet away (${n} big ${n === 1 ? 'step' : 'steps'}), ${heightWord(guide.camera.height, guide.pose)}${tilt}.`;
+}
+
+/** What's in the frame at each framing: what to check when they're on their mark. */
+const IN_FRAME: Record<SetGuide['framing'], string> = { wide: 'head to toe', medium: 'waist up', close: 'chest up' };
+
+/** Where the shoot is right now, or undefined when the video isn't being shot scene by scene. */
+export function onSet(p: Project): OnSet | undefined {
+  if (!p.planApproved || !p.guides?.length || p.shootLocked || currentStage(p)?.id !== 'shoot') return undefined;
+  const scenes = scenesOf(p);
+  const up = nextScene(p);
+  if (!up) return allScenesLocked(p) ? { scene: scenes.length - 1, of: scenes.length, step: 'wrap', title: '', takes: p.takes.length } : undefined;
+  const guide = p.guides[up.index];
+  const takes = ownTakes(p, up.index);
+  const last = takes[takes.length - 1];
+  const ok = agreed(p, up);
+  // A shot changed after a take moves the phone, so the phone gets set again before the next one.
+  const moved = p.setUp?.scene === up.index && p.setUp.phone === false;
+  const unpicked = !isRealLook(p, up.look) && !!up.look?.options?.length && !up.look.locationLocked;
+  const step: SetStep = boardIsNext(p) ? 'board' : unpicked ? 'background' : takes.length && !moved ? 'check' : !ok.spot ? 'spot' : !ok.phone ? 'phone' : 'roll';
+  return {
+    scene: up.index,
+    of: scenes.length,
+    step,
+    title: sceneName(up).split(' · ').pop() ?? '',
+    ...(guide
+      ? {
+          shot: shotTitle(guide),
+          stand: standLine(up, guide, isRealLook(p, up.look)),
+          phone: phoneLine(guide),
+          frame: `${FRAMING_NAME[guide.framing]}, ${IN_FRAME[guide.framing]}`,
+          light: guide.light === 'behind camera' ? 'light behind the phone, on your face' : guide.light === 'overhead' ? 'light from above' : `light on your ${guide.light}`,
+        }
+      : {}),
+    takes: takes.length,
+    ...(last?.review ? { verdict: last.review.verdict, note: last.review.note } : {}),
+  };
+}
+
+/** The director looked and said yes: that's where they stand. */
+export function approveSpot(p: Project): Project {
+  const now = onSet(p);
+  if (!now || now.step === 'wrap') return p;
+  p = markBoardSeen(p);
+  const same = p.setUp?.scene === now.scene;
+  if (same && p.setUp?.spot) return p;
+  return { ...p, setUp: { scene: now.scene, spot: true, ...(same && p.setUp?.phone ? { phone: true } : {}) } };
+}
+
+/** The phone is where it goes and they're in the frame. The spot was right too, or it wouldn't look right. */
+export function approvePhone(p: Project): Project {
+  const now = onSet(p);
+  if (!now || now.step === 'wrap' || (p.setUp?.scene === now.scene && p.setUp.phone)) return p;
+  return { ...markBoardSeen(p), setUp: { scene: now.scene, spot: true, phone: true } };
+}
+
+/**
+ * "Next." From the storyboard it's on to scene one. Then it locks the scene that's up when there's a take
+ * of it, and wraps the shoot after the last one. With nothing shot yet there's nothing to move on from.
+ */
+export function nextOnSet(p: Project): Project {
+  const now = onSet(p);
+  if (!now) return p;
+  if (now.step === 'board') return markBoardSeen(p);
+  if (now.step === 'wrap') return finishShooting(p);
+  if (!ownTakes(p, now.scene).length || isSceneLocked(p, now.scene)) return p;
+  return lockScene(p, now.scene);
+}
+
+/** The scene that's up and what to do, for the director to say out loud. */
+export function onSetFor(p: Project): Record<string, unknown> | undefined {
+  const now = onSet(p);
+  if (!now) return undefined;
+  if (now.step === 'wrap') return { step: 'wrap', scenes: now.of };
+  return {
+    scene: now.scene + 1,
+    of: now.of,
+    step: now.step,
+    where: now.title,
+    shot: now.shot,
+    stand: now.stand,
+    phone: now.phone,
+    frame: now.frame,
+    light: now.light,
+    takes: now.takes,
+    lastTake: now.verdict ? { verdict: now.verdict, note: now.note?.slice(0, 200) } : undefined,
+  };
+}

@@ -73,6 +73,8 @@ interface ServerState {
   error?: string;
   /** Projects waiting on the director's answer. */
   thinking: Record<string, boolean>;
+  /** The project whose latest take the director is watching back. */
+  watching?: string;
 }
 
 export const useServer = create<ServerState>(() => ({
@@ -383,10 +385,15 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
   const project = useApp.getState().projects[projectId];
   const take = project?.takes.find((t) => t.id === takeId);
   if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return false;
+  // On a call, "you're watching it back" comes before the verdict does.
+  useServer.setState({ watching: projectId });
+  const done = () => useServer.setState((s) => (s.watching === projectId ? { watching: undefined } : s));
   const blob = await mediaBlob(take.mediaId);
-  if (!blob) return false;
-  const images = await framesFromVideo(blob, 6, 640).catch(() => [] as string[]);
-  if (images.length === 0) return false;
+  const images = blob ? await framesFromVideo(blob, 6, 640).catch(() => [] as string[]) : [];
+  if (images.length === 0) {
+    done();
+    return false;
+  }
   const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
   const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
   const plan = {
@@ -417,6 +424,8 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
   } catch {
     // The take stays; the director just didn't get a look at it.
     return false;
+  } finally {
+    done();
   }
 }
 

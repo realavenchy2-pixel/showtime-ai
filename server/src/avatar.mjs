@@ -89,7 +89,12 @@ export function createAvatar(cfg) {
   const personality = (i, entry) => {
     const base = PERSONALITIES.find((x) => x.id === entry?.personality) ?? PERSONALITIES[i % PERSONALITIES.length];
     const own = typeof entry?.brief === 'string' && entry.brief.trim() ? entry.brief.trim().slice(0, 800) : undefined;
-    return { ...base, ...(own ? { brief: own, label: 'Your director' } : {}), ...(typeof entry?.line === 'string' && entry.line.trim() ? { line: entry.line.trim().slice(0, 90) } : {}) };
+    return {
+      ...base,
+      ...(entry?.flavor ? { brief: `${base.brief} ${entry.flavor}` } : {}),
+      ...(own ? { brief: own, label: 'Your director' } : {}),
+      ...(typeof entry?.line === 'string' && entry.line.trim() ? { line: entry.line.trim().slice(0, 90) } : {}),
+    };
   };
   const link = (url) => (/^https:\/\//.test(url ?? '') ? url : undefined);
   /**
@@ -106,6 +111,8 @@ export function createAvatar(cfg) {
     id,
     name: String(name ?? avatar?.displayName ?? 'Director').trim().slice(0, 40),
     avatarId: avatar?.id,
+    // Which of our faces it is, whatever they're wearing.
+    face: avatar?.face ?? avatar?.id,
     voiceId: voice.id,
     // How much the voice moves around, on the voices that take it.
     moves: voice.provider === 'ELEVENLABS' && /^eleven_v4/.test(voice.providerModelId ?? ''),
@@ -115,20 +122,35 @@ export function createAvatar(cfg) {
   });
 
   let faces;
-  /** Our stock faces by id, with picture links that still work. */
-  async function stockFaces() {
+  /** Our faces by id, with picture links that still work, each dressed for the set when the account has that version. */
+  async function ourFaces() {
     if (faces && now() - faces.at < CAST_TTL_MS) return faces.map;
     const wanted = new Set(FACES.map((f) => f.id));
     const map = new Map();
-    for (let page = 1; page <= 4 && map.size < wanted.size; page++) {
+    const made = [];
+    for (let page = 1; page <= 4; page++) {
       const got = (await anam('GET', `/v1/avatars?perPage=100&page=${page}`))?.data ?? [];
-      for (const a of got) if (wanted.has(a?.id)) map.set(a.id, a);
+      for (const a of got) {
+        if (wanted.has(a?.id)) map.set(a.id, a);
+        else if (a?.createdByOrganizationId) made.push(a);
+      }
       if (got.length < 100) break;
     }
     if (map.size === 0) throw new ProviderError('None of the lineup’s faces came back.', 502);
+    await Promise.all(
+      FACES.filter((f) => map.has(f.id)).map(async (f) => {
+        const named = made.filter((a) => a.displayName?.trim().toLowerCase() === f.name.toLowerCase() && wearable(a));
+        // The newest one wins, so a new outfit replaces the old one.
+        named.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+        const dressed = named[0] ?? (f.dressed ? await anam('GET', `/v1/avatars/${f.dressed}`).catch(() => undefined) : undefined);
+        if (wearable(dressed)) map.set(f.id, { ...dressed, face: f.id });
+      }),
+    );
     faces = { at: now(), map };
     return map;
   }
+  /** Finished being made: a face with a picture to show. A draft has none yet. */
+  const wearable = (avatar) => !!avatar?.id && !!(avatar.portraitImageUrl || avatar.imageUrl) && realistic(avatar);
 
   const voices = new Map();
   /** One of our voices. What it is doesn't change, so a lookup that fails only costs its sample. */
@@ -147,7 +169,7 @@ export function createAvatar(cfg) {
 
   /** Showtime's own directors, for every account. */
   async function lineup() {
-    const map = await stockFaces();
+    const map = await ourFaces();
     const here = LINEUP.filter((d) => map.has(d.face));
     const sounds = await Promise.all(here.map((d) => stockVoice(d.voice)));
     return here.map((d, i) => member(d.id, d.name, map.get(d.face), sounds[i], i, d));
@@ -198,7 +220,7 @@ export function createAvatar(cfg) {
 
   /** The director an artist built, ready for a call. Their face's details are nice to have: the ids are enough. */
   async function ownMember(own) {
-    const [map, voice] = await Promise.all([stockFaces().catch(() => new Map()), stockVoice(own.voice)]);
+    const [map, voice] = await Promise.all([ourFaces().catch(() => new Map()), stockVoice(own.voice)]);
     const avatar = map.get(own.face) ?? { id: own.face, availableVersions: [NEWEST] };
     return { ...member(own.id, own.name, avatar, voice, 0), personality: own.personality };
   }
@@ -212,9 +234,12 @@ export function createAvatar(cfg) {
     const setups = [{ model: pick.avatarModel, voice: pick.voiceId }];
     if (pick.avatarModel === NEWEST) setups.push({ model: 'cara-4', voice: pick.voiceId });
     const backup = LINEUP.find((d) => d.voice !== pick.voiceId && isLow(d.voice) === isLow(pick.voiceId)) ?? LINEUP[0];
-    setups.push({ voice: pick.voiceId, plain: true }, { voice: backup.voice, plain: true });
+    setups.push({ voice: pick.voiceId, plain: true });
+    // The outfit was the problem: the same person in the clothes they came in.
+    if (pick.face !== pick.avatarId) setups.push({ face: pick.face, voice: pick.voiceId, plain: true });
+    setups.push({ face: pick.face, voice: backup.voice, plain: true });
     const refused = [];
-    for (const { model, voice, plain } of setups) {
+    for (const { model, voice, plain, face = pick.avatarId } of setups) {
       const expressive = !plain && isExpressive(model);
       try {
         const out = await anam('POST', '/v1/auth/session-token', {
@@ -230,7 +255,7 @@ export function createAvatar(cfg) {
           },
           personaConfig: {
             name: pick.name,
-            avatarId: pick.avatarId,
+            avatarId: face,
             voiceId: voice,
             llmId: 'CUSTOMER_CLIENT_V1',
             ...(model ? { avatarModel: model } : {}),
@@ -249,7 +274,7 @@ export function createAvatar(cfg) {
       } catch (err) {
         // A wrong key, a full house or no minutes left is the same for every setup. Anything else could be about this one.
         if (!(err instanceof ProviderError) || [401, 402, 429].includes(err.status)) throw err;
-        console.error('studio: face refused', { face: pick.avatarId, voice, model: model ?? 'default', plain: !!plain }, err.message);
+        console.error('studio: face refused', { face, voice, model: model ?? 'default', plain: !!plain }, err.message);
         refused.push(err.message);
       }
     }
@@ -259,7 +284,7 @@ export function createAvatar(cfg) {
   return {
     /** The directors an artist can pick: a name, a face, a voice to hear and what they're like, nothing about who makes them. */
     async cast() {
-      return (await castMembers()).map(({ id, name, image, poster, video, sample, avatarId, voiceId, personality: p }) => ({
+      return (await castMembers()).map(({ id, name, image, poster, video, sample, face, voiceId, personality: p }) => ({
         id,
         name,
         style: p.label,
@@ -269,13 +294,13 @@ export function createAvatar(cfg) {
         ...(video ? { video } : {}),
         ...(sample ? { sample } : {}),
         // What to start from when an artist makes their own out of this one.
-        from: { face: avatarId, voice: voiceId, style: p.id },
+        from: { face, voice: voiceId, style: p.id },
       }));
     },
 
     /** Everything an artist can build a director of their own from: faces, voices to hear, and attitudes. */
     async options() {
-      const map = await stockFaces();
+      const map = await ourFaces();
       const sounds = await Promise.all(VOICES.map((v) => stockVoice(v.id)));
       return {
         faces: FACES.filter((f) => map.has(f.id)).map((f) => {
@@ -327,7 +352,7 @@ export function createAvatar(cfg) {
       const cast = await castMembers();
       if (cast.length === 0) throw new ProviderError('The key works, but no director came back with it.', 404, 'NO_CAST');
       const line = await openLine(cast[0], { minutes: 1, tall: true });
-      return { directors: cast.length, faces: (await stockFaces().catch(() => new Map())).size, refused: line.refused };
+      return { directors: cast.length, faces: (await ourFaces().catch(() => new Map())).size, refused: line.refused };
     },
   };
 }

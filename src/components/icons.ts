@@ -60,3 +60,4 @@ export { default as SwitchCamera } from 'lucide-react-native/icons/switch-camera
 export { default as VideoOff } from 'lucide-react-native/icons/video-off';
 export { default as Volume2 } from 'lucide-react-native/icons/volume-2';
 export { default as Minimize2 } from 'lucide-react-native/icons/minimize-2';
+export { default as Keyboard } from 'lucide-react-native/icons/keyboard';

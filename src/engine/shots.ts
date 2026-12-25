@@ -163,7 +163,8 @@ const SEATED = /\b(couch|sofa|bed|armchair|chair|bench|stool|sitting|seated|sits
 const THRONE = /\bthrones?\b/;
 const LEAN = /\b(lean(s|ing)?|against the (wall|car|rail|railing|fence|window)|on the (railing|rail|balcony|fence|hood)|railing|balcony)\b/;
 const TABLE = /\b(table|desk|counter|bar top|dj booth|turntables|pool table)\b/;
-const STEPS = /\b(stairs|steps|stoop|staircase)\b/;
+// "6 steps of room" and "two steps back" are paces, not stairs.
+const STEPS = /\b(stairs|stoop|staircase|stairwell)\b|\bsteps\b(?! (of room|back|away|from|in front|forward|out|off|closer|to)\b)/;
 
 const CUES: Cue[] = [
   // How you're placed: read from the plan only. Lyrics say "car" all the time.
@@ -668,7 +669,13 @@ export function len(m: number): string {
   return `${m.toFixed(1)} m (${(m * 3.281).toFixed(1)} ft)`;
 }
 
-function heightWord(h: number, pose: Pose): string {
+/** Whole feet, the way people say it: "about 7 feet". */
+export function feet(m: number): number {
+  return Math.max(1, Math.round(m * 3.281));
+}
+
+/** How high the phone goes, as a part of the body: nobody carries a tape measure. */
+export function heightWord(h: number, pose: Pose): string {
   if (pose === 'sit') return h < 0.6 ? 'seat height' : h < 1.1 ? 'chest height' : h < 1.4 ? 'eye height' : 'above your head';
   return h < 0.75 ? 'knee height' : h < 1.15 ? 'waist height' : h < 1.45 ? 'chest height' : h < 1.6 ? 'shoulder height' : h < 1.85 ? 'eye height' : 'above your head';
 }

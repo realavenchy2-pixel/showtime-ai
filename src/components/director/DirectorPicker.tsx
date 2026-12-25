@@ -11,6 +11,7 @@ import { loadCast, useCast, useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
 import { DirectorLineup } from './DirectorLineup';
+import { TalkingSwitch } from './TalkingSwitch';
 import { useTalk } from './useTalk';
 
 /**
@@ -20,7 +21,7 @@ import { useTalk } from './useTalk';
 export function DirectorPicker({ visible, onClose, projectId, onTalk }: { visible: boolean; onClose: () => void; projectId?: string; onTalk?: () => void }) {
   const state = useCast((s) => s.state);
   const director = useDirector();
-  const { can, talk } = useTalk();
+  const { can, possible, talk } = useTalk();
   useEffect(() => {
     if (visible) void loadCast();
   }, [visible]);
@@ -49,6 +50,7 @@ export function DirectorPicker({ visible, onClose, projectId, onTalk }: { visibl
               {state === 'failed' ? "The directors couldn't load. Check your connection and try again." : 'No directors are set up on this studio yet.'}
             </T>
           )}
+          {possible && director ? <TalkingSwitch /> : null}
           <View style={styles.actions}>
             {can && director ? (
               <Button

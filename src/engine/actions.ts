@@ -152,6 +152,8 @@ export function suggestedLength(p: Project): VideoLength {
 /** Snippet or full video, from the start point the artist has (the top of the song until the first take). */
 export function setVideoLength(p: Project, length: VideoLength): Project {
   if (!p.song || p.planApproved || p.job) return p;
+  // The part was picked on purpose: locking the plan never swaps their 15 seconds for the usual 30.
+  if (p.partPicked && p.length === length) return p;
   return setRange({ ...p, length }, rangeFor(p.song, videoRange(p).start, length));
 }
 
@@ -1397,7 +1399,7 @@ function resetStage(p: Project, id: StageId): Project {
 export function revisit(p: Project, id: StageId, opts: { quiet?: boolean } = {}): Project {
   const from = STAGE_BY_ID[id].n;
   let next: Project = { ...p, skipped: p.skipped.filter((s) => STAGE_BY_ID[s].n < from) };
-  if (next.job && STAGE_BY_ID[next.job.stage].n >= from) next = { ...next, job: undefined };
+  if (next.job && STAGE_BY_ID[next.job.stage].n >= from) next = { ...next, job: undefined, lastJob: { stage: next.job.stage, how: 'stopped' } };
   for (const stage of STAGES) {
     if (stage.n >= from) next = resetStage(next, stage.id);
   }
@@ -1413,7 +1415,7 @@ export function revisit(p: Project, id: StageId, opts: { quiet?: boolean } = {})
 // ---------- Jobs ----------
 
 function completeJob(p: Project, job: Job): Project {
-  let next: Project = { ...p, job: undefined };
+  let next: Project = { ...p, job: undefined, lastJob: { stage: job.stage, how: 'done' } };
   switch (job.stage) {
     case 'song':
       if (next.song) next = { ...next, song: { ...next.song, analyzed: true } };
@@ -1469,13 +1471,16 @@ export function exportNotSettled(p: Project): Project {
   return post(p, 'director', "I couldn't reach the studio to settle this video, so nothing was charged. Check your connection and export again.", { stage: 'export' });
 }
 
-/** Stops the running job without results, with a line from the director about what went wrong. */
-export function failJob(p: Project, why: string): Project {
+/**
+ * Stops the running job without results, with a line from the director about what went wrong. `stopped`:
+ * the artist called it off, so nothing went wrong.
+ */
+export function failJob(p: Project, why: string, opts: { stopped?: boolean } = {}): Project {
   if (!p.job) return p;
   // A provider's own error can name it; the artist only hears what happened.
   const reason = plainWords(why);
   const stage = p.job.stage;
-  let next: Project = { ...p, job: undefined };
+  let next: Project = { ...p, job: undefined, lastJob: { stage, how: opts.stopped ? 'stopped' : 'failed' } };
   if (stage === 'switch') next = { ...next, shots: next.shots.map((s) => (s.status === 'queued' || s.status === 'rendering' ? { ...s, status: 'failed' as const, error: reason } : s)) };
   // The credits go back to the artist, so the video isn't paid for either.
   if (stage === 'export') next = { ...next, creditsPaid: next.exportState.paidBefore, exportState: { ...next.exportState, creditsCharged: 0, paidBefore: undefined } };

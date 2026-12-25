@@ -86,7 +86,7 @@ export default function VideosScreen() {
             {last ? (
               <>
                 <Button label={`Continue ${last.song?.title ?? 'your video'}`} onPress={() => router.push(`/project/${last.id}`)} />
-                <DirectorCard line={callOpener(last)} projectId={last.id} />
+                <DirectorCard line={callOpener(last, !can)} projectId={last.id} />
               </>
             ) : director ? (
               <DirectorLineup>

@@ -2,9 +2,14 @@
 // build their own from.
 //
 // Faces and voices are Anam's stock ones, picked by hand on 2026-12-25 from its library (realistic,
-// Cara 4, dressed like people you'd meet on a set; voices are American ElevenLabs v4 Turbo ones made
-// for conversation). The names are ours. Everything here is looked up by id when it's used, so a face
-// or voice that goes away drops out of the lineup instead of breaking it.
+// Cara 4; voices are American ElevenLabs v4 Turbo ones made for conversation). The names are ours.
+// Everything here is looked up by id when it's used, so a face or voice that goes away drops out of
+// the lineup instead of breaking it.
+//
+// The stock faces come dressed for an office. Showtime's directors are dressed for a set: the same
+// person in a new outfit, made in the Anam Lab (Avatars, "Create avatar variant", "Edit with AI") on
+// the account the server's key belongs to. An avatar there with one of the names below (say "Sol")
+// is worn right away, no deploy needed; `dressed` pins the ones we know.
 
 /** `steady` is the voice's stability: lower moves around more from line to line, like a person does. */
 export const PERSONALITIES = [
@@ -62,6 +67,24 @@ export const PERSONALITIES = [
     expressivity: 0.75,
     steady: 0.35,
   },
+  {
+    id: 'wild',
+    label: 'The wild one',
+    line: 'Already on the floor looking for the angle.',
+    brief: "You are the wild one: all in, cracking yourself up, always pitching the shot nobody else would try, and you lose it over a weird angle. Wild with the ideas, never with people: if something could hurt somebody, you flip it into a safe version that looks just as crazy, like the phone on the ground instead of you on the roof. Never ask for anything dangerous or illegal.",
+    style: 'playful',
+    expressivity: 0.85,
+    steady: 0.3,
+  },
+  {
+    id: 'cool',
+    label: 'The cool one',
+    line: 'Never in a rush. Makes a parking lot look expensive.',
+    brief: "You are the cool one: laid back, great taste, a sharp eye for the fit, the light and how a room feels. You never raise your voice. You say what looks good like you're letting them in on something, and when it's right you just nod and say so.",
+    style: 'neutral',
+    expressivity: 0.7,
+    steady: 0.4,
+  },
 ];
 
 /** What a voice sounds like, in plain words. `low` only sorts them on the page. */
@@ -74,6 +97,7 @@ export const VOICES = [
   { id: 'edabd4cc-1c49-5a0f-8e1e-6cf0798d7809', label: 'Deep and mellow', low: true },
   { id: '0e683f8b-08c2-5960-a679-c6946a717872', label: 'Easygoing', low: true },
   { id: '613269b6-ed7a-5852-8102-a4569a9c15d2', label: 'Quick and young', low: true },
+  { id: '135f74d9-c1a8-508c-8a4f-e941eccba1c4', label: 'Young with some rasp', low: true },
   { id: 'ddaddab8-019b-5518-b6f2-b8ad4921e065', label: 'Knows the business', low: false },
   { id: 'e33ff80f-84a3-571e-8e69-47eb80cf66ed', label: 'Cool and raspy', low: false },
   { id: '4435aa35-2bf5-5dc4-89fe-06d585c2e21b', label: 'Gritty and calm', low: false },
@@ -86,11 +110,17 @@ export const VOICES = [
 
 const voice = (label) => VOICES.find((v) => v.label === label).id;
 
-/** Every face an artist can pick, the name it goes by until they type their own, and the voice that fits it. */
+/**
+ * Every face an artist can pick, the name it goes by until they type their own, and the voice that fits
+ * it. `id` is the stock face and never changes, so a director somebody made keeps their face; `dressed`
+ * is the same person dressed for a set.
+ */
 export const FACES = [
-  { id: '65bdc796-f739-47fe-9a48-1134dc3ddae4', name: 'Nova', voice: voice('Knows the business') },
-  { id: 'c8601ae3-9686-4f1f-8e32-7499b470f6b5', name: 'Mack', voice: voice('No nonsense') },
-  { id: '743fde80-706c-493f-b9fd-b6d2c67f3345', name: 'Zo', voice: voice('Young and smooth') },
+  { id: '65bdc796-f739-47fe-9a48-1134dc3ddae4', dressed: '89221b2d-9bda-4a8b-bcea-c4963fa2bee7', name: 'Nova', voice: voice('Knows the business') },
+  { id: 'c8601ae3-9686-4f1f-8e32-7499b470f6b5', dressed: '7c1e3597-c147-4897-a4af-f3277a8ef8a8', name: 'Mack', voice: voice('No nonsense') },
+  { id: '6615addc-3203-4e6f-b867-13135177107a', dressed: 'ea2da746-0384-4736-bb0c-426f72b3b249', name: 'Cody', voice: voice('Quick and young') },
+  { id: '400b9683-114e-4336-8348-f78a6860de54', name: 'Rafa', voice: voice('Young with some rasp') },
+  { id: '743fde80-706c-493f-b9fd-b6d2c67f3345', dressed: '56405d76-15ee-4f99-a1d1-f16dbcbfc145', name: 'Zo', voice: voice('Young and smooth') },
   { id: 'ab275786-aefe-49ec-8c2a-660fc0804b60', name: 'Sol', voice: voice('Gritty and calm') },
   { id: '36d8b673-a812-4656-8589-f518bdfab4c1', name: 'Dez', voice: voice('Warm and sure') },
   { id: 'dd5bec05-78f0-424e-a7c8-576b6aba969e', name: 'Remy', voice: voice('Cool and raspy') },
@@ -110,10 +140,20 @@ export const FACES = [
   { id: '6dbc1e47-7768-403e-878a-94d7fcc3677b', name: 'Wren', voice: voice('Clear and confident') },
 ];
 
-/** The directors everyone meets, in order. The first is who the front page opens on. */
+/**
+ * The directors everyone meets, in order. The first is who the front page opens on. `flavor` is what's
+ * true of this one and not of everybody with the attitude.
+ */
 export const LINEUP = [
   { id: 'nova', name: 'Nova', personality: 'hype' },
   { id: 'mack', name: 'Mack', personality: 'blunt' },
+  { id: 'cody', name: 'Cody', personality: 'wild' },
+  {
+    id: 'rafa',
+    name: 'Rafa',
+    personality: 'cool',
+    flavor: "You're Latino and you think in two languages: now and then a word or two of Spanish slips out, the way it does for people who grew up with both. Never put it on. If they talk to you in Spanish, go with them.",
+  },
   { id: 'zo', name: 'Zo', personality: 'funny' },
   { id: 'sol', name: 'Sol', personality: 'vision' },
   { id: 'dez', name: 'Dez', personality: 'coach' },
