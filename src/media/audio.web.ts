@@ -19,6 +19,15 @@ export function audioContext(): AudioContext {
   return ctx;
 }
 
+/**
+ * How long sound takes to come out after the browser plays it, when the browser says. Bluetooth
+ * headphones can add a fifth of a second, and the artist performs to what they hear.
+ */
+export function outputLag(): number {
+  const sec = (audioContext() as AudioContext & { outputLatency?: number }).outputLatency;
+  return typeof sec === 'number' && sec > 0 && sec < 0.6 ? sec : 0;
+}
+
 export async function decodeMono(data: ArrayBuffer): Promise<{ mono: Float32Array; sampleRate: number }> {
   const Offline = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
   const off = new Offline(1, 1, ANALYSIS_RATE);

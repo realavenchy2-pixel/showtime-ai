@@ -629,7 +629,10 @@ export function serverLine(
       return s.error ?? "The studio server could not be reached";
     case "on": {
       const sw = s.caps?.switch;
-      if (!sw) return "Connected. The switch key is not set on the server yet";
+      if (!sw)
+        return s.caps?.switchSoon
+          ? `Connected. Putting artists somewhere new opens in ${s.caps.switchSoon}`
+          : "Connected. The switch key is not set on the server yet";
       if (sw.error) return `Connected, but the switch says: ${plainWords(sw.error)}`;
       // White label: what's on, never whose model it is.
       const parts = [

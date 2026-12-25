@@ -12,7 +12,7 @@ import { RecorderChrome, type RecorderPhase } from '@/components/record/Recorder
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
-import { recordLabel } from '@/engine/production';
+import { recordLabel, takesFor } from '@/engine/production';
 import { RECORD_FPS } from '@/engine/switchx';
 import { useApp, useProject } from '@/engine/store';
 import { addRecorded } from '@/lib/footage';
@@ -26,6 +26,9 @@ const DENIED = {
   title: 'Camera access is off',
   body: 'Turn on the camera and microphone for Showtime AI in Settings, then open the recorder again. The mic is only used to line your take up with the song.',
 };
+
+/** How long the camera keeps rolling after the song gets to the end of the take. Under a second, so it never reaches the next shot. */
+const TAIL_MS = 700;
 
 /**
  * The recorder on a phone: the song plays, the camera rolls.
@@ -100,10 +103,17 @@ export default function RecordScreen() {
     player.pause();
     camera.current?.stopRecording();
   };
+  /** Since when the take has been past its end. */
+  const overSince = useRef(0);
   const onTick = useEffectEvent(() => {
     const t = player.currentTime;
     setSongTime(t);
-    if (t >= to - 0.05) stop();
+    // The camera rolls a moment past the end: the artist hears the song a little late, so the last bar
+    // is still being performed when the song gets there.
+    if (t >= to - 0.05) {
+      overSince.current ||= Date.now();
+      if (Date.now() - overSince.current >= TAIL_MS) stop();
+    }
   });
   useEffect(() => {
     if (phase !== 'recording') return;
@@ -244,7 +254,8 @@ export default function RecordScreen() {
         if (take.current) take.current.playedAt = Date.now();
         player.play();
         haptic.confirm();
-        setPhase('recording');
+        overSince.current = 0;
+    setPhase('recording');
       }, 4 * beatMs),
     );
   };
@@ -318,6 +329,7 @@ export default function RecordScreen() {
       onFlip={granted ? () => setFacing((f) => (f === 'front' ? 'back' : 'front')) : undefined}
       onClose={() => goBack(`/project/${project.id}`)}
       sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
       viewfinder={pro.viewfinder}
       status={pro.status}
       tools={pro.tools}

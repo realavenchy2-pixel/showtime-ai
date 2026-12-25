@@ -1,0 +1,50 @@
+import type { StageId } from '@/engine/types';
+
+/** Every step in the director's own words, and what the artist does there. */
+export const GUIDE: Record<StageId, { line: string; steps: string[] }> = {
+  song: {
+    line: "Give me the song first. Everything comes off the record.",
+    steps: [
+      'Upload your song, or try a demo beat.',
+      "I listen for the tempo, the hook and what it's about before I say a word.",
+      'Pick the shape you post in: upright, square or wide. It comes out in the others too.',
+    ],
+  },
+  looks: {
+    line: "Tell me what you see. If you don't see anything yet, that's my job.",
+    steps: [
+      'Get me on a call and show me the place, or answer five quick questions.',
+      'Pick the part of the song: a snippet or the whole thing.',
+      'I lay it out scene by scene. Change anything, go back a step, then lock it.',
+    ],
+  },
+  shoot: {
+    line: 'One scene at a time. We get that one right, then we move.',
+    steps: [
+      'Every scene comes with its shot: close or wide, where the phone goes and where you stand.',
+      'Slide the song to start anywhere, then record with it playing.',
+      "I watch every take back and tell you if it's a keeper. You have the last word.",
+      'Already shot it? Upload your clips and I line them up with the song.',
+    ],
+  },
+  cut: {
+    line: "I cut on the beat. You'll feel it before you see it.",
+    steps: ['I sort your takes and cut them to the song.', 'Shuffle for a different cut, or swap the take on any shot.', 'Nothing is rendered yet, so changing your mind is free.'],
+  },
+  switch: {
+    line: "This is the one people will ask you about.",
+    steps: ['Every scene moves into its new place. You stay exactly as you performed.', 'Drag to compare, redo what looks off, approve the rest.'],
+  },
+  broll: {
+    line: 'A few cutaways and the song gets room to breathe.',
+    steps: ['I match cutaways to your lyrics.', 'Tell me your own ideas, or upload clips you already have.', 'Keep the ones that hit, or skip them.'],
+  },
+  edit: {
+    line: 'This is where it turns into a video.',
+    steps: ['Watch it all together: cuts, cutaways and effects on the beat.', 'Tell me what to change, or pick the effects yourself.', 'Lock it when it feels right.'],
+  },
+  export: {
+    line: "Last stop. Then it's out in the world.",
+    steps: ['Pick every shape you post in.', '1080p from a computer, 720p from a phone. 1440p and 4K are one more credit, once per video.', 'Download it, post it, and come back any time to touch it up for free.'],
+  },
+};

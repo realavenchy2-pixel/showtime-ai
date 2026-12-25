@@ -1,4 +1,4 @@
-import { PlayCircle } from '@/components/icons';
+import { Lightbulb } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
 import { nextActions, type NextAction } from '@/engine/director';
@@ -13,11 +13,11 @@ import { T } from '../T';
 interface Props {
   project: Project;
   onAction: (action: NextAction) => void;
-  onWatchHow: () => void;
+  onHow: () => void;
 }
 
 /** Sits under the director's latest line: the one next step, or the job that's running. */
-export function ActionBlock({ project, onAction, onWatchHow }: Props) {
+export function ActionBlock({ project, onAction, onHow }: Props) {
   const view = trackerView(project);
   const { primary, secondary } = nextActions(project);
   const job = project.job;
@@ -49,7 +49,7 @@ export function ActionBlock({ project, onAction, onWatchHow }: Props) {
     <View style={[styles.wrap, planning && styles.wide]}>
       {planning ? <PlanBrief project={project} /> : primary ? <Button label={primary.label} onPress={() => onAction(primary)} /> : null}
       <View style={styles.row}>
-        {!view.wrapped ? <Button label="Watch how" variant="quiet" icon={PlayCircle} onPress={onWatchHow} /> : null}
+        {!view.wrapped ? <Button label="How this works" variant="quiet" icon={Lightbulb} onPress={onHow} /> : null}
         {secondary ? <Button label={secondary.label} variant="quiet" onPress={() => onAction(secondary)} /> : null}
       </View>
     </View>

@@ -1,4 +1,4 @@
-import { videoRange } from '@/engine/actions';
+import { HOLD_SEC, videoRange } from '@/engine/actions';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
 import { cameraLook } from '@/engine/cameraLooks';
@@ -92,6 +92,12 @@ function overShots(shots: Shot[], takeId: string, start: number, end: number): {
       t = to;
     } else {
       const next = mine.filter((s) => s.start > t + 0.02).sort((a, b) => a.start - b.start)[0];
+      const last = out[out.length - 1];
+      // The take ran out a hair early: the switched shot holds its last frame, never a flash of the real room.
+      if (!next && last?.shot && end - t <= HOLD_SEC + 0.01) {
+        last.end = end;
+        break;
+      }
       const to = Math.min(end, next ? next.start : end);
       out.push({ start: t, end: to });
       t = to;

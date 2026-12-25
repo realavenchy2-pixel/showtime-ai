@@ -334,14 +334,21 @@ function shotsFrom(p: Project, pieces: PerformancePiece[], maxFrames: number, fi
 }
 
 /**
+ * Only performance in switched scenes goes to the switch: a scene kept as shot plays as it was filmed.
+ * Nor does a held last frame: past the end of the take there's no footage to switch.
+ */
+function switchedPieces(p: Project, pieces: PerformancePiece[]): PerformancePiece[] {
+  const ends = new Map(p.takes.map((t) => [t.id, t.end]));
+  return pieces
+    .filter((x) => !isRealSection(p, x.sectionId))
+    .map((x) => ({ ...x, end: Math.min(x.end, ends.get(x.takeId) ?? x.end) }))
+    .filter((x) => x.end - x.start > 0.01);
+}
+
+/**
  * The switch jobs for the cut: only performance that will be on screen. Seconds under a planned
  * cutaway are skipped, which is where most of the savings come from.
  */
-/** Only performance in switched scenes goes to the switch: a scene kept as shot plays as it was filmed. */
-function switchedPieces(p: Project, pieces: PerformancePiece[]): PerformancePiece[] {
-  return pieces.filter((x) => !isRealSection(p, x.sectionId));
-}
-
 export function buildShots(p: Project, maxFrames: number = p.switchSettings.maxFrames): Shot[] {
   const pieces = switchedPieces(p, performancePieces(p, cutawayWindows(p, 'planned')));
   const reused = reusedShots(p, pieces, []);

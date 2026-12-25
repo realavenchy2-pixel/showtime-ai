@@ -16,12 +16,14 @@ import { SAMPLE_IDS } from '@/engine/sampleProjects';
 import { useApp } from '@/engine/store';
 import type { CameraLookId } from '@/engine/types';
 import { FINISHED_SNIPPETS, SWITCH_EXAMPLES } from '@/lib/examples';
+import { useSwitchOpens } from '@/live/account';
 import { color, radius, space } from '@/theme/tokens';
 
 /** See it before you pay: real snippets, real before-and-afters, the camera looks and a demo project. */
 export default function ExamplesScreen() {
   const [look, setLook] = useState<CameraLookId>('fx3');
   const markWelcomed = useApp((s) => s.markWelcomed);
+  const opens = useSwitchOpens();
   return (
     <Screen
       header={<Header title="What it can do" fallback="/welcome" />}
@@ -41,6 +43,11 @@ export default function ExamplesScreen() {
         <T v="body" c="smoke">
           Every example here is real: one phone video shot in a bedroom, switched by Showtime.
         </T>
+        {opens ? (
+          <View style={styles.note}>
+            <T v="caption">{`Putting you somewhere new opens in ${opens}. Your director, the shoot, the cut, cutaways, effects and export all work today, and your first video is free.`}</T>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.block}>
@@ -108,5 +115,5 @@ const styles = StyleSheet.create({
   ref: { width: 96, height: 54, borderRadius: radius.s },
   wipe: { width: '60%', alignSelf: 'center', aspectRatio: 9 / 16, borderRadius: radius.l, overflow: 'hidden' },
   demo: { flexDirection: 'row', alignItems: 'center', gap: space.m, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
-  note: { padding: space.m, borderRadius: radius.m, backgroundColor: color.accentSoft },
+  note: { padding: space.m, borderRadius: radius.m, backgroundColor: color.flat },
 });

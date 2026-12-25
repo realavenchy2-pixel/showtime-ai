@@ -70,6 +70,8 @@ interface Props {
   children: ReactNode;
   /** The scene this take is for, shown at the top. */
   sceneLabel?: string;
+  /** Which take of the scene this one is. Without a scene, takes count across the video. */
+  takeNumber?: number;
   /** The camera look on the viewfinder. Tapping it moves to the next one. */
   lookLabel?: string;
   onLook?: () => void;
@@ -104,7 +106,7 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, lookLabel, onLook, viewfinder, status, tools, readout } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, lookLabel, onLook, viewfinder, status, tools, readout } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
@@ -163,7 +165,7 @@ export function RecorderChrome(props: Props) {
                 {phase === 'saving' ? 'Saving' : sceneLabel ? 'Ready when you are' : planned ? `${planned.angle}, a shot that cuts well` : 'Any angle you like'}
               </T>
             )}
-            <T v="label" numberOfLines={1}>{`Take ${n + 1}`}</T>
+            <T v="label" numberOfLines={1}>{`Take ${takeNumber ?? n + 1}`}</T>
           </View>
           {onFlip ? (
             <Press onPress={onFlip} accessibilityLabel="Flip camera" style={styles.iconBtn} hitSlop={8} disabled={!idle}>
@@ -351,7 +353,7 @@ export function RecorderChrome(props: Props) {
                 <View style={styles.reel} accessibilityLabel={`${n} ${n === 1 ? 'take' : 'takes'} in`}>
                   {takes.slice(-3).map((take) => (
                     <View key={take.id} style={styles.reelThumb}>
-                      <Frame kind="room" thumb={take.thumb} relit={false} rounded={false} />
+                      <Frame kind="room" thumb={take.thumb} relit={false} rounded={false} fill />
                     </View>
                   ))}
                 </View>
@@ -585,6 +587,7 @@ const styles = StyleSheet.create({
   },
   reelThumb: {
     width: 40,
+    height: 52,
     borderRadius: 4,
     overflow: 'hidden',
     borderWidth: 1,

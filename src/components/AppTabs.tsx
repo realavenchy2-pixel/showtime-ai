@@ -2,7 +2,7 @@ import { NativeTabs } from 'expo-router/native-tabs';
 
 import { color } from '@/theme/tokens';
 
-/** Native tab bar on iOS and Android: Videos, Tutorials, Account. */
+/** Native tab bar on iOS and Android: Videos, How it works, Account. */
 export default function AppTabs() {
   return (
     <NativeTabs
@@ -14,8 +14,8 @@ export default function AppTabs() {
         <NativeTabs.Trigger.Label>Videos</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="tutorials">
-        <NativeTabs.Trigger.Icon sf={{ default: 'play.rectangle', selected: 'play.rectangle.fill' }} md="smart_display" />
-        <NativeTabs.Trigger.Label>Tutorials</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf={{ default: 'lightbulb', selected: 'lightbulb.fill' }} md="lightbulb" />
+        <NativeTabs.Trigger.Label>How it works</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="account">
         <NativeTabs.Trigger.Icon sf={{ default: 'person.crop.circle', selected: 'person.crop.circle.fill' }} md="account_circle" />

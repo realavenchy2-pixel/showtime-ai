@@ -1,5 +1,3 @@
-import { router } from 'expo-router';
-import { PlayCircle } from '@/components/icons';
 import type { ComponentRef, ReactNode, Ref } from 'react';
 import { type ScrollView, StyleSheet, View } from 'react-native';
 
@@ -7,7 +5,7 @@ import { currentStage, STAGE_BY_ID, stageNumber, stageStatus } from '@/engine/st
 import type { Project, StageId } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
-import { Button } from '../Button';
+import { CallButton } from '../director/CallButton';
 import { Press } from '../Press';
 import { Header, Screen } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
@@ -37,7 +35,12 @@ export function StageScreen({ project, stage, children, footer, scrollRef }: Pro
           kicker={`Stage ${String(stageNumber(project, stage)).padStart(2, '0')}${def.optional ? ', optional' : ''}`}
           title={def.title}
           fallback={`/project/${project.id}`}
-          right={<StageGlyph status={status} />}
+          right={
+            <View style={styles.right}>
+              <CallButton project={project} />
+              <StageGlyph status={status} />
+            </View>
+          }
         />
       }
       footer={footer}>
@@ -91,11 +94,12 @@ export function WrappedNote({ text = 'Wrapped. To change it, tap this stage on t
   );
 }
 
-export function WatchHow({ stage }: { stage: StageId }) {
-  return <Button label="Watch how" variant="quiet" icon={PlayCircle} onPress={() => router.push(`/tutorial/${stage}`)} />;
-}
-
 const styles = StyleSheet.create({
+  right: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.m,
+  },
   reopen: {
     alignSelf: 'flex-start',
     minHeight: 36,

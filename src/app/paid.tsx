@@ -7,7 +7,7 @@ import { Check } from '@/components/icons';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
 import { formatCredits } from '@/engine/actions';
-import { refreshAccount, useAccount } from '@/live/account';
+import { balanceBeforePaying, refreshAccount, useAccount } from '@/live/account';
 import { color, space } from '@/theme/tokens';
 
 // Stripe sends the artist here after paying. The credits arrive a moment later, when Stripe tells
@@ -24,7 +24,7 @@ export default function PaidScreen() {
   useEffect(() => {
     let live = true;
     let tries = 0;
-    const start = useAccount.getState().user?.credits ?? 0;
+    const start = balanceBeforePaying() ?? useAccount.getState().user?.credits ?? 0;
     const wanted = item ? PLAN_ITEMS[item] : undefined;
     const check = async () => {
       const u = await refreshAccount();

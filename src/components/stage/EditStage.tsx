@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { buildEdit, lockEdit, setCopiedFx, setFxIntensity, setFxPack, setSfx, toggleEffect } from '@/engine/actions';
 import { cutawayWindows } from '@/engine/broll';
+import { switchOpens } from '@/engine/production';
 import { canMakeSfx, makeSoundEffects } from '@/live/session';
 import { copyFxFromVideo } from '@/media/copyFx';
 import { Upload } from '@/components/icons';
@@ -32,6 +33,7 @@ export function EditStage({ project }: { project: Project }) {
   const hasLyrics = (project.song?.lyrics.length ?? 0) > 0;
   // Effects that sit behind or around the artist need the matte that comes back with a real switched shot.
   const hasMatte = project.shots.some((s) => !!s.alphaUrl);
+  const opens = switchOpens(project);
   // Premium sound effects: made from each cutaway's clip, mixed under the song.
   const shown = cutawayWindows(project, 'shown').map((w) => project.broll.ideas.find((i) => i.id === w.ideaId)).filter((i) => !!i);
   const sfxReady = shown.filter((i) => !!i.sfxMediaId).length;
@@ -167,7 +169,7 @@ export function EditStage({ project }: { project: Project }) {
         <SectionTitle>Effects</SectionTitle>
         {FX_EFFECTS.map((fx) => {
           const blocked = (fx.usesMatte && !hasMatte) || (fx.id === 'kineticLyrics' && !hasLyrics);
-          const why = fx.usesMatte && !hasMatte ? 'Needs the matte from a live switched shot' : fx.id === 'kineticLyrics' && !hasLyrics ? 'Needs timed lyrics for this song' : fx.trigger;
+          const why = fx.usesMatte && !hasMatte ? opens ? `Needs a scene in a new place. Those open in ${opens}` : 'Needs a scene switched somewhere new' : fx.id === 'kineticLyrics' && !hasLyrics ? 'Needs timed lyrics for this song' : fx.trigger;
           return (
             <View key={fx.id} style={styles.row}>
               <View style={stageStyles.flex}>

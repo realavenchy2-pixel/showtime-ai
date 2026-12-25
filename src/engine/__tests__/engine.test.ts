@@ -8,10 +8,12 @@ import {
   approveAllShots,
   approvePlan,
   buildCut,
+  buildEdit,
   buildShots,
   connectLive,
   coverage,
   createProject,
+  cutOpen,
   exportCost,
   exportVideo,
   failJob,
@@ -32,8 +34,10 @@ import {
   setResolution,
   setSwitchSettings,
   settle,
+  skipStage,
   snippetRange,
   startSwitch,
+  swapSegmentTake,
   switchProgress,
   updateShot,
   updateSong,
@@ -41,7 +45,7 @@ import {
 } from '../actions';
 import { agentAct, applyCommand, estimateBudget, parseCommands, respond, runAgent, settleAuto } from '../agent';
 import { nextActions } from '../director';
-import { lockAllLocations, scenesOf as scenesOfPlan } from '../production';
+import { lockAllLocations, scenesOf as scenesOfPlan, setBackgrounds } from '../production';
 import { buildCues, planForPack } from '../fx';
 import { routeIdea } from '../ideas';
 import { buildSampleProjects } from '../sampleProjects';
@@ -677,6 +681,60 @@ describe('short takes', () => {
     for (const s of covered) expect(s.end - s.start).toBeGreaterThanOrEqual(MIN_SHOT_SEC);
     // Everything after the takes run out is one gap per section, not a string of fragments.
     expect(p.cut.segments.filter((s) => !s.takeId).length).toBeLessThanOrEqual(p.song!.sections.length);
+  });
+});
+
+describe('takes that end a hair early', () => {
+  const base = () => settle(createProject({ song: songFromDemo(DEMO_TRACKS[1]), vibe: 'Melodic', formats: ['9:16'] }));
+  const cutOf = (short: number) => {
+    let p = base();
+    const end = videoRange(p).end;
+    p = addTake(p, { source: 'record', fromSec: 0, durationSec: end - short, fps: 24, mediaId: 'm' });
+    return settle(finishShooting(setAutonomy(p, 'ask')));
+  };
+
+  it('holds the last frame instead of leaving a hole for b-roll to fill', () => {
+    const p = cutOf(0.4);
+    expect(p.cut.segments.every((s) => s.takeId)).toBe(true);
+    expect(p.cut.segments.at(-1)!.end).toBeCloseTo(videoRange(p).end, 2);
+    expect(p.broll.ideas.some((i) => i.cover)).toBe(false);
+  });
+
+  it('still covers a stretch that really is missing', () => {
+    const p = cutOf(3);
+    expect(p.cut.segments.some((s) => !s.takeId)).toBe(true);
+  });
+
+  it('never sends the held frame to the switch', () => {
+    const p = cutOf(0.4);
+    const take = p.takes[0];
+    for (const shot of buildShots({ ...p, backgrounds: 'new', planApproved: true })) expect(shot.end).toBeLessThanOrEqual(take.end + 0.001);
+  });
+});
+
+describe('changing the cut', () => {
+  const real = () => {
+    let p = settle(createProject({ song: songFromDemo(DEMO_TRACKS[1]), vibe: 'Melodic', formats: ['9:16'] }));
+    p = setAutonomy(setBackgrounds(p, 'real'), 'ask');
+    const end = videoRange(p).end;
+    p = addTake(approvePlan(p), { source: 'record', fromSec: 0, durationSec: end, fps: 24, mediaId: 'a' });
+    p = addTake(p, { source: 'record', fromSec: 0, durationSec: end, fps: 24, mediaId: 'b' });
+    return settle(finishShooting(p));
+  };
+
+  it('stays open after the plan and the cut lock, until the edit does', () => {
+    let p = lockCut(real());
+    expect(p.planApproved).toBe(true);
+    expect(cutOpen(p)).toBe(true);
+    const seg = p.cut.segments[0];
+    const other = p.takes.find((t) => t.id !== seg.takeId)!;
+    p = swapSegmentTake(p, seg.id, other.id);
+    expect(p.cut.segments[0].takeId).toBe(other.id);
+    p = settle(buildEdit(skipStage(p, 'broll')));
+    expect(cutOpen(p)).toBe(true);
+    p = lockEdit(p);
+    expect(cutOpen(p)).toBe(false);
+    expect(swapSegmentTake(p, p.cut.segments[0].id, seg.takeId)).toBe(p);
   });
 });
 

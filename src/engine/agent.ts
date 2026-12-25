@@ -203,7 +203,7 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
     case 'approveShots':
       return result(approveAllShots(p), 'Approved. Moving on.', p.job ? 'Shots are still rendering.' : 'No shots are waiting on you.');
     case 'reshuffle':
-      return result(reshuffleCut(p), 'Shuffled the cut.', 'The cut is locked in once the plan runs. Tap Cut on the slate to go back.');
+      return result(reshuffleCut(p), 'Shuffled the cut.', p.cut.segments.length ? 'The cut is locked in now. Tap Cut on the slate to go back.' : "There's no cut to shuffle yet. Wrap the shoot first.");
     case 'addBroll':
       return result(addBrollIdea(p, cmd.shot), 'Added to the b-roll list.', 'B-roll is already wrapped. Tap B-roll on the slate to reopen it.');
     case 'skipBroll': {
@@ -400,7 +400,8 @@ function smallTalk(p: Project, input: string): string {
   }
   if (/(cost|credit|price|how much)/.test(text)) {
     // What it costs the studio to render stays behind the scenes; the artist hears their own price.
-    return 'One video is 1 credit, and 4K adds 1 more. Touch-ups after the first export are free on a plan, 1 credit without one.';
+    const opens = switchOpens(p);
+    return `Shot where you are, a video is half a credit, and your first one is free. Somewhere new is 1 credit for each started minute${opens ? `, and that opens in ${opens}` : ''}. 1440p and 4K add 1. Touch-ups are free.`;
   }
   if (/\b(what'?s next|what now|next step|where are we)\b/.test(text)) {
     const next = nextActions(p).primary?.label;

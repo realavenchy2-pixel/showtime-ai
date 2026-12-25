@@ -7,12 +7,12 @@ import { ActionBlock } from '@/components/chat/ActionBlock';
 import { Composer } from '@/components/chat/Composer';
 import { DirectorLine, SystemLine, UserBubble } from '@/components/chat/Messages';
 import { Dialog } from '@/components/Dialog';
-import { DirectorAvatar } from '@/components/director/DirectorAvatar';
+import { CallButton } from '@/components/director/CallButton';
 import { DirectorCard } from '@/components/director/DirectorCard';
 import { DirectorPicker } from '@/components/director/DirectorPicker';
 import { useRing } from '@/components/director/useRing';
 import { useTalk } from '@/components/director/useTalk';
-import { Images, Video } from '@/components/icons';
+import { Images } from '@/components/icons';
 import { PlayerView } from '@/components/player/PlayerView';
 import { Press } from '@/components/Press';
 import { SaveBanner } from '@/components/SaveBanner';
@@ -93,12 +93,7 @@ export default function StudioScreen() {
   const right = (
     <View style={styles.headerRight}>
       {/* The director is always one tap away, at every stage. */}
-      {canTalk && !onCall ? (
-        <Press onPress={call} hitSlop={8} accessibilityLabel="Call your director" style={styles.callBtn}>
-          <DirectorAvatar size={26} />
-          <Video size={16} color={color.chalk} />
-        </Press>
-      ) : null}
+      <CallButton project={project} />
       <Press onPress={() => router.push(`/project/${project.id}/library`)} hitSlop={8} accessibilityLabel="Library: every image this video made" style={styles.libraryBtn}>
         <Images size={20} color={color.chalk} />
       </Press>
@@ -137,7 +132,7 @@ export default function StudioScreen() {
                 <DirectorCard projectId={project.id} line="Rather talk it out? Get me on camera, show me where you're at, and we'll plan it together." />
               </View>
             ) : null}
-            <ActionBlock project={project} onAction={runAction} onWatchHow={() => router.push(`/tutorial/${stage?.id ?? 'song'}`)} />
+            <ActionBlock project={project} onAction={runAction} onHow={() => router.push(`/tutorial/${stage?.id ?? 'song'}?project=${project.id}`)} />
           </>
         }
         renderItem={({ item, index }) => <Line message={item} prev={messages[index + 1]} project={project} onFace={director ? () => setPicking(true) : undefined} />}
@@ -202,7 +197,6 @@ function Line({ message, prev, project, onFace }: { message: Message; prev?: Mes
 const styles = StyleSheet.create({
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: space.s },
   libraryBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  callBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingLeft: 4, paddingRight: space.s, borderRadius: radius.pill, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   talkCard: { paddingTop: space.m },
   page: {
     flex: 1,

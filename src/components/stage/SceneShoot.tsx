@@ -69,13 +69,13 @@ function Switched({ project, scene, still }: { project: Project; scene: Scene; s
       <T v="heading">You, switched</T>
       <View style={styles.matchRow}>
         <View style={styles.matchThumb}>
-          <Frame kind="room" thumb={still.thumb} relit={false} rounded={false} />
+          <Frame kind="room" thumb={still.thumb} relit={false} rounded={false} fill />
         </View>
         <T v="caption" c="smoke">
           +
         </T>
         <View style={styles.matchThumb}>
-          {still.location?.mediaId ? <MediaImage mediaId={still.location.mediaId} uri={still.location.uri} style={StyleSheet.absoluteFill} /> : still.location?.uri ? <Image source={{ uri: still.location.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Frame kind={kind} noArtist relit rounded={false} />}
+          {still.location?.mediaId ? <MediaImage mediaId={still.location.mediaId} uri={still.location.uri} style={StyleSheet.absoluteFill} /> : still.location?.uri ? <Image source={{ uri: still.location.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Frame kind={kind} noArtist relit rounded={false} fill />}
         </View>
         <T v="caption" c="smoke">
           =
@@ -107,6 +107,9 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
   // Kept as shot in a switched video: no background, no switch.
   const kept = project.backgrounds !== 'real' && !!scene.look?.real;
   const real = isRealLook(project, scene.look);
+  const name = sceneName(scene).split(' · ').pop();
+  // A scene named after its real spot already says where to film it.
+  const spot = scene.look?.spot && scene.look.spot !== name ? scene.look.spot : undefined;
   const lyrics = shotList(project)[scene.index]?.lyrics;
   const [allSteps, setAllSteps] = useState(false);
 
@@ -115,7 +118,7 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
       <View style={styles.sceneTop}>
         <View style={styles.flex}>
           <T v="title" accessibilityRole="header">
-            {sceneName(scene).split(' · ').pop()}
+            {name}
           </T>
           <T v="caption" c="smoke">{`Scene ${scene.index + 1} · ${formatTime(scene.section.start)} to ${formatTime(scene.section.end)} of the song`}</T>
         </View>
@@ -141,9 +144,9 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
         </View>
       )}
 
-      {scene.look?.spot || scene.look?.stage || kept ? (
+      {spot || scene.look?.stage || kept ? (
         <View style={styles.where}>
-          <T v="callout">{kept ? `As shot${scene.look?.spot ? `: ${scene.look.spot}` : ''}` : scene.look?.spot ? `Film it in: ${scene.look.spot}` : 'How to sell it'}</T>
+          <T v="callout">{kept ? `As shot${spot ? `: ${spot}` : ''}` : spot ? `Film it in: ${spot}` : 'How to sell it'}</T>
           {!kept && scene.look?.stage ? (
             <T v="caption" c="smoke">
               {scene.look.stage}
@@ -162,7 +165,7 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
           {takes.map((t, i) => (
             <View key={t.id} style={styles.take}>
               <View style={styles.takeThumb}>
-                <Frame kind="room" thumb={t.thumb} relit={false} rounded={false} />
+                <Frame kind="room" thumb={t.thumb} relit={false} rounded={false} fill />
               </View>
               <View style={styles.flex}>
                 <T v="callout">{t.scene === scene.index ? `Take ${i + 1}` : `${t.label}, runs through here`}</T>
@@ -173,7 +176,8 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
                   </T>
                 ) : null}
               </View>
-              {carry.some((c) => c.id === t.id) ? (
+              {/* With one take there's nothing to be best of. */}
+              {takes.length > 1 && carry.some((c) => c.id === t.id) ? (
                 <View style={styles.bestPill}>
                   <Sparkles size={12} color={color.accentText} />
                   <T v="micro" c="accentText">

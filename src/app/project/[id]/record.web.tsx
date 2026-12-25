@@ -10,7 +10,7 @@ import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { CAMERA_LOOKS, cameraLook, cssFilter } from '@/engine/cameraLooks';
-import { recordLabel, setCameraLook } from '@/engine/production';
+import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
 import { playShutter } from '@/lib/shutter';
 import type { Song } from '@/engine/types';
@@ -19,7 +19,7 @@ import { haptic } from '@/lib/haptics';
 import { pauseCall, resumeCall } from '@/live/call';
 import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
-import { audioContext, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
+import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
 import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
 import { saveRecording } from '@/media/takes.web';
 import { color } from '@/theme/tokens';
@@ -32,6 +32,9 @@ const DENIED = {
   title: 'Camera access is off',
   body: 'Allow the camera and microphone for this site in your browser, then open the recorder again. The mic is only used to line your take up with the song.',
 };
+
+/** How long the camera keeps rolling after the song gets to the end of the take. Under a second, so it never reaches the next shot. */
+const TAIL_MS = 700;
 
 function waitUntil(ac: AudioContext, at: number, cancelled: () => boolean): Promise<void> {
   return new Promise((resolve) => {
@@ -164,7 +167,7 @@ export default function RecordScreen() {
       const raw = await session.stop();
       // Where the song was when the first frame was written, by the recorder's clock.
       const clockStart = median(take.samples) ?? take.from;
-      const rec = await saveRecording(raw, song, clockStart, still);
+      const rec = await saveRecording(raw, song, clockStart, still, outputLag());
       apply(project.id, (p) => addRecorded(p, rec, take.from, false, sceneIndex));
       haptic.success();
       // The director watches it and says keep it or run it back.
@@ -181,6 +184,8 @@ export default function RecordScreen() {
   };
   /** Since when the song has been stopped mid-take (a call came in, headphones came out). */
   const quietSince = useRef(0);
+  /** Since when the take has been past its end. */
+  const overSince = useRef(0);
   const onTick = useEffectEvent(() => {
     const audio = audioRef.current;
     const take = takeRef.current;
@@ -196,7 +201,12 @@ export default function RecordScreen() {
       quietSince.current = 0;
     }
     if (take.samples.length < 12 && !audio.paused && t > take.from) take.samples.push(t - (performance.now() - take.startedPerf) / 1000);
-    if (t >= to - 0.03 || audio.ended) void stop();
+    // The camera rolls a moment past the end: the artist hears the song a little late (more so on
+    // Bluetooth), so the last bar is still being performed when the song gets there.
+    if (t >= to - 0.03 || audio.ended) {
+      overSince.current ||= performance.now();
+      if (performance.now() - overSince.current >= TAIL_MS) void stop();
+    }
   });
 
   useEffect(() => {
@@ -325,6 +335,7 @@ export default function RecordScreen() {
       return;
     }
     quietSince.current = 0;
+    overSince.current = 0;
     haptic.confirm();
     setPhase('recording');
   };
@@ -422,6 +433,7 @@ export default function RecordScreen() {
         onFlip={phase === 'blocked' ? undefined : () => void flip()}
         onClose={() => goBack(`/project/${project.id}`)}
         sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
         lookLabel={cameraLook(project.cameraLook).name}
         onLook={() => {
           const i = CAMERA_LOOKS.findIndex((l) => l.id === cameraLook(project.cameraLook).id);

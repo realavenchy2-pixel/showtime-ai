@@ -124,12 +124,30 @@ function open(url: string): void {
   else void Linking.openURL(url);
 }
 
+const BEFORE = 'showtime:before-pay';
+
 /** Opens Stripe Checkout for a plan or a credit pack. */
 export async function buy(item: BuyItem): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
   const { url } = await checkoutUrl({ url: need(), session }, item);
+  try {
+    // Checkout leaves the app: the page they come back to needs to know what "more" is.
+    sessionStorage.setItem(BEFORE, String(useAccount.getState().user?.credits ?? 0));
+  } catch {
+    // Without it the page they come back to goes by the first balance it reads.
+  }
   open(url);
+}
+
+/** The balance when they went to pay, on this tab. */
+export function balanceBeforePaying(): number | undefined {
+  try {
+    const raw = sessionStorage.getItem(BEFORE);
+    return raw === null ? undefined : Number(raw);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Opens the artist's Stripe billing page for their plan: cancel, change the card, see receipts. */

@@ -674,6 +674,12 @@ const RHYTHMS: [number, number][] = [
 export const MIN_SHOT_SEC = 1;
 
 /**
+ * A take that runs out this close to the end of a shot, with nothing else to cut to, holds its last
+ * frame: half a second of stillness beats a flash of something else.
+ */
+export const HOLD_SEC = 0.5;
+
+/**
  * Cuts the song on the bar grid and picks a take for every shot.
  * Hooks cut faster and favor the low angle; a take is never used twice in a row when another one covers the shot.
  * Parts of the song that no take covers come back with an empty takeId; b-roll covers them.
@@ -702,6 +708,9 @@ export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
     const carry = coverageTakes(p, scene.index);
     if (carry.length) carryBySection.set(scene.section.id, new Set(carry.map((t) => t.id)));
   }
+  // Footage picks up right there, or the video is over: a short hold gets us across. Into a longer
+  // stretch with no take, the cut leaves on the beat instead.
+  const goesOn = (t: number) => t >= range.end - 0.05 || p.takes.some((o) => o.start <= t + 0.05 && o.end > t + 0.05);
   for (const whole of song.sections) {
     // Only the part of the song the video covers gets cut.
     const section = { ...whole, start: Math.max(whole.start, range.start), end: Math.min(whole.end, range.end) };
@@ -724,7 +733,9 @@ export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
           if (e <= end - MIN_SHOT_SEC + 1e-6) edges.push(e);
         }
         if (take.end > t + 0.05 && take.end < end - 0.05) {
-          const e = beatDown(covers(take.end, end, take) ? Math.min(take.end, end - MIN_SHOT_SEC) : take.end);
+          const other = covers(take.end, end, take);
+          if (!other && end - take.end <= HOLD_SEC && goesOn(end)) continue;
+          const e = beatDown(other ? Math.min(take.end, end - MIN_SHOT_SEC) : take.end);
           if (e >= t + MIN_SHOT_SEC - 1e-6) edges.push(e);
         }
       }
@@ -734,7 +745,9 @@ export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
         const from = edges[i];
         const to = edges[i + 1];
         const hook = section.kind === 'hook';
-        const covering = p.takes.filter((take) => take.start <= from + 0.05 && take.end >= to - 0.05 && (hook || !take.hookOnly));
+        const reaching = (slack: number) => p.takes.filter((take) => take.start <= from + 0.05 && take.end >= to - slack && (hook || !take.hookOnly));
+        const whole = reaching(0.05);
+        const covering = whole.length || !goesOn(to) ? whole : reaching(HOLD_SEC);
         const carry = carryBySection.get(section.id);
         const pool = carry && covering.some((t) => carry.has(t.id)) ? covering.filter((t) => carry.has(t.id) || t.scene === undefined) : covering;
         const order = hook ? HOOK_ANGLES : VERSE_ANGLES;
@@ -774,14 +787,16 @@ function round(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-/** The plan can still change: nothing has been sent to the switch yet. */
-/** The cut can change until the switch starts. */
-function planOpen(p: Project): boolean {
-  return p.shots.length === 0 && !p.job && p.plates === 'none';
+/**
+ * The cut can change until something is made from it: the switch starts, or the edit is locked. Shot
+ * where you are there's no switch, so any shot can go to another take right up to the locked edit.
+ */
+export function cutOpen(p: Project): boolean {
+  return p.cut.segments.length > 0 && p.shots.length === 0 && !p.job && p.plates === 'none' && !p.final.locked;
 }
 
 export function swapSegmentTake(p: Project, segmentId: string, takeId: string): Project {
-  if (!planOpen(p)) return p;
+  if (!cutOpen(p)) return p;
   const seg = p.cut.segments.find((s) => s.id === segmentId);
   const take = p.takes.find((t) => t.id === takeId);
   if (!seg || !take || take.start > seg.start + 0.05 || take.end < seg.end - 0.05) return p;
@@ -790,7 +805,7 @@ export function swapSegmentTake(p: Project, segmentId: string, takeId: string): 
 
 /** Same takes, a different cut: new rhythm and a new order of angles. */
 export function reshuffleCut(p: Project): Project {
-  if (!planOpen(p) || p.cut.segments.length === 0) return p;
+  if (!cutOpen(p)) return p;
   const seed = p.cut.seed + 1;
   const next: Project = arrangeBroll({ ...p, cut: { ...p.cut, seed, segments: buildCut(p, seed) } });
   return post(next, 'director', `Shuffled. ${cutLine(next)}`, { stage: 'cut' });
@@ -1287,15 +1302,6 @@ export function isSubscribed(plan: PlanId): boolean {
 const RES_RANK: Record<Resolution, number> = { '720p': 0, '1080p': 1, '1440p': 2, '4K': 3 };
 
 /**
- * Credits an export costs.
- * - A new video: 1 credit, and 1 more for 1440p or 4K (they finish on the studio server with a
- *   Topaz upscale) unless the plan is Premium, which includes them.
- * - Max detail (Topaz Starlight) at 1440p or 4K: 1 more on every export and every plan.
- * - A touch-up, once the video has a version: free on a plan. The only exception is taking a video
- *   bigger than it has been on Standard, which still costs the upscale credit once. Without a plan,
- *   a touch-up costs what a new export does.
- */
-/**
  * A video shot where you are costs half: no switch, so it's much cheaper to make. At $79 a credit
  * that's about $40 a video, low enough to make one for every song, and the switch is the step up.
  */
@@ -1457,13 +1463,13 @@ export function finishJob(p: Project): Project {
   return completeJob({ ...p, job: { ...p.job, progress: 1 } }, p.job);
 }
 
-/** Stops the running job without results, with a line from the director about what went wrong. */
 /** A signed-in artist's export couldn't be settled with the studio: nothing rendered, nothing was charged. */
 export function exportNotSettled(p: Project): Project {
   if (p.job) return p;
   return post(p, 'director', "I couldn't reach the studio to settle this video, so nothing was charged. Check your connection and export again.", { stage: 'export' });
 }
 
+/** Stops the running job without results, with a line from the director about what went wrong. */
 export function failJob(p: Project, why: string): Project {
   if (!p.job) return p;
   // A provider's own error can name it; the artist only hears what happened.

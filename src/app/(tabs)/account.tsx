@@ -49,9 +49,9 @@ export default function AccountScreen() {
       ) : (
         <View style={styles.balance}>
           <View style={styles.balanceRow}>
-            <T v="display">{formatCredits(credits).split(' ')[0]}</T>
+            <T v="display">{freeVideo && credits === 0 ? '1' : formatCredits(credits).split(' ')[0]}</T>
             <T v="callout" c="smoke">
-              {credits > 0 && credits <= 1 ? 'video credit left' : 'video credits left'}
+              {freeVideo && credits === 0 ? 'free video, ready when you are' : credits > 0 && credits <= 1 ? 'video credit left' : 'video credits left'}
             </T>
           </View>
           <T v="caption" c="smoke">
@@ -94,7 +94,7 @@ export default function AccountScreen() {
       <View>
         {owner ? null : <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />}
         <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
-        <Row icon={LifeBuoy} label="Help" detail="Tutorials and support" onPress={() => router.push('/tutorials')} />
+        <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
       </View>
 
       <T v="caption" c="ash">

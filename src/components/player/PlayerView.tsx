@@ -1,4 +1,4 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { aspectOf, previewFormat } from '@/media/composition';
 import { coverFor } from '@/lib/preview';
@@ -16,9 +16,12 @@ import type { PlayerProps } from './types';
 export function PlayerView({ project, format, label, maxHeight, style }: PlayerProps) {
   const cover = coverFor(project);
   const fmt = format ?? previewFormat(project);
+  const { height } = useWindowDimensions();
+  // Never taller than the limit, and always the video's own shape.
+  const limit = maxHeight ?? Math.round(height * 0.6);
   return (
     <View style={[styles.wrap, style]}>
-      <View style={[{ aspectRatio: aspectOf(fmt) }, maxHeight ? { maxHeight, alignSelf: 'center' } : null]}>
+      <View style={{ aspectRatio: aspectOf(fmt), width: '100%', maxWidth: Math.round(limit * aspectOf(fmt)), alignSelf: 'center' }}>
         <Frame kind={cover.kind} thumb={cover.thumb} relit={cover.relit} format={fmt} label={label} />
       </View>
       <Timeline project={project} time={0} peaks={project.song?.peaks} />
