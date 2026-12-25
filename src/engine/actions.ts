@@ -10,7 +10,7 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart } from './production';
+import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
 import { videoCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
@@ -40,6 +40,7 @@ import type {
   RefImage,
   Resolution,
   Scout,
+  Section,
   Shot,
   Song,
   StageId,
@@ -221,14 +222,12 @@ export function setBrief(p: Project, text: string): Project {
 }
 
 /**
- * The first take says where the video starts. The plan was laid out from the top of the song;
- * here it moves to the artist's start point, with scenes, looks and cutaways in the same order.
+ * The same plan over another part of the song: scenes, looks, shots and cutaways keep their order.
+ * Scene n of the new layout takes the look planned for the same stretch of the old one.
  */
-function placeVideo(p: Project, start: number): Project {
+function layOver(p: Project, range: { start: number; end: number } | undefined): Project {
   const song = p.song;
-  if (!song || !p.length || p.takes.length > 0 || p.partPicked) return p;
-  const range = rangeFor(song, start, p.length);
-  if (JSON.stringify(range) === JSON.stringify(p.range)) return p;
+  if (!song || JSON.stringify(range) === JSON.stringify(p.range)) return p;
   const scened = song.sections.some((s) => s.scene) || isOneTake(p);
   const placed = scened ? withScenes(song, range, isOneTake(p)) : song;
   let looks = p.looks;
@@ -239,7 +238,6 @@ function placeVideo(p: Project, start: number): Project {
     looks = Object.fromEntries(
       placed.sections.map((s) => {
         if (!s.scene) return [s.id, p.looks[s.id] ?? suggested[s.id]];
-        // Scene n of the new layout takes the look planned for the same stretch of the old one.
         const i = after.indexOf(s);
         const from = before[Math.min(before.length - 1, Math.floor((i * before.length) / after.length))];
         return [s.id, (from && p.looks[from.id]) ?? suggested[s.id]];
@@ -248,6 +246,39 @@ function placeVideo(p: Project, start: number): Project {
   }
   // Cutaways are laid out again inside the new range, in the same order.
   return arrangeBroll({ ...p, range, song: placed, looks });
+}
+
+/** Nobody picked the part: the first take says where the video starts. */
+function placeVideo(p: Project, start: number): Project {
+  if (!p.song || !p.length || p.takes.length > 0 || p.partPicked) return p;
+  return layOver(p, rangeFor(p.song, start, p.length));
+}
+
+/** The latest the video can start: a snippet needs its whole length after it, a full song a few bars. */
+export function latestVideoStart(p: Project): number {
+  const song = p.song;
+  if (!song) return 0;
+  const now = videoRange(p);
+  return round(Math.max(0, videoLength(p) === 'full' ? now.end - 4 * barSec(song.bpm) : song.durationSec - (now.end - now.start)));
+}
+
+/**
+ * Before the first take, the artist can slide the whole video to start anywhere in the song. A
+ * snippet keeps its length; a full song runs from there to where it ended. The plan comes along:
+ * the same scenes, places and shots, in the same order.
+ */
+export function moveVideo(p: Project, start: number): Project {
+  const song = p.song;
+  if (!song || p.takes.length > 0 || p.shootLocked || p.job || p.versions?.length) return p;
+  const now = videoRange(p);
+  const at = round(clamp(start, 0, latestVideoStart(p)));
+  const end = videoLength(p) === 'full' ? now.end : round(Math.min(song.durationSec, at + (now.end - now.start)));
+  const whole = at < 0.05 && end > song.durationSec - 0.05;
+  const moved = layOver(p, whole ? undefined : { start: at, end });
+  if (moved === p) return p;
+  const next: Project = { ...moved, partPicked: true };
+  // A full song that starts later can have fewer scenes: the set guides follow.
+  return p.guides?.length && scenesOf(next).length !== p.guides.length ? makeGuides(next) : next;
 }
 
 function placementLine(p: Project): string {
@@ -425,13 +456,18 @@ export function connectLive(p: Project, caps: LiveCaps): Project {
   const looks = Object.fromEntries(Object.entries(p.looks).map(([id, look]) => [id, { ...look, refs: look.refs.slice(0, caps.maxRefs) }]));
   const model = p.broll.ideas.length && !caps.broll.includes(p.broll.ideas[0].model) && caps.broll.length ? caps.broll[0] : undefined;
   const broll = model ? { ...p.broll, ideas: p.broll.ideas.map((i) => ({ ...i, model })) } : p.broll;
-  const next: Project = { ...p, pipeline: 'live', live: caps, switchSettings: settings, looks, broll };
-  const secs = Math.floor(caps.maxFrames / RECORD_FPS);
+  let next: Project = { ...p, pipeline: 'live', live: caps, switchSettings: settings, looks, broll };
   // White label: the artist hears what's on, never whose model it is.
-  const parts = [`Live: the switch is on, up to ${secs} seconds a shot.`];
+  const parts: string[] = [];
+  if (caps.switch === false) {
+    // Nothing gets planned, promised or charged that can't run yet: the video is shot where they are.
+    if (next.backgrounds !== 'real') next = { ...next, backgrounds: 'real', guides: next.guides?.length ? makeGuides({ ...next, backgrounds: 'real' }).guides : next.guides };
+    if (p.backgrounds === 'new') parts.push(`Putting you somewhere new opens in ${caps.switchSoon || 'a few weeks'}, so this one is shot where you are.`);
+  } else parts.push(`Live: the switch is on, up to ${Math.floor(caps.maxFrames / RECORD_FPS)} seconds a shot.`);
   if (caps.broll.length === 0) parts.push('B-roll is not set up on the server yet.');
-  if (caps.director) parts.push('The AI director is on.');
-  return post(next, 'system', parts.join(' '));
+  if (caps.director) parts.push('Your director is live.');
+  // The same studio again (a limit moved, a stage came on) isn't news.
+  return parts.length && p.pipeline !== 'live' ? post(next, 'system', parts.join(' ')) : next;
 }
 
 /** Back to simulated renders, e.g. when the server is disconnected. */
@@ -443,9 +479,9 @@ export function disconnectLive(p: Project): Project {
 /** True when this stage's job runs on the studio server instead of the simulation. */
 export function liveStage(p: Project, stage: StageId): boolean {
   if (p.pipeline !== 'live' || !p.live) return false;
-  if (stage === 'switch') return true;
+  if (stage === 'switch') return p.live.switch !== false;
   if (stage === 'broll') return p.live.broll.length > 0;
-  if (stage === 'looks') return p.live.references;
+  // Each scene's background is painted as the plan locks, one at a time, so there's no job for them here.
   return false;
 }
 
@@ -473,6 +509,25 @@ export interface NewTake {
   scene?: number;
 }
 
+/** How much of a scene a stretch of the song covers, 0 to 1. */
+function sceneShare(scene: { section: Section }, start: number, end: number): number {
+  const { section } = scene;
+  return Math.max(0, Math.min(section.end, end) - Math.max(section.start, start)) / Math.max(0.001, section.end - section.start);
+}
+
+/**
+ * The scene a take is filed under: the one it was shot for, unless it barely touches it and covers
+ * another one instead. Footage brought in with no scene belongs to none: it counts wherever it plays.
+ */
+function sceneForTake(p: Project, start: number, end: number, wanted: number | undefined): number | undefined {
+  const scenes = scenesOf(p);
+  if (wanted === undefined || !scenes[wanted]) return wanted;
+  const own = sceneShare(scenes[wanted], start, end);
+  if (own >= 0.25) return wanted;
+  const best = scenes.map((s) => ({ i: s.index, share: sceneShare(s, start, end) })).sort((a, b) => b.share - a.share)[0];
+  return best && best.share > own ? best.i : wanted;
+}
+
 export function addTake(p: Project, input: NewTake): Project {
   if (!p.song || p.shootLocked) return p;
   const before = p;
@@ -485,7 +540,8 @@ export function addTake(p: Project, input: NewTake): Project {
   const end = clamp(start + input.durationSec, start, song.durationSec);
   if (end - start < 0.5) return before;
   // Shot for a scene: the take keeps the scene's framing, so the cut knows its coverage.
-  const guide = input.scene === undefined ? undefined : p.guides?.[input.scene];
+  const scene = sceneForTake(p, start, end, input.scene);
+  const guide = scene === undefined ? undefined : p.guides?.[scene];
   const planned: TakeAngle | undefined = guide ? (guide.angle === 'low' ? 'Low angle' : guide.framing === 'close' ? 'Close-up' : 'Wide') : undefined;
   const take: Take = {
     id: uid('take'),
@@ -505,11 +561,12 @@ export function addTake(p: Project, input: NewTake): Project {
     lagMs: Math.round(input.lagMs ?? 0),
     sync: input.sync ?? 'clock',
     flag: input.flag,
-    scene: input.scene,
+    scene,
     ...(guide ? { framing: guide.framing } : {}),
   };
   let next: Project = { ...p, takes: [...p.takes, take] };
-  next = post(next, 'director', takeLine(next, take), { stage: 'shoot' });
+  const moved = input.scene !== undefined && scene !== undefined && scene !== input.scene ? ` It covers scene ${scene + 1}, so I filed it there.` : '';
+  next = post(next, 'director', `${takeLine(next, take)}${moved}`, { stage: 'shoot' });
   return withIntro(before, next);
 }
 
@@ -539,7 +596,10 @@ export function removeTake(p: Project, takeId: string): Project {
   if (p.shootLocked || p.job) return p;
   const take = p.takes.find((t) => t.id === takeId);
   if (!take) return p;
-  return post({ ...p, takes: p.takes.filter((t) => t.id !== takeId) }, 'system', `Removed ${take.label.toLowerCase()}.`);
+  const next: Project = { ...p, takes: p.takes.filter((t) => t.id !== takeId) };
+  // A scene with nothing left in it can't stay locked.
+  const locks = Object.fromEntries(Object.entries(p.sceneLocks ?? {}).filter(([i, on]) => on && takesFor(next, Number(i)).length > 0));
+  return post(p.sceneLocks ? { ...next, sceneLocks: locks } : next, 'system', `Removed ${take.label.toLowerCase()}.`);
 }
 
 export function addClip(p: Project, input: Omit<Clip, 'id'>): Project {
@@ -592,7 +652,8 @@ export function coverage(p: Project): number {
 export function finishShooting(p: Project): Project {
   if (p.takes.length === 0 || p.shootLocked || p.job) return p;
   const before = p;
-  let next: Project = { ...p, shootLocked: true };
+  // The retakes lined up for this shoot are done with it.
+  let next: Project = { ...p, shootLocked: true, retakeOrder: undefined };
   next = withIntro(before, next);
   return startJob(next, 'cut', 'Sorting takes and cutting on the beat', 3000);
 }
@@ -611,6 +672,12 @@ const RHYTHMS: [number, number][] = [
 
 /** A take that starts or stops inside a shot never leaves a piece shorter than this. */
 export const MIN_SHOT_SEC = 1;
+
+/**
+ * A take that runs out this close to the end of a shot, with nothing else to cut to, holds its last
+ * frame: half a second of stillness beats a flash of something else.
+ */
+export const HOLD_SEC = 0.5;
 
 /**
  * Cuts the song on the bar grid and picks a take for every shot.
@@ -641,6 +708,9 @@ export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
     const carry = coverageTakes(p, scene.index);
     if (carry.length) carryBySection.set(scene.section.id, new Set(carry.map((t) => t.id)));
   }
+  // Footage picks up right there, or the video is over: a short hold gets us across. Into a longer
+  // stretch with no take, the cut leaves on the beat instead.
+  const goesOn = (t: number) => t >= range.end - 0.05 || p.takes.some((o) => o.start <= t + 0.05 && o.end > t + 0.05);
   for (const whole of song.sections) {
     // Only the part of the song the video covers gets cut.
     const section = { ...whole, start: Math.max(whole.start, range.start), end: Math.min(whole.end, range.end) };
@@ -663,7 +733,9 @@ export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
           if (e <= end - MIN_SHOT_SEC + 1e-6) edges.push(e);
         }
         if (take.end > t + 0.05 && take.end < end - 0.05) {
-          const e = beatDown(covers(take.end, end, take) ? Math.min(take.end, end - MIN_SHOT_SEC) : take.end);
+          const other = covers(take.end, end, take);
+          if (!other && end - take.end <= HOLD_SEC && goesOn(end)) continue;
+          const e = beatDown(other ? Math.min(take.end, end - MIN_SHOT_SEC) : take.end);
           if (e >= t + MIN_SHOT_SEC - 1e-6) edges.push(e);
         }
       }
@@ -673,7 +745,9 @@ export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
         const from = edges[i];
         const to = edges[i + 1];
         const hook = section.kind === 'hook';
-        const covering = p.takes.filter((take) => take.start <= from + 0.05 && take.end >= to - 0.05 && (hook || !take.hookOnly));
+        const reaching = (slack: number) => p.takes.filter((take) => take.start <= from + 0.05 && take.end >= to - slack && (hook || !take.hookOnly));
+        const whole = reaching(0.05);
+        const covering = whole.length || !goesOn(to) ? whole : reaching(HOLD_SEC);
         const carry = carryBySection.get(section.id);
         const pool = carry && covering.some((t) => carry.has(t.id)) ? covering.filter((t) => carry.has(t.id) || t.scene === undefined) : covering;
         const order = hook ? HOOK_ANGLES : VERSE_ANGLES;
@@ -713,14 +787,16 @@ function round(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-/** The plan can still change: nothing has been sent to the switch yet. */
-/** The cut can change until the switch starts. */
-function planOpen(p: Project): boolean {
-  return p.shots.length === 0 && !p.job && p.plates === 'none';
+/**
+ * The cut can change until something is made from it: the switch starts, or the edit is locked. Shot
+ * where you are there's no switch, so any shot can go to another take right up to the locked edit.
+ */
+export function cutOpen(p: Project): boolean {
+  return p.cut.segments.length > 0 && p.shots.length === 0 && !p.job && p.plates === 'none' && !p.final.locked;
 }
 
 export function swapSegmentTake(p: Project, segmentId: string, takeId: string): Project {
-  if (!planOpen(p)) return p;
+  if (!cutOpen(p)) return p;
   const seg = p.cut.segments.find((s) => s.id === segmentId);
   const take = p.takes.find((t) => t.id === takeId);
   if (!seg || !take || take.start > seg.start + 0.05 || take.end < seg.end - 0.05) return p;
@@ -729,7 +805,7 @@ export function swapSegmentTake(p: Project, segmentId: string, takeId: string): 
 
 /** Same takes, a different cut: new rhythm and a new order of angles. */
 export function reshuffleCut(p: Project): Project {
-  if (!planOpen(p) || p.cut.segments.length === 0) return p;
+  if (!cutOpen(p)) return p;
   const seed = p.cut.seed + 1;
   const next: Project = arrangeBroll({ ...p, cut: { ...p.cut, seed, segments: buildCut(p, seed) } });
   return post(next, 'director', `Shuffled. ${cutLine(next)}`, { stage: 'cut' });
@@ -871,7 +947,7 @@ export function setTakeReview(p: Project, takeId: string, review: { verdict: 'ke
   if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
   const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
-  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now } } : t)) };
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) } } : t)) };
   return note ? post(next, 'director', note, { stage: 'shoot', ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
 }
 
@@ -930,7 +1006,7 @@ export function makePlates(p: Project): Project {
   const sections = p.song?.sections ?? [];
   if (p.job || !p.planApproved || p.plates !== 'none' || !sections.every((s) => p.looks[s.id])) return p;
   if (p.pipeline === 'live' && !liveStage(p, 'looks')) {
-    // No reference generator on the server: SwitchX works from the prompts and the artist's own images.
+    // The backgrounds were painted and locked with the plan: the switch works from those and the prompts.
     return startSwitch({ ...p, plates: 'approved' });
   }
   return startJob(p, 'looks', 'Building a reference frame for each look', 3200, liveStage(p, 'looks'));
@@ -1226,15 +1302,6 @@ export function isSubscribed(plan: PlanId): boolean {
 const RES_RANK: Record<Resolution, number> = { '720p': 0, '1080p': 1, '1440p': 2, '4K': 3 };
 
 /**
- * Credits an export costs.
- * - A new video: 1 credit, and 1 more for 1440p or 4K (they finish on the studio server with a
- *   Topaz upscale) unless the plan is Premium, which includes them.
- * - Max detail (Topaz Starlight) at 1440p or 4K: 1 more on every export and every plan.
- * - A touch-up, once the video has a version: free on a plan. The only exception is taking a video
- *   bigger than it has been on Standard, which still costs the upscale credit once. Without a plan,
- *   a touch-up costs what a new export does.
- */
-/**
  * A video shot where you are costs half: no switch, so it's much cheaper to make. At $79 a credit
  * that's about $40 a video, low enough to make one for every song, and the switch is the step up.
  */
@@ -1274,13 +1341,13 @@ export function exportVideo(p: Project, cost = exportCost(p), opts: { external?:
   const label = `Rendering ${n === 1 ? 'your video' : `${n} formats`} in ${p.exportState.resolution}`;
   // From now on the video's own price is paid: a touch-up only pays for switched minutes it adds.
   const creditsPaid = Math.max(p.creditsPaid ?? 0, videoCredits(p));
-  return startJob({ ...p, creditsPaid, exportState: { ...p.exportState, creditsCharged: cost } }, 'export', label, 4200, opts.external);
+  return startJob({ ...p, creditsPaid, exportState: { ...p.exportState, creditsCharged: cost, paidBefore: p.creditsPaid } }, 'export', label, 4200, opts.external);
 }
 
 // ---------- Ideas and chat ----------
 
-export function addUserMessage(p: Project, text: string): Project {
-  return post(p, 'user', text);
+export function addUserMessage(p: Project, text: string, extra: Partial<Message> = {}): Project {
+  return post(p, 'user', text, extra);
 }
 
 export function addDirectorMessage(p: Project, text: string, extra: Partial<Message> = {}): Project {
@@ -1396,13 +1463,13 @@ export function finishJob(p: Project): Project {
   return completeJob({ ...p, job: { ...p.job, progress: 1 } }, p.job);
 }
 
-/** Stops the running job without results, with a line from the director about what went wrong. */
 /** A signed-in artist's export couldn't be settled with the studio: nothing rendered, nothing was charged. */
 export function exportNotSettled(p: Project): Project {
   if (p.job) return p;
   return post(p, 'director', "I couldn't reach the studio to settle this video, so nothing was charged. Check your connection and export again.", { stage: 'export' });
 }
 
+/** Stops the running job without results, with a line from the director about what went wrong. */
 export function failJob(p: Project, why: string): Project {
   if (!p.job) return p;
   // A provider's own error can name it; the artist only hears what happened.
@@ -1410,7 +1477,8 @@ export function failJob(p: Project, why: string): Project {
   const stage = p.job.stage;
   let next: Project = { ...p, job: undefined };
   if (stage === 'switch') next = { ...next, shots: next.shots.map((s) => (s.status === 'queued' || s.status === 'rendering' ? { ...s, status: 'failed' as const, error: reason } : s)) };
-  if (stage === 'export') next = { ...next, exportState: { ...next.exportState, creditsCharged: 0 } };
+  // The credits go back to the artist, so the video isn't paid for either.
+  if (stage === 'export') next = { ...next, creditsPaid: next.exportState.paidBefore, exportState: { ...next.exportState, creditsCharged: 0, paidBefore: undefined } };
   return post(next, 'director', `That didn't go through: ${reason}`, { stage });
 }
 

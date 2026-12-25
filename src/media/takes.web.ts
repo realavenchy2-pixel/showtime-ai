@@ -16,11 +16,12 @@ const MAX_SYNC_BYTES = 350 * 1024 * 1024;
  * Saves a take that was just recorded.
  * `clockSongStartSec` is where the song was when the first frame was written, by the recorder's clock.
  * When the mic heard the song, the take is lined up by ear instead, which also removes speaker lag.
+ * On headphones the mic hears nothing, so what the browser says they add (`headphoneLagSec`) comes off the clock.
  */
-export async function saveRecording(raw: RawRecording, song: Song, clockSongStartSec: number, still: { thumb?: string; brightness?: number }): Promise<Recording> {
+export async function saveRecording(raw: RawRecording, song: Song, clockSongStartSec: number, still: { thumb?: string; brightness?: number }, headphoneLagSec = 0): Promise<Recording> {
   const mediaId = await saveMedia(raw.blob, 'take');
-  let songStartSec = clockSongStartSec;
-  let lagMs = 0;
+  let songStartSec = clockSongStartSec - headphoneLagSec;
+  let lagMs = Math.round(headphoneLagSec * 1000);
   let sync: Recording['sync'] = 'clock';
   if (raw.heard && raw.heard.pcm.length > raw.heard.sampleRate * 3) {
     try {

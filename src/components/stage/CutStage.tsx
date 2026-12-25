@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Play, Shuffle } from '@/components/icons';
-import { cutLine, lockCut, reshuffleCut, swapSegmentTake } from '@/engine/actions';
+import { cutLine, cutOpen, lockCut, reshuffleCut, swapSegmentTake } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { CutSegment, Project } from '@/engine/types';
@@ -16,7 +16,7 @@ import { SectionTitle } from '../Screen';
 import { T } from '../T';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
 
-/** Stage 3: the takes cut to the beat. Every shot can be played and handed to another take. */
+/** Stage 4: the takes cut to the beat. Every shot can be played and handed to another take. */
 export function CutStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const [selected, setSelected] = useState<string | null>(null);
@@ -24,8 +24,7 @@ export function CutStage({ project }: { project: Project }) {
   const song = project.song;
   const segments = project.cut.segments;
   const takes = new Map(project.takes.map((t) => [t.id, t]));
-  // The cut can change until the plan runs and shots go to the switch.
-  const open = !project.planApproved && project.shots.length === 0 && !project.job;
+  const open = cutOpen(project);
   const working = project.job?.stage === 'cut';
   const current = segments.find((s) => s.id === selected);
   const options = current ? project.takes.filter((t) => t.start <= current.start + 0.05 && t.end >= current.end - 0.05 && (!t.hookOnly || song?.sections.find((s) => s.id === current.sectionId)?.kind === 'hook')) : [];
@@ -33,6 +32,12 @@ export function CutStage({ project }: { project: Project }) {
   const play = (seg: CutSegment) => {
     setSelected(seg.id);
     setCue((c) => ({ time: seg.start, key: (c?.key ?? 0) + 1, play: true, until: seg.end }));
+  };
+
+  const shuffle = () => {
+    haptic.select();
+    setSelected(null);
+    apply(project.id, reshuffleCut);
   };
 
   return (
@@ -43,18 +48,12 @@ export function CutStage({ project }: { project: Project }) {
         working ? (
           <JobBar project={project} />
         ) : segments.length && !project.cut.locked ? (
-          <Button label="Lock the cut" onPress={() => apply(project.id, lockCut)} />
-        ) : open && segments.length ? (
-          <Button
-            label="Shuffle the cut"
-            variant="secondary"
-            icon={Shuffle}
-            onPress={() => {
-              haptic.select();
-              setSelected(null);
-              apply(project.id, reshuffleCut);
-            }}
-          />
+          <>
+            <Button label="Lock the cut" onPress={() => apply(project.id, lockCut)} />
+            {open ? <Button label="Shuffle the cut" variant="quiet" icon={Shuffle} onPress={shuffle} /> : null}
+          </>
+        ) : open ? (
+          <Button label="Shuffle the cut" variant="secondary" icon={Shuffle} onPress={shuffle} />
         ) : (
           <WrappedNote text={segments.length ? 'The cut is locked in. Tap Cut on the slate to go back and change it.' : 'The cut shows up here once the shoot is wrapped.'} />
         )

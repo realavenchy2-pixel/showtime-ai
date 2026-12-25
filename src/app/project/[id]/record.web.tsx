@@ -1,24 +1,26 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { TakeVerdict } from '@/components/director/TakeVerdict';
 import { useProCamera } from '@/components/record/proCamera';
 import { RecorderChrome, type RecorderPhase } from '@/components/record/RecorderChrome';
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { CAMERA_LOOKS, cameraLook, cssFilter } from '@/engine/cameraLooks';
-import { recordLabel, setCameraLook } from '@/engine/production';
+import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
 import { playShutter } from '@/lib/shutter';
 import type { Song } from '@/engine/types';
+import { stayAwake } from '@/lib/awake';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
 import { pauseCall, resumeCall } from '@/live/call';
-import { reviewTake } from '@/live/session';
+import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
-import { audioContext, playPrimed, primeElement, scheduleClick, songPeaks, songUrl } from '@/media/audio.web';
+import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
 import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
 import { saveRecording } from '@/media/takes.web';
 import { color } from '@/theme/tokens';
@@ -31,6 +33,9 @@ const DENIED = {
   title: 'Camera access is off',
   body: 'Allow the camera and microphone for this site in your browser, then open the recorder again. The mic is only used to line your take up with the song.',
 };
+
+/** How long the camera keeps rolling after the song gets to the end of the take. Under a second, so it never reaches the next shot. */
+const TAIL_MS = 700;
 
 function waitUntil(ac: AudioContext, at: number, cancelled: () => boolean): Promise<void> {
   return new Promise((resolve) => {
@@ -65,11 +70,14 @@ export default function RecordScreen() {
   const [peaks, setPeaks] = useState<number[] | undefined>(project?.song?.peaks);
   const [listening, setListening] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
+  /** The take the director is looking at, with what they thought of it on screen. */
+  const [watched, setWatched] = useState<{ takeId: string; watching: boolean }>();
 
+  const window = useWindowDimensions();
   const song = project?.song;
-  const take = useTakeRange(project, sceneIndex);
+  const take = useTakeRange(project, sceneIndex, (fn) => project && apply(project.id, fn));
   const { from, to } = take;
-  const listenUntil = take.bounds.end;
+  const songEnd = song?.durationSec ?? 0;
   const n = project?.takes.length ?? 0;
   const pro = useProCamera({
     videoRef,
@@ -80,6 +88,9 @@ export default function RecordScreen() {
     elapsedSec: Math.max(0, songTime - from),
     hidden: phase === 'opening' || phase === 'blocked',
   });
+
+  // A phone that locks itself mid-take loses the take.
+  useEffect(() => stayAwake('record'), []);
 
   // The director's call steps aside while the camera rolls (the recorder needs the mic and the song
   // plays), and comes back after, saying whatever it noticed about the takes.
@@ -124,10 +135,9 @@ export default function RecordScreen() {
   // The song, loaded and ready before the first take. Keyed on the audio, so placing the video doesn't reload it.
   const audioId = song?.audioId;
   const source = song?.source;
-  const savedPeaks = song?.peaks;
   useEffect(() => {
     if (!audioId || !source) return;
-    const track = { audioId, source, peaks: savedPeaks } as Song;
+    const track = { audioId, source } as Song;
     let live = true;
     const audio = new Audio();
     audio.preload = 'auto';
@@ -135,8 +145,9 @@ export default function RecordScreen() {
     void songUrl(track).then((url) => {
       if (live && url) audio.src = url;
     });
-    void songPeaks(track)
-      .then((p) => live && setPeaks(p))
+    // The rough waveform shows right away; the close-up one takes over once the song is decoded.
+    void songWave(track)
+      .then((p) => live && p.length && setPeaks(p))
       .catch(() => {});
     return () => {
       live = false;
@@ -145,7 +156,7 @@ export default function RecordScreen() {
       audio.load();
       audioRef.current = null;
     };
-  }, [audioId, source, savedPeaks]);
+  }, [audioId, source]);
 
   const stop = async () => {
     const session = sessionRef.current;
@@ -160,26 +171,46 @@ export default function RecordScreen() {
       const raw = await session.stop();
       // Where the song was when the first frame was written, by the recorder's clock.
       const clockStart = median(take.samples) ?? take.from;
-      const rec = await saveRecording(raw, song, clockStart, still);
+      const rec = await saveRecording(raw, song, clockStart, still, outputLag());
       apply(project.id, (p) => addRecorded(p, rec, take.from, false, sceneIndex));
       haptic.success();
-      showToast(`Take ${n + 1} saved and lined up with the song`);
       // The director watches it and says keep it or run it back.
-      const saved = useApp.getState().projects[project.id]?.takes.at(-1);
-      if (saved) void reviewTake(project.id, saved.id);
+      const latest = useApp.getState().projects[project.id];
+      const saved = latest?.takes.at(-1);
+      if (saved && directorCanSee(latest)) {
+        setWatched({ takeId: saved.id, watching: true });
+        void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));
+      } else showToast(`Take ${n + 1} saved and lined up with the song`);
     } catch {
       showToast('That take could not be saved. Try again.');
     }
     setPhase('idle');
   };
+  /** Since when the song has been stopped mid-take (a call came in, headphones came out). */
+  const quietSince = useRef(0);
+  /** Since when the take has been past its end. */
+  const overSince = useRef(0);
   const onTick = useEffectEvent(() => {
     const audio = audioRef.current;
     const take = takeRef.current;
     if (!audio || !take) return;
     const t = audio.currentTime;
     setSongTime(t);
+    if (audio.paused && !audio.ended) {
+      quietSince.current ||= performance.now();
+      // Try once to pick it back up; if the phone keeps the song stopped, save what we have.
+      if (performance.now() - quietSince.current > 900) return void stop();
+      void audio.play().catch(() => {});
+    } else {
+      quietSince.current = 0;
+    }
     if (take.samples.length < 12 && !audio.paused && t > take.from) take.samples.push(t - (performance.now() - take.startedPerf) / 1000);
-    if (t >= to - 0.03 || audio.ended) void stop();
+    // The camera rolls a moment past the end: the artist hears the song a little late (more so on
+    // Bluetooth), so the last bar is still being performed when the song gets there.
+    if (t >= to - 0.03 || audio.ended) {
+      overSince.current ||= performance.now();
+      if (performance.now() - overSince.current >= TAIL_MS) void stop();
+    }
   });
 
   useEffect(() => {
@@ -193,7 +224,7 @@ export default function RecordScreen() {
     const audio = audioRef.current;
     if (!audio) return;
     setSongTime(audio.currentTime);
-    if (audio.paused || audio.currentTime >= listenUntil - 0.03) {
+    if (audio.paused || audio.currentTime >= songEnd - 0.03) {
       audio.pause();
       setListening(false);
     }
@@ -213,7 +244,7 @@ export default function RecordScreen() {
   const scrub = (t: number) => {
     const audio = audioRef.current;
     if (!audio || phase !== 'idle') return;
-    const at = Math.max(take.bounds.start, Math.min(listenUntil - 0.5, t));
+    const at = Math.max(0, Math.min(songEnd - 0.5, t));
     setSongTime(at);
     const now = performance.now();
     if (now - lastSeek.current > 45) {
@@ -256,6 +287,7 @@ export default function RecordScreen() {
     const audio = audioRef.current;
     if (!session || !audio || phase !== 'idle') return;
     setListening(false);
+    setWatched(undefined);
     const run = (runRef.current += 1);
     const cancelled = () => runRef.current !== run;
     const ac = audioContext();
@@ -299,10 +331,28 @@ export default function RecordScreen() {
     try {
       await playPrimed(audio);
     } catch {
-      showToast('The song could not start. Check that this tab is allowed to play sound.');
+      // A take with no song can't be lined up, so nothing is kept.
+      takeRef.current = null;
+      await session.stop().catch(() => undefined);
+      showToast('The song could not start. Check that this tab is allowed to play sound, then record again.');
+      setPhase('idle');
+      return;
     }
+    quietSince.current = 0;
+    overSince.current = 0;
     haptic.confirm();
     setPhase('recording');
+  };
+
+  /** Called off during the count-in: nothing was recorded. */
+  const cancel = () => {
+    if (phase !== 'countin') return;
+    runRef.current += 1;
+    takeRef.current = null;
+    audioRef.current?.pause();
+    if (sessionRef.current?.recording) void sessionRef.current.stop().catch(() => undefined);
+    haptic.select();
+    setPhase('idle');
   };
 
   const flip = async () => {
@@ -312,81 +362,115 @@ export default function RecordScreen() {
       await session.flip();
       setFacing(session.facing);
     } catch {
-      showToast('This device has one camera.');
+      showToast("The other camera didn't open, so you're still on this one.");
     }
   };
 
+  // Held the wrong way, the sides of the picture get cropped off to fit: say so before the take.
+  const tall = project.formats[0] === '9:16' || project.formats[0] === '4:5';
+  const handheld = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  const turn =
+    handheld && window.width !== window.height && tall !== window.height > window.width
+      ? tall
+        ? "Turn your phone upright. This one's vertical."
+        : "Turn your phone sideways. This one's wide. If the picture doesn't turn with it, switch off your phone's rotation lock."
+      : undefined;
+  const seen = watched && phase === 'idle' ? project.takes.find((t) => t.id === watched.takeId) : undefined;
+  const seenN = seen ? (sceneIndex === undefined ? seen.n : project.takes.filter((t) => t.scene === seen.scene).findIndex((t) => t.id === seen.id) + 1) : 0;
+
   return (
-    <RecorderChrome
-      phase={phase}
-      beat={beat}
-      song={song}
-      songTime={songTime}
-      from={from}
-      to={to}
-      takes={project.takes}
-      planned={project.takePlan[n]}
-      placing={take.placing}
-      custom={take.custom}
-      video={take.placing ? undefined : take.bounds}
-      peaks={peaks}
-      blocked={blocked}
-      listening={listening}
-      onListen={phase === 'blocked' ? undefined : listen}
-      onFromTop={() => {
-        stopListening();
-        take.fromTop();
-      }}
-      onScrub={scrub}
-      onStartAt={(t) => {
-        // Let go: that's the start. The song keeps playing from there so you hear it.
-        const audio = audioRef.current;
-        if (audio && !audio.paused) audio.currentTime = Math.max(take.bounds.start, Math.min(listenUntil - 0.5, t));
-        take.startFrom(t);
-        haptic.select();
-      }}
-      onStartHere={() => {
-        const t = audioRef.current?.currentTime ?? songTime;
-        stopListening();
-        take.startHere(t);
-        haptic.select();
-      }}
-      onRecord={() => void record()}
-      onStop={() => void stop()}
-      onFlip={phase === 'blocked' ? undefined : () => void flip()}
-      onClose={() => goBack(`/project/${project.id}`)}
-      sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
-      lookLabel={cameraLook(project.cameraLook).name}
-      onLook={() => {
-        const i = CAMERA_LOOKS.findIndex((l) => l.id === cameraLook(project.cameraLook).id);
-        const next = CAMERA_LOOKS[(i + 1) % CAMERA_LOOKS.length];
-        apply(project.id, (p) => setCameraLook(p, next.id));
-        haptic.select();
-        playShutter();
-      }}
-      viewfinder={pro.viewfinder}
-      status={pro.status}
-      tools={pro.tools}
-      readout={pro.readout}>
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        autoPlay
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          // Pro mode shows the whole recorded frame, the way a camera monitor does.
-          objectFit: pro.fit,
-          background: '#000',
-          // A selfie preview reads like a mirror; the saved take is not flipped.
-          transform: facing === 'user' ? 'scaleX(-1)' : undefined,
-          // The camera look, live. The take itself is saved ungraded.
-          filter: cssFilter(project.cameraLook),
+    <View style={{ flex: 1 }}>
+      <RecorderChrome
+        phase={phase}
+        beat={beat}
+        song={song}
+        songTime={songTime}
+        from={from}
+        to={to}
+        takes={project.takes}
+        planned={project.takePlan[n]}
+        first={take.first}
+        latest={take.latest}
+        endOf={take.endOf}
+        scenes={take.scenes}
+        presets={take.presets}
+        note={take.note}
+        turn={turn}
+        peaks={peaks}
+        blocked={blocked}
+        listening={listening}
+        onListen={phase === 'blocked' ? undefined : listen}
+        onSlide={scrub}
+        onStartAt={(t) => {
+          const at = take.startFrom(t);
+          // The song keeps playing from the exact spot the take starts, so you hear it.
+          const audio = audioRef.current;
+          if (audio && !audio.paused) audio.currentTime = at;
+          setSongTime(at);
+          haptic.select();
+          return at;
         }}
-      />
-    </RecorderChrome>
+        onPreset={(t) => {
+          take.startExact(t);
+          const audio = audioRef.current;
+          if (audio && !audio.paused) audio.currentTime = t;
+          setSongTime(t);
+          haptic.select();
+        }}
+        onTrimStart={(t) => {
+          take.trimStart(t);
+          haptic.select();
+        }}
+        onTrimEnd={(t) => {
+          take.trimEnd(t);
+          haptic.select();
+        }}
+        onStartHere={() => {
+          const t = audioRef.current?.currentTime ?? songTime;
+          stopListening();
+          take.startHere(t);
+          haptic.select();
+        }}
+        onCancel={cancel}
+        onRecord={() => void record()}
+        onStop={() => void stop()}
+        onFlip={phase === 'blocked' ? undefined : () => void flip()}
+        onClose={() => goBack(`/project/${project.id}`)}
+        sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
+        lookLabel={cameraLook(project.cameraLook).name}
+        onLook={() => {
+          const i = CAMERA_LOOKS.findIndex((l) => l.id === cameraLook(project.cameraLook).id);
+          const next = CAMERA_LOOKS[(i + 1) % CAMERA_LOOKS.length];
+          apply(project.id, (p) => setCameraLook(p, next.id));
+          haptic.select();
+          playShutter();
+        }}
+        viewfinder={pro.viewfinder}
+        status={pro.status}
+        tools={pro.tools}
+        readout={pro.readout}>
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          autoPlay
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            // Pro mode shows the whole recorded frame, the way a camera monitor does.
+            objectFit: pro.fit,
+            background: '#000',
+            // A selfie preview reads like a mirror; the saved take is not flipped.
+            transform: facing === 'user' ? 'scaleX(-1)' : undefined,
+            // The camera look, live. The take itself is saved ungraded.
+            filter: cssFilter(project.cameraLook),
+          }}
+        />
+      </RecorderChrome>
+      {seen ? <TakeVerdict take={seen} n={seenN} watching={!!watched?.watching} onUse={() => goBack(`/project/${project.id}`)} onAgain={() => setWatched(undefined)} /> : null}
+    </View>
   );
 }

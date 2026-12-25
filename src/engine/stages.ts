@@ -138,6 +138,14 @@ export function trackerView(p: Project): TrackerView {
   };
 }
 
+/** The step before the one the artist is on, to go back to. Skipped steps don't count. */
+export function previousStage(p: Project): StageDef | undefined {
+  const stages = stagesFor(p);
+  const current = currentStage(p);
+  const at = current ? stages.findIndex((s) => s.id === current.id) : stages.length;
+  return stages.slice(0, Math.max(0, at)).reverse().find((s) => !isSkipped(p, s.id));
+}
+
 /** Later stages that will have to be redone if the artist goes back to `id`. */
 export function stagesToRedo(p: Project, id: StageId): StageDef[] {
   const from = STAGE_BY_ID[id].n;

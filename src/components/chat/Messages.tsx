@@ -1,4 +1,4 @@
-import { Check, Clapperboard } from '@/components/icons';
+import { Check } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
 import { videoRange } from '@/engine/actions';
@@ -9,26 +9,30 @@ import { shootTimeline } from '@/engine/production';
 import { FRAMING_NAME } from '@/engine/shots';
 import type { AttachmentKind, Message, Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
+import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
+import { DirectorAvatar } from '../director/DirectorAvatar';
 import { Frame } from '../Frame';
 import { MediaImage } from '../MediaImage';
+import { Press } from '../Press';
 import { T } from '../T';
 
-export function DirectorLine({ message, project, showAvatar }: { message: Message; project: Project; showAvatar: boolean }) {
+export function DirectorLine({ message, project, showAvatar, onFace }: { message: Message; project: Project; showAvatar: boolean; onFace?: () => void }) {
+  const director = useDirector();
   return (
     <View style={styles.director}>
       <View style={styles.avatarSlot}>
         {showAvatar ? (
-          <View style={styles.avatar} accessibilityLabel="Director">
-            <Clapperboard size={15} color={color.chalk} strokeWidth={2} />
-          </View>
+          <Press onPress={onFace} disabled={!onFace} hitSlop={6} accessibilityLabel={director ? `${director.name}. Change your director` : 'Your director'}>
+            <DirectorAvatar size={32} />
+          </Press>
         ) : null}
       </View>
       <View style={styles.directorBody}>
         {showAvatar ? (
           <T v="micro" c="ash">
-            Director
+            {`${director?.name ?? 'Director'}${message.call ? ', on the call' : ''}`}
           </T>
         ) : null}
         <T v="body">{message.text}</T>
@@ -250,17 +254,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.xs,
   },
   avatarSlot: {
-    width: 30,
-  },
-  avatar: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: color.flat,
-    borderWidth: 1,
-    borderColor: color.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 32,
   },
   directorBody: {
     flex: 1,

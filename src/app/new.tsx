@@ -1,58 +1,68 @@
-import { priceLine } from '@/engine/pricing';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { DirectorAvatar } from '@/components/director/DirectorAvatar';
+import { DirectorCard } from '@/components/director/DirectorCard';
+import { useTalk } from '@/components/director/useTalk';
+import { FormatPick } from '@/components/FormatPick';
 import { ChevronRight, Video } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { Header, Screen } from '@/components/Screen';
 import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongForm';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
-import { quickBrief, quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
+import { priceLine } from '@/engine/pricing';
+import { quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
-import { shortOfCredits, useFreeVideo } from '@/live/account';
-import { callSupported, startCall } from '@/live/call';
-import { savedDirector } from '@/live/callState';
-import { goLive, lockPlan, useDirectorFace } from '@/live/session';
+import { lockQuickPlan } from '@/lib/quickLock';
+import { shortOfCredits, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
+import { moveCallTo } from '@/live/call';
+import { useDirector } from '@/live/cast';
+import { goLive } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
 /**
  * New video: the song, then one tap. The director listens and proposes the video (the strongest
- * 30 seconds, in scenes); the artist picks where it happens, and lands on the shoot with every
- * scene planned. Planning it by hand, or talking it through with the director first, is a tap away.
+ * 30 seconds, in scenes); the artist picks the format and where it happens, and lands on the shoot
+ * with every scene planned. Planning it by hand, or talking it through with the director first, is a
+ * tap away.
  */
 export default function NewVideoScreen() {
   const createProject = useApp((s) => s.createProject);
   const apply = useApp((s) => s.apply);
-  // Vertical first: most artists post to TikTok and Reels. The other frame still exports.
-  const [choice, setChoice] = useState<SongChoice>({ formats: ['9:16', '16:9'] });
-  const vertical = choice.formats[0] === '9:16';
-  const frame = (v: boolean) => {
-    haptic.select();
-    setChoice((c) => ({ ...c, formats: v ? ['9:16', '16:9'] : ['16:9', '9:16'] }));
-  };
+  // Vertical first: most artists post to TikTok and Reels.
+  const [choice, setChoice] = useState<SongChoice>({ formats: ['9:16'] });
   const freeVideo = useFreeVideo();
-  const hasFace = useDirectorFace() && callSupported();
+  const owner = useOwner();
+  const needsAccount = useNeedsAccount();
+  const opens = useSwitchOpens();
+  const director = useDirector();
+  const { can, onCall, talk } = useTalk();
   const song = choice.song;
   const pitch = song ? quickPitch(song) : undefined;
   // The free first video is shot where you are; otherwise the switch is what people come for.
-  const recommended: QuickWhere = freeVideo ? 'real' : 'new';
+  const recommended: QuickWhere = freeVideo || opens ? 'real' : 'new';
 
   const create = (path: 'ai' | 'vision') => {
     if (!songChoiceReady(choice)) return undefined;
     const id = createProject({ song: choice.song, formats: choice.formats, path, approveEachStep: false });
     goLive(id);
+    // They were already talking: the director keeps going, about this video now.
+    moveCallTo(id);
     return id;
   };
+  /** Making it for real takes an account. Their song and picks are saved first, so nothing is asked twice. */
+  const signIn = (back: string) => router.replace(`/signin?next=${encodeURIComponent(back)}`);
 
   const go = (where: QuickWhere) => {
     const id = create('ai');
     if (!id) return;
     haptic.confirm();
     apply(id, (p) => quickSetup(p, where));
+    if (needsAccount) return signIn(`/project/${id}?go=1`);
     const latest = useApp.getState().projects[id];
     router.replace(`/project/${id}`);
     if (!latest) return;
@@ -62,106 +72,99 @@ export default function NewVideoScreen() {
       router.push('/paywall');
       return;
     }
-    lockPlan(id, { brief: quickBrief(latest), length: 'snippet', places: '' });
+    lockQuickPlan(id);
   };
 
   const planMyself = () => {
     const id = create('vision');
     if (!id) return;
     haptic.select();
+    if (needsAccount) return signIn(`/project/${id}`);
     router.replace(`/project/${id}`);
   };
 
   const callFirst = () => {
     const id = create('ai');
     if (!id) return;
-    haptic.select();
-    const pick = savedDirector();
-    // Started inside the tap so the browser lets the director's voice play.
-    if (pick) void startCall(id, pick.castId);
-    router.replace(pick ? `/project/${id}` : `/project/${id}?pick=1`);
+    // Started inside the tap, so the browser lets the director's voice play.
+    talk(id);
+    if (!needsAccount) router.replace(`/project/${id}`);
   };
 
   const option = (where: QuickWhere) => {
+    const closed = where === 'new' ? opens : undefined;
     const on = where === recommended;
     const title = where === 'real' ? 'Shoot it where I am' : 'Put me somewhere new';
-    const detail = where === 'real' ? 'Your room, your block, your car, cut on the beat. No switch.' : 'Shoot in any room. I switch you into rooftops, stages, anywhere.';
-    const price = where === 'real' ? (freeVideo ? 'Free' : '½ credit') : '1 credit';
+    const detail = where === 'real' ? 'Your room, your block, your car, cut on the beat.' : closed ? `Rooftops, stages, anywhere, from any room. Opens in ${closed}.` : 'Shoot in any room. I switch you into rooftops, stages, anywhere.';
+    const price = owner ? '' : where === 'real' ? (freeVideo ? 'Free' : '½ credit') : closed ? 'Soon' : '1 credit';
     return (
       <Press
         key={where}
         onPress={() => go(where)}
+        disabled={!!closed}
         scaleTo={0.98}
         style={[styles.option, on ? styles.optionOn : styles.optionOff]}
         accessibilityRole="button"
-        accessibilityLabel={`${title}. ${detail} ${price}.`}>
+        accessibilityLabel={`${title}. ${detail} ${price}`}>
         <View style={styles.flex}>
-          <T v="label" c={on ? 'ink' : 'chalk'}>
+          <T v="label" c={on ? 'ink' : closed ? 'smoke' : 'chalk'}>
             {title}
           </T>
-          <T v="caption" c={on ? 'ink' : 'smoke'}>
+          <T v="caption" c={on ? 'ink' : closed ? 'ash' : 'smoke'}>
             {detail}
           </T>
         </View>
-        <T v="callout" c={on ? 'ink' : 'chalk'}>
-          {price}
-        </T>
-        <ChevronRight size={18} color={on ? color.ink : color.smoke} />
+        {price ? (
+          <T v="callout" c={on ? 'ink' : closed ? 'ash' : 'chalk'}>
+            {price}
+          </T>
+        ) : null}
+        {closed ? null : <ChevronRight size={18} color={on ? color.ink : color.smoke} />}
       </Press>
     );
   };
 
   return (
     <Screen header={<Header title="New video" close />}>
+      {pitch ? null : <DirectorCard line="Bring me the song. I listen to it first, then we plan the whole video together." />}
       <SongForm value={choice} onChange={setChoice} />
       {pitch ? (
         <View style={styles.plan}>
-          <T v="micro" c="accentText">
-            {"Your director's plan"}
-          </T>
-          <T v="body">{pitch.line}</T>
-          <T v="heading">How will people watch it?</T>
-          <View style={styles.frames} accessibilityRole="radiogroup">
-            {[true, false].map((v) => (
-              <Press key={String(v)} onPress={() => frame(v)} style={[styles.frame, vertical === v && styles.frameOn]} accessibilityRole="radio" accessibilityState={{ selected: vertical === v }} accessibilityLabel={v ? 'Vertical, for TikTok and Reels' : 'Wide, for YouTube'}>
-                <T v="callout">{v ? 'Vertical' : 'Wide'}</T>
-                <T v="caption" c="smoke">
-                  {v ? 'TikTok · Reels' : 'YouTube'}
-                </T>
-              </Press>
-            ))}
+          <View style={styles.pitch}>
+            <DirectorAvatar size={44} />
+            <View style={styles.flex}>
+              <T v="micro" c="accentText">
+                {director ? `${director.name}'s plan` : "Your director's plan"}
+              </T>
+              <T v="body">{pitch.line}</T>
+            </View>
           </View>
+          <FormatPick value={choice.formats[0]} onChange={(f) => setChoice((c) => ({ ...c, formats: [f] }))} />
           <T v="heading">Where does it happen?</T>
           {option(recommended)}
           {option(recommended === 'real' ? 'new' : 'real')}
           <T v="caption" c="ash">
-            You can change any of it before you shoot, and make it the full song after.
+            {needsAccount ? 'Next you sign in, so your free video is yours. You can change any of this before you shoot.' : 'You can change any of it before you shoot, and make it the full song after.'}
           </T>
-          {hasFace ? <Button label="Talk it through with your director" variant="secondary" icon={Video} onPress={callFirst} /> : null}
+          {can && !onCall ? <Button label={`Talk it through with ${director?.name.split(' ')[0] ?? 'your director'}`} variant="secondary" icon={Video} onPress={callFirst} /> : null}
           <Button label="I'll plan it myself" variant="quiet" onPress={planMyself} />
         </View>
-      ) : (
-        <T v="caption" c="ash">
-          The director listens to your song first, then plans the whole video with you.
-        </T>
-      )}
+      ) : null}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  frames: { flexDirection: 'row', gap: space.s },
-  frame: { flex: 1, minHeight: 56, padding: space.m, borderRadius: radius.m, borderWidth: 1, borderColor: color.hairline, gap: 2 },
-  frameOn: { borderColor: color.chalk, backgroundColor: color.flat },
   plan: {
-    gap: space.m,
+    gap: space.l,
     padding: space.l,
     borderRadius: radius.l,
     backgroundColor: color.curtain,
     borderWidth: 1,
     borderColor: color.hairline,
   },
+  pitch: { flexDirection: 'row', gap: space.m, alignItems: 'flex-start' },
   option: {
     flexDirection: 'row',
     alignItems: 'center',

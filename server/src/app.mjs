@@ -14,8 +14,11 @@
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
 //   POST /v1/director/review        a take just landed: Claude looks at frames of it, keep it or run it back
-//   GET  /v1/director/cast          the directors an artist can pick (name and face)
+//   POST /v1/director/live          one turn of a call, streamed line by line so the director talks right away
+//   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
 //   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
+//   POST /v1/director/call/end      the call is over: how long it really ran
+//   GET  /v1/checkup                the owner only: does every service work, and is it paid for
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
@@ -33,13 +36,17 @@
 //   POST /v1/billing/checkout       a Stripe Checkout page for a plan or a credit pack
 //   POST /v1/billing/portal         the artist's Stripe billing page for their plan
 //
-// Who may call the rest: the access code (header `x-showtime-key`, SHOWTIME_APP_KEY) for the owner
-// and testers, or a signed-in artist (`authorization: Bearer <session>`). For an artist, the heavy
-// steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named in
-// `x-showtime-project` the first time, 1 credit or half for a video shot where they are
-// (`x-showtime-real: 1`, which then can't use the switch); the light steps (song read, director,
-// downloads) need an account that has paid for something. With no access code and no database the
-// server is open, for local development.
+// The switch opens when SWITCH is "on" (and its key is set). Until then nothing can be charged for it and
+// the app says when it opens (SWITCH_WHEN, "early January"). Everything else runs live without it.
+//
+// Who may call the rest (all of it signed in with `authorization: Bearer <session>` unless said):
+//   - testers and the owner with the access code (header `x-showtime-key`, SHOWTIME_APP_KEY)
+//   - the owner signed in with an email in OWNER_EMAILS: full access, never charged
+//   - an artist. The heavy steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named
+//     in `x-showtime-project` the first time: 1 credit, or half for a video shot where they are
+//     (`x-showtime-real: 1`, which then can't use the switch). The light steps (song read, director,
+//     downloads) need an account that has paid for something or still has the free video to make.
+// With no access code and no database the server is open, for local development.
 
 import { neon } from '@neondatabase/serverless';
 
@@ -48,7 +55,8 @@ import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
-import { DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout } from './claude.mjs';
+import { checkup } from './checkup.mjs';
+import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk } from './claude.mjs';
 import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 
@@ -94,16 +102,18 @@ function allowedHost(url) {
 }
 
 /** Routes anyone may call: health, sign-in and Stripe's webhook. */
-const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook']);
+const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook', '/v1/director/cast']);
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
 /** Steps that spend real money on a video: the first one charges it. */
 const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
-/** Of those, the ones a video shot where the artist is never uses. */
 /** Prices and the charge for a video made on the device: signed in, but no studio access needed to ask. */
 const QUOTE = new Set(['/v1/quote', '/v1/videos/charge']);
 
+/** Of the paid steps, the ones a video shot where the artist is never uses. */
 const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/];
+/** The longest one call runs. The face service's own plan can make it shorter. */
+const MAX_CALL_MINUTES = 10;
 /** Errors that really are about who's asking, so they keep their 401. */
 const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGLE_FAILED']);
 
@@ -114,15 +124,22 @@ const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGL
  */
 export function createApp(env, deps = {}) {
   const doFetch = deps.fetch ?? globalThis.fetch;
-  const beeble = env.BEEBLE_API_KEY ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
+  // Off until the provider's API is ready, so nobody is ever charged for a switch that can't run.
+  const switchAsked = (env.SWITCH ?? '').trim().toLowerCase() === 'on';
+  const switchOn = switchAsked && !!env.BEEBLE_API_KEY;
+  const switchWhen = env.SWITCH_WHEN?.trim() || 'early January';
+  const beeble = switchOn ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
   const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
-  const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, fetch: doFetch } : undefined;
+  const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
+
+  /** The owner signs in like anyone else; their email makes them the owner. */
+  const ownerEmails = new Set((env.OWNER_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 
   const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
   const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch }) : undefined;
@@ -176,6 +193,12 @@ export function createApp(env, deps = {}) {
     } catch {
       throw new ProviderError('The request body was not JSON.', 400);
     }
+  }
+
+  /** The switch, or when it opens. */
+  function needSwitch() {
+    if (!switchAsked) throw new ProviderError(`Putting you somewhere new opens in ${switchWhen}. Nothing was charged.`, 501, 'SWITCH_SOON');
+    return need(beeble, 'The switch');
   }
 
   function need(thing, name) {
@@ -324,6 +347,9 @@ export function createApp(env, deps = {}) {
     throw last instanceof ProviderError ? last : new ProviderError('The preview could not be made.', 502);
   }
 
+  /** The director's name and way of talking, for a brain that has to sound like the face on screen. */
+  const personaFor = (castId) => (avatar && typeof castId === 'string' ? avatar.persona(castId).catch(() => undefined) : Promise.resolve(undefined));
+
   async function capabilities() {
     let sw;
     if (beeble) {
@@ -337,6 +363,8 @@ export function createApp(env, deps = {}) {
     return {
       ok: true,
       switch: sw ?? null,
+      // When the switch opens, for an app that has to say so.
+      ...(switchOn ? {} : { switchSoon: switchWhen }),
       broll: broll.models(),
       sfx: broll.canSfx(),
       fill: broll.canFill(),
@@ -351,7 +379,7 @@ export function createApp(env, deps = {}) {
   }
 
   async function makeReference(input) {
-    const b = need(beeble, 'The switch');
+    const b = needSwitch();
     const prompt = String(input.prompt ?? '').trim().slice(0, 4000);
     if (!prompt) throw new ProviderError('A reference needs a prompt.', 400);
     const { b64, mime } = await paint(`A cinematic still for a music video, no people in frame. ${prompt}`, input.aspect, input.retry === true, Number(input.option) || undefined);
@@ -376,7 +404,9 @@ export function createApp(env, deps = {}) {
       // ---------- Public: sign-in and Stripe's webhook ----------
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options')
-          return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing });
+          return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen } });
+        // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
+        if (method === 'GET' && path === '/v1/director/cast') return json(request, { cast: avatar ? await avatar.cast().catch(() => []) : [] });
         const acc = need(accounts, 'Accounts');
         if (method === 'POST' && path === '/v1/auth/email') return json(request, await acc.startEmail(await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/auth/verify') return json(request, await acc.verifyEmail(await body(request)));
@@ -387,9 +417,13 @@ export function createApp(env, deps = {}) {
 
       // ---------- Who's asking: the owner's access code, or a signed-in artist ----------
       const given = request.headers.get('x-showtime-key') ?? url.searchParams.get('key');
-      const admin = !!env.SHOWTIME_APP_KEY && given === env.SHOWTIME_APP_KEY;
+      const coded = !!env.SHOWTIME_APP_KEY && given === env.SHOWTIME_APP_KEY;
       const session = bearer(request);
-      const user = !admin && accounts && session ? await accounts.sessionUser(session) : undefined;
+      const account = !coded && accounts && session ? await accounts.sessionUser(session) : undefined;
+      const owner = !!account?.email && ownerEmails.has(account.email.toLowerCase());
+      const admin = coded || owner;
+      // Who pays. The owner never does, signed in or with the code.
+      const user = owner ? undefined : account;
       if (given && env.SHOWTIME_APP_KEY && !admin && !user) return json(request, { error: { message: 'That access code is not right.', code: 'BAD_ACCESS_CODE' } }, 401);
       const open = !env.SHOWTIME_APP_KEY && !accounts;
       if (!admin && !user && !open) {
@@ -399,11 +433,11 @@ export function createApp(env, deps = {}) {
       }
 
       if (ACCOUNT.has(path)) {
-        if (!user) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
-        if (method === 'GET' && path === '/v1/me') return json(request, { user: { ...publicUser(user), freeVideo: await accounts.freeVideoLeft(user) }, payments: !!billing });
+        if (!account) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
+        if (method === 'GET' && path === '/v1/me') return json(request, { user: { ...publicUser(account), freeVideo: await accounts.freeVideoLeft(account), ...(owner ? { owner: true } : {}) }, payments: !!billing });
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
-        if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(user, await body(request), appUrl(request, url)));
-        if (method === 'POST' && path === '/v1/billing/portal') return json(request, await need(billing, 'Payments').portal(user, appUrl(request, url)));
+        if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(account, await body(request), appUrl(request, url)));
+        if (method === 'POST' && path === '/v1/billing/portal') return json(request, await need(billing, 'Payments').portal(account, appUrl(request, url)));
       }
 
       // An artist pays for a video the first time it spends real money, and only once the request
@@ -422,6 +456,13 @@ export function createApp(env, deps = {}) {
       };
       /** Cost log: what each paid call used, once per ref. Never blocks the work if the log fails. */
       const meter = (entry) => (accounts ? accounts.meter({ userId: user?.id, project: projectId ?? undefined, ...entry }).catch(() => false) : Promise.resolve(false));
+      if (method === 'GET' && path === '/v1/checkup') {
+        // Real company names and what's unpaid: the owner's eyes only.
+        if (!admin && !open) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
+        return json(request, {
+          services: await checkup({ env, fetch: doFetch, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
+        });
+      }
       if (user && path !== '/v1/capabilities' && !HEAVY.some((re) => re.test(path)) && !QUOTE.has(path) && !(await accounts.canUseStudio(user, projectId))) {
         throw new ProviderError('Get credits to use the live studio.', 402, 'NO_CREDITS');
       }
@@ -440,12 +481,12 @@ export function createApp(env, deps = {}) {
         return json(request, { ...out, credits: (await accounts.userBy('id', user.id))?.credits ?? undefined });
       }
 
-      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: user ? { ...publicUser(user), freeVideo: await accounts.freeVideoLeft(user) } : undefined, admin });
+      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? { ...publicUser(account), freeVideo: await accounts.freeVideoLeft(account), ...(owner ? { owner: true } : {}) } : undefined, admin });
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);
         if (typeof filename !== 'string' || !/\.(mp4|mov|png|jpe?g|webp)$/i.test(filename)) throw new ProviderError('Send a filename ending in .mp4, .mov, .png, .jpg or .webp.', 400);
-        const b = need(beeble, 'The switch');
+        const b = needSwitch();
         await pay();
         return json(request, await b.createUpload(filename.slice(-120)));
       }
@@ -462,7 +503,7 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/switch') {
         const input = await body(request);
         if (typeof input.sourceUri !== 'string') throw new ProviderError('A switch needs sourceUri.', 400);
-        const b = need(beeble, 'The switch');
+        const b = needSwitch();
         // Native 1080p switching is Premium's: it costs three times 720p at the provider.
         const asked = [720, 1080, 2160].includes(input.resolution) ? input.resolution : 720;
         const resolution = user && user.plan !== 'Premium' ? Math.min(asked, 720) : asked;
@@ -489,7 +530,7 @@ export function createApp(env, deps = {}) {
       }
 
       const sw = path.match(/^\/v1\/switch\/([^/]+)$/);
-      if (method === 'GET' && sw) return json(request, await need(beeble, 'The switch').switchStatus(decodeURIComponent(sw[1])));
+      if (method === 'GET' && sw) return json(request, await needSwitch().switchStatus(decodeURIComponent(sw[1])));
 
       if (method === 'POST' && path === '/v1/broll') {
         const input = await body(request);
@@ -533,7 +574,7 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/references') {
         const input = await body(request);
         if (!String(input.prompt ?? '').trim()) throw new ProviderError('A reference needs a prompt.', 400);
-        need(beeble, 'The switch');
+        needSwitch();
         if (!painters.openai && !painters.google) throw new ProviderError('Backgrounds are not set up on this server yet.', 501, 'NOT_CONFIGURED');
         await pay();
         const made = await makeReference(input);
@@ -595,6 +636,7 @@ export function createApp(env, deps = {}) {
           task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
           voice: input.voice === true,
           tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
+          persona: await personaFor(input.castId),
         });
         // Cost goes in the server's own log, never to the app.
         return json(request, { reply: plainWords(answer.reply), commands: answer.commands, model: answer.model, ...(answer.degraded ? { degraded: true } : {}) });
@@ -608,15 +650,67 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director/review') {
         const input = await body(request);
-        const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images });
+        const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input.castId) });
         // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}) });
       }
 
-      if (method === 'GET' && path === '/v1/director/cast') return json(request, { cast: await need(avatar, "The director's face").cast() });
+      if (method === 'POST' && path === '/v1/director/live') {
+        const input = await body(request);
+        const turn = talk(
+          need(claude, 'The director'),
+          {
+            // A call can come before the first video: then there's nothing to change yet.
+            project: input.project && typeof input.project === 'object' ? input.project : undefined,
+            history: Array.isArray(input.history) ? input.history : [],
+            text: input.text,
+            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'bye'].includes(input.kind) ? input.kind : 'chat',
+            tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
+            persona: await personaFor(input.castId),
+            cues: input.cues === true,
+            image: input.image,
+          },
+          // Hang up or cut the director off and the thinking stops too.
+          { signal: request.signal, clean: plainWords },
+        );
+        // The first line decides if this is an answer or an error; after that it streams.
+        const first = await turn.next();
+        const encoder = new TextEncoder();
+        const line = (x) => encoder.encode(`${JSON.stringify(x)}\n`);
+        const stream = new ReadableStream({
+          async start(controller) {
+            try {
+              if (!first.done) controller.enqueue(line(first.value));
+              for await (const piece of turn) controller.enqueue(line(piece));
+              controller.enqueue(line({ end: true }));
+            } catch (err) {
+              console.error('studio: live', err instanceof Error ? err.message : err);
+              controller.enqueue(line({ error: true }));
+            }
+            controller.close();
+          },
+          cancel: () => void turn.return?.(undefined),
+        });
+        return new Response(stream, { status: 200, headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no', ...cors(request) } });
+      }
+
       if (method === 'POST' && path === '/v1/director/call') {
         const input = await body(request);
-        return json(request, await need(avatar, "The director's face").session({ castId: typeof input.castId === 'string' ? input.castId : undefined, minutes: input.minutes }));
+        const face = need(avatar, "The director's face");
+        // Face time is billed by the minute, so each artist gets a share a day. The owner has no limit.
+        const left = user ? await accounts.faceMinutesLeft(user) : MAX_CALL_MINUTES;
+        if (left < 1) throw new ProviderError("That's all your face time for today. Your director's still in the chat, and back on camera tomorrow.", 429, 'FACE_LIMIT');
+        const minutes = Math.min(MAX_CALL_MINUTES, left);
+        const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, minutes });
+        const callId = crypto.randomUUID();
+        // Counted in full now, and brought down to what it really was when the app says the call ended.
+        if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd: minutes * 0.14 });
+        return json(request, { ...call, callId });
+      }
+      if (method === 'POST' && path === '/v1/director/call/end') {
+        const input = await body(request);
+        if (accounts) await accounts.endFace(`face:${String(input.callId ?? '').slice(0, 60)}`, user?.id, Number(input.seconds) || 0);
+        return json(request, { ok: true });
       }
 
       if (method === 'GET' && path === '/v1/fetch') {

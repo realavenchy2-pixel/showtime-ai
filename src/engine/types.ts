@@ -144,6 +144,8 @@ export interface TakeReview {
   verdict: 'keep' | 'again';
   note: string;
   at: number;
+  /** The frame the note is about, saved on this device. */
+  frameMediaId?: string;
 }
 
 /** One of the artist's real spots, as the director saw it on the walkaround. */
@@ -477,6 +479,8 @@ export interface Message {
   frameMediaId?: string;
   /** Said by the built-in director because the live one didn't answer. */
   basic?: boolean;
+  /** Said out loud on a call with the director, so it's never read out again. */
+  call?: boolean;
 }
 
 export interface Idea {
@@ -539,6 +543,8 @@ export interface ShotCall {
   by: 'director' | 'artist';
   /** The director's reason, one sentence the artist reads on set. */
   why?: string;
+  /** What the director had suggested before the artist picked their own. */
+  suggested?: { framing: Framing; why: string };
 }
 
 /**
@@ -572,6 +578,8 @@ export interface SetGuide {
   steps: string[];
   /** Stand-ins for what the scene needs you to hold, lean on or sit in (a broom for a mic stand). */
   props?: Prop[];
+  /** The phone is held upright: the video is vertical. Unset is sideways. */
+  upright?: boolean;
 }
 
 export type PropKind = 'bar' | 'stand' | 'mic' | 'seat' | 'wall' | 'table' | 'steps';
@@ -621,6 +629,10 @@ export interface LiveCaps {
   director: boolean;
   /** The server can listen to the song for the director's read. */
   songRead?: boolean;
+  /** False while scenes can't be switched into new places on this server. Everything else still runs live. */
+  switch?: boolean;
+  /** When that opens, in words ("early January"). Set while `switch` is false. */
+  switchSoon?: string;
 }
 
 export interface Project {
@@ -664,6 +676,8 @@ export interface Project {
     resolution: Resolution;
     done: boolean;
     creditsCharged: number;
+    /** What the video had paid before this render started, to go back to if it doesn't finish. */
+    paidBefore?: number;
     /** For 1440p and 4K. Clean when unset. */
     upscaler?: UpscaleLook;
     /** Finished files rendered on this device. */

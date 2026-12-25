@@ -1,34 +1,35 @@
 import { useLocalSearchParams } from 'expo-router';
-import { Play } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
-import { Frame } from '@/components/Frame';
+import { DirectorCard } from '@/components/director/DirectorCard';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
-import { formatTime } from '@/engine/director';
 import { STAGE_BY_ID } from '@/engine/stages';
 import type { StageId } from '@/engine/types';
-import { TUTORIAL_LENGTH, TUTORIAL_LOOK, TUTORIAL_STEPS } from '@/lib/tutorials';
-import { color, space } from '@/theme/tokens';
+import { GUIDE } from '@/lib/guide';
+import { useSwitchOpens } from '@/live/account';
+import { color, radius, space } from '@/theme/tokens';
 
-export default function TutorialScreen() {
-  const { stage } = useLocalSearchParams<{ stage: StageId }>();
+/** One step: what the director says about it, what you do there, and them a tap away. */
+export default function GuideStepScreen() {
+  const { stage, project } = useLocalSearchParams<{ stage: StageId; project?: string }>();
   const def = STAGE_BY_ID[stage as StageId];
+  const opens = useSwitchOpens();
   if (!def) return null;
+  const { line, steps } = GUIDE[def.id];
   return (
-    <Screen header={<Header title={def.title} kicker={`Tutorial ${String(def.n).padStart(2, '0')}`} close fallback="/tutorials" />}>
-      <Frame kind={TUTORIAL_LOOK[def.id] ?? 'room'} relit={!!TUTORIAL_LOOK[def.id]} label={formatTime(TUTORIAL_LENGTH[def.id])}>
-        <View style={styles.play} accessibilityLabel="Play tutorial">
-          <View style={styles.playBtn}>
-            <Play size={26} color={color.stage} fill={color.stage} />
-          </View>
+    <Screen header={<Header title={def.title} kicker={`How it works, step ${def.n}`} close fallback="/tutorials" />}>
+      <DirectorCard line={line} projectId={project} label="Ask me about it" />
+      {def.id === 'switch' && opens ? (
+        <View style={styles.note}>
+          <T v="body">{`Opens in ${opens}.`}</T>
+          <T v="caption" c="smoke">
+            Until then every video is shot where you are. Everything else works today.
+          </T>
         </View>
-      </Frame>
-      <T v="caption" c="ash">
-        The walkthrough video for this stage is still to be filmed. Here’s what it covers.
-      </T>
+      ) : null}
       <View style={styles.steps}>
-        {TUTORIAL_STEPS[def.id].map((step, i) => (
+        {steps.map((step, i) => (
           <View key={step} style={styles.step}>
             <T v="label" c="smoke" style={styles.num}>
               {i + 1}
@@ -44,23 +45,11 @@ export default function TutorialScreen() {
 }
 
 const styles = StyleSheet.create({
-  play: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: color.chalk,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingLeft: 4,
+  note: {
+    gap: 2,
+    padding: space.l,
+    borderRadius: radius.m,
+    backgroundColor: color.flat,
   },
   steps: {
     gap: space.l,

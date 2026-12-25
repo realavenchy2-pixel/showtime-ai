@@ -1,4 +1,4 @@
-import { videoRange } from '@/engine/actions';
+import { HOLD_SEC, videoRange } from '@/engine/actions';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
 import { cameraLook } from '@/engine/cameraLooks';
@@ -61,9 +61,9 @@ export function aspectOf(format: Format): number {
   return format === '16:9' ? 16 / 9 : format === '9:16' ? 9 / 16 : format === '4:5' ? 4 / 5 : 1;
 }
 
-/** The format the studio previews in: wide when the artist posts wide, otherwise the first one picked. */
+/** The format the studio previews in: the one the video is shot for. */
 export function previewFormat(p: Project): Format {
-  return p.formats.includes('16:9') || p.formats.length === 0 ? '16:9' : p.formats[0];
+  return p.formats[0] ?? '16:9';
 }
 
 export interface CompositionOptions {
@@ -92,6 +92,12 @@ function overShots(shots: Shot[], takeId: string, start: number, end: number): {
       t = to;
     } else {
       const next = mine.filter((s) => s.start > t + 0.02).sort((a, b) => a.start - b.start)[0];
+      const last = out[out.length - 1];
+      // The take ran out a hair early: the switched shot holds its last frame, never a flash of the real room.
+      if (!next && last?.shot && end - t <= HOLD_SEC + 0.01) {
+        last.end = end;
+        break;
+      }
       const to = Math.min(end, next ? next.start : end);
       out.push({ start: t, end: to });
       t = to;

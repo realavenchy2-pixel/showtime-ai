@@ -1,18 +1,28 @@
 import { Image } from 'expo-image';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
-import { Clapperboard } from '@/components/icons';
+import type { CastMember } from '@/live/client';
 import { color } from '@/theme/tokens';
 
-/** The director's face. The phone app shows the still; the live face is on the web app for now. */
-export function DirectorFace({ style, image }: { style?: StyleProp<ViewStyle>; image?: string }) {
+// The phone app shows the director's picture; the live face is on the web app for now.
+
+export function DirectorFace({ style }: { style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.box, style]} />;
+}
+
+export function MyCamera({ style }: { style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.box, style]} />;
+}
+
+/** A director before the call: their picture. */
+export function DirectorLoop({ member, style }: { member?: CastMember; style?: StyleProp<ViewStyle> }) {
   return (
-    <View style={[styles.box, style]} accessibilityLabel="Your director">
-      {image ? <Image source={{ uri: image }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Clapperboard size={22} color={color.smoke} />}
+    <View style={[styles.box, style]} pointerEvents="none">
+      {member?.image ? <Image source={{ uri: member.image }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top center" /> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  box: { overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat },
+  box: { overflow: 'hidden', backgroundColor: color.flat },
 });

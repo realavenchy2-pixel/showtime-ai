@@ -7,8 +7,8 @@ import { setSceneSwitch } from '@/engine/actions';
 import {
   isLocationLocked,
   isRealLook,
+  isUpright,
   locationRef,
-  lockLocation,
   pickLocationOption,
   REF_QUALITY_NOTE,
   reviseLocation,
@@ -29,8 +29,6 @@ import { color, radius, space } from '@/theme/tokens';
 import { Button } from '../Button';
 import { Frame } from '../Frame';
 import { Press } from '../Press';
-import { SetGuide3D } from '../SetGuide3D';
-import { ShotPicker } from '../ShotPicker';
 import { T } from '../T';
 import { showToast } from '../Toast';
 
@@ -39,9 +37,10 @@ const TINTS = ['transparent', 'rgba(40,90,255,0.18)', 'rgba(255,140,40,0.18)', '
 
 /**
  * One scene's background, chosen before the shoot. The options never show the artist: the one
- * picked and locked here is exactly where they get switched into. Type a change to get new options.
+ * picked here is exactly where they get switched into. Type a change to get new options. The screen's
+ * footer locks it in.
  */
-export function LocationCard({ project, scene, lyrics, showGuide = false }: { project: Project; scene: Scene; lyrics?: string; showGuide?: boolean }) {
+export function LocationCard({ project, scene, lyrics }: { project: Project; scene: Scene; lyrics?: string }) {
   const apply = useApp((s) => s.apply);
   const [note, setNote] = useState('');
   const picked = locationRef(scene.look);
@@ -49,7 +48,8 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
   const locked = isLocationLocked(project, scene.index);
   const editable = project.shots.length === 0 && !project.job && !locked;
   const kind = scene.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
-  const guide = project.guides?.[scene.index];
+  // Backgrounds are made in the video's own shape, so they're shown in it.
+  const upright = isUpright(project);
   // A switched video can keep any scene as shot, until the switch starts.
   const kept = project.backgrounds !== 'real' && isRealLook(project, scene.look);
   const canFlip = project.backgrounds !== 'real' && project.plates === 'none' && project.shots.length === 0 && !project.job;
@@ -106,7 +106,7 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
     <View style={[styles.card, locked && styles.cardLocked]}>
       <View style={styles.top}>
         <View style={styles.flex}>
-          <T v="label">{sceneName(scene)}</T>
+          <T v="title">{sceneName(scene).split(' · ').pop()}</T>
           {lyrics ? (
             <T v="caption" c="smoke" numberOfLines={2}>{`"${lyrics}"`}</T>
           ) : null}
@@ -124,18 +124,6 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
       {scene.look?.prompt ? (
         <T v="caption" c="ash" numberOfLines={3}>
           {scene.look.prompt}
-        </T>
-      ) : null}
-
-      {guide ? (
-        <View style={styles.shot}>
-          <ShotPicker project={project} scene={scene} guide={guide} />
-        </View>
-      ) : null}
-
-      {project.backgrounds === 'real' ? (
-        <T v="caption" c="smoke">
-          Shot where you are. No background to pick: what&apos;s behind you is the location.
         </T>
       ) : null}
 
@@ -167,7 +155,7 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
                 apply(project.id, (p) => pickLocationOption(p, scene.index, o.id));
               }}
               scaleTo={0.98}
-              style={[styles.option, options.length === 1 && styles.optionWide, on && styles.optionOn]}
+              style={[styles.option, upright && styles.optionTall, options.length === 1 && (upright ? styles.optionTallAlone : styles.optionWide), on && styles.optionOn]}
               accessibilityRole="radio"
               accessibilityState={{ selected: on }}
               accessibilityLabel={`Option ${i + 1}${o.source === 'upload' ? ', your image' : ''}`}>
@@ -235,15 +223,6 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
               <ImagePlus size={18} color={color.chalk} />
             </Press>
           </View>
-          <Button
-            label="Lock this background"
-            icon={Lock}
-            disabled={!picked}
-            onPress={() => {
-              haptic.confirm();
-              apply(project.id, (p) => lockLocation(p, scene.index));
-            }}
-          />
         </>
       ) : locked && project.shots.length === 0 ? (
         <Button label="Unlock to change it" variant="quiet" onPress={() => apply(project.id, (p) => unlockLocation(p, scene.index))} />
@@ -251,14 +230,6 @@ export function LocationCard({ project, scene, lyrics, showGuide = false }: { pr
       {canFlip ? <Button label="Keep this scene as shot, no switch" variant="quiet" onPress={() => flip(false)} /> : null}
       </>
       )}
-
-
-      {showGuide && guide ? (
-        <View style={styles.guide}>
-          <T v="heading">Set guide</T>
-          <SetGuide3D guide={guide} height={200} />
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -277,6 +248,8 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
   option: { width: '48.5%', aspectRatio: 16 / 9, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 2, borderColor: 'transparent' },
   optionWide: { width: '100%' },
+  optionTall: { aspectRatio: 9 / 16 },
+  optionTallAlone: { width: '62%', alignSelf: 'center' },
   optionOn: { borderColor: color.chalk },
   badge: { position: 'absolute', left: 6, top: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.s, backgroundColor: color.scrim },
   check: { position: 'absolute', right: 6, top: 6, width: 20, height: 20, borderRadius: 10, backgroundColor: color.chalk, alignItems: 'center', justifyContent: 'center' },
@@ -284,7 +257,5 @@ const styles = StyleSheet.create({
   reviseRow: { flexDirection: 'row', gap: space.s, alignItems: 'center' },
   input: { flex: 1, flexBasis: 0, minWidth: 0, minHeight: 44, paddingHorizontal: space.m, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline, color: color.chalk, fontSize: 15 },
   iconBtn: { width: 44, height: 44, borderRadius: radius.m, backgroundColor: color.flat, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: color.hairline },
-  guide: { gap: space.s },
   kept: { gap: space.xs, padding: space.m, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline },
-  shot: { padding: space.m, borderRadius: radius.m, backgroundColor: color.flat },
 });

@@ -122,7 +122,7 @@ const me = async (session) => (await (await call('/v1/me', { session })).json())
 describe('signing in', () => {
   it('emails a one-time link back to the app, and the link gives a session', async () => {
     const options = await (await call('/v1/account/options')).json();
-    expect(options).toEqual({ accounts: true, signIn: { email: true, google: 'client.apps.googleusercontent.com' }, payments: true });
+    expect(options).toEqual({ accounts: true, signIn: { email: true, google: 'client.apps.googleusercontent.com' }, payments: true, switch: { on: false, when: 'early January' } });
     const session = await signIn('Artist@Example.com ');
     expect(mail.sent[0]).toMatchObject({ to: ['artist@example.com'], from: 'Showtime AI <hello@showtimeai.app>', subject: 'Your Showtime AI sign-in link' });
     expect(mail.sent[0].text).toContain('https://www.showtimeai.app/signin?token=');
@@ -175,7 +175,7 @@ describe('payments', () => {
       'payment_intent_data[metadata][item]': 'pack3',
       'line_items[0][price_data][unit_amount]': '19900',
       'line_items[0][price_data][currency]': 'usd',
-      'line_items[0][price_data][product_data][name]': 'Showtime credits (3 switched minutes)',
+      'line_items[0][price_data][product_data][name]': '3 Showtime credits',
       success_url: 'https://www.showtimeai.app/paid?item=pack3',
       customer_email: 'artist@example.com',
     });
@@ -304,7 +304,7 @@ describe('paying for a video', () => {
     expect((await charge(session, 'real-1', true)).status).toBe(200);
     expect((await me(session)).credits).toBe(1.5);
     // Still asking as a video shot where you are: the switch stays off.
-    const beebleApp = createApp({ ...ENV, BEEBLE_API_KEY: 'bk' }, { sql: db, fetch: mail.fn });
+    const beebleApp = createApp({ ...ENV, BEEBLE_API_KEY: 'bk', SWITCH: 'on' }, { sql: db, fetch: mail.fn });
     const sw = await beebleApp(
       new Request('https://www.showtimeai.app/api/v1/switch', {
         method: 'POST',
@@ -387,6 +387,96 @@ describe('paying for a video', () => {
   it('never charges the owner’s access code', async () => {
     expect((await call('/v1/switch/abc', { key: 'owner-code', project: 'p-owner' })).status).toBe(501);
     expect(await (await call('/v1/videos/charge', { method: 'POST', key: 'owner-code', project: 'p-owner', body: {} })).json()).toEqual({ owner: true });
+  });
+});
+
+describe('the owner', () => {
+  it('is whoever signs in with an owner email: full access, never charged, no code', async () => {
+    app = createApp({ ...ENV, OWNER_EMAILS: 'Boss@Example.com, other@example.com' }, { sql: db, fetch: mail.fn });
+    const boss = await signIn('boss@example.com');
+    expect(await me(boss)).toMatchObject({ email: 'boss@example.com', owner: true });
+    const caps = await (await call('/v1/capabilities', { session: boss })).json();
+    expect(caps).toMatchObject({ admin: true, account: { owner: true } });
+    // Paid steps run with no credits on the account, and nothing is taken.
+    expect(await (await call('/v1/videos/charge', { method: 'POST', session: boss, project: 'boss-1', body: {} })).json()).toEqual({ owner: true });
+    expect(await (await call('/v1/quote', { method: 'POST', session: boss, project: 'boss-1', body: { seconds: 200 } })).json()).toEqual({ owner: true, due: 0 });
+    expect((await me(boss)).credits).toBe(0);
+    // Everyone else is an artist, however close the email.
+    const fan = await signIn('boss@example.co');
+    expect((await me(fan)).owner).toBeUndefined();
+    expect((await call('/v1/videos/charge', { method: 'POST', session: fan, project: 'fan-1', body: {} })).status).toBe(402);
+  });
+
+  it('alone can run the checkup, which says what works, what has no money behind it, and what is still to come', async () => {
+    const services = {
+      'api.anthropic.com': () => Response.json({ content: [{ type: 'text', text: 'ok' }] }),
+      'api.anam.ai': () => Response.json({ data: [{ id: 'p1' }] }),
+      'fal.run': () => Response.json({ detail: 'User is locked. Reason: Exhausted balance. Top up your balance at fal.ai/dashboard/billing.' }, { status: 403 }),
+      'generativelanguage.googleapis.com': () => Response.json({ error: { message: 'You exceeded your current quota, limit: 0' } }, { status: 429 }),
+      'api.openai.com': () => Response.json({ error: { message: 'Incorrect API key provided' } }, { status: 401 }),
+      'api.stripe.com': () => Response.json({ livemode: false }),
+    };
+    const fetch = async (url, init) => {
+      const host = Object.keys(services).find((h) => String(url).includes(h));
+      return host ? services[host]() : mail.fn(url, init);
+    };
+    const env = { ...ENV, OWNER_EMAILS: 'boss@example.com', ANTHROPIC_API_KEY: 'a', ANAM_API_KEY: 'b', FAL_KEY: 'c', GEMINI_API_KEY: 'd', OPENAI_API_KEY: 'e', BEEBLE_API_KEY: 'f', YOUTUBE_API_KEY: undefined };
+    app = createApp(env, { sql: db, fetch });
+    const fan = await signIn('fan@example.com');
+    const no = await call('/v1/checkup', { session: fan });
+    expect(no.status).toBe(403);
+    expect(await no.text()).not.toMatch(/claude|anam|openai/i);
+    const boss = await signIn('boss@example.com');
+    const out = Object.fromEntries((await (await call('/v1/checkup', { session: boss })).json()).services.map((x) => [x.id, x]));
+    expect(out.director.state).toBe('ok');
+    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining('1 director ready') });
+    expect(out.broll.state).toBe('billing');
+    expect(out.google.state).toBe('billing');
+    expect(out.openai.state).toBe('key');
+    expect(out.stripe).toMatchObject({ state: 'test' });
+    expect(out.database.state).toBe('ok');
+    expect(out.youtube.state).toBe('off');
+    expect(out.switch).toMatchObject({ state: 'soon', detail: expect.stringContaining('early January') });
+    // No key ever comes back with it.
+    expect(JSON.stringify(out)).not.toMatch(/sk_test_showtime|whsec_/);
+  });
+});
+
+describe('face time with the director', () => {
+  it('gives each artist a share a day, counts what a call really ran, and leaves the owner alone', async () => {
+    const minutes = [];
+    const fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/v1/personas')) return Response.json({ data: [{ id: 'p1', name: 'Dre', avatar: { id: 'a1', renderStyle: 'realistic' }, voice: { id: 'v1' } }] });
+      if (u.includes('/v1/auth/session-token')) {
+        minutes.push(JSON.parse(init.body).personaConfig.maxSessionLengthSeconds / 60);
+        return Response.json({ sessionToken: 'jwt' });
+      }
+      return mail.fn(url, init);
+    };
+    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, OWNER_EMAILS: 'boss@example.com', ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an' }, { sql: db, fetch });
+    const session = await signIn('new@example.com');
+    const start = () => call('/v1/director/call', { method: 'POST', session, body: { castId: 'p1' } });
+    // Before paying for anything: 8 minutes a day.
+    const first = await (await start()).json();
+    expect(first).toMatchObject({ sessionToken: 'jwt', seconds: 480 });
+    // While it runs the whole share is spoken for, so two calls at once can't run past it.
+    const second = await start();
+    expect(second.status).toBe(429);
+    expect((await second.json()).error).toMatchObject({ code: 'FACE_LIMIT', message: expect.stringContaining('back on camera tomorrow') });
+    // Hung up after 90 seconds: the rest comes back.
+    await call('/v1/director/call/end', { method: 'POST', session, body: { callId: first.callId, seconds: 90 } });
+    expect(await (await start()).json()).toMatchObject({ seconds: 390 });
+    // Someone else can't hand minutes back on a call that isn't theirs, and a call can't grow.
+    const other = await signIn('other@example.com');
+    await call('/v1/director/call/end', { method: 'POST', session: other, body: { callId: first.callId, seconds: 0 } });
+    await call('/v1/director/call/end', { method: 'POST', session, body: { callId: first.callId, seconds: 9999 } });
+    const used = await db(`SELECT units FROM usage WHERE ref = $1`, [`face:${first.callId}`]);
+    expect(Number(used[0].units)).toBe(1.5);
+    // The owner calls as long as the line allows, every time.
+    const boss = await signIn('boss@example.com');
+    for (let i = 0; i < 6; i++) expect((await call('/v1/director/call', { method: 'POST', session: boss, body: {} })).status).toBe(200);
+    expect(minutes).toEqual([8, 6.5, 10, 10, 10, 10, 10, 10]);
   });
 });
 

@@ -1,0 +1,51 @@
+import { LegalPage, type LegalSection } from '@/components/LegalPage';
+
+// What the app and the studio server really do with an artist's data. Change the code, change this
+// page: a new tracker, a new place things are kept, or a new kind of service all belong here.
+
+const SECTIONS: LegalSection[] = [
+  {
+    title: 'What we keep',
+    body: [
+      'Your account: the email address you sign in with, an ID from Google that tells us it is you, your plan and your credits.',
+      'What your videos used: which steps ran, how many seconds, and what they cost, so you are charged once and only for what you used.',
+      'Payments go through Stripe. We never see or keep your card number, only that a payment went through and which Stripe customer you are.',
+    ],
+  },
+  {
+    title: 'What stays on your device',
+    body: [
+      'Your songs, takes, chat with your director and finished videos are saved in your browser on this device, not on our servers. Clear your browser data and they are gone, so save the videos you want to keep.',
+    ],
+  },
+  {
+    title: 'What gets sent to make your video',
+    body: [
+      'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, and a render when you ask for a bigger size or a change to it.',
+      'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them delete them on their own schedules.',
+    ],
+  },
+  {
+    title: 'Calls with your director',
+    body: [
+      'Your director is an AI. On a call, your voice is turned into words and still frames from your camera are looked at so it can answer you. We do not record calls. You can turn your camera or mic off any time.',
+      'A clip of a call is made on your device and stays there unless you save it or share it yourself.',
+    ],
+  },
+  {
+    title: 'What we never do',
+    body: ['We do not sell your data, and there are no advertising trackers in the app.', 'From Google we only use your email address and account ID, and only to sign you in.'],
+  },
+  {
+    title: 'Your say over it',
+    body: [
+      'Ask us and we will tell you what we have about you, fix it, or delete your account and everything tied to it. Records of payments can be kept as long as the law asks for.',
+      'Showtime is for adults. If you are under 18, please do not use it.',
+      'If this policy changes in a way that matters, we will say so in the app before it does.',
+    ],
+  },
+];
+
+export default function PrivacyScreen() {
+  return <LegalPage title="Privacy" updated="December 25, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
+}

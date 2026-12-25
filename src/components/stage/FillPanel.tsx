@@ -10,6 +10,7 @@ import { useApp } from '@/engine/store';
 import type { Fill, Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { fillSupported, makeFill, stillAt } from '@/live/fill';
+import { aspectOf, previewFormat } from '@/media/composition';
 import { prepareExportAudio } from '@/media/exporter';
 import { color, radius, space, type } from '@/theme/tokens';
 
@@ -58,6 +59,7 @@ export function FillPanel({ project }: { project: Project }) {
   const [still, setStill] = useState<string | undefined>();
   const box = useMemo(() => boxOf(cells), [cells]);
   const live = fillSupported(project);
+  const aspect = aspectOf(previewFormat(project));
   const fills = project.fills ?? [];
   const lastStart = Math.max(range.start, Math.floor(range.end - 1));
   const moment = Math.min(lastStart, Math.max(range.start, start));
@@ -136,7 +138,8 @@ export function FillPanel({ project }: { project: Project }) {
       <T v="caption" c="smoke">
         Tap the part to change. Up to {FILL_MAX_SEC} seconds at a time.
       </T>
-      <View style={styles.frame}>
+      {/* The same shape the change is rendered in, so the box lands where it was marked. */}
+      <View style={[styles.frame, aspect < 1 ? { height: 420, alignSelf: 'center' } : { width: '100%' }, { aspectRatio: aspect }]}>
         {still ? <Image source={{ uri: still }} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityIgnoresInvertColors /> : null}
         <View style={styles.grid} accessibilityRole="none">
           {CELLS.map((cell) => {
@@ -213,8 +216,7 @@ const styles = StyleSheet.create({
     borderColor: color.hairlineStrong,
   },
   frame: {
-    width: '100%',
-    aspectRatio: 16 / 9,
+    maxWidth: '100%',
     borderRadius: radius.m,
     overflow: 'hidden',
     backgroundColor: color.flat,

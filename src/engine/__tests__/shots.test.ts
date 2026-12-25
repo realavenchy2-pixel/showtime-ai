@@ -5,7 +5,7 @@ import { applyCommand, parseCommands } from '../agent';
 import { lockPlan } from '../brief';
 import { canChangeShot, coverageTakes, lockScene, propsFor, readScene, recordLabel, scenesOf, setSceneShot } from '../production';
 import { locationPreset, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
-import { callShot, coverFor, FRAMINGS, frameHeight, rigFor, setupList, SHOT_ANGLES, upgradeGuide, type SceneRead } from '../shots';
+import { callShot, coverFor, energyWords, FRAMINGS, frameHeight, frameWidth, rigFor, setupList, SHOT_ANGLES, suggestShot, upgradeGuide, type SceneRead } from '../shots';
 import { summarize } from '../summary';
 import type { Pose, Project, SetGuide } from '../types';
 
@@ -256,5 +256,40 @@ describe('coverage', () => {
   it('records the framing on every take shot for a scene', () => {
     const p = shoot(shootReady(), 2);
     expect(p.takes.at(-1)!.framing).toBe(p.guides![2].framing);
+  });
+});
+
+
+describe('held upright, for vertical videos', () => {
+  it('every framing fits the body and the shoulders, from closer than sideways', () => {
+    for (const framing of FRAMINGS) {
+      const up = rigFor(framing, 'stand', 'level', true);
+      const wide = rigFor(framing, 'stand', 'level');
+      expect(up.distance).toBeLessThan(wide.distance);
+      expect(frameHeight(up.distance, up.lensMm, true)).toBeGreaterThanOrEqual(up.frame[1] - up.frame[0]);
+      // Shoulders in, even in a close-up.
+      expect(frameWidth(up.distance, up.lensMm, true)).toBeGreaterThan(0.5);
+    }
+    // Head to toe upright is about 1.7 m away, not 3.
+    expect(rigFor('wide', 'stand', 'level', true).distance).toBeLessThan(2);
+    expect(rigFor('wide', 'stand', 'level').distance).toBeGreaterThan(2.7);
+  });
+});
+
+describe('what the director suggests', () => {
+  const read: SceneRead = { index: 1, count: 3, plan: 'by a window', words: '', about: '', energy: 0.7, tempo: 'mid', before: ['wide'] };
+
+  it('goes close when the song pulls back, and says so', () => {
+    const pick = suggestShot(read);
+    expect(pick.framing).toBe('close');
+    expect(pick.why).toMatch(/pulls back/);
+    expect(energyWords(read)).toMatch(/pulls back/);
+    expect(energyWords({ energy: 1.3, peak: true })).toMatch(/loudest/);
+  });
+
+  it('stays the same whatever the artist picked', () => {
+    expect(suggestShot(read, { framing: 'wide', by: 'artist' }).framing).toBe('close');
+    expect(suggestShot(read, { framing: 'wide', by: 'artist', suggested: { framing: 'medium', why: 'x' } }).framing).toBe('medium');
+    expect(suggestShot(read, { framing: 'medium', by: 'director', why: 'Because.' })).toEqual({ framing: 'medium', why: 'Because.' });
   });
 });

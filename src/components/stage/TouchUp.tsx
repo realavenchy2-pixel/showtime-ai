@@ -4,7 +4,7 @@ import { StyleSheet, TextInput, View } from 'react-native';
 
 import { ArrowUp, ChevronDown, ChevronRight, Download, Film, Images, Music, Scissors, Video, WandSparkles } from '@/components/icons';
 import { canFill } from '@/engine/fill';
-import { formatName, isSubscribed } from '@/engine/actions';
+import { formatName } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { sceneName, scenesOf } from '@/engine/production';
 import { useApp } from '@/engine/store';
@@ -35,8 +35,6 @@ type Pick = 'background' | 'reshoot' | 'fill' | null;
  */
 export function TouchUpCard({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
-  const plan = useApp((s) => s.plan);
-  const subscribed = isSubscribed(plan);
   const [picking, setPicking] = useState<Pick>(null);
   const [text, setText] = useState('');
   // Reshoot: tap every scene to redo, then one button lines them up.
@@ -74,7 +72,7 @@ export function TouchUpCard({ project }: { project: Project }) {
   };
 
   const rows: { key: string; icon: typeof Scissors; title: string; detail: string; on: boolean; onPress: () => void; open?: boolean }[] = [
-    { key: 'edit', icon: Scissors, title: 'Change the edit', detail: 'Effects, how hard they hit, the camera look. Nothing gets switched again.', on: options.edit, onPress: () => run(touchUpEdit, 'edit') },
+    { key: 'edit', icon: Scissors, title: 'Change the edit', detail: `Effects, how hard they hit, the camera look.${project.backgrounds === 'real' ? '' : ' Nothing gets switched again.'}`, on: options.edit, onPress: () => run(touchUpEdit, 'edit') },
     { key: 'broll', icon: Film, title: 'Swap or add b-roll', detail: 'Keep the clips you like, drop the rest, describe new ones. Only new ones get made.', on: options.broll, onPress: () => run(touchUpBroll, 'broll') },
     {
       key: 'background',
@@ -116,18 +114,9 @@ export function TouchUpCard({ project }: { project: Project }) {
   return (
     <View style={stageStyles.block}>
       <SectionTitle
-        detail={`Change one thing any time. What you don't touch stays as it is, so only what changed renders again. ${
-          subscribed ? `Touch-ups are free on your plan; your next export is v${options.nextVersion}.` : `Your next export is v${options.nextVersion}, 1 credit, or free on a plan.`
-        }`}>
+        detail={`Change one thing any time. What you don't touch stays as it is. Touch-ups are free, and your next export is v${options.nextVersion}.`}>
         Touch it up
       </SectionTitle>
-      {subscribed ? null : (
-        <Press onPress={() => router.push('/paywall')} hitSlop={8} style={styles.plans} accessibilityLabel="See plans. Touch-ups are free on a plan.">
-          <T v="caption" c="chalk">
-            See plans
-          </T>
-        </Press>
-      )}
       {rows
         .filter((r) => r.on)
         .map((r) => {
@@ -358,12 +347,6 @@ const styles = StyleSheet.create({
   },
   version: {
     gap: space.s,
-  },
-  plans: {
-    alignSelf: 'flex-start',
-    paddingVertical: 2,
-    borderBottomWidth: 1,
-    borderBottomColor: color.hairlineStrong,
   },
   versionHead: {
     flexDirection: 'row',

@@ -1,4 +1,5 @@
 import type { AgentCommand } from '@/engine/agent';
+import { SWITCHX } from '@/engine/switchx';
 import type { BrollModel, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
 
 // Talks to the studio server (server/README.md). The server holds the provider keys;
@@ -27,6 +28,10 @@ export function authHeaders(cfg: ServerConfig): Record<string, string> {
 
 export interface ServerCaps {
   ok: boolean;
+  /** The owner: signed in with their own email, or with the access code. Never charged. */
+  admin?: boolean;
+  /** When the switch opens, while it's not on yet ("early January"). */
+  switchSoon?: string;
   switch: { provider: string; mode?: string; model?: string; maxFrames?: number; maxRefs?: number; resolutions?: number[]; note?: string; error?: string } | null;
   broll: BrollModel[];
   /** Premium sound effects for cutaways. Missing on older servers. */
@@ -145,20 +150,24 @@ export function getCaps(cfg: ServerConfig): Promise<ServerCaps> {
   return call<ServerCaps>(cfg, 'GET', '/v1/capabilities', undefined, 12000);
 }
 
-/** The limits a project adopts when it goes live. Undefined when the server cannot run the switch. */
+/**
+ * What a project adopts when it goes live. The switch is one part of it: without one the rest (the
+ * director, the song read, b-roll, the edit) still runs live and the video is shot where the artist
+ * is. Undefined only when the server can't run anything at all.
+ */
 export function toLiveCaps(caps: ServerCaps): LiveCaps | undefined {
-  const sw = caps.switch;
-  if (!sw || sw.error || !sw.model || !sw.maxFrames) return undefined;
+  const sw = caps.switch && !caps.switch.error && caps.switch.model && caps.switch.maxFrames ? caps.switch : undefined;
+  if (!sw && !caps.director && !caps.broll?.length && !caps.songRead?.listen) return undefined;
   return {
-    model: sw.model,
-    maxFrames: sw.maxFrames,
-    maxRefs: sw.maxRefs ?? 1,
-    resolutions: sw.resolutions?.length ? sw.resolutions : [720, 1080],
+    model: sw?.model ?? SWITCHX.model,
+    maxFrames: sw?.maxFrames ?? SWITCHX.maxFrames,
+    maxRefs: sw?.maxRefs ?? 1,
+    resolutions: sw?.resolutions?.length ? sw.resolutions : [720, 1080],
     broll: caps.broll ?? [],
-    // Generated reference frames stay off until that step is checked against a live key.
-    references: false,
+    references: !!caps.references,
     director: !!caps.director,
     songRead: !!caps.songRead?.listen,
+    ...(sw ? {} : { switch: false, switchSoon: caps.switchSoon ?? 'a few weeks' }),
   };
 }
 
@@ -270,7 +279,7 @@ export function makeReference(cfg: ServerConfig, input: { prompt: string; aspect
 /** `voice`: the artist is talking to the director face to face, so the reply is written to be said. */
 export function askDirector(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean; tone?: 'unfiltered' },
+  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean; tone?: 'unfiltered'; castId?: string },
 ): Promise<{ reply: string; commands: AgentCommand[]; degraded?: boolean }> {
   // The plan is the long one: the director thinks it through.
   return call(cfg, 'POST', '/v1/director', input, input.task === 'plan' ? 170000 : 60000);
@@ -284,28 +293,138 @@ export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, u
 /** A take just landed: frames of it and how the scene was planned. */
 export function reviewTakeLive(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] },
+  input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[]; castId?: string },
 ): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number }> {
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
-/** One director the artist can pick: a name and a face. */
+/** One director the artist can pick: a name, a face, a voice and what they're like. */
 export interface CastMember {
   id: string;
   name: string;
+  /** What they're like, in a few words ("The blunt one"), and the one line that sells them. */
+  style?: string;
+  line?: string;
   /** A still of their face. The link expires after about an hour. */
   image?: string;
-  /** A few seconds of them idle, for the picker. */
+  /** A few seconds of them idle, for the lineup. */
   video?: string;
+  /** A few seconds of their voice. */
+  sample?: string;
 }
 
+/** The lineup. Public: anyone can see who they'd be working with before signing in. */
 export function getCast(cfg: ServerConfig): Promise<{ cast: CastMember[] }> {
   return call(cfg, 'GET', '/v1/director/cast', undefined, 20000);
 }
 
-/** A one-time token to talk to a director face to face. */
-export function openDirectorCall(cfg: ServerConfig, input: { castId?: string; minutes?: number }): Promise<{ sessionToken: string; castId: string; name: string }> {
+/** A one-time way in to talk to a director face to face. */
+export interface DirectorCallToken {
+  sessionToken: string;
+  callId: string;
+  castId: string;
+  name: string;
+  /** They can laugh and act surprised: the words can carry cues. */
+  expressive: boolean;
+  /** How long this call can run. */
+  seconds: number;
+}
+
+export function openDirectorCall(cfg: ServerConfig, input: { castId?: string }): Promise<DirectorCallToken> {
   return call(cfg, 'POST', '/v1/director/call', input, 20000);
+}
+
+/** The call is over: it counts for what it ran. Goes out even while the page is closing. */
+export function endDirectorCall(cfg: ServerConfig, input: { callId: string; seconds: number }): void {
+  void fetch(`${cfg.url}/v1/director/call/end`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...authHeaders(cfg) },
+    body: JSON.stringify(input),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+export interface LiveTurnInput {
+  /** The video the call is about. None before the first one. */
+  project?: Record<string, unknown>;
+  history: { from: 'user' | 'director'; text: string; cut?: boolean }[];
+  text?: string;
+  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'bye';
+  tone?: 'unfiltered';
+  castId?: string;
+  cues?: boolean;
+  /** What the artist's camera shows right now, as a JPEG data URL. */
+  image?: string;
+}
+
+/** What the director says, piece by piece as it's thought up, then the changes that come with it. */
+export type LivePiece = { text: string } | { commands: AgentCommand[]; silent?: boolean };
+
+/** How long the director may think before the first word. */
+const FIRST_WORD_MS = 20_000;
+
+/** One turn of a call, streamed line by line, so the director starts talking before the answer is done. */
+export async function* directorLive(cfg: ServerConfig, input: LiveTurnInput, signal: AbortSignal): AsyncGenerator<LivePiece> {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal.addEventListener('abort', stop, { once: true });
+  let timer = setTimeout(stop, FIRST_WORD_MS);
+  try {
+    const res = await fetch(`${cfg.url}/v1/director/live`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...authHeaders(cfg) },
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) {
+      const data = (await res.json().catch(() => undefined)) as { error?: { message?: string; code?: string } } | undefined;
+      throw new StudioError(data?.error?.message ?? `The studio server answered ${res.status}.`, res.status, data?.error?.code);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let rest = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      clearTimeout(timer);
+      timer = setTimeout(stop, FIRST_WORD_MS);
+      rest += decoder.decode(value, { stream: true });
+      let at: number;
+      while ((at = rest.indexOf('\n')) >= 0) {
+        const line = rest.slice(0, at).trim();
+        rest = rest.slice(at + 1);
+        if (!line) continue;
+        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; silent?: boolean; error?: boolean; end?: boolean };
+        if (piece.error) throw new StudioError('The director lost the thread.', 502, 'LIVE_DROPPED');
+        if (piece.end) return;
+        if (piece.text !== undefined) yield { text: piece.text };
+        else if (piece.commands) yield { commands: piece.commands, ...(piece.silent ? { silent: true } : {}) };
+      }
+    }
+  } catch (err) {
+    if (err instanceof StudioError) throw err;
+    throw new StudioError(controller.signal.aborted ? 'The director took too long to answer.' : 'The studio server could not be reached.', 0, controller.signal.aborted ? 'TIMEOUT' : 'UNREACHABLE');
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+    // Leaving early (cut off, hung up) stops the thinking on the server too.
+    controller.abort();
+  }
+}
+
+/** One service behind the app, as the owner's checkup found it. */
+export interface ServiceCheck {
+  id: string;
+  name: string;
+  does: string;
+  fix: string;
+  state: 'ok' | 'billing' | 'key' | 'missing' | 'error' | 'test' | 'off' | 'soon';
+  detail: string;
+}
+
+/** The owner only: does every service behind the app work, and is it paid for? Costs a few cents. */
+export function runCheckup(cfg: ServerConfig): Promise<{ services: ServiceCheck[] }> {
+  return call(cfg, 'GET', '/v1/checkup', undefined, 90000);
 }
 
 /** Downloads a finished render through the server, so the player can read its pixels. */
@@ -316,7 +435,6 @@ export async function fetchRender(cfg: ServerConfig, url: string): Promise<Blob>
   return res.blob();
 }
 
-/** A signed slot in fal storage for a rendered video; the file goes straight there, not through the server. */
 /** A signed slot in the server's storage for the artist's song. */
 export function songUpload(cfg: ServerConfig, input: { filename: string; contentType: string }): Promise<{ uploadUrl: string; fileUrl: string }> {
   return call(cfg, 'POST', '/v1/song/upload', input);
@@ -342,6 +460,7 @@ export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime:
   return call(cfg, 'POST', '/v1/song/read', input, 290000);
 }
 
+/** A signed slot in the server's storage for a rendered video; the file goes straight there, not through the server. */
 export function upscaleUpload(cfg: ServerConfig, input: { filename: string; contentType: string }): Promise<{ uploadUrl: string; fileUrl: string }> {
   return call(cfg, 'POST', '/v1/upscale/upload', input);
 }
@@ -361,6 +480,8 @@ export interface AccountOptions {
   accounts: boolean;
   signIn: { email: boolean; google?: string };
   payments: boolean;
+  /** Whether scenes can be switched into new places yet, and when they can. Missing on older servers. */
+  switch?: { on: boolean; when?: string };
 }
 
 export interface AccountUser {
@@ -369,6 +490,8 @@ export interface AccountUser {
   credits: number;
   /** The free first video (shot where you are, no switch) is still there to make. */
   freeVideo?: boolean;
+  /** This is the owner's own account: everything is open and nothing is charged. */
+  owner?: boolean;
 }
 
 export type BuyItem = 'standard' | 'premium' | 'pack1' | 'pack3';

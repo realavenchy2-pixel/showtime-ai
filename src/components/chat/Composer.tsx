@@ -73,6 +73,8 @@ const styles = StyleSheet.create({
   input: {
     ...type.body,
     flex: 1,
+    // Shrinks to make room for the buttons beside it.
+    minWidth: 0,
     minHeight: 46,
     paddingHorizontal: space.l,
     paddingVertical: space.m,

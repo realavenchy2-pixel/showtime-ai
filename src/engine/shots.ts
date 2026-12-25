@@ -13,8 +13,14 @@ export const FRAMING_NAME: Record<Framing, string> = { wide: 'Wide', medium: 'Me
 
 // ---------- Optics ----------
 
-/** The 16:9 frame's height in 35 mm-equivalent terms: a phone's 4:3 sensor, held sideways, cropped to 16:9. */
+/**
+ * The video frame on a phone's 4:3 sensor, in 35 mm-equivalent terms: 34.6 by 19.5 once it's cropped to
+ * 16:9. Held sideways the frame is 19.5 tall; held upright it's 34.6 tall and only 19.5 wide.
+ */
 const FRAME_MM = 19.5;
+const FRAME_LONG_MM = 34.6;
+/** How wide the artist is in each framing, in meters, arms and all: held upright, the sides run out first. */
+const WIDTH: Record<Framing, number> = { wide: 0.95, medium: 0.8, close: 0.55 };
 /** The lens each framing uses: 1x is the main camera (24 mm), then 1.5x and 2x zoom. Faces look best from further back on zoom. */
 const LENS_MM: Record<Framing, number> = { wide: 24, medium: 36, close: 48 };
 const ZOOM: Record<Framing, number> = { wide: 1, medium: 1.5, close: 2 };
@@ -45,13 +51,18 @@ const BACKROOM: Record<Framing, number> = { wide: 1.5, medium: 1.2, close: 1.0 }
 const round1 = (m: number) => Math.round(m * 10) / 10;
 
 /** How far the phone goes so a span of the body fills the frame at a lens, with `room` to spare. */
-export function fitDistance(span: [number, number], lensMm: number, room = 1): number {
-  return round1(((span[1] - span[0]) * room * lensMm) / FRAME_MM);
+export function fitDistance(span: [number, number], lensMm: number, room = 1, upright = false): number {
+  return round1(((span[1] - span[0]) * room * lensMm) / (upright ? FRAME_LONG_MM : FRAME_MM));
 }
 
 /** How tall the frame is, in meters, at a distance and lens. */
-export function frameHeight(distance: number, lensMm: number): number {
-  return (distance * FRAME_MM) / lensMm;
+export function frameHeight(distance: number, lensMm: number, upright = false): number {
+  return (distance * (upright ? FRAME_LONG_MM : FRAME_MM)) / lensMm;
+}
+
+/** How wide the frame is, in meters, at a distance and lens. */
+export function frameWidth(distance: number, lensMm: number, upright = false): number {
+  return (distance * (upright ? FRAME_MM : FRAME_LONG_MM)) / lensMm;
 }
 
 export interface Rig {
@@ -73,19 +84,24 @@ export interface Rig {
  * watch the take, and front cameras don't zoom: the guide is laid out for the front camera at 1x.
  * The back camera's zoom is the sharper option for someone filming (`backDistance`, `backZoom`).
  */
-export function rigFor(framing: Framing, pose: Pose, angle: ShotAngle): Rig {
+export function rigFor(framing: Framing, pose: Pose, angle: ShotAngle, upright = false): Rig {
   const frame = SPAN[pose][framing];
   const zoom = ZOOM[framing];
+  // Upright, the frame is tall and narrow: whichever runs out first, the height or the shoulders, sets the distance.
+  const fit = (mm: number) => {
+    const tall = fitDistance(frame, mm, ROOM[framing], upright);
+    return upright ? Math.max(tall, round1((WIDTH[framing] * mm) / FRAME_MM)) : tall;
+  };
   return {
-    distance: fitDistance(frame, LENS_MM.wide, ROOM[framing]),
+    distance: fit(LENS_MM.wide),
     height: HEIGHT[pose][angle][framing],
     lensMm: LENS_MM.wide,
     zoom: 1,
     backroomM: BACKROOM[framing],
     frame,
     backZoom: zoom > 1 ? zoom : undefined,
-    backDistance: zoom > 1 ? fitDistance(frame, LENS_MM[framing], ROOM[framing]) : undefined,
-    ultraWideDistance: framing === 'wide' ? fitDistance(frame, ULTRA_WIDE_MM, ROOM[framing]) : undefined,
+    backDistance: zoom > 1 ? fit(LENS_MM[framing]) : undefined,
+    ultraWideDistance: framing === 'wide' ? fit(ULTRA_WIDE_MM) : undefined,
   };
 }
 
@@ -469,6 +485,23 @@ export function callShot(read: SceneRead, call?: ShotCall): ShotPick {
   return { framing, pose, angle, move, why, by: call?.by ?? 'director', props: propsFor(read.plan) };
 }
 
+/** The director's own call for a scene, whatever the artist picked: what to suggest, and why. */
+export function suggestShot(read: SceneRead, call?: ShotCall): { framing: Framing; why: string } {
+  if (call?.suggested) return call.suggested;
+  if (call?.by === 'director') return { framing: call.framing, why: call.why ?? callShot(read, call).why };
+  const pick = callShot(read, call?.pose || call?.move ? { ...call, by: 'director' } : undefined);
+  return { framing: pick.framing, why: pick.why };
+}
+
+/** What the song does in a scene, in a few words, from its loudness against the rest of the video. */
+export function energyWords(read: Pick<SceneRead, 'energy' | 'peak'>): string | undefined {
+  if (read.energy === undefined) return undefined;
+  if (read.peak && read.energy >= 1.05) return 'The loudest part of your video';
+  if (read.energy >= 1.12) return 'The song hits hard here';
+  if (read.energy <= 0.88) return 'The song pulls back here';
+  return 'The song holds steady here';
+}
+
 // ---------- Props ----------
 
 /**
@@ -689,18 +722,19 @@ export const MOVE_NAME: Record<CameraMove, string> = {
 };
 
 /** The set guide for a called shot: where everything goes and the plain steps to get there. */
-export function buildGuide(scene: number, pick: ShotPick, place: { side: number; light: SetGuide['light']; real?: boolean }): SetGuide {
-  const rig = rigFor(pick.framing, pick.pose, pick.angle);
-  const { side, light, real } = place;
+export function buildGuide(scene: number, pick: ShotPick, place: { side: number; light: SetGuide['light']; real?: boolean; upright?: boolean }): SetGuide {
+  const { side, light, real, upright } = place;
+  const rig = rigFor(pick.framing, pick.pose, pick.angle, upright);
   const tilt = pick.angle === 'low' ? ', tilted up at you' : pick.angle === 'high' ? ', tilted down at you' : '';
   // Shooting where you are, what's behind you is the location: pick it for how it looks, not for the switch.
   const steps = [
+    upright ? 'Hold or prop the phone upright: this video is vertical.' : 'Turn the phone sideways: this video is wide.',
     real
       ? `Pick your spot: somewhere that looks like the scene, a little depth behind you, and about ${len(rig.distance)} clear in front of you for the phone.`
       : `Find a clear space: a plain wall, nothing busy, and about ${len(rig.backroomM + rig.distance)} from the wall to where the phone goes.`,
     ...pick.props.map((pr) => (real ? `${PROP_TITLE_REAL[pr.kind]}: it's in the shot, so use the real thing.` : `For ${pr.for}: ${pr.say}`)),
     real ? MARK_REAL[pick.pose] : MARK[pick.pose](len(rig.backroomM)),
-    `Propped up: phone on a tripod or books, ${len(rig.distance)} away${side ? ', a half step off center' : ', straight on'}, ${len(rig.height)} off the floor, about ${heightWord(rig.height, pick.pose)}${tilt}. Stay on your mark; the editor adds the zoom-ins and the handheld feel.`,
+    `Propped up: phone ${upright ? 'upright' : 'sideways'} on a tripod or books, ${len(rig.distance)} away${side ? ', a half step off center' : ', straight on'}, ${len(rig.height)} off the floor, about ${heightWord(rig.height, pick.pose)}${tilt}. Stay on your mark; the editor adds the zoom-ins and the handheld feel.`,
     FILMING[pick.move],
     `${IN_FRAME[pick.pose][pick.framing]}, front camera at 1x, so you can watch yourself. Leave a little room around you, so the editor can punch in on the beat.`,
     ...(rig.backDistance ? [`Someone filming on the back camera? ${rig.backZoom}x zoom from ${len(rig.backDistance)} is sharper and kinder to your face.`] : []),
@@ -727,6 +761,7 @@ export function buildGuide(scene: number, pick: ShotPick, place: { side: number;
     light,
     steps,
     props: pick.props,
+    ...(upright ? { upright: true } : {}),
   };
 }
 

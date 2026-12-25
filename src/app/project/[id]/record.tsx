@@ -12,7 +12,7 @@ import { RecorderChrome, type RecorderPhase } from '@/components/record/Recorder
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
-import { recordLabel } from '@/engine/production';
+import { recordLabel, takesFor } from '@/engine/production';
 import { RECORD_FPS } from '@/engine/switchx';
 import { useApp, useProject } from '@/engine/store';
 import { addRecorded } from '@/lib/footage';
@@ -26,6 +26,9 @@ const DENIED = {
   title: 'Camera access is off',
   body: 'Turn on the camera and microphone for Showtime AI in Settings, then open the recorder again. The mic is only used to line your take up with the song.',
 };
+
+/** How long the camera keeps rolling after the song gets to the end of the take. Under a second, so it never reaches the next shot. */
+const TAIL_MS = 700;
 
 /**
  * The recorder on a phone: the song plays, the camera rolls.
@@ -41,6 +44,7 @@ export default function RecordScreen() {
   const camera = useRef<CameraView | null>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const take = useRef<{ rolledAt: number; playedAt: number; from: number } | null>(null);
+  const dropped = useRef(false);
   const [url, setUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<RecorderPhase>('opening');
   const [beat, setBeat] = useState(4);
@@ -50,9 +54,9 @@ export default function RecordScreen() {
   const player = useAudioPlayer(url, { updateInterval: 100 });
 
   const song = project?.song;
-  const range = useTakeRange(project, sceneIndex);
+  const range = useTakeRange(project, sceneIndex, (fn) => project && apply(project.id, fn));
   const { from, to } = range;
-  const listenUntil = range.bounds.end;
+  const songEnd = song?.durationSec ?? 0;
   const n = project?.takes.length ?? 0;
   const pro = useProCamera({
     mirrored: facing === 'front',
@@ -99,10 +103,17 @@ export default function RecordScreen() {
     player.pause();
     camera.current?.stopRecording();
   };
+  /** Since when the take has been past its end. */
+  const overSince = useRef(0);
   const onTick = useEffectEvent(() => {
     const t = player.currentTime;
     setSongTime(t);
-    if (t >= to - 0.05) stop();
+    // The camera rolls a moment past the end: the artist hears the song a little late, so the last bar
+    // is still being performed when the song gets there.
+    if (t >= to - 0.05) {
+      overSince.current ||= Date.now();
+      if (Date.now() - overSince.current >= TAIL_MS) stop();
+    }
   });
   useEffect(() => {
     if (phase !== 'recording') return;
@@ -113,7 +124,7 @@ export default function RecordScreen() {
   const onListenTick = useEffectEvent(() => {
     const t = player.currentTime;
     setSongTime(t);
-    if (!player.playing || t >= listenUntil - 0.05) {
+    if (!player.playing || t >= songEnd - 0.05) {
       player.pause();
       setListening(false);
     }
@@ -132,7 +143,7 @@ export default function RecordScreen() {
   const lastSeek = useRef(0);
   const scrub = (t: number) => {
     if (phase !== 'idle') return;
-    const at = Math.max(range.bounds.start, Math.min(listenUntil - 0.5, t));
+    const at = Math.max(0, Math.min(songEnd - 0.5, t));
     setSongTime(at);
     const now = Date.now();
     if (now - lastSeek.current > 80) {
@@ -166,6 +177,11 @@ export default function RecordScreen() {
   }
 
   const save = async (uri: string | undefined) => {
+    // The artist called this one off during the count-in: nothing to keep.
+    if (dropped.current) {
+      dropped.current = false;
+      return;
+    }
     const current = take.current;
     take.current = null;
     if (!uri || !current) {
@@ -238,9 +254,24 @@ export default function RecordScreen() {
         if (take.current) take.current.playedAt = Date.now();
         player.play();
         haptic.confirm();
-        setPhase('recording');
+        overSince.current = 0;
+    setPhase('recording');
       }, 4 * beatMs),
     );
+  };
+
+  /** Called off during the count-in. The camera hasn't rolled until just before the downbeat. */
+  const cancel = () => {
+    if (phase !== 'countin') return;
+    timers.current.splice(0).forEach(clearTimeout);
+    if (take.current) {
+      take.current = null;
+      dropped.current = true;
+      camera.current?.stopRecording();
+    }
+    player.pause();
+    haptic.select();
+    setPhase('idle');
   };
 
   return (
@@ -253,22 +284,37 @@ export default function RecordScreen() {
       to={to}
       takes={project.takes}
       planned={project.takePlan[n]}
-      placing={range.placing}
-      custom={range.custom}
-      video={range.placing ? undefined : range.bounds}
+      first={range.first}
+      latest={range.latest}
+      endOf={range.endOf}
+      scenes={range.scenes}
+      presets={range.presets}
+      note={range.note}
       peaks={song.peaks}
       blocked={phase === 'blocked' ? DENIED : undefined}
       listening={listening}
       onListen={() => void listen()}
-      onFromTop={() => {
-        stopListening();
-        range.fromTop();
-      }}
-      onScrub={scrub}
+      onSlide={scrub}
       onStartAt={(t) => {
-        // Let go: that's the start. The song keeps playing from there so you hear it.
-        if (listening) void player.seekTo(Math.max(range.bounds.start, Math.min(listenUntil - 0.5, t))).catch(() => {});
-        range.startFrom(t);
+        const at = range.startFrom(t);
+        // The song keeps playing from the exact spot the take starts, so you hear it.
+        if (listening) void player.seekTo(at).catch(() => {});
+        setSongTime(at);
+        haptic.select();
+        return at;
+      }}
+      onPreset={(t) => {
+        range.startExact(t);
+        if (listening) void player.seekTo(t).catch(() => {});
+        setSongTime(t);
+        haptic.select();
+      }}
+      onTrimStart={(t) => {
+        range.trimStart(t);
+        haptic.select();
+      }}
+      onTrimEnd={(t) => {
+        range.trimEnd(t);
         haptic.select();
       }}
       onStartHere={() => {
@@ -277,11 +323,13 @@ export default function RecordScreen() {
         range.startHere(t);
         haptic.select();
       }}
+      onCancel={cancel}
       onRecord={() => void record()}
       onStop={stop}
       onFlip={granted ? () => setFacing((f) => (f === 'front' ? 'back' : 'front')) : undefined}
       onClose={() => goBack(`/project/${project.id}`)}
       sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
       viewfinder={pro.viewfinder}
       status={pro.status}
       tools={pro.tools}

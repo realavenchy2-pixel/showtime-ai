@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { sendToSwitch, setSceneSwitch } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
-import { nothingToSwitch, shootTimeline } from '@/engine/production';
+import { nothingToSwitch, shootTimeline, switchOpens } from '@/engine/production';
 import { FRAMING_NAME } from '@/engine/shots';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
@@ -26,13 +26,16 @@ export function ShootTimeline({ project }: { project: Project }) {
   const scenes = shootTimeline(project);
   if (scenes.length === 0) return null;
   const real = project.backgrounds === 'real';
-  const canFlip = project.plates === 'none' && project.shots.length === 0 && !project.job;
+  const opens = switchOpens(project);
+  const canFlip = !opens && project.plates === 'none' && project.shots.length === 0 && !project.job;
   const switched = scenes.filter((s) => s.switched).length;
   const total = Math.max(0.001, scenes[scenes.length - 1].end - scenes[0].start);
   const summary = real
     ? canFlip
       ? 'Shot where you are. Want a scene somewhere new? Tap its tag.'
-      : 'Shot where you are: no switch on this video.'
+      : opens
+        ? `Shot where you are. Scenes in new places open in ${opens}.`
+        : 'Shot where you are: no switch on this video.'
     : nothingToSwitch(project)
       ? 'Every scene stays as shot, so the switch is skipped.'
       : switched === scenes.length
@@ -87,7 +90,7 @@ export function ShootTimeline({ project }: { project: Project }) {
       <Dialog
         visible={upgrading !== null}
         title={upgrading !== null ? `Put scene ${upgrading + 1} somewhere new?` : ''}
-        body="I build a new place around you for that scene and switch you into it. Every other scene stays exactly as shot. The video becomes a switched video: 1 credit instead of free or half."
+        body="I build a new place around you for that scene and switch you into it. Every other scene stays exactly as shot. It's 1 credit for each started minute in new places."
         confirmLabel="Put it somewhere new"
         onCancel={() => setUpgrading(null)}
         onConfirm={() => {

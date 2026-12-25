@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Pause, Play } from '@/components/icons';
 import { videoRange } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { songPeaks, songUrl } from '@/media/audio.web';
-import { buildComposition } from '@/media/composition';
+import { aspectOf, buildComposition, previewFormat } from '@/media/composition';
 import { Player, type PlayerState } from '@/media/player.web';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -17,6 +17,7 @@ import type { PlayerProps } from './types';
 
 /** The video, playing for real: footage cut to the song with every effect drawn live. */
 export function PlayerView({ project, effects, soloTakeId, format, label, cue, maxHeight, style }: PlayerProps) {
+  const { height } = useWindowDimensions();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerRef = useRef<Player | null>(null);
   const [state, setState] = useState<PlayerState>({ time: 0, duration: 0, playing: false, ready: false });
@@ -82,12 +83,14 @@ export function PlayerView({ project, effects, soloTakeId, format, label, cue, m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cueKey]);
 
-  const aspect = composition?.aspect ?? 16 / 9;
+  const aspect = composition?.aspect ?? aspectOf(format ?? previewFormat(project));
+  // As wide as there's room for and never taller than the limit, so the picture always keeps the video's shape.
+  const limit = maxHeight ?? Math.round(height * 0.6);
   const empty = !composition || composition.segments.length === 0;
 
   return (
     <View style={[styles.wrap, style]}>
-      <View style={[styles.stage, { aspectRatio: aspect }, maxHeight ? { maxHeight, alignSelf: 'center' } : null]}>
+      <View style={[styles.stage, { aspectRatio: aspect, maxWidth: Math.round(limit * aspect) }]}>
         <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block', background: '#000' }} />
         <Press
           onPress={() => playerRef.current?.toggle()}
@@ -134,6 +137,7 @@ const styles = StyleSheet.create({
   },
   stage: {
     width: '100%',
+    alignSelf: 'center',
     borderRadius: radius.m,
     overflow: 'hidden',
     backgroundColor: color.stage,

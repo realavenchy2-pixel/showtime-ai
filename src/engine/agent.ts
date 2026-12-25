@@ -32,7 +32,7 @@ import { buildShots } from './broll';
 import { nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
-import { isRealScene, isSceneLocked, scenesOf, setSceneShot } from './production';
+import { isRealScene, isSceneLocked, scenesOf, setSceneShot, switchOpens } from './production';
 import { FRAMING_NAME } from './shots';
 import { plainWords } from './whitelabel';
 import { locationTitle, LOCATIONS } from './samples';
@@ -165,6 +165,9 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
     case 'setLook': {
       const ids = sectionIds(p, cmd.section);
       if (ids.length === 0) return { project: p, ok: false, note: `I don't see a section called "${cmd.section}" in this song.` };
+      const opens = switchOpens(p);
+      // A place that isn't theirs needs the switch.
+      if (opens && cmd.location !== 'custom') return { project: p, ok: false, note: `Putting you somewhere new opens in ${opens}. Until then this one is shot where you are.` };
       const all = ids.length === (p.song?.sections.length ?? 0);
       const location = cmd.location;
       let next = all && location !== 'custom' ? setLookEverywhere(p, location) : ids.reduce((acc, id) => setLook(acc, id, location), p);
@@ -200,7 +203,7 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
     case 'approveShots':
       return result(approveAllShots(p), 'Approved. Moving on.', p.job ? 'Shots are still rendering.' : 'No shots are waiting on you.');
     case 'reshuffle':
-      return result(reshuffleCut(p), 'Shuffled the cut.', 'The cut is locked in once the plan runs. Tap Cut on the slate to go back.');
+      return result(reshuffleCut(p), 'Shuffled the cut.', p.cut.segments.length ? 'The cut is locked in now. Tap Cut on the slate to go back.' : "There's no cut to shuffle yet. Wrap the shoot first.");
     case 'addBroll':
       return result(addBrollIdea(p, cmd.shot), 'Added to the b-roll list.', 'B-roll is already wrapped. Tap B-roll on the slate to reopen it.');
     case 'skipBroll': {
@@ -231,6 +234,7 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       if (cmd.scene < 1 || (sceneCount && cmd.scene > sceneCount)) return { project: p, ok: false, note: `There is no scene ${cmd.scene}. This video has ${sceneCount}.` };
       return touched(reshootScene(p, cmd.scene - 1), p.job ? 'Something is rendering. Ask me again when it is back.' : 'Finish the shoot once, then any scene can be shot again.');
     case 'newBackground':
+      if (switchOpens(p)) return { project: p, ok: false, note: `New backgrounds open in ${switchOpens(p)}. This one is shot where you are.` };
       if (cmd.scene < 1 || (sceneCount && cmd.scene > sceneCount)) return { project: p, ok: false, note: `There is no scene ${cmd.scene}. This video has ${sceneCount}.` };
       if (isRealScene(p, cmd.scene - 1)) return { project: p, ok: false, note: `Scene ${cmd.scene} stays the way you shot it, so it has no background to change. Reshoot it somewhere else, or keep it.` };
       return touched(newBackground(p, cmd.scene - 1, cmd.note), p.job ? 'Something is rendering. Ask me again when it is back.' : "That scene hasn't been switched yet, so change its background in the plan.");
@@ -396,7 +400,8 @@ function smallTalk(p: Project, input: string): string {
   }
   if (/(cost|credit|price|how much)/.test(text)) {
     // What it costs the studio to render stays behind the scenes; the artist hears their own price.
-    return 'One video is 1 credit, and 4K adds 1 more. Touch-ups after the first export are free on a plan, 1 credit without one.';
+    const opens = switchOpens(p);
+    return `Shot where you are, a video is half a credit, and your first one is free. Somewhere new is 1 credit for each started minute${opens ? `, and that opens in ${opens}` : ''}. 1440p and 4K add 1. Touch-ups are free.`;
   }
   if (/\b(what'?s next|what now|next step|where are we)\b/.test(text)) {
     const next = nextActions(p).primary?.label;
@@ -442,6 +447,28 @@ export function applyReply(p: Project, reply: string, commands: AgentCommand[]):
   }
   // White label backstop: the reply never names a model or company, even if Claude slips.
   return addDirectorMessage(next, plainWords([reply.trim(), ...opened, ...blocked].filter(Boolean).join(' ')));
+}
+
+/**
+ * One turn of a call with the director: what the artist said, what the director said back, and the
+ * changes that came with it. Both lines were said out loud already, so they're marked and never read
+ * again. Anything the app has to add (what a touch-up opened, what couldn't change) is a line of its
+ * own, after the change, for the director to pass on.
+ */
+export function applyCallTurn(p: Project, turn: { said?: string; reply?: string; commands?: AgentCommand[] }): Project {
+  let next = p;
+  const said = turn.said?.trim();
+  const reply = turn.reply?.trim();
+  if (said) next = addUserMessage(next, said, { call: true });
+  if (reply) next = addDirectorMessage(next, plainWords(reply), { call: true });
+  const notes: string[] = [];
+  for (const cmd of turn.commands ?? []) {
+    const res = applyCommand(next, cmd);
+    next = res.project;
+    if (!res.ok || (TOUCH_UPS.has(cmd.type) && res.note)) notes.push(res.note);
+  }
+  const added = plainWords(notes.filter(Boolean).join(' '));
+  return added ? addDirectorMessage(next, added) : next;
 }
 
 const TOUCH_UPS = new Set<AgentCommand['type']>(['reshootScene', 'newBackground', 'makeFull']);

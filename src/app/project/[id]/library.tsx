@@ -3,6 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { Frame } from '@/components/Frame';
+import { CallButton } from '@/components/director/CallButton';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
 import { libraryView } from '@/engine/production';
@@ -18,14 +19,14 @@ export default function LibraryScreen() {
   const project = useProject(id);
   const items = project ? libraryView(project) : [];
   return (
-    <Screen header={<Header title="Library" kicker={project?.title} fallback={project ? `/project/${project.id}` : '/'} />}>
+    <Screen header={<Header title="Library" kicker={project?.title} fallback={project ? `/project/${project.id}` : '/'} right={project ? <CallButton project={project} /> : undefined} />}>
       <T v="body" c="smoke">
         Everything this video made, newest first. Old versions stay here when you remake one.
       </T>
       {items.length === 0 ? (
         <View style={styles.empty}>
           <T v="body" c="smoke">
-            Nothing yet. Lock in the shoot plan and the empty locations for every scene land here.
+            {project?.backgrounds === 'real' ? 'Nothing yet. Frames from your takes and every cutaway land here.' : 'Nothing yet. Lock in the shoot plan and the empty locations for every scene land here.'}
           </T>
         </View>
       ) : (

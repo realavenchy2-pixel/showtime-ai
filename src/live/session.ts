@@ -36,7 +36,6 @@ import type { Project, UpscaleLook, VideoLength } from "@/engine/types";
 import {
   askDirector,
   cleanUrl,
-  getCast,
   makeReference,
   makeSwitchPreview,
   getCaps,
@@ -52,10 +51,11 @@ import {
   saveServer,
   StudioError,
   toLiveCaps,
-  type CastMember,
+  type DirectorCallToken,
   type ServerCaps,
   type ServerConfig,
 } from "./client";
+import { director } from "./cast";
 import { pickUp, runSfx, type RunnerHost } from "./runner";
 import { plainWords } from "@/engine/whitelabel";
 
@@ -273,18 +273,14 @@ export function studioFor(projectId: string): ServerConfig | undefined {
   return forProject(liveConfig(), useApp.getState().projects[projectId]);
 }
 
-/** The directors an artist can pick on this server. Empty when there's no face set up. */
-export async function loadCast(): Promise<CastMember[]> {
-  const cfg = liveConfig();
-  if (!cfg || !useServer.getState().caps?.director?.face) return [];
-  return (await getCast(cfg)).cast;
-}
-
-/** A one-time token to talk to one director face to face, for this video. */
-export function directorCallToken(projectId: string, castId?: string): Promise<{ sessionToken: string; castId: string; name: string }> {
-  const cfg = studioFor(projectId);
-  if (!cfg) return Promise.reject(new StudioError("The studio server isn't connected.", 0, "UNREACHABLE"));
-  return openDirectorCall(cfg, { castId });
+/**
+ * Gets one director on the line, about this video or before there is one. Hands back the server to
+ * keep talking through, so a call that outlives a screen keeps its own.
+ */
+export async function openCall(projectId?: string, castId?: string): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
+  const cfg = projectId ? studioFor(projectId) : liveConfig();
+  if (!cfg) throw new StudioError("Sign in to talk to your director.", 401, "SIGN_IN");
+  return { cfg, token: await openDirectorCall(cfg, { castId }) };
 }
 
 const previewing = new Set<string>();
@@ -378,17 +374,18 @@ export async function scoutWalkaround(projectId: string, images: string[], said?
 /**
  * A take just landed: the director looks at frames of it against how the scene was planned, then
  * says keep it or run it back. The note lands in the chat (and is said out loud when on a call).
+ * Resolves with whether there was a verdict.
  * Web only for now: the phone app doesn't read frames from saved takes yet.
  */
-export async function reviewTake(projectId: string, takeId: string): Promise<void> {
+export async function reviewTake(projectId: string, takeId: string): Promise<boolean> {
   const cfg = studioFor(projectId);
   const project = useApp.getState().projects[projectId];
   const take = project?.takes.find((t) => t.id === takeId);
-  if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return;
+  if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return false;
   const blob = await mediaBlob(take.mediaId);
-  if (!blob) return;
+  if (!blob) return false;
   const images = await framesFromVideo(blob, 6, 640).catch(() => [] as string[]);
-  if (images.length === 0) return;
+  if (images.length === 0) return false;
   const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
   const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
   const plan = {
@@ -409,13 +406,16 @@ export async function reviewTake(projectId: string, takeId: string): Promise<voi
       project: summarize(project),
       take: { n, scene: take.scene === undefined ? undefined : take.scene + 1, seconds: Math.round(take.end - take.start), plan },
       images,
+      castId: director()?.id,
     });
     // The exact frame a correction is about goes with the note.
     const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
     const frameMediaId = pickedFrame ? await saveMedia(pickedFrame, "ref").catch(() => undefined) : undefined;
     useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, frameMediaId }));
+    return !!out.verdict;
   } catch {
     // The take stays; the director just didn't get a look at it.
+    return false;
   }
 }
 
@@ -465,6 +465,7 @@ export function sendToDirector(projectId: string, input: string, opts: { voice?:
     history: recentChat(now).slice(0, -1),
     text,
     voice: opts.voice,
+    castId: director()?.id,
   })
     .then(({ reply, commands, degraded }) =>
       useApp.getState().apply(projectId, (p) => (degraded ? noteBasicGuidance(replyLocally(p, text)) : applyReply(p, reply, commands))),
@@ -594,6 +595,7 @@ export function lockPlan(
     history: [],
     text: brief,
     task: "plan",
+    castId: director()?.id,
   })
     .then(({ reply, commands, degraded }) => {
       if (degraded) throw new Error("The director didn't answer");
@@ -627,7 +629,10 @@ export function serverLine(
       return s.error ?? "The studio server could not be reached";
     case "on": {
       const sw = s.caps?.switch;
-      if (!sw) return "Connected. The switch key is not set on the server yet";
+      if (!sw)
+        return s.caps?.switchSoon
+          ? `Connected. Putting artists somewhere new opens in ${s.caps.switchSoon}`
+          : "Connected. The switch key is not set on the server yet";
       if (sw.error) return `Connected, but the switch says: ${plainWords(sw.error)}`;
       // White label: what's on, never whose model it is.
       const parts = [

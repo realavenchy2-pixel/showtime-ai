@@ -157,7 +157,7 @@ describe('Beeble: starting and reading a switch', () => {
 });
 
 describe('The studio server', () => {
-  const env = { BEEBLE_API_KEY: 'bk', ANTHROPIC_API_KEY: 'ak', FAL_KEY: 'fk', SHOWTIME_APP_KEY: 'door' };
+  const env = { BEEBLE_API_KEY: 'bk', SWITCH: 'on', ANTHROPIC_API_KEY: 'ak', FAL_KEY: 'fk', SHOWTIME_APP_KEY: 'door' };
   const get = (app, path, headers = { 'x-showtime-key': 'door' }) => app(new Request(`https://studio.test${path}`, { headers }));
   const post = (app, path, body, headers = { 'x-showtime-key': 'door' }) =>
     app(new Request(`https://studio.test${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }));
@@ -177,7 +177,7 @@ describe('The studio server', () => {
       ok: true,
       switch: { provider: 'beeble', mode: 'product', model: 'switchx-3.0', maxFrames: 360, maxRefs: 4 },
       broll: ['muse', 'h3'],
-      director: { model: 'claude-sonnet-5-5', smartModel: 'claude-opus-5-5', eyes: true, face: false },
+      director: { model: 'claude-sonnet-5-6', smartModel: 'claude-opus-5-6', eyes: true, face: false },
       references: false,
       upscale: ['clean', 'detail'],
       locked: true,
@@ -199,11 +199,27 @@ describe('The studio server', () => {
   });
 
   it('says so when a provider is not set up', async () => {
-    const app = createApp({}, { fetch: fakeFetch({}) });
+    const app = createApp({ SWITCH: 'on' }, { fetch: fakeFetch({}) });
     const res = await post(app, '/v1/switch', { sourceUri: 'beeble://x' }, {});
     expect(res.status).toBe(501);
     expect((await res.json()).error.code).toBe('NOT_CONFIGURED');
     expect(await (await get(app, '/v1/capabilities', {})).json()).toMatchObject({ switch: null, broll: [], director: null, locked: false });
+  });
+
+  it('keeps the switch shut until it is turned on, even with a key, and says when it opens', async () => {
+    const fetch = fakeFetch(PRODUCT_ROUTES);
+    const app = createApp({ ...env, SWITCH: undefined }, { fetch });
+    const caps = await (await get(app, '/v1/capabilities')).json();
+    expect(caps).toMatchObject({ switch: null, switchSoon: 'early January', references: false, broll: ['muse', 'h3'], director: { face: false } });
+    for (const [path, input] of [['/v1/switch', { sourceUri: 'beeble://x' }], ['/v1/uploads', { filename: 'shot.mp4' }], ['/v1/references', { prompt: 'A rooftop' }]]) {
+      const res = await post(app, path, input);
+      expect(res.status).toBe(501);
+      expect((await res.json()).error).toEqual({ message: 'Putting you somewhere new opens in early January. Nothing was charged.', code: 'SWITCH_SOON' });
+    }
+    // Nothing reached the provider: the key is never even tried.
+    expect(fetch.calls).toHaveLength(0);
+    const later = createApp({ ...env, SWITCH: undefined, SWITCH_WHEN: 'mid January' }, { fetch });
+    expect(await (await get(later, '/v1/account/options', {})).json()).toMatchObject({ switch: { on: false, when: 'mid January' } });
   });
 
   it('hands out upload slots and checks the file type', async () => {
@@ -242,7 +258,7 @@ describe('The studio server', () => {
 });
 
 describe('Backgrounds', () => {
-  const keys = { BEEBLE_API_KEY: 'bk', OPENAI_API_KEY: 'ok', GEMINI_API_KEY: 'gk', SHOWTIME_APP_KEY: 'door' };
+  const keys = { BEEBLE_API_KEY: 'bk', SWITCH: 'on', OPENAI_API_KEY: 'ok', GEMINI_API_KEY: 'gk', SHOWTIME_APP_KEY: 'door' };
   const post = (app, body) =>
     app(new Request('https://studio.test/v1/references', { method: 'POST', headers: { 'content-type': 'application/json', 'x-showtime-key': 'door' }, body: JSON.stringify(body) }));
   const PNG = btoa('png-bytes');
@@ -303,9 +319,9 @@ describe('Backgrounds', () => {
     const res = await post(createApp(keys, { fetch: both }), { prompt: 'A beach', aspect: '16:9' });
     const { error } = await res.json();
     expect(error.message).not.toMatch(/openai|gpt|sunburst|gemini|google|nano banana/i);
-    const none = await (await post(createApp({ SHOWTIME_APP_KEY: 'door' }, { fetch: fakeFetch({}) }), { prompt: 'x' })).json();
+    const none = await (await post(createApp({ SHOWTIME_APP_KEY: 'door', SWITCH: 'on' }, { fetch: fakeFetch({}) }), { prompt: 'x' })).json();
     expect(none.error.message).toBe('The switch is not set up on this server yet.');
-    expect(plainWords('Beeble says SwitchX 3.0 is busy; Topaz Starlight failed; claude-sonnet-5-5 timed out')).toBe('the switch says the switch is busy; the upscaler failed; the director timed out');
+    expect(plainWords('Beeble says SwitchX 3.0 is busy; Topaz Starlight failed; claude-sonnet-5-6 timed out')).toBe('the switch says the switch is busy; the upscaler failed; the director timed out');
   });
 });
 
@@ -327,7 +343,7 @@ describe('The director (Claude)', () => {
     expect(call.headers).toMatchObject({ 'x-api-key': 'ak', 'anthropic-version': '2026-10-21' });
     expect(call.body.tool_choice).toBeUndefined();
     expect(call.body.output_config).toMatchObject({ format: { type: 'json_schema' }, effort: 'low' });
-    expect(call.body.model).toBe('claude-sonnet-5-5');
+    expect(call.body.model).toBe('claude-sonnet-5-6');
     expect(call.body.messages[0].content).toContain('Out the Mud');
     expect(call.body.messages[0].content).toContain('put the hooks on the beach');
   });
@@ -346,7 +362,7 @@ describe('The director (Claude)', () => {
     expect(content).toContain('rooftop at night then a white room');
     // A look and a shot for every scene: the plan gets room for both.
     expect(content).toContain('setShot for every scene');
-    expect(fetch.calls[0].body.max_tokens).toBe(8192);
+    expect(fetch.calls[0].body.max_tokens).toBe(12000);
   });
 
   it('keeps a shot call for every scene of a long plan, and drops malformed ones', () => {

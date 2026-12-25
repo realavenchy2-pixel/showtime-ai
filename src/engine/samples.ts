@@ -219,13 +219,13 @@ export function suggestedLooks(sections: Section[]): Record<string, Look> {
 /** About how long a scene runs before the video moves to its next look. */
 export const SCENE_SEC = 20;
 
+/** From this long on, a music video moves: two scenes at least. */
+const TWO_SCENES_SEC = 24;
+
 /**
- * Lays the video out in scenes by time, on whole bars: no verse or hook needed.
- * `range` is where recording starts and stops; song outside it is kept as unused "Before" and "After".
- */
-/**
- * The video laid out in scenes of about 20 seconds on whole bars. `oneTake`: a live performance or a
- * snippet is one scene, filmed in one take.
+ * Lays the video out in scenes of about 20 seconds, on whole bars: no verse or hook needed. `range` is
+ * where the video starts and stops; song outside it is kept as unused "Before" and "After".
+ * `oneTake`: a live performance or a snippet is one scene, filmed in one take.
  */
 export function scenesFor(song: Song, range?: { start: number; end: number }, oneTake = false): Section[] {
   const duration = song.durationSec;
@@ -233,7 +233,9 @@ export function scenesFor(song: Song, range?: { start: number; end: number }, on
   const end = Math.max(start, Math.min(range?.end ?? duration, duration));
   const bar = barSec(song.bpm);
   const totalBars = Math.max(1, Math.round((end - start) / bar));
-  const count = oneTake ? 1 : Math.max(1, Math.round((end - start) / SCENE_SEC));
+  const length = end - start;
+  // Leaning down a hair keeps a length right between two counts (30 s, 50 s) from flipping when the video moves.
+  const count = oneTake ? 1 : Math.max(length >= TWO_SCENES_SEC ? 2 : 1, Math.round(length / SCENE_SEC - 0.02));
   const perScene = Math.max(1, Math.ceil(totalBars / count));
   const out: Section[] = [];
   if (start > 0.05) out.push({ id: 'before', kind: 'intro', label: 'Before', start: 0, end: round(start) });

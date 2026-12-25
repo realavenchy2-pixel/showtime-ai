@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, G, Line, Polygon, Polyline, Text as SvgText } from 'react-native-svg';
 
-import { MOVE_NAME, shotTitle } from '@/engine/shots';
+import { frameHeight, frameWidth, MOVE_NAME, shotTitle } from '@/engine/shots';
 import type { SetGuide } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -107,7 +107,7 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
   const f = norm(sub(phoneView ? aim : target, eye));
   const r = norm(cross(f, [0, 1, 0]));
   const u = cross(r, f);
-  const focal = phoneView ? (height / 2 / (19.5 / 2 / guide.lensMm)) * zoom : (width || 320) * 1.15;
+  const focal = phoneView ? (height / frameHeight(1, guide.lensMm, guide.upright)) * zoom : (width || 320) * 1.15;
   const cx = (width || 320) / 2;
   const cy = phoneView ? height / 2 : height / 2 + 6;
   const P = (p: Vec): [number, number] => {
@@ -133,7 +133,8 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
 
   const wall: Vec[] = [[-2.5, 0, back], [2.5, 0, back], [2.5, 2.6, back], [-2.5, 2.6, back]];
   const [lo, hi] = guide.frame;
-  const halfW = ((hi - lo) * 16) / 9 / 2 / 1.6;
+  // Held upright the frame is narrow: as wide as the lens really sees at your mark.
+  const halfW = guide.upright ? (frameWidth(guide.camera.z, guide.lensMm, true) / 2) * 0.92 : ((hi - lo) * 16) / 9 / 2 / 1.6;
   const frame: Vec[] = [[-halfW, lo, 0], [halfW, lo, 0], [halfW, hi, 0], [-halfW, hi, 0]];
   const lightPos: Vec =
     guide.light === 'left' ? [-1.8, 2.1, 1.2] : guide.light === 'right' ? [1.8, 2.1, 1.2] : guide.light === 'overhead' ? [0, 2.6, 0.4] : [cam[0] * 0.6, 2.0, cam[2] + 0.5];
@@ -150,6 +151,7 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
   const [dx, dy] = P([cam[0] / 2, 0, cam[2] / 2]);
   const [lx, ly] = P(lightPos);
   const camW = Math.max(6, px(0.16, cam));
+  const [phoneW, phoneH] = guide.upright ? [camW * 0.6, camW] : [camW, camW * 0.6];
 
   // Someone filming: they stand just behind the phone, and the move is drawn on the floor.
   const toYou = norm([-cam[0], 0, -cam[2]]);
@@ -349,7 +351,7 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
             {phoneView ? null : (
               <>
                 <Polygon
-                  points={`${cxp - camW},${cyp - camW * 0.6} ${cxp + camW},${cyp - camW * 0.6} ${cxp + camW},${cyp + camW * 0.6} ${cxp - camW},${cyp + camW * 0.6}`}
+                  points={`${cxp - phoneW},${cyp - phoneH} ${cxp + phoneW},${cyp - phoneH} ${cxp + phoneW},${cyp + phoneH} ${cxp - phoneW},${cyp + phoneH}`}
                   fill={color.flat}
                   stroke={color.chalk}
                   strokeWidth={1.5}

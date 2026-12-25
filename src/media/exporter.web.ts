@@ -1,14 +1,17 @@
+import { RECORD_FPS } from '@/engine/switchx';
 import type { Song } from '@/engine/types';
 
 import { audioContext, playPrimed, primeElement, songUrlNow } from './audio.web';
 import { Compositor } from './compositor.web';
 import type { Composition } from './composition';
+import { exportFrames } from './frameExport.web';
 import { mediaBlob } from './library';
 import { frameSize, sourceUrls } from './player.web';
 import { recordingMime } from './recorder.web';
 
-// Renders the finished video on this device: plays the composition into a canvas at full size,
-// with the master song as its sound, and records the result. It runs in real time.
+// Renders the finished video on this device, frame by frame where the browser can write H.264 and AAC
+// (frameExport.web.ts). Where it can't, this plays the composition into a canvas at full size, with the
+// master song as its sound, and records the result in real time.
 
 export interface ExportOptions {
   /** Longest side in pixels. */
@@ -49,13 +52,28 @@ export interface ExportResult {
 }
 
 export function canExport(): boolean {
+  // Whatever records takes here can record the finished video too, so there's always a way out.
   return typeof MediaRecorder !== 'undefined' && !!recordingMime() && 'captureStream' in HTMLCanvasElement.prototype;
 }
 
 export async function exportComposition(comp: Composition, songUrl: string, opts: ExportOptions): Promise<ExportResult> {
+  try {
+    const made = await exportFrames(comp, songUrl, { ...opts, fps: opts.fps ?? RECORD_FPS });
+    if (made) return made;
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    // A file or a codec it couldn't get through: playing it back still can.
+    console.warn('export: recording it instead', err);
+  }
+  return recordComposition(comp, songUrl, opts);
+}
+
+/** Plays the video and records it, in real time. */
+async function recordComposition(comp: Composition, songUrl: string, opts: ExportOptions): Promise<ExportResult> {
   const mime = recordingMime();
   if (!mime) throw new Error('This browser cannot save video. Try Chrome or Safari.');
-  const fps = opts.fps ?? 30;
+  // Footage is recorded at this rate, so nothing is doubled or dropped to fit another one.
+  const fps = opts.fps ?? RECORD_FPS;
   const { width, height } = frameSize(comp.aspect, opts.size);
   const canvas = document.createElement('canvas');
   const compositor = new Compositor(canvas);

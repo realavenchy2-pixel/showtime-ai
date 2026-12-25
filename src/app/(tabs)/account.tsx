@@ -1,9 +1,11 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Bell, ChevronRight, Flame, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
+import { ChevronRight, Flame, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { CheckupCard } from '@/components/CheckupCard';
+import { DirectorCard } from '@/components/director/DirectorCard';
 import { Press } from '@/components/Press';
 import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
@@ -11,7 +13,8 @@ import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { formatCredits } from '@/engine/actions';
 import { useApp } from '@/engine/store';
-import { manageBilling, signOut, useAccount } from '@/live/account';
+import { manageBilling, signOut, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { useDirector } from '@/live/cast';
 import { directorTone, setUnfiltered, useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -22,6 +25,10 @@ export default function AccountScreen() {
   const email = useAccount((a) => a.user?.email);
   const hasCode = useServer((s) => !!s.config?.key);
   const [showCode, setShowCode] = useState(false);
+  const owner = useOwner();
+  const freeVideo = useFreeVideo();
+  const opens = useSwitchOpens();
+  const director = useDirector();
 
   const [unfiltered, setUnfilteredState] = useState(() => directorTone() === 'unfiltered');
   return (
@@ -32,24 +39,37 @@ export default function AccountScreen() {
         </T>
       </View>
 
-      <View style={styles.balance}>
-        <View style={styles.balanceRow}>
-          <T v="display">{formatCredits(credits).split(' ')[0]}</T>
-          <T v="callout" c="smoke">
-            {credits > 0 && credits <= 1 ? 'video credit left' : 'video credits left'}
+      {owner ? (
+        <View style={styles.balance}>
+          <T v="title">This is your studio</T>
+          <T v="caption" c="smoke">
+            {email ? `${email} is the owner. ` : ''}Every video, export and call is open to you and nothing is ever charged.
           </T>
         </View>
-        <T v="caption" c="smoke">
-          One credit covers a full song up to 3:30 at Standard quality. Exporting in 4K uses one more.
-        </T>
-        <Button label="Get credits" variant="secondary" onPress={() => router.push('/paywall')} />
-      </View>
+      ) : (
+        <View style={styles.balance}>
+          <View style={styles.balanceRow}>
+            <T v="display">{freeVideo && credits === 0 ? '1' : formatCredits(credits).split(' ')[0]}</T>
+            <T v="callout" c="smoke">
+              {freeVideo && credits === 0 ? 'free video, ready when you are' : credits > 0 && credits <= 1 ? 'video credit left' : 'video credits left'}
+            </T>
+          </View>
+          <T v="caption" c="smoke">
+            {`${freeVideo ? 'Your first video shot where you are is free. After that a' : 'A'} video shot where you are is half a credit. Switched into new places it's 1 credit for each started minute. Touch-ups are free.`}
+          </T>
+          <Button label="Get credits" variant="secondary" onPress={() => router.push('/paywall')} />
+        </View>
+      )}
+
+      {owner ? <CheckupCard /> : null}
+
+      {director ? <DirectorCard kicker={`${director.name}${director.style ? `, ${director.style.toLowerCase()}` : ''}`} line={director.line ?? 'Your director on every video.'} /> : null}
 
       {account === 'in' || account === 'out' ? (
         <View style={styles.balance}>
           <T v="label">{account === 'in' ? 'Signed in' : 'Not signed in'}</T>
           <T v="caption" c="smoke">
-            {account === 'in' ? `${email ?? 'Your account'}${plan !== 'Free trial' ? ` · ${plan} plan` : ''}` : 'Sign in to buy credits and make real videos. Your credits follow you to any device.'}
+            {account === 'in' ? `${email ?? 'Your account'}${plan !== 'Free trial' ? ` · ${plan} plan` : ''}. Your videos stay on this device; your credits follow you.` : 'Sign in to make real videos and talk to your director. Your first video is free.'}
           </T>
           {account === 'in' ? (
             <>
@@ -69,24 +89,27 @@ export default function AccountScreen() {
       ) : null}
 
       {/* The access code is for the owner and testers: artists sign in instead. */}
-      {account === 'none' || account === 'unknown' || hasCode || showCode ? (
-        <ServerCard />
-      ) : (
-        <Button label="Have an access code?" variant="quiet" onPress={() => setShowCode(true)} />
-      )}
+      {account === 'none' || account === 'unknown' || hasCode || showCode ? <ServerCard /> : owner ? null : <Button label="Have an access code?" variant="quiet" onPress={() => setShowCode(true)} />}
 
       <View>
-        <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />
-        <Row icon={Bell} label="Notifications" detail="When a stage is done" onPress={() => showToast('Notification settings come in the app build.')} />
+        {owner ? null : <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />}
         <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
-        <Row icon={LifeBuoy} label="Help" detail="Tutorials and support" onPress={() => router.push('/tutorials')} />
+        <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
       </View>
 
       <T v="caption" c="ash">
         {account === 'in' || account === 'out'
-          ? 'Payments are secure with Stripe. Cancel a plan any time from Manage subscription.'
+          ? `Payments are secure with Stripe. Cancel a plan any time from Manage subscription.${opens ? ` Putting you somewhere new opens in ${opens}.` : ''}`
           : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
       </T>
+      <View style={styles.legal}>
+        <T v="caption" c="smoke" onPress={() => router.push('/terms')} accessibilityRole="link">
+          Terms
+        </T>
+        <T v="caption" c="smoke" onPress={() => router.push('/privacy')} accessibilityRole="link">
+          Privacy
+        </T>
+      </View>
     </Screen>
   );
 }
@@ -109,6 +132,10 @@ function Row({ icon: Icon, label, detail, onPress }: { icon: LucideIcon; label: 
 const styles = StyleSheet.create({
   head: {
     paddingTop: space.l,
+  },
+  legal: {
+    flexDirection: 'row',
+    gap: space.xl,
   },
   balance: {
     backgroundColor: color.curtain,
