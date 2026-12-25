@@ -117,6 +117,13 @@ function mixGrade(a: Grade, b: Grade | undefined): Grade {
   };
 }
 
+/** One frame of footage, already decoded. */
+export interface Picture {
+  image: TexImageSource;
+  width: number;
+  height: number;
+}
+
 export class Compositor {
   private gl: WebGLRenderingContext;
   private loc = {} as Record<Uniform, WebGLUniformLocation | null>;
@@ -244,8 +251,11 @@ export class Compositor {
     }
   }
 
-  /** Draws the frame for song time `t`. */
-  render(t: number, playing: boolean): void {
+  /**
+   * Draws the frame for song time `t`. While playing or scrubbing the footage comes from the video
+   * players; an export hands over each frame itself (`picture`, or null to keep the last one up).
+   */
+  render(t: number, playing: boolean, picture?: Picture | null): void {
     const comp = this.comp;
     const gl = this.gl;
     if (!comp) return;
@@ -264,7 +274,7 @@ export class Compositor {
     }
 
     // Footage: keep the file on screen in step with the song, and warm up the next one before its cut.
-    const video = seg?.source ? this.videos.get(seg.source.id) : undefined;
+    const video = seg?.source && picture === undefined ? this.videos.get(seg.source.id) : undefined;
     const upcoming = nextSource(comp.segments, t, seg?.source?.id);
     for (const [id, v] of this.videos) {
       if (v === video) continue;
@@ -281,7 +291,13 @@ export class Compositor {
     this.holdUntilStep = step;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.srcTex);
-    if (video && seg?.source) {
+    if (picture !== undefined && seg?.source) {
+      if (picture && !hold) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture.image);
+        this.srcAspect = picture.width / picture.height;
+      }
+      hasSrc = !!picture || !!this.lastSourceId;
+    } else if (video && seg?.source) {
       this.follow(video, seg.source.mediaAt + (t - seg.start), playing);
       if (video.readyState >= 2 && video.videoWidth > 0) {
         if (!hold) {

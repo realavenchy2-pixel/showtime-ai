@@ -23,7 +23,8 @@ const LISTEN = `You are a music video director listening to an artist's song bef
 Answer only with JSON in exactly this shape:
 {"genres": [string], "moods": [{"name": string, "score": number}], "bpm": number, "key": string,
  "energyLevel": "low" | "medium" | "high", "energyMoves": boolean, "voice": "low" | "medium" | "high",
- "soundsLike": [{"title": string, "artist": string}]}
+ "lyrics": [{"start": number, "text": string}], "themes": [string],
+ "soundsLike": [{"title": string, "artist": string}], "saysLike": [{"title": string, "artist": string, "theme": string}]}
 - genres: 2 or 3, broadest first, like "Rap / hip-hop", "Drill", "Melodic rap".
 - moods: the 3 strongest, names only from: ${MOODS.join(', ')}; score 0 to 1.
 - key like "C minor"; bpm as you hear it.

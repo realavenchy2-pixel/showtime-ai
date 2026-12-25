@@ -28,6 +28,13 @@ export function outputLag(): number {
   return typeof sec === 'number' && sec > 0 && sec < 0.6 ? sec : 0;
 }
 
+/** The whole song, decoded at the context's own rate. */
+export async function decodeSong(ac: BaseAudioContext, url: string): Promise<AudioBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('The song could not be loaded for the export.');
+  return ac.decodeAudioData(await res.arrayBuffer());
+}
+
 export async function decodeMono(data: ArrayBuffer): Promise<{ mono: Float32Array; sampleRate: number }> {
   const Offline = window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
   const off = new Offline(1, 1, ANALYSIS_RATE);

@@ -175,7 +175,7 @@ describe('payments', () => {
       'payment_intent_data[metadata][item]': 'pack3',
       'line_items[0][price_data][unit_amount]': '19900',
       'line_items[0][price_data][currency]': 'usd',
-      'line_items[0][price_data][product_data][name]': 'Showtime credits (3 switched minutes)',
+      'line_items[0][price_data][product_data][name]': '3 Showtime credits',
       success_url: 'https://www.showtimeai.app/paid?item=pack3',
       customer_email: 'artist@example.com',
     });
