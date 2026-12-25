@@ -8,6 +8,7 @@ import type { Framing, Project, SetGuide } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
+import { DirectorAvatar } from './director/DirectorAvatar';
 import { Armchair, Footprints, HandGrab, MicVocal, PersonStanding } from './icons';
 import { Press } from './Press';
 import { T } from './T';
@@ -59,16 +60,23 @@ export function ShotPicker({ project, scene, guide }: { project: Project; scene:
   const open = canChangeShot(project, scene.index);
   const suggested = suggestedShot(project, scene.index);
   const energy = energyWords(readScene(project, scene));
+  const why = suggested?.why ?? guide.why;
   // How you're placed and what you hold: the switch keeps your body exactly as shot, so it has to be real.
   const needs = setupList(guide, project.backgrounds === 'real');
   const where = guide.zoom === 1 ? 'Front camera, 1x' : `${guide.zoom}x zoom`;
   const upright = !!guide.upright;
   return (
     <View style={styles.wrap}>
-      <T v="label">{suggested ? `I'd shoot this one ${suggested.framing === 'close' ? 'close' : suggested.framing === 'wide' ? 'wide' : 'waist up'}` : shotTitle(guide)}</T>
-      <T v="caption" c="smoke">
-        {[energy ? `${energy}.` : '', suggested?.why ?? guide.why].filter(Boolean).join(' ')}
-      </T>
+      <View style={styles.says}>
+        <DirectorAvatar size={44} />
+        <View style={styles.flex}>
+          <T v="label">{suggested ? `I'd shoot this one ${suggested.framing === 'close' ? 'close' : suggested.framing === 'wide' ? 'wide' : 'waist up'}` : shotTitle(guide)}</T>
+          <T v="caption" c="smoke">
+            {/* A live director already says what the song does there in its reason. */}
+            {[energy && !(project.live?.director && why) ? `${energy}.` : '', why].filter(Boolean).join(' ')}
+          </T>
+        </View>
+      </View>
       <View style={styles.options} accessibilityRole="radiogroup" accessibilityLabel={`Shot for scene ${scene.index + 1}`}>
         {OPTIONS.map((o) => {
           const on = guide.framing === o.framing;
@@ -125,6 +133,7 @@ export function ShotPicker({ project, scene, guide }: { project: Project; scene:
 }
 
 const styles = StyleSheet.create({
+  says: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   flex: { flex: 1 },
   wrap: { gap: space.s },
   options: { flexDirection: 'row', gap: space.s, marginTop: space.xs },

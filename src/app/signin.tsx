@@ -106,7 +106,7 @@ export default function SignInScreen() {
             ? `We sent a sign-in link to ${sent}. Tap it on this device. It works once, for 20 minutes.`
             : unavailable
               ? 'Sign-in isn’t on here yet. You can still try the demo.'
-              : 'Your credits and videos follow you to any device. No password: we email you a link.'}
+              : `Your credits follow you to any device, and your first video is free. ${options?.signIn.email === false ? 'No password: just your Google account.' : 'No password to remember.'}`}
         </T>
       </View>
 
@@ -162,6 +162,20 @@ export default function SignInScreen() {
           {error}
         </T>
       ) : null}
+
+      {sent || unavailable ? null : (
+        <T v="caption" c="ash">
+          By signing in you agree to the{' '}
+          <T v="caption" c="smoke" onPress={() => router.push('/terms')} accessibilityRole="link">
+            terms
+          </T>{' '}
+          and the{' '}
+          <T v="caption" c="smoke" onPress={() => router.push('/privacy')} accessibilityRole="link">
+            privacy policy
+          </T>
+          .
+        </T>
+      )}
     </Screen>
   );
 }

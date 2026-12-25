@@ -68,6 +68,8 @@ export default function RootLayout() {
         <Stack.Screen name="paid" options={{ animation: 'fade' }} />
         <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="examples" />
+        <Stack.Screen name="terms" />
+        <Stack.Screen name="privacy" />
         <Stack.Screen name="project/[id]/library" />
         <Stack.Screen name="tutorial/[stage]" options={{ presentation: 'modal' }} />
       </Stack>

@@ -144,6 +144,8 @@ export interface TakeReview {
   verdict: 'keep' | 'again';
   note: string;
   at: number;
+  /** The frame the note is about, saved on this device. */
+  frameMediaId?: string;
 }
 
 /** One of the artist's real spots, as the director saw it on the walkaround. */
@@ -674,6 +676,8 @@ export interface Project {
     resolution: Resolution;
     done: boolean;
     creditsCharged: number;
+    /** What the video had paid before this render started, to go back to if it doesn't finish. */
+    paidBefore?: number;
     /** For 1440p and 4K. Clean when unset. */
     upscaler?: UpscaleLook;
     /** Finished files rendered on this device. */

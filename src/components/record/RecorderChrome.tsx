@@ -5,7 +5,7 @@ import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, wi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
-import { ChevronLeft, ChevronRight, Pause, Play, RefreshCcw, X } from '@/components/icons';
+import { ChevronLeft, ChevronRight, Pause, Play, RefreshCcw, Smartphone, X } from '@/components/icons';
 import { formatTime } from '@/engine/director';
 import { barSec } from '@/engine/samples';
 import type { StartPreset } from '@/engine/takePart';
@@ -43,6 +43,8 @@ interface Props {
   presets: StartPreset[];
   /** What the take covers, when that isn't simply its scene. */
   note?: string;
+  /** The phone is held the wrong way for this video: how to turn it. */
+  turn?: string;
   peaks?: number[];
   blocked?: { title: string; body: string };
   /** The song is playing so the artist can hear where to start. */
@@ -102,7 +104,7 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, lookLabel, onLook, viewfinder, status, tools, readout } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, lookLabel, onLook, viewfinder, status, tools, readout } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
@@ -158,7 +160,7 @@ export function RecorderChrome(props: Props) {
               </View>
             ) : (
               <T v="micro" c="smoke">
-                {phase === 'saving' ? 'Saving' : planned ? `${planned.angle}, a shot that cuts well` : 'Any angle you like'}
+                {phase === 'saving' ? 'Saving' : sceneLabel ? 'Ready when you are' : planned ? `${planned.angle}, a shot that cuts well` : 'Any angle you like'}
               </T>
             )}
             <T v="label" numberOfLines={1}>{`Take ${n + 1}`}</T>
@@ -201,6 +203,17 @@ export function RecorderChrome(props: Props) {
               {String(beat)}
             </T>
           </Animated.View>
+        </View>
+      ) : null}
+
+      {turn && idle ? (
+        <View style={styles.centerFill} pointerEvents="none">
+          <View style={[styles.pill, styles.turn]} accessibilityLiveRegion="polite">
+            <Smartphone size={18} color={color.chalk} />
+            <T v="callout" style={styles.turnText}>
+              {turn}
+            </T>
+          </View>
         </View>
       ) : null}
 
@@ -448,6 +461,8 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0,0,0,0.5)',
     textShadowRadius: 24,
   },
+  turn: { maxWidth: 300 },
+  turnText: { flexShrink: 1 },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

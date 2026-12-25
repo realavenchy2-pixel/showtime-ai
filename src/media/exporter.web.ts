@@ -1,3 +1,4 @@
+import { RECORD_FPS } from '@/engine/switchx';
 import type { Song } from '@/engine/types';
 
 import { audioContext, playPrimed, primeElement, songUrlNow } from './audio.web';
@@ -55,7 +56,8 @@ export function canExport(): boolean {
 export async function exportComposition(comp: Composition, songUrl: string, opts: ExportOptions): Promise<ExportResult> {
   const mime = recordingMime();
   if (!mime) throw new Error('This browser cannot save video. Try Chrome or Safari.');
-  const fps = opts.fps ?? 30;
+  // Footage is recorded at this rate, so nothing is doubled or dropped to fit another one.
+  const fps = opts.fps ?? RECORD_FPS;
   const { width, height } = frameSize(comp.aspect, opts.size);
   const canvas = document.createElement('canvas');
   const compositor = new Compositor(canvas);

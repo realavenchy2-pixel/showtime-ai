@@ -667,6 +667,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     }) as Parameters<typeof anam.addListener<E>>[1];
     anam.addListener(event, guarded);
   };
+  let sound: MediaStream | undefined;
   on(AnamEvent.VIDEO_STREAM_STARTED, (stream) => {
     show(picture('face'), stream);
     useCall.setState({ video: stream });
@@ -675,7 +676,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     el.srcObject = stream;
     void el.play().catch(() => {});
     measure(stream);
-    void roll(mine, stream);
+    sound = stream;
   });
   on(AnamEvent.SESSION_READY, () => {
     const now = Date.now();
@@ -687,6 +688,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     off.push(() => clearInterval(timer));
     markReady();
     collectNews();
+    if (sound) void roll(mine, sound);
   });
   on(AnamEvent.MESSAGE_HISTORY_UPDATED, heard);
   on(AnamEvent.MESSAGE_STREAM_EVENT_RECEIVED, (event) => {
@@ -762,9 +764,11 @@ async function firstLook(mine: number): Promise<void> {
   if (lens?.videoWidth) await new Promise((r) => setTimeout(r, 350));
 }
 
-/** Starts keeping the last stretch of the call, for the artist to clip. */
+/** Starts keeping the last stretch of the call, for the artist to clip, from the first picture of the director on. */
 async function roll(mine: number, sound: MediaStream): Promise<void> {
-  if (!mic || tape) return;
+  const from = Date.now();
+  while (mine === run && !face?.videoWidth && Date.now() - from < 6000) await new Promise((r) => setTimeout(r, 80));
+  if (mine !== run || !mic || tape) return;
   const next = new CallTape({
     director: picture('face'),
     me: () => (useCall.getState().camera ? lens : undefined),

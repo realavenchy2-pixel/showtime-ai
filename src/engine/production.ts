@@ -75,6 +75,8 @@ export interface Scene {
   index: number;
   section: Section;
   look?: Look;
+  /** It stays the way it's shot: no switch. */
+  real?: boolean;
 }
 
 function rangeOf(p: Project): { start: number; end: number } {
@@ -89,30 +91,33 @@ export function scenesOf(p: Project): Scene[] {
   const sections = (p.song?.sections ?? []).filter(
     (s) => s.end > range.start + 0.01 && s.start < range.end - 0.01,
   );
-  return sections.map((section, index) => ({
-    index,
-    section,
-    look: p.looks[section.id],
-  }));
+  return sections.map((section, index) => {
+    const look = p.looks[section.id];
+    return { index, section, look, ...(isRealLook(p, look) ? { real: true } : {}) };
+  });
 }
 
 export function sceneName(scene: Scene): string {
   const look = scene.look;
   const where = !look
     ? "Scene"
-    : look.location === "custom"
-      ? firstWords(look.prompt, 4)
-      : locationTitle(look.location);
+    : scene.real && look.spot
+      ? look.spot
+      : look.location === "custom"
+        ? firstWords(look.prompt, 4)
+        : locationTitle(look.location);
   return `Scene ${scene.index + 1} · ${where}`;
 }
 
 function firstWords(text: string, n: number): string {
-  const words = text
+  const kept = text
     .replace(/[.,!?].*$/, "")
     .trim()
     .split(/\s+/)
-    .slice(0, n)
-    .join(" ");
+    .slice(0, n);
+  // "By the window in" stops at the window.
+  while (kept.length > 1 && /^(a|an|and|at|by|for|from|in|into|its|my|of|on|or|the|to|under|with|your)$/i.test(kept[kept.length - 1])) kept.pop();
+  const words = kept.join(" ");
   return words
     ? words.charAt(0).toUpperCase() + words.slice(1)
     : "Your location";

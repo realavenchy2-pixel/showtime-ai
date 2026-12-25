@@ -10,7 +10,7 @@ import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
 import { latestVersion } from '@/engine/versions';
 import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscalesOnServer } from '@/lib/exportRun';
-import { useVideoQuote } from '@/live/account';
+import { useOwner, useVideoQuote } from '@/live/account';
 import { useUpscaleLooks } from '@/live/session';
 import { haptic } from '@/lib/haptics';
 import { canExport, prepareExportAudio } from '@/media/exporter';
@@ -50,23 +50,27 @@ export function ExportStage({ project }: { project: Project }) {
   // The studio's ledger prices a signed-in artist's video; the demo counts on this device. Sizes
   // and max detail are priced the same way in both.
   const quote = useVideoQuote(project);
-  const extras = exportCost({ ...project, creditsPaid: videoCredits(project) }, plan);
+  const owner = useOwner();
+  const extras = owner ? 0 : exportCost({ ...project, creditsPaid: videoCredits(project) }, plan);
   const cost = quote ? quote.due + extras : exportCost(project, plan);
   // What each size adds on top of the base price, for this video on this plan.
   // Max detail is priced on its own chip, so sizes are priced with the clean upscale.
   const extraAt = (resolution: Resolution) =>
-    exportCost({ ...project, exportState: { ...state, resolution, upscaler: 'clean' } }, plan) - exportCost({ ...project, exportState: { ...state, resolution: '1080p' } }, plan);
+    owner ? 0 : exportCost({ ...project, exportState: { ...state, resolution, upscaler: 'clean' } }, plan) - exportCost({ ...project, exportState: { ...state, resolution: '1080p' } }, plan);
   const plusCredits = (n: number) => `+${formatCredits(n)}`;
   const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Needs the studio server' : extraAt(resolution) > 0 ? plusCredits(extraAt(resolution)) : 'Included');
   // What max detail adds over the clean upscale, at the size picked.
   const detailExtra =
-    exportCost({ ...project, exportState: { ...state, upscaler: 'detail' } }, plan) - exportCost({ ...project, exportState: { ...state, upscaler: 'clean' } }, plan);
+    owner ? 0 : exportCost({ ...project, exportState: { ...state, upscaler: 'detail' } }, plan) - exportCost({ ...project, exportState: { ...state, upscaler: 'clean' } }, plan);
   const editable = !state.done && !project.job && project.final.locked;
 
+  const shotFor = project.formats[0];
   const toggle = (format: Format) => {
     haptic.select();
     const next = state.formats.includes(format) ? state.formats.filter((f) => f !== format) : [...state.formats, format];
-    apply(project.id, (p) => setExportFormats(p, FORMATS.map((f) => f.id).filter((f) => next.includes(f))));
+    // The one it was shot for comes first: it's the one shown, named and rendered first.
+    const order = [...FORMATS.map((f) => f.id)].sort((a, b) => Number(b === shotFor) - Number(a === shotFor));
+    apply(project.id, (p) => setExportFormats(p, order.filter((f) => next.includes(f))));
   };
 
   const start = async () => {
@@ -79,14 +83,14 @@ export function ExportStage({ project }: { project: Project }) {
   };
 
   const latest = latestVersion(project);
-  const exportLabel = latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : `Export, ${cost === 0 ? 'paid' : formatCredits(cost)}`;
+  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : `Export, ${cost === 0 ? 'paid' : formatCredits(cost)}`;
   // Crop, exact size, length and price together, right above the button.
   const main = state.formats[0];
   const dims = main ? deliveredDimensions(main, state.resolution) : undefined;
   const range = project.range ?? { start: 0, end: project.song?.durationSec ?? 0 };
   const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)} · ${cost === 0 ? 'nothing due' : `${formatCredits(cost)} due`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
   const paidLine = quote?.free ? 'Your first video is on us.' : quote && quote.paid > 0 && quote.due === 0 ? 'This video is paid for.' : '';
-  const priceNote = `${paidLine ? `${paidLine} ` : ''}You have ${formatCredits(credits)}.${latest ? ' Touch-ups are free; only new switched minutes use credits.' : ''}`;
+  const priceNote = owner ? 'Your studio: nothing is charged.' : `${paidLine ? `${paidLine} ` : ''}You have ${formatCredits(credits)}.${latest ? ' Touch-ups are free; only new switched minutes use credits.' : ''}`;
 
   return (
     <StageScreen
@@ -130,7 +134,7 @@ export function ExportStage({ project }: { project: Project }) {
       ) : (
         <>
           <View style={stageStyles.block}>
-            <SectionTitle detail="Each one is laid out for its frame from the same edit.">Where it posts</SectionTitle>
+            <SectionTitle detail={`You shot it ${shotFor === '16:9' ? 'wide' : 'vertical'}. Add any other size and I crop it in around you, from the same edit.`}>Where it posts</SectionTitle>
             {FORMATS.map((f) => {
               const on = state.formats.includes(f.id);
               const Icon = f.id === '9:16' ? Smartphone : Monitor;

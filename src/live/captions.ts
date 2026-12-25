@@ -79,7 +79,8 @@ export class CaptionClock {
   now(): string | undefined {
     if (!this.pages.length) return undefined;
     const at = this.voiced * CHARS_PER_SEC;
-    return (this.pages.find((x) => at < x.to + 1) ?? this.pages[this.pages.length - 1]).text;
+    // A page that stops at a comma reads better without it.
+    return (this.pages.find((x) => at < x.to + 1) ?? this.pages[this.pages.length - 1]).text.replace(/[,;:]$/, '');
   }
 
   /** About how much of the line has been said, for when the director gets cut off. */

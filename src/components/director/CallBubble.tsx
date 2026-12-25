@@ -10,11 +10,12 @@ import { color, radius, space } from '@/theme/tokens';
 
 import { DirectorFace } from './DirectorFace';
 
-const W = 96;
-const H = 132;
+const W = 88;
+const H = 118;
 const GAP = 12;
-/** Clear of the button pinned to the bottom of most screens. */
-const FOOTER = 132;
+/** Starts under the header and the slate: the one thing to do next is always at the bottom. */
+const TOP = 176;
+const HEADER = 60;
 
 // The browser would take a drag on the face for scrolling the page.
 const grab = (Platform.OS === 'web' ? { touchAction: 'none', cursor: 'grab' } : {}) as ViewStyle;
@@ -27,14 +28,13 @@ export function CallBubble() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const s = useCall();
-  /** Where it was dragged to, from its corner at the bottom right. */
+  /** Where it was dragged to, from its spot on the right. */
   const [spot, setSpot] = useState({ x: 0, y: 0 });
   const [held, setHeld] = useState<{ x: number; y: number }>();
   const minX = -(width - W - GAP * 2);
-  const minY = -(height - H - FOOTER - insets.bottom - insets.top - GAP);
   const at = {
     x: Math.min(0, Math.max(minX, spot.x + (held?.x ?? 0))),
-    y: Math.min(FOOTER - GAP * 2, Math.max(minY, spot.y + (held?.y ?? 0))),
+    y: Math.min(height - insets.top - insets.bottom - TOP - H - GAP, Math.max(HEADER - TOP, spot.y + (held?.y ?? 0))),
   };
   const pan = PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 6,
@@ -51,7 +51,7 @@ export function CallBubble() {
 
   return (
     <View pointerEvents="box-none" style={styles.layer}>
-      <View {...pan.panHandlers} style={[styles.spot, grab, { right: GAP - at.x, bottom: insets.bottom + FOOTER - at.y }]}>
+      <View {...pan.panHandlers} style={[styles.spot, grab, { right: GAP - at.x, top: insets.top + TOP + at.y }]}>
         <Press onPress={() => setView('full')} accessibilityLabel={`${name} is on the line. Open the call`} style={[styles.face, s.talking && styles.talking]}>
           <DirectorFace style={StyleSheet.absoluteFill} />
           <View style={styles.name}>

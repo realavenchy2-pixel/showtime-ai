@@ -374,17 +374,18 @@ export async function scoutWalkaround(projectId: string, images: string[], said?
 /**
  * A take just landed: the director looks at frames of it against how the scene was planned, then
  * says keep it or run it back. The note lands in the chat (and is said out loud when on a call).
+ * Resolves with whether there was a verdict.
  * Web only for now: the phone app doesn't read frames from saved takes yet.
  */
-export async function reviewTake(projectId: string, takeId: string): Promise<void> {
+export async function reviewTake(projectId: string, takeId: string): Promise<boolean> {
   const cfg = studioFor(projectId);
   const project = useApp.getState().projects[projectId];
   const take = project?.takes.find((t) => t.id === takeId);
-  if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return;
+  if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return false;
   const blob = await mediaBlob(take.mediaId);
-  if (!blob) return;
+  if (!blob) return false;
   const images = await framesFromVideo(blob, 6, 640).catch(() => [] as string[]);
-  if (images.length === 0) return;
+  if (images.length === 0) return false;
   const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
   const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
   const plan = {
@@ -411,8 +412,10 @@ export async function reviewTake(projectId: string, takeId: string): Promise<voi
     const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
     const frameMediaId = pickedFrame ? await saveMedia(pickedFrame, "ref").catch(() => undefined) : undefined;
     useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, frameMediaId }));
+    return !!out.verdict;
   } catch {
     // The take stays; the director just didn't get a look at it.
+    return false;
   }
 }
 

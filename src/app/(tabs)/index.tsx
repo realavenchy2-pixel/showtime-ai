@@ -1,19 +1,26 @@
-import { Redirect, router } from 'expo-router';
-import { Plus } from '@/components/icons';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Plus, Video } from '@/components/icons';
 import { FlatList, Image, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
+import { DirectorCard } from '@/components/director/DirectorCard';
+import { DirectorLineup } from '@/components/director/DirectorLineup';
+import { useRing } from '@/components/director/useRing';
+import { useTalk } from '@/components/director/useTalk';
 import { Frame } from '@/components/Frame';
 import { Press } from '@/components/Press';
 import { ProgressTicks } from '@/components/ProgressTicks';
 import { T } from '@/components/T';
 import { trackerView } from '@/engine/stages';
 import { formatCredits } from '@/engine/actions';
+import { callOpener } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
+import { useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
+import { useDirector } from '@/live/cast';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
 export default function VideosScreen() {
@@ -26,6 +33,13 @@ export default function VideosScreen() {
   const items = [...all.filter((p) => !p.isSample), ...all.filter((p) => p.isSample)];
   const last = items.find((p) => !p.isSample);
   const seenWelcome = useApp((s) => s.seenWelcome);
+  const { ring } = useLocalSearchParams<{ ring?: string }>();
+  const director = useDirector();
+  const { can, onCall, talk } = useTalk();
+  const owner = useOwner();
+  const needsAccount = useNeedsAccount();
+  const freeVideo = useFreeVideo();
+  useRing(ring);
   // First open: show it working before anything else.
   if (!seenWelcome) return <Redirect href="/welcome" />;
 
@@ -43,25 +57,50 @@ export default function VideosScreen() {
           <View style={styles.header}>
             <View style={styles.topRow}>
               <Image source={require('../../../assets/images/logo-lockup.png')} style={styles.logo} resizeMode="contain" accessibilityRole="header" accessibilityLabel="Showtime AI" />
-              <Press onPress={() => router.push('/paywall')} style={styles.credits} accessibilityLabel={`${formatCredits(credits)}. Get more`}>
-                <T v="label" c="chalk">
-                  {formatCredits(credits).split(' ')[0]}
-                </T>
-                <T v="caption" c="smoke">
-                  {formatCredits(credits).split(' ')[1]}
-                </T>
-              </Press>
+              {owner ? (
+                <Press onPress={() => router.push('/account')} style={[styles.credits, styles.word]} accessibilityLabel="Your studio. Open your account">
+                  <T v="callout">Owner</T>
+                </Press>
+              ) : needsAccount ? (
+                <Press onPress={() => router.push('/signin')} style={[styles.credits, styles.word]} accessibilityLabel="Sign in">
+                  <T v="callout">Sign in</T>
+                </Press>
+              ) : freeVideo && credits === 0 ? (
+                <Press onPress={() => router.push('/new')} style={[styles.credits, styles.word]} accessibilityLabel="Your first video is free. Start it">
+                  <T v="callout">1 free video</T>
+                </Press>
+              ) : (
+                <Press onPress={() => router.push('/paywall')} style={styles.credits} accessibilityLabel={`${formatCredits(credits)}. Get more`}>
+                  <T v="label" c="chalk">
+                    {formatCredits(credits).split(' ')[0]}
+                  </T>
+                  <T v="caption" c="smoke">
+                    {formatCredits(credits).split(' ')[1]}
+                  </T>
+                </Press>
+              )}
             </View>
-            <T v="body" c="smoke">
-              Record your verse, pick the look, and your director takes it from raw takes to a finished video.
-            </T>
+            {/* A video on the go: that comes first, and the director says where it stands. Otherwise, meet them. */}
+            {last ? (
+              <>
+                <Button label={`Continue ${last.song?.title ?? 'your video'}`} onPress={() => router.push(`/project/${last.id}`)} />
+                <DirectorCard line={callOpener(last)} projectId={last.id} />
+              </>
+            ) : director ? (
+              <DirectorLineup>
+                {can && !onCall ? <Button label={`Talk to ${director.name.split(' ')[0]}`} icon={Video} onPress={() => talk()} /> : null}
+              </DirectorLineup>
+            ) : (
+              <T v="body" c="smoke">
+                Record your verse, pick the look, and your director takes it from raw takes to a finished video.
+              </T>
+            )}
+            <Button label="New video" icon={Plus} variant={last || (director && can) ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
             <Press onPress={() => router.push('/examples')} style={styles.examples} accessibilityLabel="See what Showtime can do">
               <T v="callout" c="accentText">
                 See what it can do
               </T>
             </Press>
-            {last ? <Button label={`Continue ${last.song?.title ?? 'your video'}`} onPress={() => router.push(`/project/${last.id}`)} /> : null}
-            <Button label="New video" icon={Plus} variant={last ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
             <T v="heading" style={styles.sectionTitle}>
               {last ? 'Your videos' : 'Try a demo'}
             </T>
@@ -156,6 +195,10 @@ const styles = StyleSheet.create({
     borderColor: color.hairlineStrong,
     justifyContent: 'center',
     paddingTop: space.s,
+  },
+  word: {
+    alignItems: 'center',
+    paddingTop: 0,
   },
   sectionTitle: {
     marginTop: space.s,

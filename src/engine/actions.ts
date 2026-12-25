@@ -932,7 +932,7 @@ export function setTakeReview(p: Project, takeId: string, review: { verdict: 'ke
   if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
   const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
-  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now } } : t)) };
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) } } : t)) };
   return note ? post(next, 'director', note, { stage: 'shoot', ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
 }
 
@@ -1335,7 +1335,7 @@ export function exportVideo(p: Project, cost = exportCost(p), opts: { external?:
   const label = `Rendering ${n === 1 ? 'your video' : `${n} formats`} in ${p.exportState.resolution}`;
   // From now on the video's own price is paid: a touch-up only pays for switched minutes it adds.
   const creditsPaid = Math.max(p.creditsPaid ?? 0, videoCredits(p));
-  return startJob({ ...p, creditsPaid, exportState: { ...p.exportState, creditsCharged: cost } }, 'export', label, 4200, opts.external);
+  return startJob({ ...p, creditsPaid, exportState: { ...p.exportState, creditsCharged: cost, paidBefore: p.creditsPaid } }, 'export', label, 4200, opts.external);
 }
 
 // ---------- Ideas and chat ----------
@@ -1471,7 +1471,8 @@ export function failJob(p: Project, why: string): Project {
   const stage = p.job.stage;
   let next: Project = { ...p, job: undefined };
   if (stage === 'switch') next = { ...next, shots: next.shots.map((s) => (s.status === 'queued' || s.status === 'rendering' ? { ...s, status: 'failed' as const, error: reason } : s)) };
-  if (stage === 'export') next = { ...next, exportState: { ...next.exportState, creditsCharged: 0 } };
+  // The credits go back to the artist, so the video isn't paid for either.
+  if (stage === 'export') next = { ...next, creditsPaid: next.exportState.paidBefore, exportState: { ...next.exportState, creditsCharged: 0, paidBefore: undefined } };
   return post(next, 'director', `That didn't go through: ${reason}`, { stage });
 }
 
