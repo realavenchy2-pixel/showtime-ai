@@ -51,6 +51,15 @@ export default function AccountScreen() {
             {email ? `${email} is the owner. ` : ''}Every video, export and call is open to you and nothing is ever charged.
           </T>
         </View>
+      ) : account === 'out' ? (
+        // Nobody's here yet, so there's no balance to show: what they get, and the way in.
+        <View style={styles.balance}>
+          <T v="title">Your first video is free</T>
+          <T v="caption" c="smoke">
+            Sign in to make it and to talk to your director. Your credits follow you to any device.
+          </T>
+          <Button label="Sign in" onPress={() => router.push('/signin')} />
+        </View>
       ) : (
         <View style={styles.balance}>
           <View style={styles.balanceRow}>
@@ -71,26 +80,20 @@ export default function AccountScreen() {
       {director ? <DirectorCard kicker={`${director.name}${director.style ? `, ${director.style.toLowerCase()}` : ''}`} line={director.line ?? 'Your director on every video.'} /> : null}
       {director && possible ? <TalkingSwitch /> : null}
 
-      {account === 'in' || account === 'out' ? (
+      {account === 'in' ? (
         <View style={styles.balance}>
-          <T v="label">{account === 'in' ? 'Signed in' : 'Not signed in'}</T>
+          <T v="label">Signed in</T>
           <T v="caption" c="smoke">
-            {account === 'in' ? `${email ?? 'Your account'}${plan !== 'Free trial' ? ` · ${plan} plan` : ''}. Your videos stay on this device; your credits follow you.` : 'Sign in to make real videos and talk to your director. Your first video is free.'}
+            {`${email ?? 'Your account'}${plan !== 'Free trial' ? ` · ${plan} plan` : ''}. Your videos stay on this device; your credits follow you.`}
           </T>
-          {account === 'in' ? (
-            <>
-              {plan !== 'Free trial' ? (
-                <Button
-                  label="Manage subscription"
-                  variant="secondary"
-                  onPress={() => void manageBilling().catch((err) => showToast(err instanceof Error ? err.message : 'That didn’t open. Try again.'))}
-                />
-              ) : null}
-              <Button label="Sign out" variant="quiet" onPress={() => void signOut().then(() => showToast('Signed out'))} />
-            </>
-          ) : (
-            <Button label="Sign in" onPress={() => router.push('/signin')} />
-          )}
+          {plan !== 'Free trial' ? (
+            <Button
+              label="Manage subscription"
+              variant="secondary"
+              onPress={() => void manageBilling().catch((err) => showToast(err instanceof Error ? err.message : 'That didn’t open. Try again.'))}
+            />
+          ) : null}
+          <Button label="Sign out" variant="quiet" onPress={() => void signOut().then(() => showToast('Signed out'))} />
         </View>
       ) : null}
 
