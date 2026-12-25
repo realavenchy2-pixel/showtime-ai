@@ -1,0 +1,237 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
+
+import { BoardStrip } from '@/components/board/Storyboard';
+import { Check, ChevronDown, ChevronUp, RotateCcw, type LucideIcon } from '@/components/icons';
+import { Press } from '@/components/Press';
+import { SetGuide3D } from '@/components/SetGuide3D';
+import { T } from '@/components/T';
+import { currentStage } from '@/engine/stages';
+import { nextActions } from '@/engine/director';
+import { approvePhone, approveSpot, onSet, type OnSet } from '@/engine/onSet';
+import { planReady, planSoFar } from '@/engine/planTalk';
+import { useApp } from '@/engine/store';
+import { storyboard } from '@/engine/storyboard';
+import type { Project } from '@/engine/types';
+import { haptic } from '@/lib/haptics';
+import { lockPlanNow } from '@/lib/planLock';
+import { nextStep, rollTake } from '@/lib/runSet';
+import { runAction } from '@/lib/useRunAction';
+import { faceMe, flipCamera, setView, useCall } from '@/live/call';
+import { useServer } from '@/live/session';
+import { color, radius, space } from '@/theme/tokens';
+
+// What you two are working on, on the call itself: the plan filling in while you talk, the storyboard
+// when it's written, then one step at a time on set. Everything the director can call out loud is a
+// button here too, so nobody has to say it.
+
+export interface Step {
+  label: string;
+  run: () => void;
+  busy?: boolean;
+  icon?: LucideIcon;
+}
+
+/** The one thing to do now, and the other way to go. `main` is pink; everything else is quiet. */
+export function useCallStep(project: Project | undefined): { main?: Step; other?: Step } {
+  const facing = useCall((s) => s.facing);
+  const camera = useCall((s) => s.camera);
+  const writing = useServer((s) => !!project && !!s.thinking[project.id]);
+  const go = (path: string) => () => {
+    setView('mini');
+    router.push(path as never);
+  };
+  if (!project) return { main: { label: 'Bring your song', run: go('/new') } };
+  const id = project.id;
+  const { apply } = useApp.getState();
+
+  if (currentStage(project)?.id === 'looks' && !project.planApproved) {
+    if (writing) return { main: { label: 'Laying out your storyboard', busy: true, run: () => {} } };
+    if (planReady(project)) return { main: { label: 'Lock the plan', run: () => void lockPlanNow(id, { spoken: true }) }, other: { label: 'Look it over first', run: go(`/project/${id}`) } };
+    // Still talking: that's the thing to do, so nothing's pink.
+    return { other: { label: 'Type the plan instead', run: go(`/project/${id}`) } };
+  }
+
+  const now = onSet(project);
+  switch (now?.step) {
+    case 'board':
+      return { main: { label: "Let's shoot", run: () => nextStep(id) }, other: { label: 'See the whole board', run: go(`/project/${id}/board`) } };
+    case 'background':
+      return { main: { label: `Pick scene ${now.scene + 1}'s background`, run: go(`/project/${id}/looks`) } };
+    case 'spot':
+      return {
+        main:
+          camera && facing === 'user'
+            ? { label: 'Show them the spot', run: () => void flipCamera() }
+            : {
+                label: "That's the spot",
+                icon: Check,
+                run: () => {
+                  haptic.success();
+                  apply(id, approveSpot);
+                  void faceMe();
+                },
+              },
+        other: { label: `Just roll scene ${now.scene + 1}`, run: () => rollTake(id) },
+      };
+    case 'phone':
+      return {
+        main: {
+          label: "Phone's set",
+          icon: Check,
+          run: () => {
+            haptic.success();
+            apply(id, approvePhone);
+          },
+        },
+        other: { label: `Just roll scene ${now.scene + 1}`, run: () => rollTake(id) },
+      };
+    case 'roll':
+      return { main: { label: 'Roll it', run: () => rollTake(id) } };
+    case 'check': {
+      const last = now.scene + 1 === now.of;
+      const again: Step = { label: 'Run it back', icon: RotateCcw, run: () => rollTake(id) };
+      const keep = (label: string): Step => ({ label, icon: Check, run: () => nextStep(id) });
+      // What the director said is the button; the other way is always there.
+      return now.verdict === 'again' ? { main: again, other: keep(last ? 'Keep it anyway' : 'Keep it, next scene') } : { main: keep(last ? 'Keep it' : 'Keep it, next scene'), other: again };
+    }
+    case 'wrap':
+      return { main: { label: "That's a wrap, cut it", run: () => nextStep(id) } };
+  }
+
+  const next = nextActions(project).primary;
+  return next
+    ? {
+        main: {
+          label: next.label,
+          run: () => {
+            setView('mini');
+            runAction(id, next);
+          },
+        },
+      }
+    : {};
+}
+
+/** The scene's setup in 3D, open or not. It closes by itself when the shoot moves on to another scene. */
+export function useSetup(project: Project | undefined): { open: boolean; toggle: () => void } {
+  const [openFor, setOpenFor] = useState<number>();
+  const now = project && onSet(project);
+  const here = now && now.step !== 'board' && now.step !== 'wrap' && project.guides?.[now.scene] ? now.scene : undefined;
+  const open = here !== undefined && openFor === here;
+  return { open, toggle: () => setOpenFor(open ? undefined : here) };
+}
+
+/** The card above the captions: the plan so far, the board, or the scene that's up. */
+export function CallWork({ project, setup }: { project: Project; setup: ReturnType<typeof useSetup> }) {
+  const writing = useServer((s) => !!s.thinking[project.id]);
+  if (currentStage(project)?.id === 'looks' && !project.planApproved) return <PlanChips project={project} writing={writing} />;
+  const now = onSet(project);
+  if (!now) return project.job ? <Working label={project.job.label} progress={project.job.progress} /> : null;
+  if (now.step === 'board') return <BoardStrip board={storyboard(project)} format={project.formats[0] ?? '9:16'} height={152} />;
+  if (now.step === 'wrap') return null;
+  return <SetCard project={project} now={now} setup={setup} />;
+}
+
+/** The plan filling in while they talk. What's still missing shows as an open outline, not as a to-do list. */
+function PlanChips({ project, writing }: { project: Project; writing: boolean }) {
+  const items = planSoFar(project).filter((x) => x.value || x.needed);
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.chips} accessibilityLabel={`The plan so far: ${items.filter((x) => x.value).map((x) => `${x.label} ${x.value}`).join(', ') || 'nothing yet'}`}>
+      {items.map((x) => (
+        <View key={x.id} style={[styles.chip, x.value ? styles.chipIn : styles.chipOpen, writing && styles.dim]}>
+          <T v="micro" c={x.value ? 'smoke' : 'ash'}>
+            {x.label}
+          </T>
+          {x.value ? (
+            <T v="callout" numberOfLines={2}>
+              {x.value}
+            </T>
+          ) : null}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+const STEPS = [
+  { id: 'spot', label: 'Spot' },
+  { id: 'phone', label: 'Phone' },
+  { id: 'roll', label: 'Roll' },
+] as const;
+
+/** The scene that's up: which step it's on, and the one line that matters for it. The full setup in 3D is a tap away. */
+function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup: ReturnType<typeof useSetup> }) {
+  const guide = project.guides?.[now.scene];
+  const at = now.step === 'check' ? STEPS.length : Math.max(0, STEPS.findIndex((x) => x.id === now.step));
+  const line = now.step === 'spot' ? now.stand : now.step === 'phone' ? now.phone : now.step === 'check' ? now.note : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
+  const Icon = setup.open ? ChevronUp : ChevronDown;
+  return (
+    <View style={styles.card}>
+      <Press onPress={setup.toggle} disabled={!guide} style={styles.cardTop} accessibilityRole="button" accessibilityState={{ expanded: setup.open }} accessibilityLabel={`Scene ${now.scene + 1} of ${now.of}, ${now.title}. ${setup.open ? 'Hide' : 'See'} the setup`}>
+        <View style={styles.flex}>
+          <T v="micro" c="smoke">{`Scene ${now.scene + 1} of ${now.of}${now.shot ? ` · ${now.shot}` : ''}`}</T>
+          <T v="callout" numberOfLines={1}>
+            {now.title}
+          </T>
+        </View>
+        {guide ? <Icon size={18} color={color.smoke} /> : null}
+      </Press>
+      {setup.open && guide ? <SetGuide3D key={now.scene} guide={guide} height={210} /> : null}
+      <View style={styles.steps}>
+        {STEPS.map((x, i) => (
+          <View key={x.id} style={[styles.step, i === at && styles.stepOn]} accessibilityLabel={`${x.label}${i < at ? ', done' : i === at ? ', now' : ''}`}>
+            {i < at ? <Check size={12} color={color.success} strokeWidth={3} /> : null}
+            <T v="micro" c={i === at ? 'chalk' : i < at ? 'smoke' : 'ash'}>
+              {x.label}
+            </T>
+          </View>
+        ))}
+      </View>
+      {line ? <T v="body">{line}</T> : null}
+      {now.step === 'phone' && now.light ? (
+        <T v="caption" c="smoke">
+          {`${now.light.charAt(0).toUpperCase()}${now.light.slice(1)}.`}
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+/** Something's rendering: what it is and how far along, so "go chill" has something behind it. */
+function Working({ label, progress }: { label: string; progress: number }) {
+  const pct = Math.round(progress * 100);
+  return (
+    <View style={styles.card} accessibilityLabel={`${label}, ${pct} percent`}>
+      <View style={styles.workTop}>
+        <T v="callout" style={styles.flex} numberOfLines={1}>
+          {label}
+        </T>
+        <T v="callout" c="smoke" style={styles.tabular}>{`${pct}%`}</T>
+      </View>
+      <View style={styles.track}>
+        <View style={[styles.fill, { width: `${pct}%` }]} />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  tabular: { fontVariant: ['tabular-nums'] },
+  bleed: { flexGrow: 0, marginHorizontal: -space.l },
+  chips: { gap: space.s, paddingHorizontal: space.l, alignItems: 'stretch' },
+  chip: { minHeight: 52, maxWidth: 210, justifyContent: 'center', gap: 2, paddingHorizontal: space.m, paddingVertical: space.s, borderRadius: radius.m, borderWidth: 1 },
+  chipIn: { backgroundColor: color.scrim, borderColor: color.hairlineStrong },
+  chipOpen: { borderStyle: 'dashed', borderColor: color.hairlineStrong, backgroundColor: 'rgba(0,0,0,0.35)' },
+  dim: { opacity: 0.6 },
+  card: { gap: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: 'rgba(7,7,10,0.78)', borderWidth: 1, borderColor: color.hairlineStrong },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  steps: { flexDirection: 'row', gap: 6 },
+  step: { flex: 1, minHeight: 28, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: radius.s },
+  stepOn: { backgroundColor: color.rig },
+  workTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  track: { height: 4, borderRadius: 2, backgroundColor: color.rig, overflow: 'hidden' },
+  fill: { height: 4, borderRadius: 2, backgroundColor: color.accent },
+});

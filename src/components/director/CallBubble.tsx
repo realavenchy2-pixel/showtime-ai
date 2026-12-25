@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MicOff } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { firstName } from '@/lib/names';
 import { setView, useCall } from '@/live/call';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -47,7 +48,7 @@ export function CallBubble() {
     onPanResponderTerminate: () => setHeld(undefined),
   });
   const onLeft = at.x < minX / 2;
-  const name = (s.name ?? 'Your director').split(' ')[0];
+  const name = firstName(s.name ?? 'Your director');
 
   return (
     <View pointerEvents="box-none" style={styles.layer}>

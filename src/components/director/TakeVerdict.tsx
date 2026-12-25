@@ -7,6 +7,7 @@ import { RotateCcw } from '@/components/icons';
 import { MediaImage } from '@/components/MediaImage';
 import { T } from '@/components/T';
 import type { Take } from '@/engine/types';
+import { firstName } from '@/lib/names';
 import { useDirector } from '@/live/cast';
 import { color, maxWidth, radius, space } from '@/theme/tokens';
 
@@ -19,7 +20,7 @@ import { DirectorAvatar } from './DirectorAvatar';
 export function TakeVerdict({ take, n, watching, onUse, onAgain }: { take: Take; n: number; watching: boolean; onUse: () => void; onAgain: () => void }) {
   const insets = useSafeAreaInsets();
   const director = useDirector();
-  const name = director?.name.split(' ')[0] ?? 'Your director';
+  const name = director ? firstName(director.name) : 'Your director';
   const review = take.review;
   const again = review?.verdict === 'again';
   const frame = review ? review.frameMediaId : undefined;

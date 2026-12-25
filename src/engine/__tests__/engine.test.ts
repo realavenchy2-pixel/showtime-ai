@@ -54,6 +54,7 @@ import { currentStage, stageStatus, trackerView } from '../stages';
 import { HANDLE_SEC, SWITCHX } from '../switchx';
 import { lockPlan, planFromBrief, setVideoLength, SNIPPET_SEC, suggestedLength, videoLength } from '../brief';
 import { recentChat, summarize } from '../summary';
+import { markBoardSeen } from '../storyboard';
 import type { Project } from '../types';
 
 const mud = () => songFromDemo(DEMO_TRACKS[0]);
@@ -97,8 +98,11 @@ describe('song', () => {
     expect(currentStage(p)?.id).toBe('looks');
     expect(nextActions(p).primary).toEqual({ label: 'Lock the plan', run: 'approvePlan' });
     expect(p.messages.at(-1)?.attachment).toBe('plan');
-    const locked = approvePlan(p);
+    let locked = approvePlan(p);
     expect(currentStage(locked)?.id).toBe('shoot');
+    // The whole shoot at a glance comes first, once.
+    expect(nextActions(locked).primary).toEqual({ label: 'See your storyboard', open: 'board' });
+    locked = markBoardSeen(locked);
     // Switched scenes get their backgrounds locked first, then the button opens the first scene with its set guide.
     expect(nextActions(locked).primary).toEqual({ label: `Pick your ${scenesOfPlan(locked).length} backgrounds`, open: 'looks' });
     expect(nextActions(lockAllLocations(locked)).primary).toEqual({ label: 'Shoot scene 1', open: 'shoot' });

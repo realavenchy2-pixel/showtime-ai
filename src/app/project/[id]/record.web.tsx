@@ -22,6 +22,7 @@ import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
 import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
 import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
+import { takePlayer } from '@/media/takeAudio.web';
 import { saveRecording } from '@/media/takes.web';
 import { color } from '@/theme/tokens';
 
@@ -34,6 +35,8 @@ const DENIED = {
   body: 'Allow the camera and microphone for this site in your browser, then open the recorder again. The mic is only used to line your take up with the song.',
 };
 
+/** Started without a tap, the artist's on their mark already: at least this long before the count. */
+const GET_SET_SEC = 2.4;
 /** How long the camera keeps rolling after the song gets to the end of the take. Under a second, so it never reaches the next shot. */
 const TAIL_MS = 700;
 
@@ -50,10 +53,16 @@ function median(values: number[]): number | undefined {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
-/** The recorder: the song plays, the camera rolls, and every take lands lined up with the track. */
+/**
+ * The recorder: the song plays, the camera rolls, and every take lands lined up with the track.
+ * `roll=1` is the director (or the artist) calling it from the call: the take starts on its own, stops at
+ * the end of the scene and goes straight back, so nobody has to touch the phone.
+ */
 export default function RecordScreen() {
-  const { id, scene: sceneParam } = useLocalSearchParams<{ id: string; scene?: string }>();
+  const { id, scene: sceneParam, roll, cam } = useLocalSearchParams<{ id: string; scene?: string; roll?: string; cam?: string }>();
   const sceneIndex = sceneParam !== undefined && sceneParam !== '' ? Number(sceneParam) : undefined;
+  const hands = roll === '1';
+  const lens: Facing = cam === 'back' ? 'environment' : 'user';
   const project = useProject(id);
   const apply = useApp((s) => s.apply);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -66,7 +75,8 @@ export default function RecordScreen() {
   const [blocked, setBlocked] = useState<{ title: string; body: string } | undefined>(() => (cameraSupported() ? undefined : NO_CAMERA));
   const [beat, setBeat] = useState(4);
   const [songTime, setSongTime] = useState(0);
-  const [facing, setFacing] = useState<Facing>('user');
+  const [facing, setFacing] = useState<Facing>(lens);
+  const [songReady, setSongReady] = useState(false);
   const [peaks, setPeaks] = useState<number[] | undefined>(project?.song?.peaks);
   const [listening, setListening] = useState(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -110,7 +120,7 @@ export default function RecordScreen() {
       el.srcObject = next;
       void el.play().catch(() => {});
     };
-    CameraSession.open('user').then(
+    CameraSession.open(lens).then(
       (session) => {
         if (!live) return session.close();
         sessionRef.current = session;
@@ -130,7 +140,7 @@ export default function RecordScreen() {
       sessionRef.current?.close();
       sessionRef.current = null;
     };
-  }, []);
+  }, [lens]);
 
   // The song, loaded and ready before the first take. Keyed on the audio, so placing the video doesn't reload it.
   const audioId = song?.audioId;
@@ -139,11 +149,12 @@ export default function RecordScreen() {
     if (!audioId || !source) return;
     const track = { audioId, source } as Song;
     let live = true;
-    const audio = new Audio();
-    audio.preload = 'auto';
+    const audio = takePlayer();
     audioRef.current = audio;
     void songUrl(track).then((url) => {
-      if (live && url) audio.src = url;
+      if (!live || !url) return;
+      audio.src = url;
+      setSongReady(true);
     });
     // The rough waveform shows right away; the close-up one takes over once the song is decoded.
     void songWave(track)
@@ -177,6 +188,12 @@ export default function RecordScreen() {
       // The director watches it and says keep it or run it back.
       const latest = useApp.getState().projects[project.id];
       const saved = latest?.takes.at(-1);
+      if (hands) {
+        // Back to the director, who's watching it as the call comes back on.
+        if (saved && directorCanSee(latest)) void reviewTake(project.id, saved.id);
+        goBack(`/project/${project.id}`);
+        return;
+      }
       if (saved && directorCanSee(latest)) {
         setWatched({ takeId: saved.id, watching: true });
         void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));
@@ -271,21 +288,10 @@ export default function RecordScreen() {
     );
   };
 
-  if (!project || !song) {
-    return (
-      <View style={{ flex: 1, backgroundColor: color.stage, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-        <T v="body" c="smoke">
-          Pick a song first.
-        </T>
-        <Button label="Back" variant="quiet" onPress={() => goBack()} />
-      </View>
-    );
-  }
-
   const record = async () => {
     const session = sessionRef.current;
     const audio = audioRef.current;
-    if (!session || !audio || phase !== 'idle') return;
+    if (!session || !audio || !song || phase !== 'idle') return;
     setListening(false);
     setWatched(undefined);
     const run = (runRef.current += 1);
@@ -297,15 +303,17 @@ export default function RecordScreen() {
     // Inside the tap, so the phone lets the song start on its own after the count-in.
     primeElement(audio);
     setSongTime(from);
-    setBeat(4);
+    // Rolled by voice, there's a bar or two to get set before the count.
+    const lead = hands ? 4 * Math.ceil(GET_SET_SEC / (4 * beatSec)) : 0;
+    setBeat(lead ? 5 : 4);
     setPhase('countin');
     haptic.beat();
 
     // Four clicks on the audio clock, then the song lands on the next beat.
-    const first = ac.currentTime + 0.15;
+    const first = ac.currentTime + 0.15 + lead * beatSec;
     for (let k = 0; k < 4; k++) scheduleClick(first + k * beatSec, k === 0);
     const downbeat = first + 4 * beatSec;
-    for (let k = 1; k < 4; k++) {
+    for (let k = lead ? 0 : 1; k < 4; k++) {
       void waitUntil(ac, first + k * beatSec, cancelled).then(() => {
         if (cancelled()) return;
         setBeat(4 - k);
@@ -343,6 +351,27 @@ export default function RecordScreen() {
     haptic.confirm();
     setPhase('recording');
   };
+
+  // Rolled from the call: it goes as soon as the camera's open and the song is in. Once: a take called off
+  // is called off, and the button's there for the next one.
+  const rolled = useRef(false);
+  const rollNow = useEffectEvent(() => void record());
+  useEffect(() => {
+    if (!hands || rolled.current || phase !== 'idle' || !songReady) return;
+    rolled.current = true;
+    rollNow();
+  }, [hands, phase, songReady]);
+
+  if (!project || !song) {
+    return (
+      <View style={{ flex: 1, backgroundColor: color.stage, alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+        <T v="body" c="smoke">
+          Pick a song first.
+        </T>
+        <Button label="Back" variant="quiet" onPress={() => goBack()} />
+      </View>
+    );
+  }
 
   /** Called off during the count-in: nothing was recorded. */
   const cancel = () => {

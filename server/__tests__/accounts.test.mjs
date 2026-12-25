@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createAccounts } from '../src/accounts.mjs';
 import { createApp } from '../src/app.mjs';
+import { FACES, LINEUP } from '../src/directors.mjs';
 import { formEncode, signStripe, verifyStripeSignature } from '../src/stripe.mjs';
 
 // Accounts, credits and payments against a real Postgres (in memory) and Stripe's signatures.
@@ -410,7 +411,14 @@ describe('the owner', () => {
   it('alone can run the checkup, which says what works, what has no money behind it, and what is still to come', async () => {
     const services = {
       'api.anthropic.com': () => Response.json({ content: [{ type: 'text', text: 'ok' }] }),
-      'api.anam.ai': () => Response.json({ data: [{ id: 'p1' }] }),
+      'api.anam.ai': (url) =>
+        Response.json(
+          url.includes('/session-token')
+            ? { sessionToken: 'jwt' }
+            : url.includes('/v1/personas')
+              ? { data: [] }
+              : { data: FACES.map((f) => ({ id: f.id, displayName: f.name, availableVersions: ['cara-4.1-express'] })) },
+        ),
       'fal.run': () => Response.json({ detail: 'User is locked. Reason: Exhausted balance. Top up your balance at fal.ai/dashboard/billing.' }, { status: 403 }),
       'generativelanguage.googleapis.com': () => Response.json({ error: { message: 'You exceeded your current quota, limit: 0' } }, { status: 429 }),
       'api.openai.com': () => Response.json({ error: { message: 'Incorrect API key provided' } }, { status: 401 }),
@@ -418,7 +426,7 @@ describe('the owner', () => {
     };
     const fetch = async (url, init) => {
       const host = Object.keys(services).find((h) => String(url).includes(h));
-      return host ? services[host]() : mail.fn(url, init);
+      return host ? services[host](String(url)) : mail.fn(url, init);
     };
     const env = { ...ENV, OWNER_EMAILS: 'boss@example.com', ANTHROPIC_API_KEY: 'a', ANAM_API_KEY: 'b', FAL_KEY: 'c', GEMINI_API_KEY: 'd', OPENAI_API_KEY: 'e', BEEBLE_API_KEY: 'f', YOUTUBE_API_KEY: undefined };
     app = createApp(env, { sql: db, fetch });
@@ -429,7 +437,7 @@ describe('the owner', () => {
     const boss = await signIn('boss@example.com');
     const out = Object.fromEntries((await (await call('/v1/checkup', { session: boss })).json()).services.map((x) => [x.id, x]));
     expect(out.director.state).toBe('ok');
-    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining('1 director ready') });
+    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining(`${LINEUP.length} directors ready and ${FACES.length} faces`) });
     expect(out.broll.state).toBe('billing');
     expect(out.google.state).toBe('billing');
     expect(out.openai.state).toBe('key');
@@ -445,8 +453,10 @@ describe('the owner', () => {
 describe('face time with the director', () => {
   it('gives each artist a share a day, counts what a call really ran, and leaves the owner alone', async () => {
     const minutes = [];
+    let lines = 3;
     const fetch = async (url, init) => {
       const u = String(url);
+      if (u.includes('/v1/sessions/concurrency')) return Response.json({ limit: lines });
       if (u.includes('/v1/personas')) return Response.json({ data: [{ id: 'p1', name: 'Dre', avatar: { id: 'a1', renderStyle: 'realistic' }, voice: { id: 'v1' } }] });
       if (u.includes('/v1/auth/session-token')) {
         minutes.push(JSON.parse(init.body).personaConfig.maxSessionLengthSeconds / 60);
@@ -459,7 +469,7 @@ describe('face time with the director', () => {
     const start = () => call('/v1/director/call', { method: 'POST', session, body: { castId: 'p1' } });
     // Before paying for anything: 8 minutes a day.
     const first = await (await start()).json();
-    expect(first).toMatchObject({ sessionToken: 'jwt', seconds: 480 });
+    expect(first).toMatchObject({ sessionToken: 'jwt', seconds: 480, more: false });
     // While it runs the whole share is spoken for, so two calls at once can't run past it.
     const second = await start();
     expect(second.status).toBe(429);
@@ -477,6 +487,15 @@ describe('face time with the director', () => {
     const boss = await signIn('boss@example.com');
     for (let i = 0; i < 6; i++) expect((await call('/v1/director/call', { method: 'POST', session: boss, body: {} })).status).toBe(200);
     expect(minutes).toEqual([8, 6.5, 10, 10, 10, 10, 10, 10]);
+    // On a plan that cuts calls at 3 minutes, a call is 3 minutes and they can call right back.
+    lines = 1;
+    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an' }, { sql: db, fetch });
+    const fresh = await signIn('third@example.com');
+    const short = () => call('/v1/director/call', { method: 'POST', session: fresh, body: {} }).then((r) => r.json());
+    expect(await short()).toMatchObject({ seconds: 180, more: true });
+    expect(await short()).toMatchObject({ seconds: 180, more: true });
+    // The last of the day's 8: two minutes, and that's it for today.
+    expect(await short()).toMatchObject({ seconds: 120, more: false });
   });
 });
 

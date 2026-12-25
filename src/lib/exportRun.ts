@@ -230,7 +230,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     const state = useApp.getState();
     state.addCredits(cost);
     const back = cost > 0 ? ' Your credit is back.' : '';
-    state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`));
+    state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`, { stopped: cancelled }));
     return cancelled ? 'cancelled' : 'failed';
   } finally {
     running.delete(projectId);

@@ -1,11 +1,13 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ChevronRight, Flame, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
+import { ChevronRight, Flame, FileText, LifeBuoy, SlidersHorizontal, type LucideIcon } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { CheckupCard } from '@/components/CheckupCard';
 import { DirectorCard } from '@/components/director/DirectorCard';
+import { TalkingSwitch } from '@/components/director/TalkingSwitch';
+import { useTalk } from '@/components/director/useTalk';
 import { Press } from '@/components/Press';
 import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
@@ -14,7 +16,8 @@ import { showToast } from '@/components/Toast';
 import { formatCredits } from '@/engine/actions';
 import { useApp } from '@/engine/store';
 import { manageBilling, signOut, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
-import { useDirector } from '@/live/cast';
+import { useCast, useDirector } from '@/live/cast';
+import { OWN_ID } from '@/live/ownDirector';
 import { directorTone, setUnfiltered, useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -29,6 +32,8 @@ export default function AccountScreen() {
   const freeVideo = useFreeVideo();
   const opens = useSwitchOpens();
   const director = useDirector();
+  const made = useCast((s) => !!s.own);
+  const { possible } = useTalk();
 
   const [unfiltered, setUnfilteredState] = useState(() => directorTone() === 'unfiltered');
   return (
@@ -64,6 +69,7 @@ export default function AccountScreen() {
       {owner ? <CheckupCard /> : null}
 
       {director ? <DirectorCard kicker={`${director.name}${director.style ? `, ${director.style.toLowerCase()}` : ''}`} line={director.line ?? 'Your director on every video.'} /> : null}
+      {director && possible ? <TalkingSwitch /> : null}
 
       {account === 'in' || account === 'out' ? (
         <View style={styles.balance}>
@@ -93,6 +99,7 @@ export default function AccountScreen() {
 
       <View>
         {owner ? null : <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />}
+        {director ? <Row icon={SlidersHorizontal} label={made ? `Change ${director.id === OWN_ID ? director.name : 'the director you made'}` : 'Make your own director'} detail="Face, voice, attitude, name and what they call you" onPress={() => router.push('/director')} /> : null}
         <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
         <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
       </View>

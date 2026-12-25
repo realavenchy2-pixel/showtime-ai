@@ -9,8 +9,8 @@ import { create } from 'zustand';
  */
 export type CallStatus = 'off' | 'ringing' | 'connecting' | 'live' | 'paused' | 'ended' | 'error';
 
-/** Why a call ended, when it wasn't the artist hanging up. */
-export type CallEnd = 'hangup' | 'quiet' | 'time' | 'away' | 'dropped';
+/** Why a call ended, when it wasn't the artist hanging up. `time`: the day's share is used up. `limit`: only this call is, and they can call right back. */
+export type CallEnd = 'hangup' | 'quiet' | 'time' | 'limit' | 'away' | 'dropped';
 
 /** A moment of the call the artist kept: the last seconds, as a vertical video. In memory until they save it. */
 export interface CallClip {
@@ -48,6 +48,12 @@ export interface CallState {
   camera: boolean;
   /** Which way the artist's camera points. */
   facing: 'user' | 'environment';
+  /** Whose picture fills the screen: the director's, or what the artist's camera sees (showing a spot, checking the frame). */
+  big: 'director' | 'me';
+  /** They're typing instead of talking: the director answers out loud either way. */
+  typing: boolean;
+  /** No microphone, or it's not allowed: the call runs on typing. */
+  noMic: boolean;
   /** The director's face. Web only. */
   video?: MediaStream;
   /** When the call went live, and when its time is up. */
@@ -79,6 +85,9 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   me: undefined,
   camera: false,
   facing: 'user',
+  big: 'director',
+  typing: false,
+  noMic: false,
   video: undefined,
   since: undefined,
   until: undefined,

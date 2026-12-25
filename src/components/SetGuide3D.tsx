@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, G, Line, Polygon, Polyline, Text as SvgText } from 'react-native-svg';
 
-import { frameHeight, frameWidth, MOVE_NAME, shotTitle } from '@/engine/shots';
+import { feet, frameHeight, frameWidth, heightWord, MOVE_NAME, shotTitle } from '@/engine/shots';
 import type { SetGuide } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -38,38 +38,58 @@ interface Props {
   compact?: boolean;
 }
 
-/** You, in the scene's pose: a body line through the joints, and a head. */
-function bodyFor(guide: SetGuide): { body: Vec[]; head: Vec; arms: [Vec, Vec][] } {
+/** You, in the scene's pose: joints from the floor up, so it reads as a person from any side. */
+interface Figure {
+  head: Vec;
+  /** Hips to the base of the neck. */
+  torso: [Vec, Vec];
+  /** Each one shoulder, elbow, hand. */
+  arms: Vec[][];
+  /** Each one hip, knee, foot. */
+  legs: Vec[][];
+}
+
+/** A limb and its mirror image. */
+const both = (joints: Vec[]): Vec[][] => [joints, joints.map(([x, y, z]): Vec => [-x, y, z])];
+
+function figureFor(guide: SetGuide): Figure {
   const kinds = new Set((guide.props ?? []).map((p) => p.kind));
+  const legs = both([[0.09, 0.9, 0], [0.13, 0.47, 0.03], [0.16, 0.05, 0]]);
   switch (guide.pose) {
     case 'sit':
       return {
-        body: [[0, 0.02, 0.42], [0, 0.5, 0.36], [0, 0.5, -0.12], [0, 1.12, -0.16]],
-        head: [0, 1.27, -0.16],
-        arms: kinds.has('table') ? [[[0.2, 1.02, -0.14], [0.25, 0.92, 0.25]], [[-0.2, 1.02, -0.14], [-0.25, 0.92, 0.25]]] : [[[0.2, 1.02, -0.14], [0.22, 0.72, 0.3]], [[-0.2, 1.02, -0.14], [-0.22, 0.72, 0.3]]],
+        head: [0, 1.27, -0.14],
+        torso: [[0, 0.58, -0.14], [0, 0.98, -0.16]],
+        arms: both(kinds.has('table') ? [[0.2, 1.0, -0.15], [0.29, 0.84, 0.04], [0.2, 0.92, 0.26]] : [[0.2, 1.0, -0.15], [0.28, 0.76, 0], [0.17, 0.6, 0.26]]),
+        legs: both([[0.1, 0.52, -0.1], [0.16, 0.5, 0.34], [0.17, 0.05, 0.4]]),
       };
     case 'lean':
       return {
-        body: [[0, 0.02, 0.14], [0, 1.5, -0.14]],
-        head: [0, 1.65, -0.17],
-        arms: [[[0.2, 1.4, -0.12], [0.38, 1.0, -0.3]], [[-0.2, 1.4, -0.12], [-0.38, 1.0, -0.3]]],
+        head: [0, 1.65, -0.16],
+        torso: [[0, 0.96, -0.1], [0, 1.36, -0.15]],
+        arms: both([[0.2, 1.38, -0.15], [0.35, 1.18, -0.3], [0.38, 1.0, -0.3]]),
+        legs: both([[0.09, 0.9, -0.08], [0.12, 0.47, 0.06], [0.14, 0.05, 0.16]]),
       };
     case 'hang':
       return {
-        body: [[0, 0.02, 0], [0, 1.52, 0]],
         head: [0, 1.68, 0],
-        arms: [[[0.18, 1.45, 0], [0.45, 2.05, 0]], [[-0.18, 1.45, 0], [-0.45, 2.05, 0]]],
+        torso: [[0, 0.96, 0], [0, 1.38, 0]],
+        arms: both([[0.2, 1.4, 0], [0.36, 1.7, 0.03], [0.45, 2.05, 0]]),
+        legs,
       };
-    default:
+    default: {
+      const down: Vec[] = [[0.2, 1.4, 0], [0.29, 1.14, -0.02], [0.25, 0.9, 0.08]];
       return {
-        body: [[0, 0.02, 0], [0, 1.52, 0]],
         head: [0, 1.68, 0],
+        torso: [[0, 0.96, 0], [0, 1.38, 0]],
         arms: kinds.has('stand')
-          ? [[[0.18, 1.45, 0], [0.07, 1.5, 0.4]]]
+          ? [[[0.2, 1.4, 0], [0.3, 1.2, 0.16], [0.07, 1.48, 0.4]], both(down)[1]]
           : kinds.has('table')
-            ? [[[0.2, 1.4, 0], [0.25, 0.92, 0.25]], [[-0.2, 1.4, 0], [-0.25, 0.92, 0.25]]]
-            : [],
+            ? both([[0.2, 1.4, 0], [0.31, 1.14, 0.06], [0.24, 0.92, 0.25]])
+            : both(down),
+        legs,
       };
+    }
   }
 }
 
@@ -139,12 +159,15 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
   const lightPos: Vec =
     guide.light === 'left' ? [-1.8, 2.1, 1.2] : guide.light === 'right' ? [1.8, 2.1, 1.2] : guide.light === 'overhead' ? [0, 2.6, 0.4] : [cam[0] * 0.6, 2.0, cam[2] + 0.5];
 
-  const you = bodyFor(guide);
+  const you = figureFor(guide);
   // The mic goes where your mouth is: lower and closer in when you're seated.
   const mouth: Vec = guide.pose === 'sit' ? [0, 1.2, 0.1] : [0, 1.6, 0.28];
   const [hx, hy] = P(you.head);
-  const headR = Math.max(5, px(phoneView ? 0.1 : 0.12, you.head));
-  const bodyW = Math.max(4, headR * (phoneView ? 0.55 : 0.9));
+  const headR = Math.max(4, px(0.11, you.head));
+  /** A limb of the figure, as thick as it is from here. */
+  const limb = (joints: Vec[], m: number, key: string, fill: string = color.chalk) => (
+    <Polyline key={key} points={pts(joints)} fill="none" stroke={fill} strokeWidth={Math.max(2, px(m, joints[0]))} strokeLinecap="round" strokeLinejoin="round" />
+  );
   const [cxp, cyp] = P(cam);
   const [cfx, cfy] = P([cam[0], 0, cam[2]]);
   const [mx, my] = P([0, 0, 0]);
@@ -157,8 +180,17 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
   const toYou = norm([-cam[0], 0, -cam[2]]);
   const side: Vec = [-toYou[2], 0, toYou[0]];
   const op: Vec = [cam[0] - toYou[0] * 0.32, 0, cam[2] - toYou[2] * 0.32];
-  const opHead: Vec = [op[0], Math.min(1.7, Math.max(0.75, cam[1] + 0.3)), op[2]];
+  // A low phone means they crouch for it, no lower than a person can.
+  const opHead: Vec = [op[0], Math.min(1.68, Math.max(1.02, cam[1] + 0.3)), op[2]];
   const opHeadR = Math.max(4, px(0.11, opHead));
+  const opAt = (right: number, y: number, ahead: number): Vec => [op[0] + side[0] * right + toYou[0] * ahead, y, op[2] + side[2] * right + toYou[2] * ahead];
+  const hip = opHead[1] - 0.76;
+  const knee = Math.sqrt(Math.max(0, 0.46 ** 2 - (hip / 2) ** 2));
+  const shoulder = opHead[1] - 0.28;
+  const theirs = [-1, 1].flatMap((s) => [
+    limb([opAt(0.09 * s, hip, 0), opAt(0.15 * s, hip / 2, knee), opAt(0.15 * s, 0.05, 0)], 0.11, `opLeg${s}`, color.ash),
+    limb([opAt(0.19 * s, shoulder, 0.02), opAt(0.23 * s, Math.max(shoulder - 0.24, 0.3), 0.14), cam], 0.075, `opArm${s}`, color.ash),
+  ]);
   const step = Math.min(0.8, Math.hypot(cam[0], cam[2]) * 0.35);
   const C: Vec = [cam[0], 0.01, cam[2]];
   let path: Vec[] = [];
@@ -214,6 +246,64 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
     );
   };
 
+  /** What you hold, sit on or lean on. */
+  const drawProp = (pr: NonNullable<SetGuide['props']>[number]) => {
+    if (pr.kind === 'bar') {
+      return (
+        <G key="bar">
+          {line([-0.7, 0, 0], [-0.7, 2.05, 0], PROP, 2, 'b1')}
+          {line([0.7, 0, 0], [0.7, 2.05, 0], PROP, 2, 'b2')}
+          {line([-0.7, 2.05, 0], [0.7, 2.05, 0], PROP, 4, 'b3')}
+        </G>
+      );
+    }
+    if (pr.kind === 'stand') {
+      const top: Vec = [0.05, mouth[1] - 0.05, mouth[2] + 0.17];
+      const [b1x, b1y] = P(top);
+      return (
+        <G key="stand">
+          {line([0.05, 0, top[2]], top, PROP, 3, 's1')}
+          <Circle cx={b1x} cy={b1y} r={5} fill={PROP} />
+        </G>
+      );
+    }
+    if (pr.kind === 'mic') {
+      const [mx2, my2] = P(mouth);
+      return (
+        <G key="mic">
+          {line([0, 2.6, mouth[2]], [0, mouth[1] + 0.04, mouth[2]], PROP, 1.5, 'm1')}
+          <Circle cx={mx2} cy={my2} r={Math.max(3, px(0.05, mouth))} fill={PROP} />
+        </G>
+      );
+    }
+    if (pr.kind === 'seat' || pr.kind === 'table' || pr.kind === 'steps') {
+      const h = pr.kind === 'table' ? 0.9 : pr.kind === 'steps' ? 0.25 : 0.45;
+      const z0 = pr.kind === 'table' ? 0.38 : -0.25;
+      const top: Vec[] = [[-0.3, h, z0 - 0.25], [0.3, h, z0 - 0.25], [0.3, h, z0 + 0.25], [-0.3, h, z0 + 0.25]];
+      return (
+        <G key={pr.kind}>
+          {top.map((c, i) => line([c[0], 0, c[2]], c, PROP, 1, `${pr.kind}${i}`))}
+          <Polygon points={pts(top)} fill="rgba(255,210,122,0.25)" stroke={PROP} strokeWidth={2} />
+        </G>
+      );
+    }
+    if (pr.kind === 'wall') {
+      return (
+        <G key="wall">
+          {line([-0.6, 0, -0.32], [-0.6, 1.0, -0.32], PROP, 2, 'w1')}
+          {line([0.6, 0, -0.32], [0.6, 1.0, -0.32], PROP, 2, 'w2')}
+          {line([-0.6, 1.0, -0.32], [0.6, 1.0, -0.32], PROP, 4, 'w3')}
+        </G>
+      );
+    }
+    return null;
+  };
+  /** Drawn over you when it's between you and whoever is looking, so a mic stand is in front of you and a seat is under you. */
+  const middle: Record<string, Vec> = { stand: [0.05, 1.2, mouth[2] + 0.17], mic: mouth, table: [0, 0.9, 0.38], seat: [0, 0.45, -0.25], steps: [0, 0.25, -0.25], wall: [0, 1, -0.32] };
+  const far = (at: Vec) => Math.hypot(at[0] - eye[0], at[2] - eye[2]);
+  const inFront = (kind: string) => !!middle[kind] && far(middle[kind]) < far([0, 0, 0]);
+  const props = guide.props ?? [];
+
   return (
     <View style={styles.outer}>
       {!compact ? (
@@ -256,7 +346,7 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
           setYaw(drag.current.yaw + (e.nativeEvent.pageX - drag.current.x) / 120);
           setPitch(Math.min(1.35, Math.max(0.08, drag.current.pitch + (e.nativeEvent.pageY - drag.current.y) / 160)));
         }}
-        accessibilityLabel={`Set guide, ${shotTitle(guide)}. Stand on your mark with ${guide.backroomM} meters behind you. Phone ${guide.camera.z} meters away at ${guide.camera.height} meters high, ${guide.zoom === 1 ? 'main lens' : `${guide.zoom} times zoom`}. Someone filming: ${MOVE_NAME[guide.move].toLowerCase()}.`}>
+        accessibilityLabel={`Set guide, ${shotTitle(guide)}. Stand on your mark with ${feet(guide.backroomM)} feet behind you. Phone ${feet(guide.camera.z)} feet away at ${heightWord(guide.camera.height, guide.pose)}, ${guide.zoom === 1 ? 'main lens' : `${guide.zoom} times zoom`}. Someone filming: ${MOVE_NAME[guide.move].toLowerCase()}.`}>
         {width > 0 ? (
           <Svg width={width} height={height}>
             {grid.map(([a, b], i) => line(a, b, color.hairline, 1, `g${i}`))}
@@ -274,63 +364,15 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
               <Line x1={mx - 10} y1={my - 5} x2={mx + 10} y2={my + 5} stroke={color.accent} strokeWidth={3} />
               <Line x1={mx - 10} y1={my + 5} x2={mx + 10} y2={my - 5} stroke={color.accent} strokeWidth={3} />
             </G>
-            {/* Props: what you hold, sit on or lean on */}
-            {(guide.props ?? []).map((pr) => {
-              if (pr.kind === 'bar') {
-                return (
-                  <G key="bar">
-                    {line([-0.7, 0, 0], [-0.7, 2.05, 0], PROP, 2, 'b1')}
-                    {line([0.7, 0, 0], [0.7, 2.05, 0], PROP, 2, 'b2')}
-                    {line([-0.7, 2.05, 0], [0.7, 2.05, 0], PROP, 4, 'b3')}
-                  </G>
-                );
-              }
-              if (pr.kind === 'stand') {
-                const top: Vec = [0.05, mouth[1] - 0.05, mouth[2] + 0.17];
-              const [b1x, b1y] = P(top);
-                return (
-                  <G key="stand">
-                    {line([0.05, 0, top[2]], top, PROP, 3, 's1')}
-                    <Circle cx={b1x} cy={b1y} r={5} fill={PROP} />
-                  </G>
-                );
-              }
-              if (pr.kind === 'mic') {
-                const [mx2, my2] = P(mouth);
-                return (
-                  <G key="mic">
-                    {line([0, 2.6, mouth[2]], [0, mouth[1] + 0.04, mouth[2]], PROP, 1.5, 'm1')}
-                    <Circle cx={mx2} cy={my2} r={Math.max(3, px(0.05, mouth))} fill={PROP} />
-                  </G>
-                );
-              }
-              if (pr.kind === 'seat' || pr.kind === 'table' || pr.kind === 'steps') {
-                const h = pr.kind === 'table' ? 0.9 : pr.kind === 'steps' ? 0.25 : 0.45;
-                const z0 = pr.kind === 'table' ? 0.38 : -0.25;
-                const top: Vec[] = [[-0.3, h, z0 - 0.25], [0.3, h, z0 - 0.25], [0.3, h, z0 + 0.25], [-0.3, h, z0 + 0.25]];
-                return (
-                  <G key={pr.kind}>
-                    {top.map((c, i) => line([c[0], 0, c[2]], c, PROP, 1, `${pr.kind}${i}`))}
-                    <Polygon points={pts(top)} fill="rgba(255,210,122,0.25)" stroke={PROP} strokeWidth={2} />
-                  </G>
-                );
-              }
-              if (pr.kind === 'wall') {
-                return (
-                  <G key="wall">
-                    {line([-0.6, 0, -0.32], [-0.6, 1.0, -0.32], PROP, 2, 'w1')}
-                    {line([0.6, 0, -0.32], [0.6, 1.0, -0.32], PROP, 2, 'w2')}
-                    {line([-0.6, 1.0, -0.32], [0.6, 1.0, -0.32], PROP, 4, 'w3')}
-                  </G>
-                );
-              }
-              return null;
-            })}
+            {props.filter((pr) => !inFront(pr.kind)).map(drawProp)}
             {/* You */}
-            <Polyline points={pts(you.body)} fill="none" stroke={color.chalk} strokeWidth={bodyW} strokeLinecap="round" strokeLinejoin="round" />
-            {you.arms.map(([a, b], i) => line(a, b, color.chalk, Math.max(2.5, bodyW * 0.45), `a${i}`))}
-            {line(you.body[you.body.length - 1], you.head, color.chalk, Math.max(3, bodyW * 0.6), 'neck')}
+            {you.legs.map((l, i) => limb(l, 0.11, `leg${i}`))}
+            {limb(you.torso, 0.27, 'torso')}
+            {limb([you.torso[1], you.head], 0.09, 'neck')}
+            {limb([you.arms[0][0], you.arms[1][0]], 0.1, 'shoulders')}
+            {you.arms.map((l, i) => limb(l, 0.075, `arm${i}`))}
             <Circle cx={hx} cy={hy} r={headR} fill={color.chalk} />
+            {props.filter((pr) => inFront(pr.kind)).map(drawProp)}
             {/* The phone: on a stand, or in someone's hands with the move they make. Not drawn from its own view. */}
             {phoneView ? null : film ? (
               <G>
@@ -341,8 +383,10 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
                     {twoWay ? head(screenPath[0], screenPath[1], 'h2') : null}
                   </>
                 ) : null}
-                {line([op[0], 0.02, op[2]], [opHead[0], opHead[1] - 0.14, opHead[2]], color.ash, Math.max(2.5, opHeadR * 0.55), 'op')}
-                {line([op[0], opHead[1] - 0.22, op[2]], cam, color.ash, 2, 'opArm')}
+                {theirs}
+                {limb([opAt(0, hip + 0.06, 0), opAt(0, shoulder - 0.02, 0.02)], 0.27, 'opBody', color.ash)}
+                {limb([opAt(0, shoulder, 0.02), opHead], 0.09, 'opNeck', color.ash)}
+                {limb([opAt(-0.19, shoulder, 0.02), opAt(0.19, shoulder, 0.02)], 0.1, 'opShoulders', color.ash)}
                 <Circle cx={ohx} cy={ohy} r={opHeadR} fill={color.ash} />
               </G>
             ) : (
@@ -365,13 +409,15 @@ export function SetGuide3D({ guide, height = 240, compact }: Props) {
             {!compact && phoneView ? label('What your phone sees from its spot', 12, 20, color.chalk, { bold: true }) : null}
             {!compact && !phoneView ? (
               <>
-                {label(`${guide.camera.z.toFixed(1)} m`, dx, dy + 16, color.smoke, { anchor: 'middle' })}
+                {/* The same words the director says on set: feet, and heights off your own body. */}
+                {label(`${feet(guide.camera.z)} ft`, dx, dy + 16, color.smoke, { anchor: 'middle' })}
                 {lx > (width || 320) / 2 ? label('Light', lx - 16, ly + 4, color.smoke, { size: 10, anchor: 'end' }) : label('Light', lx + 16, ly + 4, color.smoke, { size: 10 })}
                 {label(guide.pose === 'sit' ? 'Seat here' : 'Stand here', mx + 14, my + 4, color.accentText, { bold: true })}
                 {/* On a stand: how high the phone goes. Filming: what the person holding it does. */}
                 {film
                   ? label(MOVE_NAME[guide.move], ohx, ohy - opHeadR - 8, color.chalk, { bold: true, anchor: 'middle' })
-                  : label(`Phone · ${guide.camera.height.toFixed(1)} m high · ${guide.zoom}x`, cxp, cyp - camW * 0.6 - 8, color.chalk, { bold: true, anchor: 'middle' })}
+                  : // Seated, your feet come toward the phone: the label keeps to its own side.
+                    label(`Phone · ${heightWord(guide.camera.height, guide.pose)} · ${guide.zoom}x`, guide.pose === 'sit' ? cxp + camW : cxp, cyp - camW * 0.6 - 8, color.chalk, { bold: true, anchor: guide.pose === 'sit' ? 'end' : 'middle' })}
               </>
             ) : null}
           </Svg>

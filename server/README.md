@@ -17,14 +17,15 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `OWNER_EMAILS` | Your sign-in email (or several, with commas). Signed in with it you are the owner: nothing is charged, and Account has the studio checkup. | Yes |
 | `SHOWTIME_APP_KEY` | An access code you make up, for testers. Whoever types it under Account is never charged. | Yes |
 | `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
-| `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, and the lineup artists pick from. Brain stays Claude. | For the talking director |
+| `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, the lineup artists pick from, and the faces and voices they make their own from. Brain stays Claude. | For the talking director |
 | `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes and 1440p/4K |
 | `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, and Omni as the b-roll backup. | For backgrounds and previews |
 | `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst) and the backup for previews. | For backgrounds |
 | `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-6`. | Optional |
 | `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
-| `DIRECTOR_CAST` | Which Anam personas to show, as JSON (`[{"id":"…","name":"Dre"}]`). Each can carry `personality` (`hype`, `blunt`, `funny`, `vision` or `coach`), or its own `brief` (how they talk) and `line` (the one under their face). Leave it out to list your account's realistic personas. | Optional |
+| `DIRECTOR_CAST` | Leave it out and the lineup is Showtime's own eight directors (`src/directors.mjs`), after any you built and named yourself on your Anam account. To change what one of ours wears, make an avatar on that account and name it after them (`Sol`, `Rafa`): the lineup picks it up within half an hour, with no deploy. To pick everyone by hand, a JSON list of persona ids (`["persona-uuid"]`) or of `{"name":"Dre","avatarId":"…","voiceId":"…"}`. Each of those can carry `personality` (`hype`, `blunt`, `funny`, `wild`, `cool`, `vision`, `coach` or `dayone`), or its own `brief` (how they talk) and `line` (the one under their face). | Optional |
 | `FACE_MINUTES`, `FACE_MINUTES_FREE` | Minutes a day an artist can be on a call: after paying (40) and before (8). The owner has no limit. | Optional |
+| `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |

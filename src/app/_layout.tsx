@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 
+import { DingHost } from '@/components/director/DingHost';
 import { DirectorStage } from '@/components/director/DirectorStage';
 import { ToastHost } from '@/components/Toast';
 import { useApp } from '@/engine/store';
@@ -65,15 +66,18 @@ export default function RootLayout() {
         <Stack.Screen name="new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
         <Stack.Screen name="signin" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="director" options={{ presentation: 'modal' }} />
         <Stack.Screen name="paid" options={{ animation: 'fade' }} />
         <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="examples" />
         <Stack.Screen name="terms" />
         <Stack.Screen name="privacy" />
         <Stack.Screen name="project/[id]/library" />
+        <Stack.Screen name="project/[id]/board" />
         <Stack.Screen name="tutorial/[stage]" options={{ presentation: 'modal' }} />
       </Stack>
       <DirectorStage />
+      <DingHost />
       <ToastHost />
     </ThemeProvider>
   );

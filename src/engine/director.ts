@@ -2,6 +2,7 @@ import { buildShots, skippedSeconds } from './broll';
 import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
 import { currentStage, stageStatus } from './stages';
+import { boardIsNext } from './storyboard';
 import { SWITCHX } from './switchx';
 import type { AttachmentKind, Project, StageId, Take } from './types';
 import { latestVersion } from './versions';
@@ -14,8 +15,8 @@ export type RunCommand = 'finishShooting' | 'approvePlan' | 'makePlates' | 'star
 
 export interface NextAction {
   label: string;
-  /** Screen to open: the recorder or a stage screen. */
-  open?: 'record' | StageId;
+  /** Screen to open: the recorder, the storyboard or a stage screen. */
+  open?: 'record' | 'board' | StageId;
   /** Command to run in the engine. */
   run?: RunCommand;
 }
@@ -44,6 +45,8 @@ export function nextActions(p: Project): ActionSet {
       const n = p.takes.length;
       // Scene by scene: the next scene to shoot is the one thing to do.
       if (p.guides?.length) {
+        // The whole shoot at a glance comes before the first scene, once.
+        if (boardIsNext(p)) return { primary: { label: 'See your storyboard', open: 'board' } };
         const next = nextScene(p);
         // Switched scenes need their background locked before the camera comes out: that's the one thing.
         if (next && !isRealLook(p, next.look) && next.look?.options?.length && !next.look.locationLocked) {
@@ -101,7 +104,7 @@ export function stageIntro(p: Project, id: StageId): { text: string; attachment?
       };
     case 'cut': {
       const n = p.takes.length;
-      return { text: `${n} ${n === 1 ? 'take' : 'takes'} in. I'm sorting them and cutting on the beat.` };
+      return { text: `${n} ${n === 1 ? 'take' : 'takes'} in. I'm sorting them and cutting on the beat. Go chill, I'll ding you when there's something to watch.` };
     }
     case 'looks':
       return {
@@ -121,7 +124,7 @@ export function stageIntro(p: Project, id: StageId): { text: string; attachment?
       const skipped = skippedSeconds(p);
       const saved = skipped >= 1 ? ` The ${Math.round(skipped)} seconds under b-roll are skipped, so you only pay for what's on screen.` : ' Only the seconds on screen get rendered.';
       return {
-        text: `Cut's locked. Reference frames first, then your performance goes through the switch in ${shots === 1 ? 'one shot' : `${shots} shots`}, ${SWITCHX.concurrency} at a time.${saved}`,
+        text: `Cut's locked. Reference frames first, then your performance goes through the switch in ${shots === 1 ? 'one shot' : `${shots} shots`}, ${SWITCHX.concurrency} at a time.${saved} Go chill, I'll ding you when they're back.`,
       };
     }
     case 'broll': {
@@ -130,7 +133,7 @@ export function stageIntro(p: Project, id: StageId): { text: string; attachment?
       return { text: n ? `${from} ${n} b-roll ${n === 1 ? 'cutaway is' : 'cutaways are'} next.` : `${from} No b-roll in the plan, so the edit is next.` };
     }
     case 'edit':
-      return { text: "Everything's in. I'm building the edit: cuts on the grid, b-roll placed, effects on the beat." };
+      return { text: "Everything's in. I'm building the edit: cuts on the grid, b-roll placed, effects on the beat. I'll ding you when it's ready to watch." };
     case 'export':
       return { text: 'Edit is locked. Pick where it posts and how sharp you want it.' };
   }
@@ -178,8 +181,34 @@ export function jobResult(p: Project, stage: StageId): { text: string; attachmen
   }
 }
 
-/** What the director says first when the artist starts talking to it face to face. */
-export function callOpener(p: Project): string {
+/**
+ * "I'll ding you when it's done." What the ding says once a job is back and it's the artist's move again.
+ * Nothing while the director still has more to do on its own, and nothing about what they called off.
+ */
+export function dingLine(p: Project): string | undefined {
+  const last = p.lastJob;
+  if (!last || last.how === 'stopped' || last.stage === 'song' || p.job || p.isSample) return undefined;
+  if (last.how === 'failed') return "Something didn't go through. Come take a look.";
+  if (last.stage === 'export') return `${p.title} is done. Come watch it.`;
+  switch (currentStage(p)?.id) {
+    case 'cut':
+      return 'Your cut is ready.';
+    case 'switch':
+      return p.shots.some((s) => s.status === 'failed') ? 'Some shots need a look from you.' : 'Your scenes are switched. Come look.';
+    case 'broll':
+      return 'Your b-roll is back.';
+    case 'edit':
+      return 'Your edit is ready. Come watch it.';
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * What the director says first when the artist starts talking to it face to face. `typed`: they keep the
+ * talking turned off, so nothing in it asks them to talk.
+ */
+export function callOpener(p: Project, typed = false): string {
   const stage = currentStage(p);
   if (!stage) return "We're wrapped. Want to touch something up, or start the next one?";
   switch (stage.id) {
@@ -187,12 +216,14 @@ export function callOpener(p: Project): string {
       return "I'm here. Bring me the song and tell me where it posts.";
     case 'looks':
       if (!p.planApproved) {
+        if (typed) return 'A few questions and I lay out your whole shoot, scene by scene.';
         return p.scout
           ? "I saw your spots. Tell me what you're feeling and we'll lock the plan."
-          : "I'm here. Show me where you're at and I'll plan the scenes around it, or just tell me what you see.";
+          : "Talk to me. What do you see when you hear it? Show me where you're at and we'll plan it right here.";
       }
       return "Plan's locked. Let's lock the backgrounds and get you on camera.";
     case 'shoot': {
+      if (boardIsNext(p)) return 'Your storyboard is ready. Look it over and tell me when you want to shoot.';
       const next = nextScene(p);
       return next ? `Scene ${next.index + 1} is up. Run it and I'll tell you if we got it.` : "That's every scene. Say the word and I'll cut it.";
     }

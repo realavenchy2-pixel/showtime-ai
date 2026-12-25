@@ -10,76 +10,41 @@
 //
 // Checked against https://anam.ai/docs on 2026-12-25: POST /v1/auth/session-token (personaConfig with
 // avatarId, voiceId, llmId, avatarModel, directorNotes, voiceDetectionOptions, voiceGenerationOptions;
-// sessionOptions.dataRetention), GET /v1/personas (avatar and voice per persona, voice.sampleUrl,
-// isDefaultPersona for Anam's own), GET /v1/avatars/{id}, GET /v1/voices/{id} (preview images expire
-// after about an hour).
+// sessionOptions with dataRetention, videoWidth and videoHeight, videoQuality), GET /v1/personas (avatar
+// and voice per persona, voice.sampleUrl, isDefaultPersona for Anam's own), GET /v1/avatars and
+// /v1/avatars/{id}, GET /v1/voices/{id} (preview images expire after about an hour).
 //
 // Who's in the picker (the cast):
 //   DIRECTOR_CAST, a JSON list, picks them by hand: [{ "name": "Dre", "avatarId": "...", "voiceId": "..." }]
-//     or persona ids: ["persona-uuid", ...]. Without it, the cast is every realistic persona on the
-//     account (the owner's own first), then Anam's built-in realistic ones, up to 12.
-
+//     or persona ids: ["persona-uuid", ...]. Each entry can name a personality ("personality": "blunt")
+//     or bring its own ("brief": how they talk, "line": one line for the lineup).
+//   Without it, it's the realistic personas the owner made on their Anam account, then Showtime's own
+//     lineup (directors.mjs), up to 12.
+//   And one the artist made themselves (`own`: a face, a voice, an attitude and a name), which comes with
+//     each request because it's kept on their device.
+//
 // Each director has a personality: how they talk (told to Claude), how they carry themselves (Anam's
-// Director Notes, checked 2026-12-25: directorNotes { presetStyle, expressivity } in personaConfig, and
-// inline cues such as [laughter] in the text they say, on Cara 4 avatars only), and one line for the
-// lineup. DIRECTOR_CAST entries can name one: { "name": "Dre", "avatarId": "...", "voiceId": "...",
-// "personality": "blunt" } or bring their own: { ..., "brief": "how they talk", "line": "one line" }.
+// Director Notes: directorNotes { presetStyle, expressivity } in personaConfig, and inline cues such as
+// [laughter] in the text they say, on Cara 4 avatars only), and one line for the lineup.
 
 import { ProviderError } from './beeble.mjs';
+import { FACES, LINEUP, OWN_ID, ownDirector, PERSONALITIES, VOICES } from './directors.mjs';
 
-/** `steady` is the voice's stability: lower moves around more from line to line, like a person does. */
-export const PERSONALITIES = [
-  {
-    id: 'hype',
-    label: 'The hype one',
-    line: 'Gasses you up, then tells you the one thing to fix.',
-    brief: 'You are the hype one: loud, quick to laugh, first to get excited when something hits, and you make them want one more take. Then you name the one thing to fix, because hype with no notes is just noise.',
-    style: 'playful',
-    expressivity: 0.8,
-    steady: 0.3,
-  },
-  {
-    id: 'blunt',
-    label: 'The blunt one',
-    line: 'Hard to impress. When they say it hit, it hit.',
-    brief: "You are the blunt one: dry, unhurried, hard to impress. You say what's wrong in one short sentence and how to fix it in the next. When something is good you say so once, plainly, and it means something.",
-    style: 'neutral',
-    expressivity: 0.65,
-    steady: 0.5,
-  },
-  {
-    id: 'funny',
-    label: 'The funny one',
-    line: 'Will roast your room. Will also make it look expensive.',
-    brief: "You are the funny one: you can't help cracking jokes about the room, the lighting, the outfit choice, never about them as a person. The joke always lands on a real note they can use.",
-    style: 'happy',
-    expressivity: 0.85,
-    steady: 0.3,
-  },
-  {
-    id: 'vision',
-    label: 'The visionary',
-    line: 'Sees the whole video before you press record.',
-    brief: 'You are the visionary: you talk in pictures. You describe the shot like it already exists, the light, the color, where they stand, and you get quietly intense when an idea is right.',
-    style: 'warm',
-    expressivity: 0.6,
-    steady: 0.4,
-  },
-  {
-    id: 'coach',
-    label: 'The coach',
-    line: 'Gets the best take out of you, every time.',
-    brief: "You are the coach: warm, patient, dead serious about the performance. You pull the best take out of people who are camera shy, notice small wins out loud, and never let a scene go before it's right.",
-    style: 'supportive',
-    expressivity: 0.7,
-    steady: 0.4,
-  },
-];
+export { PERSONALITIES };
 
 const ANAM = 'https://api.anam.ai';
 /** Preview links expire after about an hour, so the cast is fetched again well before that. */
 const CAST_TTL_MS = 30 * 60 * 1000;
+/** Half a lineup (their service hiccuped) is asked for again soon. */
+const PARTIAL_TTL_MS = 60 * 1000;
+/** A voice and its sample don't change. */
+const VOICE_TTL_MS = 24 * 60 * 60 * 1000;
+/** Moving to a bigger plan shows within this long. */
+const PLAN_TTL_MS = 10 * 60 * 1000;
+/** Minutes a call can run on a plan with a single line (Free). The line just drops at that point. */
+const ONE_LINE_MINUTES = 3;
 const MAX_CAST = 12;
+const NEWEST = 'cara-4.1-express';
 
 /**
  * @param {{ apiKey: string, cast?: string, avatarModel?: string, base?: string, fetch?: typeof fetch, now?: () => number }} cfg
@@ -118,28 +83,112 @@ export function createAvatar(cfg) {
   const modelFor = (avatar) => {
     if (cfg.avatarModel) return cfg.avatarModel;
     const versions = avatar?.availableVersions ?? [];
-    return versions.includes('cara-4.1-express') ? 'cara-4.1-express' : versions.includes('cara-4') ? 'cara-4' : undefined;
+    if (versions.includes(NEWEST)) return NEWEST;
+    if (versions.includes('cara-4')) return 'cara-4';
+    // Some answers list their own build numbers (cara-4-12) instead of the names a session takes.
+    return versions.some((v) => /^cara-4-\d/.test(v)) ? NEWEST : undefined;
   };
   /** Expressive faces take Director Notes and cues; older ones would read a cue out loud. */
   const isExpressive = (model) => /^cara-4/.test(model ?? '');
   const personality = (i, entry) => {
     const base = PERSONALITIES.find((x) => x.id === entry?.personality) ?? PERSONALITIES[i % PERSONALITIES.length];
     const own = typeof entry?.brief === 'string' && entry.brief.trim() ? entry.brief.trim().slice(0, 800) : undefined;
-    return { ...base, ...(own ? { brief: own, label: 'Your director' } : {}), ...(typeof entry?.line === 'string' && entry.line.trim() ? { line: entry.line.trim().slice(0, 90) } : {}) };
+    return {
+      ...base,
+      ...(entry?.flavor ? { brief: `${base.brief} ${entry.flavor}` } : {}),
+      ...(own ? { brief: own, label: 'Your director' } : {}),
+      ...(typeof entry?.line === 'string' && entry.line.trim() ? { line: entry.line.trim().slice(0, 90) } : {}),
+    };
   };
+  const link = (url) => (/^https:\/\//.test(url ?? '') ? url : undefined);
+  /**
+   * What the app shows of a face: an upright still, a quiet loop, and the loop's own still. The loop's
+   * still only comes with an upright one, since the app lays the two over each other on a phone.
+   */
+  const pictures = (avatar) => ({
+    image: avatar?.portraitImageUrl || avatar?.imageUrl || avatar?.landscapeImageUrl || undefined,
+    poster: (avatar?.portraitImageUrl && avatar.landscapeImageUrl) || undefined,
+    video: avatar?.idleVideoUrl || avatar?.videoUrl || undefined,
+  });
   const member = (id, name, avatar, voice, i, entry) => ({
     personality: personality(i, entry),
     id,
     name: String(name ?? avatar?.displayName ?? 'Director').trim().slice(0, 40),
     avatarId: avatar?.id,
+    // Which of our faces it is, whatever they're wearing.
+    face: avatar?.face ?? avatar?.id,
     voiceId: voice.id,
     // How much the voice moves around, on the voices that take it.
     moves: voice.provider === 'ELEVENLABS' && /^eleven_v4/.test(voice.providerModelId ?? ''),
-    sample: /^https:\/\//.test(voice.sampleUrl ?? '') ? voice.sampleUrl : undefined,
+    sample: link(voice.sampleUrl),
     avatarModel: modelFor(avatar),
-    image: avatar?.portraitImageUrl || avatar?.imageUrl || avatar?.landscapeImageUrl || undefined,
-    video: avatar?.idleVideoUrl || avatar?.videoUrl || undefined,
+    ...pictures(avatar),
   });
+
+  let plan;
+  let faces;
+  /** Our faces by id, with picture links that still work, each dressed for the set when the account has that version. */
+  async function ourFaces() {
+    if (faces && now() - faces.at < CAST_TTL_MS) return faces.map;
+    const wanted = new Set(FACES.map((f) => f.id));
+    const map = new Map();
+    const made = [];
+    for (let page = 1; page <= 4; page++) {
+      const got = (await anam('GET', `/v1/avatars?perPage=100&page=${page}`))?.data ?? [];
+      for (const a of got) {
+        if (wanted.has(a?.id)) map.set(a.id, a);
+        else if (a?.createdByOrganizationId) made.push(a);
+      }
+      if (got.length < 100) break;
+    }
+    if (map.size === 0) throw new ProviderError('None of the lineup’s faces came back.', 502);
+    await Promise.all(
+      FACES.filter((f) => map.has(f.id)).map(async (f) => {
+        const named = made.filter((a) => a.displayName?.trim().toLowerCase() === f.name.toLowerCase() && wearable(a));
+        // The newest one wins, so a new outfit replaces the old one.
+        named.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+        const dressed = named[0] ?? (f.dressed ? await anam('GET', `/v1/avatars/${f.dressed}`).catch(() => undefined) : undefined);
+        if (wearable(dressed)) map.set(f.id, { ...dressed, face: f.id });
+      }),
+    );
+    faces = { at: now(), map };
+    return map;
+  }
+  /** Finished being made: a face with a picture to show. A draft has none yet. */
+  const wearable = (avatar) => !!avatar?.id && !!(avatar.portraitImageUrl || avatar.imageUrl) && realistic(avatar);
+
+  const voices = new Map();
+  /** One of our voices. What it is doesn't change, so a lookup that fails only costs its sample. */
+  async function stockVoice(id) {
+    const kept = voices.get(id);
+    if (kept && now() - kept.at < VOICE_TTL_MS) return kept.voice;
+    try {
+      const voice = { ...(await anam('GET', `/v1/voices/${encodeURIComponent(id)}`)), id };
+      voices.set(id, { at: now(), voice });
+      return voice;
+    } catch (err) {
+      console.error('studio: voice', id, err instanceof Error ? err.message : err);
+      return { id, provider: 'ELEVENLABS', providerModelId: 'eleven_v4_turbo' };
+    }
+  }
+
+  /** Showtime's own directors, for every account. */
+  async function lineup() {
+    const map = await ourFaces();
+    const here = LINEUP.filter((d) => map.has(d.face));
+    const sounds = await Promise.all(here.map((d) => stockVoice(d.voice)));
+    return here.map((d, i) => member(d.id, d.name, map.get(d.face), sounds[i], i, d));
+  }
+
+  /** Directors the owner built on their own Anam account. Not Anam's built-in ones, and not a draft nobody named. */
+  async function ownersPersonas() {
+    const list = await anam('GET', '/v1/personas?perPage=100');
+    const untouched = (x) => !x.name?.trim() || /^unnamed/i.test(x.name) || (!x.avatar.createdByOrganizationId && x.name === x.avatar.displayName);
+    const mine = (list?.data ?? []).filter((x) => x?.avatar?.id && x?.voice?.id && !x.isDefaultPersona && realistic(x.avatar) && !untouched(x));
+    // Cara 4 faces before older ones.
+    mine.sort((a, b) => Number(!modelFor(a.avatar)) - Number(!modelFor(b.avatar)));
+    return mine.map((x, i) => member(x.id, x.name, x.avatar, x.voice, i));
+  }
 
   async function loadCast() {
     const picked = handPicked();
@@ -158,30 +207,122 @@ export function createAvatar(cfg) {
         ]);
         out.push(member(`cast-${out.length + 1}`, entry.name, { ...avatar, id: entry.avatarId }, { ...voice, id: entry.voiceId }, out.length, entry));
       }
-      return out;
+      return { cast: out, whole: true };
     }
-    const list = await anam('GET', '/v1/personas?perPage=100');
-    const personas = (list?.data ?? []).filter((x) => x?.avatar?.id && x?.voice?.id && realistic(x.avatar));
-    // The owner's own directors first, then the built-in ones; Cara 4 faces before older ones.
-    personas.sort((a, b) => Number(!!a.isDefaultPersona) - Number(!!b.isDefaultPersona) || Number(!modelFor(a.avatar)) - Number(!modelFor(b.avatar)));
-    return personas.slice(0, MAX_CAST).map((x, i) => member(x.id, x.name, x.avatar, x.voice, i));
+    // The owner's own directors first, then ours. One list failing doesn't take the other down.
+    const [mine, ours] = await Promise.allSettled([ownersPersonas(), lineup()]);
+    if (mine.status === 'rejected' && ours.status === 'rejected') throw ours.reason;
+    for (const x of [mine, ours]) if (x.status === 'rejected') console.error('studio: lineup', x.reason instanceof Error ? x.reason.message : x.reason);
+    return { cast: [...(mine.value ?? []), ...(ours.value ?? [])].slice(0, MAX_CAST), whole: mine.status === ours.status };
   }
 
   async function castMembers() {
-    if (cached && now() - cached.at < CAST_TTL_MS) return cached.cast;
-    const cast = await loadCast();
-    cached = { at: now(), cast };
+    if (cached && now() - cached.at < cached.ttl) return cached.cast;
+    const { cast, whole } = await loadCast();
+    cached = { at: now(), ttl: whole ? CAST_TTL_MS : PARTIAL_TTL_MS, cast };
     return cast;
+  }
+
+  /** The director an artist built, ready for a call. Their face's details are nice to have: the ids are enough. */
+  async function ownMember(own) {
+    const [map, voice] = await Promise.all([ourFaces().catch(() => new Map()), stockVoice(own.voice)]);
+    const avatar = map.get(own.face) ?? { id: own.face, availableVersions: [NEWEST] };
+    return { ...member(own.id, own.name, avatar, voice, 0), personality: own.personality };
+  }
+
+  /**
+   * Asks for a one-time token to open a live session with one director. If their face can't run the
+   * newest model, or a voice is gone, the call still happens: the next plainer setup is tried, down to
+   * one with nothing on it that could be refused.
+   */
+  async function openLine(pick, { minutes, tall }) {
+    const setups = [{ model: pick.avatarModel, voice: pick.voiceId }];
+    if (pick.avatarModel === NEWEST) setups.push({ model: 'cara-4', voice: pick.voiceId });
+    const backup = LINEUP.find((d) => d.voice !== pick.voiceId && isLow(d.voice) === isLow(pick.voiceId)) ?? LINEUP[0];
+    setups.push({ voice: pick.voiceId, plain: true });
+    // The outfit was the problem: the same person in the clothes they came in.
+    if (pick.face !== pick.avatarId) setups.push({ face: pick.face, voice: pick.voiceId, plain: true });
+    setups.push({ face: pick.face, voice: backup.voice, plain: true });
+    const refused = [];
+    for (const { model, voice, plain, face = pick.avatarId } of setups) {
+      const expressive = !plain && isExpressive(model);
+      try {
+        const out = await anam('POST', '/v1/auth/session-token', {
+          clientLabel: 'showtime-director',
+          // The SDK retries a failed start up to 3 times.
+          maxSessions: 3,
+          expiresInSeconds: 600,
+          sessionOptions: {
+            // A call is between the artist and their director: nothing of it is kept over there.
+            dataRetention: { recording: false, transcripts: false },
+            // Sharp from the first second, and framed for the screen it's on.
+            ...(expressive ? { videoQuality: 'high', ...(tall ? { videoWidth: 768, videoHeight: 1152 } : {}) } : {}),
+          },
+          personaConfig: {
+            name: pick.name,
+            avatarId: face,
+            voiceId: voice,
+            llmId: 'CUSTOMER_CLIENT_V1',
+            ...(model ? { avatarModel: model } : {}),
+            ...(expressive ? { directorNotes: { presetStyle: pick.personality.style, expressivity: pick.personality.expressivity } } : {}),
+            ...(pick.moves && !plain ? { voiceGenerationOptions: { stability: pick.personality.steady } } : {}),
+            // Quick to answer, like a person. The app handles the quiet moments itself, and someone who
+            // types never makes a sound, so silence alone doesn't end it here. The length of the call does.
+            voiceDetectionOptions: { endOfSpeechSensitivity: 0.7, silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 0 },
+            languageCode: 'en',
+            skipGreeting: true,
+            maxSessionLengthSeconds: Math.round(minutes * 60),
+          },
+        });
+        if (typeof out?.sessionToken !== 'string') throw new ProviderError('The session came back without a token.', 502);
+        return { sessionToken: out.sessionToken, expressive, refused };
+      } catch (err) {
+        // A wrong key, a full house or no minutes left is the same for every setup. Anything else could be about this one.
+        if (!(err instanceof ProviderError) || [401, 402, 429].includes(err.status)) throw err;
+        console.error('studio: face refused', { face, voice, model: model ?? 'default', plain: !!plain }, err.message);
+        refused.push(err.message);
+      }
+    }
+    throw new ProviderError(refused[0], 502, 'NO_FACE');
   }
 
   return {
     /** The directors an artist can pick: a name, a face, a voice to hear and what they're like, nothing about who makes them. */
     async cast() {
-      return (await castMembers()).map(({ id, name, image, video, sample, personality: p }) => ({ id, name, style: p.label, line: p.line, ...(image ? { image } : {}), ...(video ? { video } : {}), ...(sample ? { sample } : {}) }));
+      return (await castMembers()).map(({ id, name, image, poster, video, sample, face, voiceId, personality: p }) => ({
+        id,
+        name,
+        style: p.label,
+        line: p.line,
+        ...(image ? { image } : {}),
+        ...(poster ? { poster } : {}),
+        ...(video ? { video } : {}),
+        ...(sample ? { sample } : {}),
+        // What to start from when an artist makes their own out of this one.
+        from: { face, voice: voiceId, style: p.id },
+      }));
     },
 
-    /** Who the director is, for the words they say: their name and how they talk. */
-    async persona(castId) {
+    /** Everything an artist can build a director of their own from: faces, voices to hear, and attitudes. */
+    async options() {
+      const map = await ourFaces();
+      const sounds = await Promise.all(VOICES.map((v) => stockVoice(v.id)));
+      return {
+        faces: FACES.filter((f) => map.has(f.id)).map((f) => {
+          const { image, poster, video } = pictures(map.get(f.id));
+          return { id: f.id, name: f.name, voice: f.voice, ...(image ? { image } : {}), ...(poster ? { poster } : {}), ...(video ? { video } : {}) };
+        }),
+        voices: VOICES.map((v, i) => ({ id: v.id, label: v.label, low: v.low, ...(link(sounds[i].sampleUrl) ? { sample: sounds[i].sampleUrl } : {}) })),
+        styles: PERSONALITIES.map(({ id, label, line }) => ({ id, label, line })),
+      };
+    },
+
+    /** Who the director is, for the words they say: their name and how they talk. `own` is the one the artist made. */
+    async persona(castId, own) {
+      if (castId === OWN_ID) {
+        const made = ownDirector(own);
+        return made ? { name: made.name, brief: made.personality.brief } : undefined;
+      }
       const cast = await castMembers().catch(() => []);
       const pick = cast.find((c) => c.id === castId);
       return pick ? { name: pick.name, brief: pick.personality.brief } : undefined;
@@ -189,44 +330,46 @@ export function createAvatar(cfg) {
 
     /**
      * A one-time token for the browser to open a live session with one director. The avatar's own
-     * brain is off: the app speaks the director's answers through it.
-     * @param {{ castId?: string, minutes?: number }} input
+     * brain is off: the app speaks the director's answers through it. `tall` is for a screen held
+     * upright, such as a phone.
+     * @param {{ castId?: string, own?: unknown, minutes?: number, tall?: boolean }} input
      */
     async session(input = {}) {
-      const cast = await castMembers();
-      if (cast.length === 0) throw new ProviderError('No director faces are set up on this server yet.', 501, 'NO_CAST');
-      const pick = cast.find((c) => c.id === input.castId) ?? cast[0];
+      const made = input.castId === OWN_ID ? ownDirector(input.own) : undefined;
+      let pick = made ? await ownMember(made) : undefined;
+      if (!pick) {
+        const cast = await castMembers();
+        if (cast.length === 0) throw new ProviderError('No director faces are set up on this server yet.', 501, 'NO_CAST');
+        pick = cast.find((c) => c.id === input.castId) ?? cast[0];
+      }
       const minutes = Math.max(1, Math.min(60, Number(input.minutes) || 10));
-      const expressive = isExpressive(pick.avatarModel);
-      const out = await anam('POST', '/v1/auth/session-token', {
-        clientLabel: 'showtime-director',
-        // The SDK retries a failed start up to 3 times.
-        maxSessions: 3,
-        expiresInSeconds: 600,
-        // A call is between the artist and their director: nothing of it is kept over there.
-        sessionOptions: { dataRetention: { recording: false, transcripts: false } },
-        personaConfig: {
-          name: pick.name,
-          avatarId: pick.avatarId,
-          voiceId: pick.voiceId,
-          llmId: 'CUSTOMER_CLIENT_V1',
-          ...(pick.avatarModel ? { avatarModel: pick.avatarModel } : {}),
-          ...(expressive ? { directorNotes: { presetStyle: pick.personality.style, expressivity: pick.personality.expressivity } } : {}),
-          ...(pick.moves ? { voiceGenerationOptions: { stability: pick.personality.steady } } : {}),
-          // Quick to answer, like a person. The app handles the quiet moments itself; the long silence
-          // here is only a safety net that hangs up a call nobody is on.
-          voiceDetectionOptions: { endOfSpeechSensitivity: 0.7, silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 240 },
-          languageCode: 'en',
-          skipGreeting: true,
-          maxSessionLengthSeconds: Math.round(minutes * 60),
-        },
-      }).catch((err) => {
+      const line = await openLine(pick, { minutes, tall: input.tall === true }).catch((err) => {
         // Every line is in use, or this month's minutes are gone: say it like a person, keep the chat open.
         if (err instanceof ProviderError && (err.status === 429 || err.status === 402)) throw new ProviderError("Your director's on another set right now. Try again in a minute, or type to them here.", 429, 'DIRECTOR_BUSY');
+        if (err instanceof ProviderError && err.code === 'NO_FACE') throw new ProviderError("Your director can't get on camera right now. Try again in a minute, or type to them here.", 502, 'NO_FACE');
         throw err;
       });
-      if (typeof out?.sessionToken !== 'string') throw new ProviderError('The director could not start a session.', 502);
-      return { sessionToken: out.sessionToken, castId: pick.id, name: pick.name, expressive, seconds: Math.round(minutes * 60) };
+      return { sessionToken: line.sessionToken, castId: pick.id, name: pick.name, expressive: line.expressive, seconds: Math.round(minutes * 60) };
+    },
+
+    /**
+     * The most one call can run on this plan, in minutes, or undefined when it's longer than the app's own
+     * limit. The plan's cut is a dead line, so the app has to know: the director says goodbye before it.
+     */
+    async callMinutes() {
+      if (Number(cfg.callMinutes) > 0) return Number(cfg.callMinutes);
+      if (!plan || now() - plan.at > PLAN_TTL_MS) plan = { at: now(), lines: (await anam('GET', '/v1/sessions/concurrency').catch(() => undefined))?.limit };
+      return plan.lines === 1 ? ONE_LINE_MINUTES : undefined;
+    },
+
+    /** For the owner's checkup: who's in, and whether a call can really be opened. A token costs nothing until someone uses it. */
+    async tryout() {
+      const cast = await castMembers();
+      if (cast.length === 0) throw new ProviderError('The key works, but no director came back with it.', 404, 'NO_CAST');
+      const line = await openLine(cast[0], { minutes: 1, tall: true });
+      return { directors: cast.length, faces: (await ourFaces().catch(() => new Map())).size, refused: line.refused };
     },
   };
 }
+
+const isLow = (id) => VOICES.find((v) => v.id === id)?.low !== false;

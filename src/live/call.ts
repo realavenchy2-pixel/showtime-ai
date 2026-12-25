@@ -33,6 +33,17 @@ export async function setCamera(_on: boolean): Promise<void> {}
 
 export async function flipCamera(): Promise<void> {}
 
+export async function faceMe(): Promise<void> {}
+
+export function setBig(_big: 'director' | 'me'): void {}
+
+export function setTyping(_typing: boolean): void {}
+
+export function stillTyping(): void {}
+
+/** What they typed instead of saying it. */
+export function say(_text: string): void {}
+
 export async function clipThat(): Promise<number> {
   return 0;
 }

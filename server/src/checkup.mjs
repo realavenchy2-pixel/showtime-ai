@@ -17,7 +17,7 @@ function verdict(status, message) {
 }
 
 /**
- * @param {{ env: Record<string, string | undefined>, fetch: typeof fetch, sql?: (text: string, params?: unknown[]) => Promise<any[]>, switchOn: boolean, switchWhen: string, models: { claude: string, openaiImage?: string, googleImage?: string }, apiVersion: string }} cfg
+ * @param {{ env: Record<string, string | undefined>, fetch: typeof fetch, face?: () => Promise<{ directors: number, faces: number, refused: string[] }>, sql?: (text: string, params?: unknown[]) => Promise<any[]>, switchOn: boolean, switchWhen: string, models: { claude: string, openaiImage?: string, googleImage?: string }, apiVersion: string }} cfg
  */
 export async function checkup(cfg) {
   const { env } = cfg;
@@ -69,9 +69,15 @@ export async function checkup(cfg) {
       fix: 'https://lab.anam.ai/billing',
       key: env.ANAM_API_KEY,
       run: async () => {
-        const r = await call(`${(env.ANAM_API_URL || 'https://api.anam.ai').replace(/\/+$/, '')}/v1/personas?perPage=100`, { headers: { authorization: `Bearer ${env.ANAM_API_KEY}` } });
-        const n = r.data?.data?.length ?? 0;
-        return from(r, `${n} ${n === 1 ? 'director' : 'directors'} ready. Its plan sets the minutes: check them on Anam's billing page.`);
+        // Opens a line to the first director, so a face, a voice or a setting that would be refused on a
+        // call is refused here. Nobody picks up, so it costs no minutes.
+        try {
+          const t = await cfg.face();
+          return { state: 'ok', detail: `${t.directors} directors ready and ${t.faces} faces to build one from.${t.refused.length ? ` A plainer setup had to be used: ${t.refused[0]}` : ''} The plan sets the minutes: check them on Anam's billing page.` };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          return { state: verdict(err?.status ?? 0, message), detail: message };
+        }
       },
     },
     {

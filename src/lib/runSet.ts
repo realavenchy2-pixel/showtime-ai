@@ -1,0 +1,71 @@
+import { router } from 'expo-router';
+
+import { nextActions } from '@/engine/director';
+import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
+import { planReady } from '@/engine/planTalk';
+import { currentStage } from '@/engine/stages';
+import { useApp } from '@/engine/store';
+import { setView, useCall } from '@/live/call';
+import type { SetCall } from '@/live/setCalls';
+
+import { haptic } from './haptics';
+import { lockPlanNow } from './planLock';
+import { runAction } from './useRunAction';
+
+// What happens when the director (or the artist, with a tap) calls it: the same calls by voice and by hand.
+
+/**
+ * Opens the recorder with the take already on its way: it counts in, the song plays, it stops at the end
+ * of the scene and comes back. Nobody has to walk to the phone.
+ */
+export function rollTake(projectId: string): void {
+  const { projects, apply } = useApp.getState();
+  const p = projects[projectId];
+  const now = p && onSet(p);
+  if (!p || p.shootLocked || !p.planApproved || now?.step === 'wrap') return;
+  if (!now) return router.push(`/project/${projectId}/record`);
+  // Rolling is a yes to the spot and the frame.
+  apply(projectId, approvePhone);
+  const back = useCall.getState().status !== 'off' && useCall.getState().facing === 'environment';
+  router.push(`/project/${projectId}/record?scene=${now.scene}&roll=1${back ? '&cam=back' : ''}`);
+}
+
+/** The next step, whatever it is: keep this scene and set up the next one, lock the plan, or the one button on the screen. */
+export function nextStep(projectId: string): void {
+  const { projects, apply } = useApp.getState();
+  const p = projects[projectId];
+  if (!p) return;
+  const now = onSet(p);
+  if (now && now.step !== 'background') {
+    if (nextOnSet(p) === p) return;
+    haptic.success();
+    apply(projectId, nextOnSet);
+    // The shoot's over, so the video itself is what to look at while it's cut.
+    if (now.step === 'wrap') router.dismissTo(`/project/${projectId}`);
+    return;
+  }
+  if (currentStage(p)?.id === 'looks' && !p.planApproved) {
+    if (planReady(p)) lockPlanNow(projectId, { spoken: true });
+    return;
+  }
+  const next = nextActions(p).primary;
+  if (!next) return;
+  setView('mini');
+  runAction(projectId, next);
+}
+
+export function runSet(call: SetCall, projectId: string): void {
+  const { apply } = useApp.getState();
+  switch (call) {
+    case 'lock_plan':
+      return void lockPlanNow(projectId, { spoken: true });
+    case 'spot_good':
+      return apply(projectId, approveSpot);
+    case 'phone_good':
+      return apply(projectId, approvePhone);
+    case 'roll':
+      return rollTake(projectId);
+    case 'next':
+      return nextStep(projectId);
+  }
+}

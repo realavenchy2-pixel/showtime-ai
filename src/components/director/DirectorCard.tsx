@@ -5,6 +5,7 @@ import { Button } from '@/components/Button';
 import { Video } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { firstName } from '@/lib/names';
 import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -30,7 +31,7 @@ export function DirectorCard({ line, projectId, label, kicker }: { line: string;
           {kicker ?? (director ? director.name : 'Your director')}
         </T>
         <T v="body">{line}</T>
-        {can && !onCall ? <Button label={label ?? `Talk to ${director?.name.split(' ')[0] ?? 'your director'}`} variant="secondary" icon={Video} onPress={() => talk(projectId)} style={styles.talk} /> : null}
+        {can && !onCall ? <Button label={label ?? `Talk to ${director ? firstName(director.name) : 'your director'}`} variant="secondary" icon={Video} onPress={() => talk(projectId)} style={styles.talk} /> : null}
       </View>
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} projectId={projectId} />
     </View>

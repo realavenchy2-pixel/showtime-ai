@@ -55,8 +55,8 @@ export function tapeSupported(): boolean {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined' && typeof document !== 'undefined';
 }
 
-/** Fills a box with a video, cropped to its middle, a little above center where faces are. */
-function cover(g: CanvasRenderingContext2D, el: HTMLVideoElement, x: number, y: number, w: number, h: number, mirror = false): void {
+/** Fills a box with a video, cropped to its middle. `from`: how much of what's cut off is cut from the top. */
+function cover(g: CanvasRenderingContext2D, el: HTMLVideoElement, x: number, y: number, w: number, h: number, from: number, mirror = false): void {
   const vw = el.videoWidth;
   const vh = el.videoHeight;
   if (!vw || !vh) return;
@@ -64,7 +64,7 @@ function cover(g: CanvasRenderingContext2D, el: HTMLVideoElement, x: number, y: 
   const sw = w / scale;
   const sh = h / scale;
   const sx = (vw - sw) / 2;
-  const sy = (vh - sh) * 0.4;
+  const sy = (vh - sh) * from;
   g.save();
   if (mirror) {
     g.translate(x + w, y);
@@ -199,9 +199,10 @@ export class CallTape {
     const both = !!me && me.videoWidth > 0;
     g.fillStyle = '#000';
     g.fillRect(0, 0, TAPE_W, TAPE_H);
-    cover(g, this.src.director, 0, 0, TAPE_W, both ? SEAM : TAPE_H);
+    // The director's upright picture has their face near the top. The artist holds the phone, so theirs is lower.
+    cover(g, this.src.director, 0, 0, TAPE_W, both ? SEAM : TAPE_H, 0.18);
     if (both) {
-      cover(g, me, 0, SEAM, TAPE_W, TAPE_H - SEAM, this.src.mirrored());
+      cover(g, me, 0, SEAM, TAPE_W, TAPE_H - SEAM, 0.4, this.src.mirrored());
       g.fillStyle = '#000';
       g.fillRect(0, SEAM - 2, TAPE_W, 4);
     }

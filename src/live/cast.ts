@@ -1,17 +1,28 @@
 import { create } from 'zustand';
 
-import { getCast, sameOriginServer, type CastMember } from './client';
+import { getCast, getDirectorOptions, sameOriginServer, type CastMember, type DirectorOptions, type DirectorRef, type OwnDirector } from './client';
+import { asMember, OWN_ID, readOwn } from './ownDirector';
 import { useServer } from './session';
 
-// The director the artist works with: the lineup, and who they picked. The lineup is public, so
-// their faces are on every screen before anyone signs in; talking to them needs an account.
+// The director the artist works with: the lineup, the one they made themselves, and who they picked.
+// The lineup is public, so their faces are on every screen before anyone signs in; talking to them
+// needs an account. The pick and their own director stay on this device.
 
 interface CastState {
+  /** Everyone they can pick: their own director first, then the studio's lineup. */
   cast: CastMember[];
+  /** The studio's lineup as the server sent it. */
+  lineup: CastMember[];
   /** When the lineup was read: its picture links stop working after about an hour. */
   at: number;
   state: 'idle' | 'loading' | 'ready' | 'failed';
   pickedId?: string;
+  /** The director they made. */
+  own?: OwnDirector;
+  /** The faces, voices and attitudes to make one from. */
+  options?: DirectorOptions;
+  optionsAt: number;
+  optionsState: 'idle' | 'loading' | 'ready' | 'failed';
 }
 
 const KEY = 'showtime:director';
@@ -25,33 +36,54 @@ function storage(): Storage | undefined {
   }
 }
 
-function savedPick(): string | undefined {
+function saved(): { castId?: string; own?: OwnDirector } {
   try {
     const raw = storage()?.getItem(KEY);
-    return raw ? (JSON.parse(raw) as { castId?: string }).castId : undefined;
+    const x = raw ? (JSON.parse(raw) as { castId?: string; own?: unknown }) : {};
+    return { castId: typeof x.castId === 'string' ? x.castId : undefined, own: readOwn(x.own) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
-export const useCast = create<CastState>(() => ({ cast: [], at: 0, state: 'idle', pickedId: savedPick() }));
+function keep(): void {
+  const { pickedId, own } = useCast.getState();
+  try {
+    storage()?.setItem(KEY, JSON.stringify({ castId: pickedId, own }));
+  } catch {
+    // Kept for this visit only.
+  }
+}
+
+/** Their own director joins the lineup, at the front. */
+const everyone = (s: Pick<CastState, 'lineup' | 'own' | 'options'>): CastMember[] => (s.own ? [asMember(s.own, s.options), ...s.lineup] : s.lineup);
+
+export const useCast = create<CastState>(() => {
+  const { castId, own } = saved();
+  const start = { lineup: [], own, options: undefined };
+  return { ...start, cast: everyone(start), at: 0, state: 'idle', pickedId: castId, optionsAt: 0, optionsState: 'idle' };
+});
+
+const serverUrl = () => useServer.getState().config?.url ?? sameOriginServer();
 
 let loading: Promise<CastMember[]> | undefined;
 
 /** Reads the lineup, or hands back the one that's still fresh. Never throws: no lineup is an empty one. */
 export function loadCast(): Promise<CastMember[]> {
   const now = useCast.getState();
+  // Their own director's face comes with the parts it's made of.
+  if (now.own) void loadOptions();
   if (now.state === 'ready' && Date.now() - now.at < STALE_MS) return Promise.resolve(now.cast);
-  const url = useServer.getState().config?.url ?? sameOriginServer();
+  const url = serverUrl();
   if (!url) return Promise.resolve([]);
   loading ??= getCast({ url })
     .then(({ cast }) => {
-      useCast.setState({ cast, at: Date.now(), state: 'ready' });
-      return cast;
+      useCast.setState((s) => ({ lineup: cast, cast: everyone({ ...s, lineup: cast }), at: Date.now(), state: 'ready' }));
+      return useCast.getState().cast;
     })
     .catch(() => {
       // The faces already on screen stay; a failed refresh takes nothing away.
-      useCast.setState((s) => ({ state: s.cast.length ? 'ready' : 'failed' }));
+      useCast.setState((s) => ({ state: s.lineup.length ? 'ready' : 'failed' }));
       return useCast.getState().cast;
     })
     .finally(() => {
@@ -61,13 +93,39 @@ export function loadCast(): Promise<CastMember[]> {
   return loading;
 }
 
+let loadingOptions: Promise<void> | undefined;
+
+/** Reads what a director can be made of. Never throws: `optionsState` says when it didn't come. */
+export function loadOptions(): Promise<void> {
+  const now = useCast.getState();
+  if (now.optionsState === 'ready' && Date.now() - now.optionsAt < STALE_MS) return Promise.resolve();
+  const url = serverUrl();
+  if (!url) {
+    useCast.setState({ optionsState: 'failed' });
+    return Promise.resolve();
+  }
+  loadingOptions ??= getDirectorOptions({ url })
+    .then((options) => {
+      if (!options.faces?.length || !options.voices?.length || !options.styles?.length) throw new Error('Nothing to build from');
+      useCast.setState((s) => ({ options, cast: everyone({ ...s, options }), optionsAt: Date.now(), optionsState: 'ready' }));
+    })
+    .catch(() => useCast.setState((s) => ({ optionsState: s.options ? 'ready' : 'failed' })))
+    .finally(() => {
+      loadingOptions = undefined;
+    });
+  if (now.optionsState !== 'ready') useCast.setState({ optionsState: 'loading' });
+  return loadingOptions;
+}
+
 export function pickDirector(id: string): void {
   useCast.setState({ pickedId: id });
-  try {
-    storage()?.setItem(KEY, JSON.stringify({ castId: id }));
-  } catch {
-    // Kept for this visit only.
-  }
+  keep();
+}
+
+/** Keeps the director they made, and puts them on every screen from here on. */
+export function saveOwnDirector(own: OwnDirector): void {
+  useCast.setState((s) => ({ own, cast: everyone({ ...s, own }), pickedId: OWN_ID }));
+  keep();
 }
 
 function current(s: CastState): CastMember | undefined {
@@ -83,8 +141,8 @@ export function director(): CastMember | undefined {
   return current(useCast.getState());
 }
 
-/** They've picked one themselves, so a call goes straight to them instead of the lineup. */
-export function hasPicked(): boolean {
-  const s = useCast.getState();
-  return !!s.pickedId && s.cast.some((c) => c.id === s.pickedId);
+/** Who's talking, for the server: a director from the lineup, or the one the artist made with everything about them. */
+export function directorRef(id: string | undefined = director()?.id): DirectorRef {
+  const { own } = useCast.getState();
+  return id === OWN_ID && own ? { castId: id, own } : { castId: id };
 }

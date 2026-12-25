@@ -6,6 +6,7 @@ import { Button } from '@/components/Button';
 import { Video } from '@/components/icons';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
+import { firstName } from '@/lib/names';
 import { dismissCall, startCall, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, maxWidth, radius, space } from '@/theme/tokens';
@@ -18,7 +19,7 @@ export function Ringing() {
   const director = useDirector();
   const projectId = useCall((s) => s.projectId);
   const project = useApp((a) => (projectId ? a.projects[projectId] : undefined));
-  const name = director?.name.split(' ')[0] ?? 'Your director';
+  const name = director ? firstName(director.name) : 'Your director';
   return (
     <View style={styles.page} accessibilityViewIsModal>
       <DirectorLoop member={director} style={StyleSheet.absoluteFill} />

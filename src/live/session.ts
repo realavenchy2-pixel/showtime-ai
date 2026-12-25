@@ -52,10 +52,11 @@ import {
   StudioError,
   toLiveCaps,
   type DirectorCallToken,
+  type DirectorRef,
   type ServerCaps,
   type ServerConfig,
 } from "./client";
-import { director } from "./cast";
+import { directorRef } from "./cast";
 import { pickUp, runSfx, type RunnerHost } from "./runner";
 import { plainWords } from "@/engine/whitelabel";
 
@@ -72,6 +73,8 @@ interface ServerState {
   error?: string;
   /** Projects waiting on the director's answer. */
   thinking: Record<string, boolean>;
+  /** The project whose latest take the director is watching back. */
+  watching?: string;
 }
 
 export const useServer = create<ServerState>(() => ({
@@ -277,10 +280,10 @@ export function studioFor(projectId: string): ServerConfig | undefined {
  * Gets one director on the line, about this video or before there is one. Hands back the server to
  * keep talking through, so a call that outlives a screen keeps its own.
  */
-export async function openCall(projectId?: string, castId?: string): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
+export async function openCall(projectId: string | undefined, who: DirectorRef, tall: boolean): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
   const cfg = projectId ? studioFor(projectId) : liveConfig();
   if (!cfg) throw new StudioError("Sign in to talk to your director.", 401, "SIGN_IN");
-  return { cfg, token: await openDirectorCall(cfg, { castId }) };
+  return { cfg, token: await openDirectorCall(cfg, { ...who, tall }) };
 }
 
 const previewing = new Set<string>();
@@ -382,10 +385,15 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
   const project = useApp.getState().projects[projectId];
   const take = project?.takes.find((t) => t.id === takeId);
   if (!cfg || !project || !take?.mediaId || !directorCanSee(project)) return false;
+  // On a call, "you're watching it back" comes before the verdict does.
+  useServer.setState({ watching: projectId });
+  const done = () => useServer.setState((s) => (s.watching === projectId ? { watching: undefined } : s));
   const blob = await mediaBlob(take.mediaId);
-  if (!blob) return false;
-  const images = await framesFromVideo(blob, 6, 640).catch(() => [] as string[]);
-  if (images.length === 0) return false;
+  const images = blob ? await framesFromVideo(blob, 6, 640).catch(() => [] as string[]) : [];
+  if (images.length === 0) {
+    done();
+    return false;
+  }
   const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
   const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
   const plan = {
@@ -406,7 +414,7 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
       project: summarize(project),
       take: { n, scene: take.scene === undefined ? undefined : take.scene + 1, seconds: Math.round(take.end - take.start), plan },
       images,
-      castId: director()?.id,
+      ...directorRef(),
     });
     // The exact frame a correction is about goes with the note.
     const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
@@ -416,6 +424,8 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
   } catch {
     // The take stays; the director just didn't get a look at it.
     return false;
+  } finally {
+    done();
   }
 }
 
@@ -465,7 +475,7 @@ export function sendToDirector(projectId: string, input: string, opts: { voice?:
     history: recentChat(now).slice(0, -1),
     text,
     voice: opts.voice,
-    castId: director()?.id,
+    ...directorRef(),
   })
     .then(({ reply, commands, degraded }) =>
       useApp.getState().apply(projectId, (p) => (degraded ? noteBasicGuidance(replyLocally(p, text)) : applyReply(p, reply, commands))),
@@ -595,7 +605,7 @@ export function lockPlan(
     history: [],
     text: brief,
     task: "plan",
-    castId: director()?.id,
+    ...directorRef(),
   })
     .then(({ reply, commands, degraded }) => {
       if (degraded) throw new Error("The director didn't answer");
