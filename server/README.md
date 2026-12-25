@@ -11,20 +11,25 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 
 | Name | What it is | Needed |
 | --- | --- | --- |
-| `BEEBLE_API_KEY` | Beeble key. Runs the switch. | Yes |
-| `SHOWTIME_APP_KEY` | An access code you make up. People type it under Account to use your server. | Yes |
+| `BEEBLE_API_KEY` | Beeble key. Runs the switch. | When the switch opens |
+| `SWITCH` | `on` opens the switch. Until then every video is shot where the artist is and nothing about the switch can be charged. | When Beeble's API is ready |
+| `SWITCH_WHEN` | When it opens, in the words artists read. Defaults to `early January`. | Optional |
+| `OWNER_EMAILS` | Your sign-in email (or several, with commas). Signed in with it you are the owner: nothing is charged, and Account has the studio checkup. | Yes |
+| `SHOWTIME_APP_KEY` | An access code you make up, for testers. Whoever types it under Account is never charged. | Yes |
 | `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
 | `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, and the lineup artists pick from. Brain stays Claude. | For the talking director |
 | `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes and 1440p/4K |
 | `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, and Omni as the b-roll backup. | For backgrounds and previews |
 | `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst) and the backup for previews. | For backgrounds |
-| `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-5`. | Optional |
-| `DIRECTOR_CAST` | Which Anam personas to show, as JSON (`[{"id":"…","name":"Dre"}]`). Leave it out to list your account's realistic personas. | Optional |
+| `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-6`. | Optional |
+| `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
+| `DIRECTOR_CAST` | Which Anam personas to show, as JSON (`[{"id":"…","name":"Dre"}]`). Each can carry `personality` (`hype`, `blunt`, `funny`, `vision` or `coach`), or its own `brief` (how they talk) and `line` (the one under their face). Leave it out to list your account's realistic personas. | Optional |
+| `FACE_MINUTES`, `FACE_MINUTES_FREE` | Minutes a day an artist can be on a call: after paying (40) and before (8). The owner has no limit. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |
-| `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-5`. | Optional |
+| `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-6`. | Optional |
 | `FAL_UPSCALE_MODEL` | The clean upscale. Defaults to `fal-ai/topaz/upscale/video` (Topaz Proteus). | Optional |
 | `FAL_UPSCALE_DETAIL_MODEL` | The max-detail upscale. Defaults to `topaz/upscale/video/generative` (Topaz Starlight). | Optional |
 | `DATABASE_URL` | Neon Postgres (Vercel, Storage, Neon). Turns on accounts and credits on the server; the tables make themselves. | For accounts |
@@ -38,10 +43,10 @@ Never paste a key into chat or commit one. They live only in the host's settings
 
 ## Accounts and payments
 
-With `DATABASE_URL` set, artists sign in (email link or Google) and their credits live on the server. Stripe Checkout sells the plans and packs (prices are in `server/src/stripe.mjs` as inline prices, so nothing is set up by hand in Stripe); the webhook is the only thing that adds credits, and a fully refunded pack takes its credits back. A video is charged on its first paid step (by the switched minute, half a credit for one shot where the artist is), bigger sizes and max detail as the upscale starts. The access code still works for you and testers and is never charged.
+With `DATABASE_URL` set, artists sign in (email link or Google) and their credits live on the server. Stripe Checkout sells the plans and packs (prices are in `server/src/stripe.mjs` as inline prices, so nothing is set up by hand in Stripe); the webhook is the only thing that adds credits, and a fully refunded pack takes its credits back. A video is charged on its first paid step (by the switched minute, half a credit for one shot where the artist is), bigger sizes and max detail as the upscale starts. The owner and anyone with the access code are never charged.
 
 Stripe setup, once:
-1. Developers, Webhooks, Add endpoint: `https://showtimeai.app/api/v1/stripe/webhook`.
+1. Developers, Webhooks, Add endpoint: `https://www.showtimeai.app/api/v1/stripe/webhook`. Keep the `www`: the bare domain redirects, and Stripe doesn't follow redirects.
 2. Events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`.
 3. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 4. Settings, Billing, Customer portal: save it once (turn on cancel and update payment method) so Manage subscription opens.
@@ -55,6 +60,10 @@ The server asks Beeble what the key can do. If the account has SwitchX 3.0 on th
 The app renders the video on the device at up to 1080p, then sends the file straight to fal storage (a signed upload, so big files never pass through this server). The server asks Topaz on fal to upscale it, and the app downloads the result and keeps the original audio. Two looks: Proteus (clean, true to the footage) and Starlight (rebuilds fine detail, costs more on fal). Without `FAL_KEY`, 1440p and 4K can't be picked in the app.
 
 ## Check your keys
+
+On the live site, sign in with an email in `OWNER_EMAILS` and run the studio checkup under Account. It makes one small real call to every service and says which work, which need a card and where to add it (about 20 cents a run).
+
+Before that, from a terminal:
 
 ```bash
 BEEBLE_API_KEY=... ANTHROPIC_API_KEY=... FAL_KEY=... npm run server:doctor

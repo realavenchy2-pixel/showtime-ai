@@ -1,12 +1,16 @@
 // Checks the keys this server would run with and prints what each one can do.
 //   BEEBLE_API_KEY=... ANTHROPIC_API_KEY=... node server/doctor.mjs
-// Nothing here starts a paid job.
+// Nothing here starts a paid job. On a live studio, the owner's checkup under Account does more: it
+// tries every service for real and says which ones need a card.
 import { createBeeble } from './src/beeble.mjs';
 import { createBroll } from './src/broll.mjs';
+import { API_VERSION, DEFAULT_MODEL } from './src/claude.mjs';
 
 const env = process.env;
 const line = (ok, text) => console.log(`${ok ? 'ok  ' : 'MISS'} ${text}`);
 
+const switchOn = (env.SWITCH ?? '').trim().toLowerCase() === 'on';
+if (!switchOn) line(true, `The switch is off: every video is shot where the artist is, and the app says new places open in ${env.SWITCH_WHEN || 'early January'}. SWITCH=on opens it.`);
 if (!env.BEEBLE_API_KEY) {
   line(false, 'BEEBLE_API_KEY is not set. The switch cannot run.');
 } else {
@@ -26,8 +30,8 @@ if (!env.BEEBLE_API_KEY) {
 if (!env.ANTHROPIC_API_KEY) {
   line(false, 'ANTHROPIC_API_KEY is not set. The director falls back to its built-in replies.');
 } else {
-  const res = await fetch('https://api.anthropic.com/v1/models', { headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' } });
-  const want = env.CLAUDE_MODEL || 'claude-sonnet-5-5';
+  const res = await fetch('https://api.anthropic.com/v1/models', { headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': API_VERSION } });
+  const want = env.CLAUDE_MODEL || DEFAULT_MODEL;
   if (!res.ok) line(false, `Claude key was refused (${res.status}).`);
   else {
     const ids = ((await res.json()).data ?? []).map((m) => m.id);
