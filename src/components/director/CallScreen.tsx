@@ -15,6 +15,7 @@ import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { useRunAction } from '@/lib/useRunAction';
+import { firstName } from '@/lib/names';
 import { clipThat, dismissCall, endCall, flipCamera, setCamera, setMuted, setView, startCall, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
@@ -124,14 +125,14 @@ export function CallScreen() {
                   </T>
                 ) : (
                   <T v="body" c="smoke" style={styles.caption}>
-                    {s.thinking ? '' : s.muted ? 'Your mic is off' : s.hearing ? '' : `Go ahead, ${name.split(' ')[0]}'s listening`}
+                    {s.thinking ? '' : s.muted ? 'Your mic is off' : s.hearing ? '' : `Go ahead, ${firstName(name)}'s listening`}
                   </T>
                 )}
               </View>
             ) : (
               <View style={styles.getting}>
                 <ActivityIndicator color={color.chalk} />
-                <T v="heading">{`Getting ${name.split(' ')[0]} on`}</T>
+                <T v="heading">{`Getting ${firstName(name)} on`}</T>
                 <T v="caption" c="smoke" style={styles.center}>
                   They see and hear you live. The call isn&apos;t recorded: a clip only leaves this device if you share it.
                 </T>
@@ -170,7 +171,7 @@ function CallError({ name }: { name: string }) {
       ) : s.fix === 'credits' ? (
         <Button label="Get credits" onPress={() => leave('/paywall')} />
       ) : s.fix === 'tomorrow' ? (
-        <Button label={`Type to ${name.split(' ')[0]} instead`} onPress={() => (s.projectId ? leave(back) : dismissCall())} />
+        <Button label={`Type to ${firstName(name)} instead`} onPress={() => (s.projectId ? leave(back) : dismissCall())} />
       ) : (
         <Button label="Call back" onPress={again} />
       )}

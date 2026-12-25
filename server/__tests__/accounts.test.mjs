@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createAccounts } from '../src/accounts.mjs';
 import { createApp } from '../src/app.mjs';
+import { FACES } from '../src/directors.mjs';
 import { formEncode, signStripe, verifyStripeSignature } from '../src/stripe.mjs';
 
 // Accounts, credits and payments against a real Postgres (in memory) and Stripe's signatures.
@@ -410,7 +411,14 @@ describe('the owner', () => {
   it('alone can run the checkup, which says what works, what has no money behind it, and what is still to come', async () => {
     const services = {
       'api.anthropic.com': () => Response.json({ content: [{ type: 'text', text: 'ok' }] }),
-      'api.anam.ai': () => Response.json({ data: [{ id: 'p1' }] }),
+      'api.anam.ai': (url) =>
+        Response.json(
+          url.includes('/session-token')
+            ? { sessionToken: 'jwt' }
+            : url.includes('/v1/personas')
+              ? { data: [] }
+              : { data: FACES.map((f) => ({ id: f.id, displayName: f.name, availableVersions: ['cara-4.1-express'] })) },
+        ),
       'fal.run': () => Response.json({ detail: 'User is locked. Reason: Exhausted balance. Top up your balance at fal.ai/dashboard/billing.' }, { status: 403 }),
       'generativelanguage.googleapis.com': () => Response.json({ error: { message: 'You exceeded your current quota, limit: 0' } }, { status: 429 }),
       'api.openai.com': () => Response.json({ error: { message: 'Incorrect API key provided' } }, { status: 401 }),
@@ -418,7 +426,7 @@ describe('the owner', () => {
     };
     const fetch = async (url, init) => {
       const host = Object.keys(services).find((h) => String(url).includes(h));
-      return host ? services[host]() : mail.fn(url, init);
+      return host ? services[host](String(url)) : mail.fn(url, init);
     };
     const env = { ...ENV, OWNER_EMAILS: 'boss@example.com', ANTHROPIC_API_KEY: 'a', ANAM_API_KEY: 'b', FAL_KEY: 'c', GEMINI_API_KEY: 'd', OPENAI_API_KEY: 'e', BEEBLE_API_KEY: 'f', YOUTUBE_API_KEY: undefined };
     app = createApp(env, { sql: db, fetch });
@@ -429,7 +437,7 @@ describe('the owner', () => {
     const boss = await signIn('boss@example.com');
     const out = Object.fromEntries((await (await call('/v1/checkup', { session: boss })).json()).services.map((x) => [x.id, x]));
     expect(out.director.state).toBe('ok');
-    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining('1 director ready') });
+    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining(`6 directors ready and ${FACES.length} faces`) });
     expect(out.broll.state).toBe('billing');
     expect(out.google.state).toBe('billing');
     expect(out.openai.state).toBe('key');

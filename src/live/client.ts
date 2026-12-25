@@ -279,7 +279,7 @@ export function makeReference(cfg: ServerConfig, input: { prompt: string; aspect
 /** `voice`: the artist is talking to the director face to face, so the reply is written to be said. */
 export function askDirector(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean; tone?: 'unfiltered'; castId?: string },
+  input: { project: Record<string, unknown>; history: { from: string; text: string }[]; text?: string; task?: 'chat' | 'edit' | 'plan'; voice?: boolean; tone?: 'unfiltered' } & DirectorRef,
 ): Promise<{ reply: string; commands: AgentCommand[]; degraded?: boolean }> {
   // The plan is the long one: the director thinks it through.
   return call(cfg, 'POST', '/v1/director', input, input.task === 'plan' ? 170000 : 60000);
@@ -293,7 +293,7 @@ export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, u
 /** A take just landed: frames of it and how the scene was planned. */
 export function reviewTakeLive(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[]; castId?: string },
+  input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] } & DirectorRef,
 ): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number }> {
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
@@ -305,17 +305,52 @@ export interface CastMember {
   /** What they're like, in a few words ("The blunt one"), and the one line that sells them. */
   style?: string;
   line?: string;
-  /** A still of their face. The link expires after about an hour. */
+  /** A still of their face, up close. The links expire after about an hour. */
   image?: string;
-  /** A few seconds of them idle, for the lineup. */
+  /** A few seconds of them idle, for the lineup, and its first frame. */
   video?: string;
+  poster?: string;
   /** A few seconds of their voice. */
   sample?: string;
+  /** The face, voice and attitude they're made of, for an artist who wants to start from them. */
+  from?: { face: string; voice: string; style: string };
 }
 
 /** The lineup. Public: anyone can see who they'd be working with before signing in. */
 export function getCast(cfg: ServerConfig): Promise<{ cast: CastMember[] }> {
   return call(cfg, 'GET', '/v1/director/cast', undefined, 20000);
+}
+
+/** What an artist can build a director of their own from. Public, like the lineup. */
+export interface DirectorOptions {
+  /** `name` is what they go by until the artist types one, and `voice` the one that fits them. */
+  faces: { id: string; name: string; voice: string; image?: string; poster?: string; video?: string }[];
+  voices: { id: string; label: string; low: boolean; sample?: string }[];
+  styles: { id: string; label: string; line: string }[];
+}
+
+export function getDirectorOptions(cfg: ServerConfig): Promise<DirectorOptions> {
+  return call(cfg, 'GET', '/v1/director/options', undefined, 25000);
+}
+
+/** The director an artist made: a face, a voice and an attitude off the lists, and what they typed. */
+export interface OwnDirector {
+  face: string;
+  voice: string;
+  style: string;
+  name: string;
+  /** How hard they want to be pushed. Unset is in between. */
+  push?: 'easy' | 'hard';
+  /** What the director calls them. */
+  callMe?: string;
+  /** Anything else about how they should be, in the artist's words. */
+  note?: string;
+}
+
+/** Which director is talking. The one the artist made goes along with it: it's kept on their device. */
+export interface DirectorRef {
+  castId?: string;
+  own?: OwnDirector;
 }
 
 /** A one-time way in to talk to a director face to face. */
@@ -330,7 +365,8 @@ export interface DirectorCallToken {
   seconds: number;
 }
 
-export function openDirectorCall(cfg: ServerConfig, input: { castId?: string }): Promise<DirectorCallToken> {
+/** `tall`: the screen is upright, like a phone, so the picture should be too. */
+export function openDirectorCall(cfg: ServerConfig, input: DirectorRef & { tall?: boolean }): Promise<DirectorCallToken> {
   return call(cfg, 'POST', '/v1/director/call', input, 20000);
 }
 
@@ -344,14 +380,13 @@ export function endDirectorCall(cfg: ServerConfig, input: { callId: string; seco
   }).catch(() => undefined);
 }
 
-export interface LiveTurnInput {
+export interface LiveTurnInput extends DirectorRef {
   /** The video the call is about. None before the first one. */
   project?: Record<string, unknown>;
   history: { from: 'user' | 'director'; text: string; cut?: boolean }[];
   text?: string;
   kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'bye';
   tone?: 'unfiltered';
-  castId?: string;
   cues?: boolean;
   /** What the artist's camera shows right now, as a JPEG data URL. */
   image?: string;

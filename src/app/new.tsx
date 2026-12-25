@@ -18,6 +18,7 @@ import { quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
 import { lockQuickPlan } from '@/lib/quickLock';
+import { firstName } from '@/lib/names';
 import { shortOfCredits, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
 import { moveCallTo } from '@/live/call';
 import { useDirector } from '@/live/cast';
@@ -146,7 +147,7 @@ export default function NewVideoScreen() {
           <T v="caption" c="ash">
             {needsAccount ? 'Next you sign in, so your free video is yours. You can change any of this before you shoot.' : 'You can change any of it before you shoot, and make it the full song after.'}
           </T>
-          {can && !onCall ? <Button label={`Talk it through with ${director?.name.split(' ')[0] ?? 'your director'}`} variant="secondary" icon={Video} onPress={callFirst} /> : null}
+          {can && !onCall ? <Button label={`Talk it through with ${director ? firstName(director.name) : 'your director'}`} variant="secondary" icon={Video} onPress={callFirst} /> : null}
           <Button label="I'll plan it myself" variant="quiet" onPress={planMyself} />
         </View>
       ) : null}

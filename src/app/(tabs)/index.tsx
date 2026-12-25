@@ -19,6 +19,7 @@ import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
+import { firstName } from '@/lib/names';
 import { useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -89,7 +90,7 @@ export default function VideosScreen() {
               </>
             ) : director ? (
               <DirectorLineup>
-                {can && !onCall ? <Button label={`Talk to ${director.name.split(' ')[0]}`} icon={Video} onPress={() => talk()} /> : null}
+                {can && !onCall ? <Button label={`Talk to ${firstName(director.name)}`} icon={Video} onPress={() => talk()} /> : null}
               </DirectorLineup>
             ) : (
               <T v="body" c="smoke">

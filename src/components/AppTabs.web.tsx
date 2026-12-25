@@ -46,6 +46,7 @@ function TabButton({ icon: Icon, label, isFocused, onPress }: TabTriggerSlotProp
       onPress={onPress}
       accessibilityRole="tab"
       accessibilityState={{ selected: !!isFocused }}
+      aria-selected={!!isFocused}
       accessibilityLabel={label}
       style={styles.tab}>
       <Icon size={22} color={tint} strokeWidth={isFocused ? 2.4 : 2} />

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { DirectorLoop } from '@/components/director/DirectorFace';
+import { DirectorPicker } from '@/components/director/DirectorPicker';
 import { HearVoice } from '@/components/director/HearVoice';
 import { useTalk } from '@/components/director/useTalk';
 import { Video } from '@/components/icons';
@@ -14,6 +15,7 @@ import { LoopVideo } from '@/components/LoopVideo';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
 import { HERO_WIPE, HERO_WIPE_WIDE, SWITCH_EXAMPLES } from '@/lib/examples';
+import { firstName } from '@/lib/names';
 import { useAccount } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import type { CastMember } from '@/live/client';
@@ -56,11 +58,11 @@ function useStart() {
 function MeetDirector({ director }: { director: CastMember }) {
   const insets = useSafeAreaInsets();
   const start = useStart();
-  const markWelcomed = useApp((s) => s.markWelcomed);
   const preview = useApp((s) => s.preview);
   const signedOut = useAccount((a) => a.status === 'out') && !preview;
   const { can, talk } = useTalk();
-  const name = director.name.split(' ')[0];
+  const name = firstName(director.name);
+  const [picking, setPicking] = useState(false);
   const { width, height } = useWindowDimensions();
   // On a computer they stand next to the words. On a phone they fill the screen.
   const wide = width >= WIDE && height < width;
@@ -95,7 +97,6 @@ function MeetDirector({ director }: { director: CastMember }) {
             label={`Talk to ${name}`}
             icon={Video}
             onPress={() => {
-              markWelcomed();
               router.replace('/');
               talk();
             }}
@@ -106,10 +107,12 @@ function MeetDirector({ director }: { director: CastMember }) {
           Your first video is free when you shoot it where you are.
         </T>
         <View style={styles.links}>
-          <Button label="Watch examples" variant="quiet" onPress={() => router.push('/examples')} />
-          {signedOut ? <Button label="I have an account" variant="quiet" onPress={() => router.push('/signin')} /> : null}
+          <Button label="Change director" variant="quiet" onPress={() => setPicking(true)} />
+          <Button label="Examples" variant="quiet" onPress={() => router.push('/examples')} />
+          {signedOut ? <Button label="Sign in" variant="quiet" onPress={() => router.push('/signin')} /> : null}
         </View>
       </View>
+      <DirectorPicker visible={picking} onClose={() => setPicking(false)} onTalk={() => router.replace('/')} />
     </View>
   );
 }

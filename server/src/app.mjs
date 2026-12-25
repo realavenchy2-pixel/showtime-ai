@@ -16,6 +16,7 @@
 //   POST /v1/director/review        a take just landed: Claude looks at frames of it, keep it or run it back
 //   POST /v1/director/live          one turn of a call, streamed line by line so the director talks right away
 //   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
+//   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
 //   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
 //   POST /v1/director/call/end      the call is over: how long it really ran
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
@@ -102,7 +103,7 @@ function allowedHost(url) {
 }
 
 /** Routes anyone may call: health, sign-in and Stripe's webhook. */
-const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook', '/v1/director/cast']);
+const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options']);
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
 /** Steps that spend real money on a video: the first one charges it. */
@@ -348,7 +349,7 @@ export function createApp(env, deps = {}) {
   }
 
   /** The director's name and way of talking, for a brain that has to sound like the face on screen. */
-  const personaFor = (castId) => (avatar && typeof castId === 'string' ? avatar.persona(castId).catch(() => undefined) : Promise.resolve(undefined));
+  const personaFor = (input) => (avatar && typeof input.castId === 'string' ? avatar.persona(input.castId, input.own).catch(() => undefined) : Promise.resolve(undefined));
 
   async function capabilities() {
     let sw;
@@ -406,7 +407,12 @@ export function createApp(env, deps = {}) {
         if (method === 'GET' && path === '/v1/account/options')
           return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen } });
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
-        if (method === 'GET' && path === '/v1/director/cast') return json(request, { cast: avatar ? await avatar.cast().catch(() => []) : [] });
+        if (method === 'GET' && path === '/v1/director/cast') {
+          const cast = avatar ? await avatar.cast().catch((err) => (console.error('studio: cast', err instanceof Error ? err.message : err), [])) : [];
+          return json(request, { cast });
+        }
+        // So can building one of your own.
+        if (method === 'GET' && path === '/v1/director/options') return json(request, avatar ? await avatar.options() : { faces: [], voices: [], styles: [] });
         const acc = need(accounts, 'Accounts');
         if (method === 'POST' && path === '/v1/auth/email') return json(request, await acc.startEmail(await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/auth/verify') return json(request, await acc.verifyEmail(await body(request)));
@@ -460,7 +466,7 @@ export function createApp(env, deps = {}) {
         // Real company names and what's unpaid: the owner's eyes only.
         if (!admin && !open) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
         return json(request, {
-          services: await checkup({ env, fetch: doFetch, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
+          services: await checkup({ env, fetch: doFetch, face: avatar ? () => avatar.tryout() : undefined, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
         });
       }
       if (user && path !== '/v1/capabilities' && !HEAVY.some((re) => re.test(path)) && !QUOTE.has(path) && !(await accounts.canUseStudio(user, projectId))) {
@@ -636,7 +642,7 @@ export function createApp(env, deps = {}) {
           task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
           voice: input.voice === true,
           tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
-          persona: await personaFor(input.castId),
+          persona: await personaFor(input),
         });
         // Cost goes in the server's own log, never to the app.
         return json(request, { reply: plainWords(answer.reply), commands: answer.commands, model: answer.model, ...(answer.degraded ? { degraded: true } : {}) });
@@ -650,7 +656,7 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director/review') {
         const input = await body(request);
-        const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input.castId) });
+        const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input) });
         // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}) });
       }
@@ -666,7 +672,7 @@ export function createApp(env, deps = {}) {
             text: input.text,
             kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'bye'].includes(input.kind) ? input.kind : 'chat',
             tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
-            persona: await personaFor(input.castId),
+            persona: await personaFor(input),
             cues: input.cues === true,
             image: input.image,
           },
@@ -701,7 +707,7 @@ export function createApp(env, deps = {}) {
         const left = user ? await accounts.faceMinutesLeft(user) : MAX_CALL_MINUTES;
         if (left < 1) throw new ProviderError("That's all your face time for today. Your director's still in the chat, and back on camera tomorrow.", 429, 'FACE_LIMIT');
         const minutes = Math.min(MAX_CALL_MINUTES, left);
-        const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, minutes });
+        const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, own: input.own, tall: input.tall === true, minutes });
         const callId = crypto.randomUUID();
         // Counted in full now, and brought down to what it really was when the app says the call ended.
         if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd: minutes * 0.14 });

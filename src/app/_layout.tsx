@@ -65,6 +65,7 @@ export default function RootLayout() {
         <Stack.Screen name="new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
         <Stack.Screen name="signin" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="director" options={{ presentation: 'modal' }} />
         <Stack.Screen name="paid" options={{ animation: 'fade' }} />
         <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         <Stack.Screen name="examples" />

@@ -8,6 +8,7 @@ import { DirectorLoop } from '@/components/director/DirectorFace';
 import { GoogleButton } from '@/components/GoogleButton';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
+import { firstName } from '@/lib/names';
 import { finishEmailSignIn, finishGoogleSignIn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
@@ -101,7 +102,7 @@ export default function SignInScreen() {
   const unavailable = status === 'none';
   // The director's here too. If they were about to talk, or about to lock a plan, it picks up right there.
   const host = !sent && !unavailable ? director : undefined;
-  const name = host?.name.split(' ')[0];
+  const name = host ? firstName(host.name) : undefined;
   const calling = !!host && !!next?.includes('ring=1');
   const planning = !!host && !!next?.includes('go=1');
   const how = options?.signIn.email === false ? 'No password: just your Google account.' : 'No password to remember.';

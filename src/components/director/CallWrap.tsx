@@ -20,6 +20,7 @@ import { nextFromCall } from './CallScreen';
 import { ClipPlayer } from './ClipPlayer';
 import { DirectorAvatar } from './DirectorAvatar';
 import { useRunAction } from '@/lib/useRunAction';
+import { firstName } from '@/lib/names';
 import { router } from 'expo-router';
 
 function why(end: CallEnd | undefined, name: string): string {
@@ -43,7 +44,7 @@ export function CallWrap() {
   const s = useCall();
   const project = useApp((a) => (s.projectId ? a.projects[s.projectId] : undefined));
   const run = useRunAction(project?.id ?? '');
-  const name = (s.name ?? 'Your director').split(' ')[0];
+  const name = firstName(s.name ?? 'Your director');
   const [chosen, setChosen] = useState<string>();
   const clip = s.clips.find((c) => c.id === chosen) ?? s.clips[0];
   const next = nextFromCall(project);

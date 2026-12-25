@@ -33,6 +33,7 @@ export { default as RotateCcw } from 'lucide-react-native/icons/rotate-ccw';
 export { default as Scissors } from 'lucide-react-native/icons/scissors';
 export { default as Share2 } from 'lucide-react-native/icons/share-2';
 export { default as Shuffle } from 'lucide-react-native/icons/shuffle';
+export { default as SlidersHorizontal } from 'lucide-react-native/icons/sliders-horizontal';
 export { default as Smartphone } from 'lucide-react-native/icons/smartphone';
 export { default as Sparkles } from 'lucide-react-native/icons/sparkles';
 export { default as Upload } from 'lucide-react-native/icons/upload';

@@ -7,6 +7,8 @@ import { callSupported, setView, startCall, useCall } from '@/live/call';
 import { pickDirector, useDirector } from '@/live/cast';
 import { useDirectorFace } from '@/live/session';
 
+import { stopSample } from './sample';
+
 export interface Talk {
   /** There's a director to talk to: the studio has a face and this browser can put it on. */
   can: boolean;
@@ -14,8 +16,11 @@ export interface Talk {
   signIn: boolean;
   /** On the line about this right now. */
   onCall: boolean;
-  /** Calls them, about a video or before there is one. Call it straight from a tap. */
-  talk: (projectId?: string, castId?: string) => void;
+  /**
+   * Calls them, about a video or before there is one. Call it straight from a tap. `fresh`: a new call
+   * even when they're on the line, because who they are just changed.
+   */
+  talk: (projectId?: string, castId?: string, opts?: { fresh?: boolean }) => void;
 }
 
 /** One way to get the director on the line, from any screen. */
@@ -33,8 +38,11 @@ export function useTalk(): Talk {
     can: supported && !!director && (face || signIn),
     signIn,
     onCall,
-    talk: (projectId, castId) => {
+    talk: (projectId, castId, opts) => {
       haptic.select();
+      stopSample();
+      // Getting on with a director is a start: after the call, or after signing in, it's home, not the first screen again.
+      useApp.getState().markWelcomed();
       if (castId) pickDirector(castId);
       if (signIn) {
         const back = projectId ? `/project/${projectId}?ring=1` : '/?ring=1';
@@ -42,7 +50,7 @@ export function useTalk(): Talk {
         return;
       }
       const call = useCall.getState();
-      if ((call.status === 'live' || call.status === 'connecting') && call.projectId === projectId && (!castId || castId === call.castId)) return setView('full');
+      if (!opts?.fresh && (call.status === 'live' || call.status === 'connecting') && call.projectId === projectId && (!castId || castId === call.castId)) return setView('full');
       // A sample shows how it works; the director only calls about the artist's own videos.
       const about = projectId && !useApp.getState().projects[projectId]?.isSample ? projectId : undefined;
       void startCall({ projectId: about, castId: castId ?? director?.id });

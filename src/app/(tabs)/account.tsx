@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ChevronRight, Flame, FileText, LifeBuoy, type LucideIcon } from '@/components/icons';
+import { ChevronRight, Flame, FileText, LifeBuoy, SlidersHorizontal, type LucideIcon } from '@/components/icons';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -14,7 +14,8 @@ import { showToast } from '@/components/Toast';
 import { formatCredits } from '@/engine/actions';
 import { useApp } from '@/engine/store';
 import { manageBilling, signOut, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
-import { useDirector } from '@/live/cast';
+import { useCast, useDirector } from '@/live/cast';
+import { OWN_ID } from '@/live/ownDirector';
 import { directorTone, setUnfiltered, useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -29,6 +30,7 @@ export default function AccountScreen() {
   const freeVideo = useFreeVideo();
   const opens = useSwitchOpens();
   const director = useDirector();
+  const made = useCast((s) => !!s.own);
 
   const [unfiltered, setUnfilteredState] = useState(() => directorTone() === 'unfiltered');
   return (
@@ -93,6 +95,7 @@ export default function AccountScreen() {
 
       <View>
         {owner ? null : <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />}
+        {director ? <Row icon={SlidersHorizontal} label={made ? `Change ${director.id === OWN_ID ? director.name : 'the director you made'}` : 'Make your own director'} detail="Face, voice, attitude, name and what they call you" onPress={() => router.push('/director')} /> : null}
         <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
         <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
       </View>

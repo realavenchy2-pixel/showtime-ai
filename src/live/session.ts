@@ -52,10 +52,11 @@ import {
   StudioError,
   toLiveCaps,
   type DirectorCallToken,
+  type DirectorRef,
   type ServerCaps,
   type ServerConfig,
 } from "./client";
-import { director } from "./cast";
+import { directorRef } from "./cast";
 import { pickUp, runSfx, type RunnerHost } from "./runner";
 import { plainWords } from "@/engine/whitelabel";
 
@@ -277,10 +278,10 @@ export function studioFor(projectId: string): ServerConfig | undefined {
  * Gets one director on the line, about this video or before there is one. Hands back the server to
  * keep talking through, so a call that outlives a screen keeps its own.
  */
-export async function openCall(projectId?: string, castId?: string): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
+export async function openCall(projectId: string | undefined, who: DirectorRef, tall: boolean): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
   const cfg = projectId ? studioFor(projectId) : liveConfig();
   if (!cfg) throw new StudioError("Sign in to talk to your director.", 401, "SIGN_IN");
-  return { cfg, token: await openDirectorCall(cfg, { castId }) };
+  return { cfg, token: await openDirectorCall(cfg, { ...who, tall }) };
 }
 
 const previewing = new Set<string>();
@@ -406,7 +407,7 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
       project: summarize(project),
       take: { n, scene: take.scene === undefined ? undefined : take.scene + 1, seconds: Math.round(take.end - take.start), plan },
       images,
-      castId: director()?.id,
+      ...directorRef(),
     });
     // The exact frame a correction is about goes with the note.
     const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
@@ -465,7 +466,7 @@ export function sendToDirector(projectId: string, input: string, opts: { voice?:
     history: recentChat(now).slice(0, -1),
     text,
     voice: opts.voice,
-    castId: director()?.id,
+    ...directorRef(),
   })
     .then(({ reply, commands, degraded }) =>
       useApp.getState().apply(projectId, (p) => (degraded ? noteBasicGuidance(replyLocally(p, text)) : applyReply(p, reply, commands))),
@@ -595,7 +596,7 @@ export function lockPlan(
     history: [],
     text: brief,
     task: "plan",
-    castId: director()?.id,
+    ...directorRef(),
   })
     .then(({ reply, commands, degraded }) => {
       if (degraded) throw new Error("The director didn't answer");

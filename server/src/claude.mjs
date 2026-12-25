@@ -180,7 +180,7 @@ async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
  * @param {{ project: object, history?: { from: string, text: string }[], text?: string, task?: 'chat' | 'edit' | 'plan', voice?: boolean }} input
  * @returns {Promise<{ reply: string, commands: object[], model: string, degraded?: boolean, usage?: object }>}
  */
-const persona = (who) => (who?.name ? `Your name is ${String(who.name).slice(0, 40)}. ${String(who.brief ?? '').slice(0, 800)}` : '');
+const persona = (who) => (who?.name ? `Your name is ${String(who.name).slice(0, 40)}. ${String(who.brief ?? '').slice(0, 1400)}` : '');
 
 const UNFILTERED = `The artist turned on Unfiltered. Talk like a real music video director on set with someone you respect: blunt, funny, explicit language welcome, no corporate politeness. Curse naturally when it fits, never at the artist as a person, never slurs, nothing hateful or sexual about them. Roast the take, not the human. Still one idea per message, still useful.`;
 

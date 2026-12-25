@@ -1,9 +1,12 @@
+import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { ActivityIndicator, Modal, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Video } from '@/components/icons';
 import { T } from '@/components/T';
+import { firstName } from '@/lib/names';
+import { dismissCall, setView, useCall } from '@/live/call';
 import { loadCast, useCast, useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -11,10 +14,10 @@ import { DirectorLineup } from './DirectorLineup';
 import { useTalk } from './useTalk';
 
 /**
- * Change who you're working with. The pick stays on this device. Names, faces and voices only: the
- * artist never sees who makes them.
+ * Change who you're working with, or make your own. The pick stays on this device. Names, faces and
+ * voices only: the artist never sees who makes them.
  */
-export function DirectorPicker({ visible, onClose, projectId }: { visible: boolean; onClose: () => void; projectId?: string }) {
+export function DirectorPicker({ visible, onClose, projectId, onTalk }: { visible: boolean; onClose: () => void; projectId?: string; onTalk?: () => void }) {
   const state = useCast((s) => s.state);
   const director = useDirector();
   const { can, talk } = useTalk();
@@ -28,7 +31,17 @@ export function DirectorPicker({ visible, onClose, projectId }: { visible: boole
         <View style={styles.card} accessibilityViewIsModal>
           <T v="title">Pick your director</T>
           {director ? (
-            <DirectorLineup short />
+            <DirectorLineup
+              short
+              onMake={() => {
+                onClose();
+                // On a call, they float over the page while the artist makes the next one. One that didn't go
+                // through has nothing to float.
+                if (useCall.getState().status === 'error') dismissCall();
+                else setView('mini');
+                router.push(projectId ? `/director?project=${projectId}` : '/director');
+              }}
+            />
           ) : state === 'loading' ? (
             <ActivityIndicator color={color.chalk} style={styles.loading} />
           ) : (
@@ -39,9 +52,10 @@ export function DirectorPicker({ visible, onClose, projectId }: { visible: boole
           <View style={styles.actions}>
             {can && director ? (
               <Button
-                label={`Talk to ${director.name.split(' ')[0]}`}
+                label={`Talk to ${firstName(director.name)}`}
                 icon={Video}
                 onPress={() => {
+                  onTalk?.();
                   // Inside the tap, so the browser lets their voice play.
                   talk(projectId, director.id);
                   onClose();

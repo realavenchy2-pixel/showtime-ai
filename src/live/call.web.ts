@@ -11,8 +11,8 @@ import { CallTape } from '@/media/callTape.web';
 
 import { CaptionClock, stripCues } from './captions';
 import { IDLE, spoken, useCall, type CallEnd } from './callState';
-import { pickDirector } from './cast';
-import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type LiveTurnInput, type ServerConfig } from './client';
+import { directorRef, pickDirector } from './cast';
+import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
 import { directorTone, openCall } from './session';
 
 // The director, face to face, on the web app. A live, lip-synced face streams over WebRTC; its own
@@ -90,6 +90,10 @@ let meter: { node: AnalyserNode; source: MediaStreamAudioSourceNode; data: Float
 let log: Turn[] = [];
 let logFor: string | undefined;
 let logAt = 0;
+/** Who's on the line, as they were when the call started: changing them is for the next one. */
+let who: DirectorRef = {};
+/** Who the last call was with: somebody new doesn't pick up a talk they weren't in. */
+let logWith: string | undefined;
 let line: Line | undefined;
 /** What the artist said that hasn't been answered yet. */
 let waiting: string[] = [];
@@ -325,7 +329,6 @@ async function speak(kind: Kind, said = ''): Promise<void> {
   const session = run;
   useCall.setState({ thinking: true });
   const p = project();
-  const s = useCall.getState();
   let commands: Parameters<typeof applyCallTurn>[1]['commands'] = [];
   try {
     const pieces = directorLive(
@@ -337,7 +340,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
         text: said || undefined,
         kind,
         tone: directorTone(),
-        castId: s.castId,
+        ...who,
         cues: token?.expressive,
         image: still(),
       },
@@ -621,16 +624,19 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   resumeTo = undefined;
   const mine = run;
   const topic = input.projectId ?? 'lounge';
-  const again = logFor === topic && log.length > 0 && Date.now() - logAt < MEMORY_MS;
+  who = directorRef(input.castId);
+  const them = `${who.castId ?? ''}:${who.own?.name ?? ''}`;
+  const again = logFor === topic && logWith === them && log.length > 0 && Date.now() - logAt < MEMORY_MS;
   if (!again) log = [];
   logFor = topic;
+  logWith = them;
   nudged = false;
   if (!input.resume) news = [];
   ready = new Promise((resolve) => (markReady = resolve));
   useCall.setState({ ...IDLE, status: 'connecting', view: input.view ?? 'full', projectId: input.projectId, castId: input.castId, facing: input.facing ?? 'user', clips: input.resume ? useCall.getState().clips : [] });
 
   const camera = input.camera ?? true;
-  const [got, inputs] = await Promise.allSettled([openCall(input.projectId, input.castId), openInputs(camera, input.facing ?? 'user')]);
+  const [got, inputs] = await Promise.allSettled([openCall(input.projectId, who, window.innerHeight > window.innerWidth), openInputs(camera, input.facing ?? 'user')]);
   const letGo = () => {
     if (inputs.status === 'fulfilled') {
       inputs.value.audio.stop();
@@ -656,6 +662,8 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   mic = inputs.value.audio;
   setLens(inputs.value.video);
   pickDirector(token.castId);
+  // The server may have put someone else on, if who they asked for isn't around anymore.
+  if (token.castId !== who.castId) who = directorRef(token.castId);
   useCall.setState({ castId: token.castId, name: token.name });
   newsSince = input.resume ? newsSince : Date.now();
 
