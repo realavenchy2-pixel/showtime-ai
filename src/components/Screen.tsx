@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { ChevronLeft, X } from '@/components/icons';
-import type { ReactNode } from 'react';
+import type { ComponentRef, ReactNode, Ref } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -59,13 +59,16 @@ interface ScreenProps {
   /** Pinned to the bottom: the screen's one action. */
   footer?: ReactNode;
   scroll?: boolean;
+  /** To send the page back to its top, when what's on it changes to the next thing. */
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }
 
 /** Safe-area aware page with a readable max width and an optional pinned action bar. */
-export function Screen({ children, header, footer, scroll = true }: ScreenProps) {
+export function Screen({ children, header, footer, scroll = true, scrollRef }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const body = scroll ? (
     <ScrollView
+      ref={scrollRef}
       style={styles.flex}
       contentContainerStyle={[styles.content, { paddingBottom: footer ? space.xl : insets.bottom + space.xl }]}
       keyboardShouldPersistTaps="handled"

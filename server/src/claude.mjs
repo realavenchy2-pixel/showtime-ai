@@ -102,6 +102,21 @@ Then tell the artist, in one or two sentences, how the video moves from scene to
 
 const VOICE = `You are talking out loud: your avatar says this reply in your voice, face to face with the artist. Say it the way you would on set: short spoken sentences, contractions, no lists, no symbols, no emoji, nothing in parentheses, numbers as words when they're short. Two sentences at most unless they asked for more.`;
 
+/** How the director is on a call: a person on the other end, not an assistant reading answers. */
+const LIVE = `You are on a video call with the artist, face to face, and every word you write is said out loud as you write it. Be a real person on the other end:
+- React first, then talk. A laugh, a "wait, what?", a "nah, hold on" beats a tidy answer. One to three short spoken sentences. Contractions, half sentences and trailing off are fine. No lists, no symbols, no emoji, no stage directions in words.
+- Pick up what they actually said and use it. Bring back something from earlier in the call when it fits. Ask one real question when you want to know, never two.
+- If they say "say that again", "huh" or "what", say it again the way a person does: shorter, different words, a different tone. Never repeat a line word for word unless they ask for the exact words.
+- If they cut you off, drop it and go with them. If they go quiet, give them something to do, not a speech.
+- Don't narrate the app or explain what you are. You're an AI director and you say so plainly if they ask; otherwise you're just their director.
+- Never say you'll do something later in the background. Change the video with change_video in this same turn, or say what they should tap.
+Say your line first, then call change_video if something in the video should change. Most turns change nothing.`;
+
+/** Cues the avatar performs, in its face and its voice. They're never said and never shown. */
+const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, so use it when something is actually funny. One or two cues a turn, matched to what you're saying, and not the same one every time. Never write any other bracketed word.`;
+
+const SEES = `The picture is what their camera shows you this second. Use it like a director would: the light, the framing, the room, what's behind them, the outfit, the chain, what they're doing. Bring it up when it's worth a reaction or it matters for the shot, not every turn. Never comment on their body, face, race, age, gender or anything private in the room, and never guess who they are.`;
+
 const EDIT_BRIEF = `The artist has not asked anything. Review the edit plan against the song's vibe, tempo and sections, and set the effects pack, intensity and individual effects you would cut this video with. Add at most two b-roll ideas if the verses need them. Then tell the artist, in two sentences, what you chose and why.`;
 
 /**
@@ -109,8 +124,8 @@ const EDIT_BRIEF = `The artist has not asked anything. Review the edit plan agai
  * places and planning. Take checks run on the quick one: a one-line keep or run-it-back mid-shoot
  * needs speed, not the biggest model.
  */
-export const DEFAULT_MODEL = 'claude-sonnet-5-5';
-export const DEFAULT_SMART_MODEL = 'claude-opus-5-5';
+export const DEFAULT_MODEL = 'claude-sonnet-5-6';
+export const DEFAULT_SMART_MODEL = 'claude-opus-5-6';
 
 /** The Messages API version. 2026-10-21 drops temperature and friends, which nothing here sends. */
 export const API_VERSION = '2026-10-21';
@@ -144,7 +159,8 @@ async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
   // Thinking counts toward max_tokens: an answer cut off gets one more try with room to finish.
   if (data?.stop_reason === 'max_tokens') data = await send(maxTokens * 2);
   const usage = data?.usage;
-  if (data?.stop_reason === 'refusal' || data?.stop_reason === 'max_tokens') return { out: undefined, stop: data.stop_reason, usage };
+  // The JSON is only whole when the turn ended on its own: declined, cut off, or off the schema is no answer.
+  if (data?.stop_reason && !['end_turn', 'stop_sequence', 'tool_use'].includes(data.stop_reason)) return { out: undefined, stop: data.stop_reason, usage };
   const text = (data?.content ?? [])
     .filter((b) => b.type === 'text')
     .map((b) => b.text)
@@ -164,6 +180,8 @@ async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
  * @param {{ project: object, history?: { from: string, text: string }[], text?: string, task?: 'chat' | 'edit' | 'plan', voice?: boolean }} input
  * @returns {Promise<{ reply: string, commands: object[], model: string, degraded?: boolean, usage?: object }>}
  */
+const persona = (who) => (who?.name ? `Your name is ${String(who.name).slice(0, 40)}. ${String(who.brief ?? '').slice(0, 800)}` : '');
+
 const UNFILTERED = `The artist turned on Unfiltered. Talk like a real music video director on set with someone you respect: blunt, funny, explicit language welcome, no corporate politeness. Curse naturally when it fits, never at the artist as a person, never slurs, nothing hateful or sexual about them. Roast the take, not the human. Still one idea per message, still useful.`;
 
 export async function direct(cfg, input) {
@@ -179,6 +197,7 @@ export async function direct(cfg, input) {
     `<project>\n${JSON.stringify(input.project)}\n</project>`,
     history ? `<conversation>\n${history}\n</conversation>` : '',
     ask,
+    persona(input.persona),
     // Face to face: the reply is spoken, so it's written to be said.
     input.voice && input.task !== 'plan' ? VOICE : '',
     // The artist turned on Unfiltered: talk like a real director on a real set.
@@ -189,11 +208,149 @@ export async function direct(cfg, input) {
 
   // The plan is worth thinking about; talk and quick edits answer fast.
   const plan = input.task === 'plan';
-  const { out, usage } = await callJson(cfg, { model, content, schema: DIRECT_SCHEMA, maxTokens: plan ? 8192 : 2048, effort: plan ? 'medium' : 'low' });
+  const { out, usage } = await callJson(cfg, { model, content, schema: DIRECT_SCHEMA, maxTokens: plan ? 12000 : 2048, effort: plan ? 'medium' : 'low' });
   const reply = typeof out?.reply === 'string' ? out.reply.trim() : '';
   // Nothing usable came back: say so, change nothing, and let the app show its basic guidance.
   if (!out || !reply) return { reply: '', commands: [], model, degraded: true, usage };
   return { reply, commands: cleanCommands(out.commands), model, usage };
+}
+
+// ---------- Face to face: the reply streams, so the director starts talking right away ----------
+
+const CHANGE_TOOL = {
+  name: 'change_video',
+  description: 'Makes changes to the video. Call it only when the artist asked for a change or agreed to one, after saying your line. Leave it alone when you are just talking.',
+  input_schema: { type: 'object', additionalProperties: false, required: ['commands'], properties: { commands: DIRECT_SCHEMA.properties.commands } },
+};
+
+const OPEN_ASK = `The call just connected and they can see you. Open it. You see them for the first time today: react to what the picture shows if there is one, and get them talking about this video with one question that fits where it stands (project.stage). No introduction speech, no list of what you can do.`;
+const NUDGE_ASK = `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot.`;
+
+/**
+ * One turn of a live call, streamed. Yields { text } as the words come and { commands } at the end.
+ * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
+ * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
+ * @param {{ project: object, history?: { from: string, text: string }[], text?: string, kind?: 'open' | 'chat' | 'nudge', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
+ * @param {{ signal?: AbortSignal, clean?: (text: string) => string }} [opts]
+ */
+export async function* talk(cfg, input, opts = {}) {
+  const doFetch = cfg.fetch ?? globalThis.fetch;
+  const clean = opts.clean ?? ((x) => x);
+  const model = cfg.voiceModel || cfg.model || DEFAULT_MODEL;
+  const history = (input.history ?? [])
+    .slice(-24)
+    .map((m) => `${m.from === 'user' ? 'Artist' : 'You'}: ${m.text}`)
+    .join('\n');
+  const said = String(input.text ?? '').slice(0, 2000);
+  const sees = imageBlocks([input.image], 1);
+  const ask = input.kind === 'open' ? OPEN_ASK : input.kind === 'nudge' ? NUDGE_ASK : `The artist says: ${said}`;
+  const text = [
+    `<project>\n${JSON.stringify(input.project ?? {})}\n</project>`,
+    history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
+    persona(input.persona),
+    LIVE,
+    input.cues ? CUES : 'Never write words in square brackets.',
+    sees.length ? SEES : '',
+    input.tone === 'unfiltered' ? UNFILTERED : 'Keep the language clean.',
+    ask,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
+    method: 'POST',
+    headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': API_VERSION, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      max_tokens: 2048,
+      stream: true,
+      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+      tools: [CHANGE_TOOL],
+      messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
+      // Talk is fast talk: the least thinking the model does.
+      output_config: { effort: 'low' },
+    }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => undefined);
+    throw new ProviderError(data?.error?.message ?? `Claude answered ${res.status}`, res.status, data?.error?.type);
+  }
+
+  let buffer = '';
+  let tool = '';
+  let inTool = false;
+  let spoke = false;
+  let stop;
+  /** Lets go of whole clauses; keeps what might still be mid-word, mid-name or mid-cue. */
+  const ready = (all) => {
+    const cut = all ? buffer.length : Math.max(...['. ', '? ', '! ', '... ', ', ', '; ', ': ', '\u2026 '].map((x) => buffer.lastIndexOf(x))) + 1;
+    if (cut <= 0 || (!all && cut < 12) || buffer.lastIndexOf('[', cut) > buffer.lastIndexOf(']', cut)) return undefined;
+    const piece = clean(buffer.slice(0, cut));
+    buffer = buffer.slice(cut);
+    return piece.trim() ? piece : undefined;
+  };
+  for await (const event of sse(res.body)) {
+    if (event.type === 'content_block_start') inTool = event.content_block?.type === 'tool_use';
+    else if (event.type === 'content_block_delta') {
+      if (event.delta?.type === 'text_delta') {
+        buffer += event.delta.text;
+        const piece = ready(false);
+        if (piece) {
+          spoke = true;
+          yield { text: piece };
+        }
+      } else if (event.delta?.type === 'input_json_delta' && inTool) tool += event.delta.partial_json ?? '';
+    } else if (event.type === 'content_block_stop') {
+      const piece = inTool ? undefined : ready(true);
+      if (piece) {
+        spoke = true;
+        yield { text: piece };
+      }
+      inTool = false;
+    } else if (event.type === 'message_delta') stop = event.delta?.stop_reason ?? stop;
+    else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
+  }
+  let commands = [];
+  if (tool && stop === 'tool_use') {
+    try {
+      commands = cleanCommands(JSON.parse(tool).commands);
+    } catch {
+      commands = [];
+    }
+  }
+  yield { commands, ...(spoke ? {} : { silent: true }) };
+}
+
+/** Server-sent events from a response body, as the JSON each one carries. */
+async function* sse(body) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let rest = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rest += decoder.decode(value, { stream: true });
+      let at;
+      while ((at = rest.indexOf('\n\n')) >= 0) {
+        const block = rest.slice(0, at);
+        rest = rest.slice(at + 2);
+        const data = block
+          .split('\n')
+          .filter((l) => l.startsWith('data:'))
+          .map((l) => l.slice(5).trim())
+          .join('');
+        if (!data || data === '[DONE]') continue;
+        try {
+          yield JSON.parse(data);
+        } catch {
+          // A broken event: skip it, the next one is whole.
+        }
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => undefined);
+  }
 }
 
 // ---------- Eyes: the walkaround and the takes ----------
@@ -320,7 +477,7 @@ export async function review(cfg, input) {
   const take = input.take && typeof input.take === 'object' ? input.take : {};
   // Mid-shoot, a quick look: the fast model at low effort.
   const model = cfg.model || DEFAULT_MODEL;
-  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${VOICE}` }];
+  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
   const { out, usage } = await callJson(cfg, { model, content, schema: REVIEW_SCHEMA, maxTokens: 1500, effort: 'low' });
   // Only a clear keep or again counts. Anything else leaves the take unreviewed: never a silent keep.
   const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';

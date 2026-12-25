@@ -1,6 +1,6 @@
 import { router } from "expo-router";
-import { useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { type ComponentRef, useRef, useState } from "react";
+import { type ScrollView, StyleSheet, TextInput, View } from "react-native";
 
 import { ChevronDown, ChevronUp, ImagePlus, X } from "@/components/icons";
 import {
@@ -36,6 +36,7 @@ import { Frame } from "../Frame";
 import { MediaImage } from "../MediaImage";
 import { PlanBrief, usePlanLock } from "../PlanBrief";
 import { CutawayRow, cutawaySummary, orderedCutaways } from "./Cutaways";
+import { SceneSteps } from "../SceneSteps";
 import { SectionTitle } from "../Screen";
 import { T } from "../T";
 import { showToast } from "../Toast";
@@ -44,8 +45,10 @@ import { ShootTimeline } from "../ShootTimeline";
 import { JobBar, StageScreen, stageStyles } from "./StageChrome";
 import {
   allLocationsLocked,
+  isRealLook,
+  locationRef,
   lockAllLocations,
-  locationsToLock,
+  lockLocation,
   optionCount,
   scenesOf,
   setCameraLook,
@@ -61,7 +64,10 @@ const LOOK_OPTIONS: { value: LocationKind | "custom"; label: string }[] = [
   { value: "custom", label: "Custom" },
 ];
 
-/** Stage 2: the plan, locked before the shoot. What the artist wants, how long, and every scene the director laid out from it. */
+/**
+ * The plan. First the questions, then where every scene happens, one scene at a time: look at its
+ * options, change it by typing, lock it in, and the next one opens. Everything else is one tap away.
+ */
 export function LooksStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const { thinking } = usePlanLock(project);
@@ -73,146 +79,163 @@ export function LooksStage({ project }: { project: Project }) {
     (s) => s.end > range.start + 0.01 && s.start < range.end - 0.01,
   );
   const [openId, setOpenId] = useState<string | null>(sections[0]?.id ?? null);
+  const [more, setMore] = useState(false);
+  const page = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const working = project.job?.stage === "looks";
   // Looks can change until the switch starts.
   const open =
     project.plates === "none" && !project.job && project.shots.length === 0;
 
+  const scenes = scenesOf(project);
+  const real = project.backgrounds === "real";
+  const settled = (i: number) => {
+    const look = scenes[i]?.look;
+    return !look?.options?.length || !!look.locationLocked || isRealLook(project, look);
+  };
+  const toSettle = scenes.filter((s) => !settled(s.index));
+  // The scene on screen: the next one without a background, or the one the artist went to look at.
+  const [at, setAt] = useState<number | undefined>();
+  const index = Math.min(at ?? toSettle[0]?.index ?? 0, Math.max(0, scenes.length - 1));
+  const scene = scenes[index];
+  const goTo = (i: number | undefined) => {
+    setAt(i);
+    page.current?.scrollTo({ y: 0, animated: true });
+  };
+  const shoot = () => router.replace(`/project/${project.id}/shoot`);
+  const picked = locationRef(scene?.look);
+  const ready = project.pipeline !== "live" || !!(picked?.uri || picked?.mediaId || picked?.remoteUri);
+  const switching = project.planApproved && currentStage(project)?.id === "switch" && project.shots.length === 0;
+
+  const lockScene = () => {
+    haptic.success();
+    apply(project.id, (p) => lockLocation(p, index));
+    goTo(undefined);
+  };
+  /** The picked background for each scene, or option 1 where none was picked. */
+  const lockRest = () => {
+    apply(project.id, (p) => lockAllLocations(p));
+    const latest = useApp.getState().projects[project.id];
+    if (latest && allLocationsLocked(latest)) shoot();
+    else showToast("Some backgrounds are still being made. They lock as soon as they're in.");
+  };
+  const locking = project.planApproved && !real && !!scene && !settled(index);
+
   return (
     <StageScreen
       project={project}
       stage="looks"
+      scrollRef={page}
       footer={
         working ? (
           <JobBar project={project} />
-        ) : project.planApproved && currentStage(project)?.id === "switch" && project.shots.length === 0 ? (
-          // A touch-up opened a background: lock it and the switch redoes only that scene.
-          scenesOf(project).some((sc) => sc.look?.reopened && !sc.look.locationLocked) ? (
-            <T v="caption" c="ash" style={styles.center}>
-              Pick or type a new background and lock it. Only that scene gets switched again.
-            </T>
-          ) : (
-            <Button
-              label="Back to the switch"
-              onPress={() => router.replace(`/project/${project.id}/switch`)}
-            />
-          )
-        ) : project.planApproved ? (
-          project.backgrounds === "real" ||
-          allLocationsLocked(project) ||
-          (project.takes.length > 0 &&
-            // After a touch-up added scenes, their backgrounds get locked before the camera comes out.
-            (!project.versions?.length ||
-              scenesOf(project).every(
-                (sc) =>
-                  sc.look?.locationLocked ||
-                  project.takes.some((t) => t.scene === sc.index),
-              ))) ? (
-            <Button
-              label="Go shoot"
-              onPress={() => router.replace(`/project/${project.id}/shoot`)}
-            />
-          ) : (
-            <>
-              {/* One tap for all of them: the picked background, or option 1 where none was picked. */}
-              <Button
-                label={`Lock ${locationsToLock(project) === 1 ? "it" : locationsToLock(project) === 2 ? "both" : `all ${locationsToLock(project)}`} and go shoot`}
-                onPress={() => {
-                  apply(project.id, (p) => lockAllLocations(p));
-                  const latest = useApp.getState().projects[project.id];
-                  if (latest && allLocationsLocked(latest)) router.replace(`/project/${project.id}/shoot`);
-                  else showToast("Some backgrounds are still being made. They lock as soon as they're in.");
-                }}
-              />
-              <T v="caption" c="ash" style={styles.center}>
-                Or pick and lock each scene above.
-              </T>
-            </>
-          )
-        ) : (
+        ) : !project.planApproved ? (
           <T v="caption" c="ash" style={styles.center}>
             {thinking
               ? "Writing your shot list."
               : "A few quick questions and your camera, then the director writes your shot list."}
           </T>
+        ) : locking ? (
+          <>
+            <Button
+              label={ready ? `Lock in scene ${index + 1}'s background` : `Making scene ${index + 1}'s background`}
+              busy={!ready && !picked?.failed}
+              disabled={!ready}
+              onPress={lockScene}
+            />
+            {toSettle.length > 1 && !switching ? <Button label="Lock them all and go shoot" variant="quiet" onPress={lockRest} /> : null}
+          </>
+        ) : switching ? (
+          // A touch-up opened a background: lock it and the switch redoes only that scene.
+          <Button label="Back to the switch" onPress={() => router.replace(`/project/${project.id}/switch`)} />
+        ) : toSettle.length ? (
+          <Button label={`On to scene ${toSettle[0].index + 1}`} onPress={() => goTo(toSettle[0].index)} />
+        ) : project.shootLocked ? null : (
+          <Button label="Go shoot" onPress={shoot} />
         )
       }
     >
-      {project.planApproved ? (
-        project.brief ? (
-          <View style={stageStyles.block}>
-            <SectionTitle>What you asked for</SectionTitle>
-            <T v="body" c="smoke">
-              {project.brief}
-            </T>
-          </View>
-        ) : null
-      ) : (
-        <PlanBrief project={project} />
-      )}
+      {project.planApproved ? null : <PlanBrief project={project} />}
 
-      {project.planApproved && scenesOf(project).length ? (
+      {project.planApproved && scene && !real ? (
         <View style={stageStyles.block}>
-          <SectionTitle detail="Every scene in order. Switch puts you somewhere new; As shot keeps the scene where you film it, no switch. Tap a tag to flip it.">
-            Your shoot
-          </SectionTitle>
-          <ShootTimeline project={project} />
-          <SectionTitle detail="Made before you shoot, with nobody in them: the one you lock is exactly where you get switched to. Option 1 and option 2 are two different takes on the place. Pick one per scene, type a change for new options, then lock it.">
-            Your shot list
-          </SectionTitle>
-          <View style={styles.countRow}>
-            <T v="callout" style={styles.flex}>
-              Options per scene
-            </T>
-            {[1, 2, 3, 4].map((n) => (
-              <Press
-                key={n}
-                onPress={() => {
-                  apply(project.id, (p) => setLocationCount(p, n));
-                  makeLocations(project.id);
-                }}
-                style={[
-                  styles.count,
-                  optionCount(project) === n && styles.countOn,
-                ]}
-                accessibilityLabel={`${n} ${n === 1 ? "option" : "options"} per scene`}
-              >
-                <T v="callout" c="chalk">
-                  {String(n)}
-                </T>
-              </Press>
-            ))}
-          </View>
-          {shotList(project).map((item) => (
-            <LocationCard
-              key={item.scene.section.id}
-              project={project}
-              scene={item.scene}
-              lyrics={item.lyrics}
-            />
-          ))}
-          <Button
-            label="See every image in the library"
-            variant="quiet"
-            onPress={() => router.push(`/project/${project.id}/library`)}
-          />
+          <SceneSteps scenes={scenes} index={index} done={settled} onGo={goTo} />
+          <LocationCard key={scene.section.id} project={project} scene={scene} lyrics={shotList(project)[index]?.lyrics} />
         </View>
       ) : null}
 
-      {project.planApproved ? (
-        <View style={stageStyles.block}>
-          <SectionTitle detail="Each one is modeled on a camera music videos are shot on. Backgrounds made from now on match it, and your footage is saved untouched, so you can change it after the shoot.">
-            Your camera
-          </SectionTitle>
-          <CameraLookPicker
-            value={project.cameraLook}
-            onChange={(id) => apply(project.id, (p) => setCameraLook(p, id))}
-          />
-        </View>
-      ) : null}
+      {project.planApproved && real ? <ShootTimeline project={project} /> : null}
 
       {project.planApproved ? (
+        <Press onPress={() => setMore((v) => !v)} style={styles.more} accessibilityRole="button" accessibilityState={{ expanded: more }}>
+          <View style={styles.flex}>
+            <T v="callout">{more ? "Hide the rest of the plan" : "The rest of the plan"}</T>
+            <T v="caption" c="smoke">
+              {real ? "Your camera, b-roll and effects" : "Every scene, your camera, b-roll and effects"}
+            </T>
+          </View>
+          {more ? <ChevronUp size={20} color={color.smoke} /> : <ChevronDown size={20} color={color.smoke} />}
+        </Press>
+      ) : null}
+
+      {project.planApproved && more ? (
         <>
+          {project.brief ? (
+            <View style={stageStyles.block}>
+              <SectionTitle>What you asked for</SectionTitle>
+              <T v="body" c="smoke">
+                {project.brief}
+              </T>
+            </View>
+          ) : null}
+          {real ? null : (
+            <View style={stageStyles.block}>
+              <SectionTitle detail="Every scene in order. Switch puts you somewhere new; As shot keeps the scene where you film it, no switch. Tap a tag to flip it.">
+                Your shoot
+              </SectionTitle>
+              <ShootTimeline project={project} />
+              <View style={styles.countRow}>
+                <T v="callout" style={styles.flex}>
+                  Options per scene
+                </T>
+                {[1, 2, 3, 4].map((n) => (
+                  <Press
+                    key={n}
+                    onPress={() => {
+                      apply(project.id, (p) => setLocationCount(p, n));
+                      makeLocations(project.id);
+                    }}
+                    style={[
+                      styles.count,
+                      optionCount(project) === n && styles.countOn,
+                    ]}
+                    accessibilityLabel={`${n} ${n === 1 ? "option" : "options"} per scene`}
+                  >
+                    <T v="callout" c="chalk">
+                      {String(n)}
+                    </T>
+                  </Press>
+                ))}
+              </View>
+              <Button
+                label="See every image in the library"
+                variant="quiet"
+                onPress={() => router.push(`/project/${project.id}/library`)}
+              />
+            </View>
+          )}
+
+          <View style={stageStyles.block}>
+            <SectionTitle detail="Each one is modeled on a camera music videos are shot on. Backgrounds made from now on match it, and your footage is saved untouched, so you can change it after the shoot.">
+              Your camera
+            </SectionTitle>
+            <CameraLookPicker
+              value={project.cameraLook}
+              onChange={(id) => apply(project.id, (p) => setCameraLook(p, id))}
+            />
+          </View>
+
+          {/* Shot where you are, there's nothing to switch: no worlds to write. */}
+          {real ? null : (
           <View style={stageStyles.block}>
             <SectionTitle
               detail={`The switch rebuilds the world around you from the prompt and up to ${project.switchSettings.maxRefs} reference ${project.switchSettings.maxRefs === 1 ? "image" : "images"}. Your performance stays exactly as you shot it.`}
@@ -275,6 +298,7 @@ export function LooksStage({ project }: { project: Project }) {
               );
             })}
           </View>
+          )}
 
           {project.broll.ideas.length ? (
             <View style={stageStyles.block}>
@@ -323,7 +347,6 @@ export function LooksStage({ project }: { project: Project }) {
               }))}
             />
           </View>
-
         </>
       ) : null}
     </StageScreen>
@@ -479,6 +502,7 @@ function LookCard({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  more: { flexDirection: "row", alignItems: "center", gap: space.m, minHeight: 60, paddingHorizontal: space.l, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
   countRow: { flexDirection: "row", alignItems: "center", gap: space.s },
   count: {
     width: 40,

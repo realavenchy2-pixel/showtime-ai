@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { addTake, buildCut, createProject, finishShooting, moveVideo, pickPart, removeTake, settle, videoRange } from '../actions';
 import { lockPlan } from '../brief';
-import { isSceneLocked, lockScene, scenesOf, takesFor } from '../production';
+import { isSceneLocked, lockScene, scenesOf, setSceneShot, suggestedShot, takesFor } from '../production';
 import { quickBrief, quickSetup } from '../quickstart';
 import { DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import { endFor, homePart, latestStart, MIN_TAKE_SEC, onBeat, partNote, settleEnd, settleStart, startPresets, startsVideo } from '../takePart';
@@ -168,5 +168,29 @@ describe('takes that wander', () => {
     expect(isSceneLocked(gone, 0)).toBe(false);
     const wrapped = finishShooting({ ...p, retakeOrder: [1, 0] });
     expect(wrapped.retakeOrder).toBeUndefined();
+  });
+});
+
+describe('close or wide, the artist picks', () => {
+  it('keeps the suggestion marked after a different pick, and going back to it is the director\'s call again', () => {
+    const p = planned();
+    const first = suggestedShot(p, 0)!;
+    const other = first.framing === 'close' ? 'wide' : 'close';
+    const mine = setSceneShot(p, 0, other, { by: 'artist' });
+    expect(mine.guides![0].framing).toBe(other);
+    expect(suggestedShot(mine, 0)).toEqual(first);
+    const third = setSceneShot(mine, 0, 'medium', { by: 'artist' });
+    expect(suggestedShot(third, 0)).toEqual(first);
+    const back = setSceneShot(third, 0, first.framing, { by: 'artist' });
+    expect(back.guides![0].framing).toBe(first.framing);
+    expect(back.guides![0].why).toBe(first.why);
+    expect(back.guides![0].by).toBe('director');
+  });
+
+  it('a vertical video tells the artist to hold the phone upright', () => {
+    const p = planned();
+    expect(p.formats[0]).toBe('9:16');
+    expect(p.guides![0].upright).toBe(true);
+    expect(p.guides![0].steps[0]).toMatch(/upright/);
   });
 });

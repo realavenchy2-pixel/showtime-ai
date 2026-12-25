@@ -270,7 +270,6 @@ export function createAccounts(cfg) {
       await q('UPDATE users SET plan = $1 WHERE id = $2', [plan || 'none', userId]);
     },
 
-    /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
     /**
      * Takes back what a payment granted (a refund), once: `reversal:<ref>`. Never takes the balance
      * below zero; credits already spent on videos stay spent.
@@ -289,6 +288,7 @@ export function createAccounts(cfg) {
       return rows[0] ? num(rows[0].credits) : undefined;
     },
 
+    /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
     async grant(userId, ref, credits, reason) {
       const rows = await q(
         `WITH ins AS (
@@ -373,6 +373,23 @@ export function createAccounts(cfg) {
       } catch {
         return [];
       }
+    },
+
+    /**
+     * Minutes this artist can still spend face to face with their director in the last day's window:
+     * FACE_MINUTES_FREE (8) before they've paid for anything, FACE_MINUTES (40) after.
+     */
+    async faceMinutesLeft(user) {
+      const paid = num(user.credits) > 0 || !!(await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]))[0];
+      const cap = Number(paid ? env.FACE_MINUTES || 40 : env.FACE_MINUTES_FREE || 8);
+      const rows = await q(`SELECT coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND provider = 'face' AND created_at > $2`, [user.id, new Date(now() - DAY).toISOString()]);
+      return Math.max(0, Math.floor((cap - Number(rows[0]?.s ?? 0)) * 10) / 10);
+    },
+
+    /** A call ended: it counts for what it ran, never more than it was counted for. */
+    async endFace(ref, userId, seconds) {
+      const minutes = Math.max(0.1, Math.min(120, seconds / 60));
+      await q(`UPDATE usage SET usd = usd * LEAST(units, $2) / GREATEST(units, 0.01), units = LEAST(units, $2) WHERE ref = $1 AND provider = 'face' AND user_id IS NOT DISTINCT FROM $3`, [ref, minutes, userId ?? null]);
     },
 
     /** Switched seconds counted for a video so far. */

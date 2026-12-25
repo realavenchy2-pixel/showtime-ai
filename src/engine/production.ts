@@ -7,6 +7,7 @@ import {
   callShot,
   FRAMING_NAME,
   sceneEnergy,
+  suggestShot,
   zoomLabel,
   type SceneRead,
 } from "./shots";
@@ -561,7 +562,7 @@ export function backgroundStyle(p: Project): string {
 }
 
 /** The prompt for the empty location: the scene's world with nobody in it, framed for where the artist will stand. */
-export function locationPrompt(look: Look, guide?: SetGuide, style = ""): string {
+export function locationPrompt(look: Look, guide?: SetGuide, style = "", aspect: "9:16" | "16:9" = "16:9"): string {
   const base =
     look.location === "custom"
       ? look.prompt
@@ -573,7 +574,7 @@ export function locationPrompt(look: Look, guide?: SetGuide, style = ""): string
     ? ` ${guide.framing === "wide" ? "Wide shot" : guide.framing === "medium" ? "Medium shot" : "Close shot"}${guide.angle === "low" ? " from a low angle" : guide.angle === "high" ? " from a high angle" : ""} at ${guide.camera.height.toFixed(1)} m camera height, ${guide.lensMm}mm lens.`
     : "";
   const styled = style ? ` ${style}` : "";
-  return `${clean} Empty, nobody in the frame: leave clear space in the center where the artist will stand.${framing}${styled} Natural color, no heavy grade. Photoreal, 16:9, sharp, high detail.`;
+  return `${clean} Empty, nobody in the frame: leave clear space in the center where the artist will stand.${framing}${styled} Natural color, no heavy grade. Photoreal, ${aspect === "9:16" ? "vertical 9:16" : "16:9"}, sharp, high detail.`;
 }
 
 const MAX_OPTIONS = 4;
@@ -594,10 +595,12 @@ function makeOptions(
   count: number,
   note?: string,
   retry = false,
+  from = 0,
 ): RefImage[] {
   const guide = p.guides?.[scene.index];
-  const base = locationPrompt(look, guide, backgroundStyle(p));
-  return Array.from({ length: count }, (_, i) => ({
+  const base = locationPrompt(look, guide, backgroundStyle(p), locationAspect(p));
+  // A top-up counts on from the options already there, so option 3 is never option 1 again.
+  return Array.from({ length: count }, (_, k) => k + from).map((i) => ({
     id: uid("ref"),
     label: `${sceneName(scene)}, option ${i + 1}`,
     source: "generated" as const,
@@ -754,12 +757,7 @@ export function setLocationCount(
         options: kept,
       }));
     } else if (look.options.length < n) {
-      const extra = makeOptions(next, scene, look, n - look.options.length).map(
-        (o, i) => ({
-          ...o,
-          label: `${sceneName(scene)}, option ${look.options!.length + i + 1}`,
-        }),
-      );
+      const extra = makeOptions(next, scene, look, n - look.options.length, undefined, false, look.options.length);
       next = updateScene(next, scene.index, (l) => ({
         ...l,
         options: [...(l.options ?? []), ...extra],
@@ -792,7 +790,7 @@ export function lockAllLocations(p: Project): Project {
     const look = scene.look;
     if (!look || look.locationLocked || isRealLook(p, look) || !look.options?.length) continue;
     const picked = locationRef(look) ?? look.options[0];
-    if (p.pipeline === "live" && !picked.uri && !picked.remoteUri) continue;
+    if (p.pipeline === "live" && !picked.uri && !picked.mediaId && !picked.remoteUri) continue;
     next = updateScene(next, scene.index, (l) => ({ ...withPicked(l, picked, p.switchSettings.maxRefs), locationLocked: true }));
   }
   return next;
@@ -928,7 +926,12 @@ export function retryLocation(p: Project, refId: string): Project {
 
 /** The shape backgrounds are made in: the video's main frame (its first format). */
 export function locationAspect(p: Pick<Project, "formats">): "9:16" | "16:9" {
-  return p.formats[0] === "9:16" || p.formats[0] === "4:5" ? "9:16" : "16:9";
+  return isUpright(p) ? "9:16" : "16:9";
+}
+
+/** The video is shot with the phone held upright: its main format is taller than it is wide. */
+export function isUpright(p: Pick<Project, "formats">): boolean {
+  return p.formats[0] === "9:16" || p.formats[0] === "4:5";
 }
 
 export function locationRef(look: Look | undefined): RefImage | undefined {
@@ -1011,7 +1014,7 @@ export function guideFor(
       : scene.index % 2 === 0
         ? "left"
         : "right";
-  const guide = buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false });
+  const guide = buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p) });
   // A live or snippet setup says how to set it up before the guide's own steps.
   const preset = p ? presetOf(p) : undefined;
   return preset ? { ...guide, steps: [...preset.setup, ...guide.steps] } : guide;
@@ -1047,11 +1050,15 @@ export function setSceneShot(
   const why = opts.why?.trim().slice(0, 200);
   const now = p.guides?.[sceneIndex] ?? p.shotCalls?.[scene.section.id];
   if (now?.framing === framing && (!opts.angle || now.angle === opts.angle) && !why) return p;
+  const by = opts.by ?? "artist";
+  // The artist's pick never erases the director's: the suggestion stays marked, to come back to.
+  const suggested = by === "artist" ? suggestedShot(p, sceneIndex) : undefined;
   const call: ShotCall = {
     framing,
-    by: opts.by ?? "artist",
+    by: suggested?.framing === framing ? "director" : by,
     ...(opts.angle ? { angle: opts.angle } : {}),
-    ...(why ? { why } : {}),
+    ...(why ? { why } : suggested?.framing === framing ? { why: suggested.why } : {}),
+    ...(suggested ? { suggested } : {}),
   };
   const next: Project = {
     ...p,
@@ -1065,6 +1072,18 @@ export function setSceneShot(
     guides.slice(0, sceneIndex).map((g) => g.framing),
   );
   return { ...next, guides };
+}
+
+/** What the director suggests for a scene, close or wide, from its words and how hard the song hits there. */
+export function suggestedShot(p: Project, sceneIndex: number): { framing: Framing; why: string } | undefined {
+  const scene = scenesOf(p)[sceneIndex];
+  if (!scene) return undefined;
+  const call = p.shotCalls?.[scene.section.id];
+  const guide = p.guides?.[sceneIndex];
+  // The guide the director made is its suggestion, word for word.
+  if (!call?.suggested && guide?.by === "director") return { framing: guide.framing, why: guide.why };
+  const before = (p.guides ?? []).slice(0, sceneIndex).map((g) => g.framing);
+  return suggestShot(readScene(p, scene, before), call);
 }
 
 /** The recorder's label for a scene: "Scene 2 · Rooftop · take 3 · Close-up 2x". */

@@ -539,6 +539,8 @@ export interface ShotCall {
   by: 'director' | 'artist';
   /** The director's reason, one sentence the artist reads on set. */
   why?: string;
+  /** What the director had suggested before the artist picked their own. */
+  suggested?: { framing: Framing; why: string };
 }
 
 /**
@@ -572,6 +574,8 @@ export interface SetGuide {
   steps: string[];
   /** Stand-ins for what the scene needs you to hold, lean on or sit in (a broom for a mic stand). */
   props?: Prop[];
+  /** The phone is held upright: the video is vertical. Unset is sideways. */
+  upright?: boolean;
 }
 
 export type PropKind = 'bar' | 'stand' | 'mic' | 'seat' | 'wall' | 'table' | 'steps';

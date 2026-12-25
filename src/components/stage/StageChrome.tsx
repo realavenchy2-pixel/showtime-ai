@@ -1,15 +1,17 @@
 import { router } from 'expo-router';
 import { PlayCircle } from '@/components/icons';
-import type { ReactNode } from 'react';
-import { StyleSheet, View } from 'react-native';
+import type { ComponentRef, ReactNode, Ref } from 'react';
+import { type ScrollView, StyleSheet, View } from 'react-native';
 
-import { STAGE_BY_ID, stageNumber, stageStatus } from '@/engine/stages';
+import { currentStage, STAGE_BY_ID, stageNumber, stageStatus } from '@/engine/stages';
 import type { Project, StageId } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
 import { Button } from '../Button';
+import { Press } from '../Press';
 import { Header, Screen } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
+import { StepBar, useStepBack } from '../StepBack';
 import { T } from '../T';
 
 interface Props {
@@ -17,14 +19,19 @@ interface Props {
   stage: StageId;
   children: ReactNode;
   footer?: ReactNode;
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }
 
-/** Shared frame for every stage screen: scene number, title, state, and the pinned action. */
-export function StageScreen({ project, stage, children, footer }: Props) {
+/** Shared frame for every stage screen: scene number, title, state, the way back, and the pinned action. */
+export function StageScreen({ project, stage, children, footer, scrollRef }: Props) {
   const def = STAGE_BY_ID[stage];
   const status = stageStatus(project, stage);
+  const back = useStepBack(project, { open: true });
+  // On the step you're on, the one before it is a tap away. A finished step opens again right here.
+  const here = currentStage(project)?.id === stage;
   return (
     <Screen
+      scrollRef={scrollRef}
       header={
         <Header
           kicker={`Stage ${String(stageNumber(project, stage)).padStart(2, '0')}${def.optional ? ', optional' : ''}`}
@@ -34,6 +41,14 @@ export function StageScreen({ project, stage, children, footer }: Props) {
         />
       }
       footer={footer}>
+      {here ? (
+        <StepBar project={project} onBack={back.ask} />
+      ) : (status === 'done' || status === 'skipped') && !project.isSample && stage !== 'export' ? (
+        <Press onPress={() => back.ask(stage)} style={styles.reopen} accessibilityLabel={`Change ${def.title.toLowerCase()}`}>
+          <T v="caption">{`Change ${def.title.toLowerCase()}`}</T>
+        </Press>
+      ) : null}
+      {back.dialog}
       {status === 'locked' ? (
         <View style={styles.notice}>
           <T v="body" c="smoke">
@@ -81,6 +96,15 @@ export function WatchHow({ stage }: { stage: StageId }) {
 }
 
 const styles = StyleSheet.create({
+  reopen: {
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: space.m,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: color.hairlineStrong,
+  },
   notice: {
     paddingVertical: space.xxl,
   },

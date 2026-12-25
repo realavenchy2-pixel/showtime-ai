@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { type ComponentRef, useRef, useState } from 'react';
+import { type ScrollView, StyleSheet, View } from 'react-native';
 
 import { Upload, X } from '@/components/icons';
 import { addTake, coverage, finishShooting, removeClip, removeTake, videoRange } from '@/engine/actions';
@@ -19,40 +19,11 @@ import { SectionTitle } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
 import { showToast } from '../Toast';
-import { SceneShoot } from './SceneShoot';
+import { SceneFooter, SceneShoot } from './SceneShoot';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
-import { allScenesLocked, isRealLook, lockScene, nextScene, takesFor } from '@/engine/production';
+import { allScenesLocked, nextScene, scenesOf } from '@/engine/production';
 
-/** Stage 2: every take and clip the director has to work with. */
-/**
- * The one thing to do on the shoot, always in reach: record the next scene, lock it once it has a
- * take, or lock its background first when it gets switched.
- */
-function NextSceneButton({ project }: { project: Project }) {
-  const apply = useApp((s) => s.apply);
-  const next = nextScene(project);
-  if (!next) return null;
-  const n = next.index + 1;
-  const takes = takesFor(project, next.index).length;
-  const needsBackground = !isRealLook(project, next.look) && !!next.look?.options?.length && !next.look.locationLocked;
-  if (needsBackground) return <Button label={`Pick scene ${n}'s background`} onPress={() => router.push(`/project/${project.id}/looks`)} />;
-  if (takes === 0) return <Button label={`Record scene ${n}`} onPress={() => router.push(`/project/${project.id}/record?scene=${next.index}`)} />;
-  return (
-    <>
-      <Button
-        label={`Lock scene ${n}`}
-        onPress={() => {
-          haptic.confirm();
-          apply(project.id, (p) => lockScene(p, next.index));
-        }}
-      />
-      <T v="caption" c="ash" style={{ textAlign: 'center' }}>
-        {`${takes} ${takes === 1 ? 'take' : 'takes'} in. Lock it when you have it, or shoot another.`}
-      </T>
-    </>
-  );
-}
-
+/** The shoot: scene by scene when the plan has set guides, or takes of the whole song on older projects. */
 export function ShootStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const [importing, setImporting] = useState<string | null>(null);
@@ -62,6 +33,15 @@ export function ShootStage({ project }: { project: Project }) {
   const n = project.takes.length;
   // Plans locked with set guides are shot scene by scene.
   const byScene = !!project.guides?.length;
+  // The scene on screen: the next one to shoot, or the one the artist went to look at.
+  const [at, setAt] = useState<number | undefined>();
+  const next = byScene ? nextScene(project)?.index : undefined;
+  const index = Math.min(at ?? next ?? 0, Math.max(0, scenesOf(project).length - 1));
+  const page = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const goTo = (i: number | undefined) => {
+    setAt(i);
+    page.current?.scrollTo({ y: 0, animated: true });
+  };
 
   const upload = async () => {
     if (importing) return;
@@ -96,9 +76,14 @@ export function ShootStage({ project }: { project: Project }) {
           <WrappedNote text="The shoot is wrapped. Tap Shoot on the slate to add more takes." />
         ) : byScene ? (
           allScenesLocked(project) ? (
-            <Button label="That's a wrap, cut it" onPress={wrap} />
+            <>
+              <Button label="That's a wrap, cut it" onPress={wrap} />
+              <T v="caption" c="ash" style={styles.center}>
+                Every scene is locked in. Tap one above to look at it again.
+              </T>
+            </>
           ) : (
-            <NextSceneButton project={project} />
+            <SceneFooter project={project} index={index} next={next} onGo={goTo} />
           )
         ) : n >= 2 ? (
           <>
@@ -111,14 +96,16 @@ export function ShootStage({ project }: { project: Project }) {
             {n > 0 ? <Button label="That's a wrap, cut it" variant="quiet" onPress={wrap} /> : null}
           </>
         )
-      }>
-      {byScene ? <SceneShoot project={project} /> : null}
-      <View style={[stageStyles.block, byScene && { display: 'none' }]}>
-        <SectionTitle detail={song ? coverageLine(project, covered) : undefined}>Takes</SectionTitle>
-        {project.takes.map((t) => (
+      }
+      scrollRef={page}>
+      {byScene ? <SceneShoot project={project} index={index} onGo={goTo} /> : null}
+      <View style={stageStyles.block}>
+        {byScene ? null : <SectionTitle detail={song ? coverageLine(project, covered) : undefined}>Takes</SectionTitle>}
+        {/* Shot scene by scene, a take shows under its scene; what's left here is footage that covers none of them whole. */}
+        {(byScene ? project.takes.filter((t) => t.scene === undefined) : project.takes).map((t) => (
           <TakeRow key={t.id} take={t} locked={locked} onRemove={() => apply(project.id, (p) => removeTake(p, t.id))} />
         ))}
-        {n === 0 ? (
+        {n === 0 && !byScene ? (
           <View style={styles.empty}>
             <T v="body" c="smoke">
               Nothing shot yet. Record with the song playing, or bring in clips you already filmed.
@@ -129,7 +116,7 @@ export function ShootStage({ project }: { project: Project }) {
           <Press onPress={upload} scaleTo={0.99} style={styles.upload} accessibilityLabel="Upload clips">
             {importing ? <StageGlyph status="working" size={20} /> : <Upload size={20} color={color.chalk} />}
             <View style={styles.flex}>
-              <T v="callout">{importing ?? 'Upload clips'}</T>
+              <T v="callout">{importing ?? (byScene ? 'Already shot it? Upload clips' : 'Upload clips')}</T>
               <T v="caption" c="smoke">
                 {importing ? 'Keep this screen open' : 'Any length. I find where each one sits in the song and chop it into shots.'}
               </T>
@@ -230,6 +217,9 @@ function ClipRow({ clip, locked, onRemove, onUseAsTake }: { clip: Clip; locked: 
 }
 
 const styles = StyleSheet.create({
+  center: {
+    textAlign: 'center',
+  },
   flex: {
     flex: 1,
     gap: 2,

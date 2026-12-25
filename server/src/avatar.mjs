@@ -13,7 +13,56 @@
 //     or persona ids: ["persona-uuid", ...]. Without it, the cast is every realistic persona on the
 //     account (the owner's own first), then Anam's built-in realistic ones, up to 12.
 
+// Each director has a personality: how they talk (told to Claude), how they carry themselves (Anam's
+// Director Notes, checked 2026-12-25: directorNotes { presetStyle, expressivity } in personaConfig, and
+// inline cues such as [laughter] in the text they say, on Cara 4 avatars only), and one line for the
+// lineup. DIRECTOR_CAST entries can name one: { "name": "Dre", "avatarId": "...", "voiceId": "...",
+// "personality": "blunt" } or bring their own: { ..., "brief": "how they talk", "line": "one line" }.
+
 import { ProviderError } from './beeble.mjs';
+
+export const PERSONALITIES = [
+  {
+    id: 'hype',
+    label: 'The hype one',
+    line: 'Gasses you up, then tells you the one thing to fix.',
+    brief: 'You are the hype one: loud, quick to laugh, first to get excited when something hits, and you make them want one more take. Then you name the one thing to fix, because hype with no notes is just noise.',
+    style: 'playful',
+    expressivity: 0.8,
+  },
+  {
+    id: 'blunt',
+    label: 'The blunt one',
+    line: 'Hard to impress. When they say it hit, it hit.',
+    brief: "You are the blunt one: dry, unhurried, hard to impress. You say what's wrong in one short sentence and how to fix it in the next. When something is good you say so once, plainly, and it means something.",
+    style: 'neutral',
+    expressivity: 0.65,
+  },
+  {
+    id: 'funny',
+    label: 'The funny one',
+    line: 'Will roast your room. Will also make it look expensive.',
+    brief: "You are the funny one: you can't help cracking jokes about the room, the lighting, the outfit choice, never about them as a person. The joke always lands on a real note they can use.",
+    style: 'happy',
+    expressivity: 0.85,
+  },
+  {
+    id: 'vision',
+    label: 'The visionary',
+    line: 'Sees the whole video before you press record.',
+    brief: 'You are the visionary: you talk in pictures. You describe the shot like it already exists, the light, the color, where they stand, and you get quietly intense when an idea is right.',
+    style: 'warm',
+    expressivity: 0.6,
+  },
+  {
+    id: 'coach',
+    label: 'The coach',
+    line: 'Gets the best take out of you, every time.',
+    brief: "You are the coach: warm, patient, dead serious about the performance. You pull the best take out of people who are camera shy, notice small wins out loud, and never let a scene go before it's right.",
+    style: 'supportive',
+    expressivity: 0.7,
+  },
+];
 
 const ANAM = 'https://api.anam.ai';
 /** Preview links expire after about an hour, so the cast is fetched again well before that. */
@@ -59,7 +108,15 @@ export function createAvatar(cfg) {
     const versions = avatar?.availableVersions ?? [];
     return versions.includes('cara-4.1-express') ? 'cara-4.1-express' : versions.includes('cara-4') ? 'cara-4' : undefined;
   };
-  const member = (id, name, avatar, voiceId) => ({
+  /** Expressive faces take Director Notes and cues; older ones would read a cue out loud. */
+  const isExpressive = (model) => /^cara-4/.test(model ?? '');
+  const personality = (i, entry) => {
+    const base = PERSONALITIES.find((x) => x.id === entry?.personality) ?? PERSONALITIES[i % PERSONALITIES.length];
+    const own = typeof entry?.brief === 'string' && entry.brief.trim() ? entry.brief.trim().slice(0, 800) : undefined;
+    return { ...base, ...(own ? { brief: own, label: 'Your director' } : {}), ...(typeof entry?.line === 'string' && entry.line.trim() ? { line: entry.line.trim().slice(0, 90) } : {}) };
+  };
+  const member = (id, name, avatar, voiceId, i, entry) => ({
+    personality: personality(i, entry),
     id,
     name: String(name ?? avatar?.displayName ?? 'Director').trim().slice(0, 40),
     avatarId: avatar?.id,
@@ -76,12 +133,12 @@ export function createAvatar(cfg) {
       for (const entry of picked) {
         if (typeof entry === 'string') {
           const persona = await anam('GET', `/v1/personas/${encodeURIComponent(entry)}`).catch(() => undefined);
-          if (persona?.avatar?.id && persona?.voice?.id) out.push(member(persona.id, persona.name, persona.avatar, persona.voice.id));
+          if (persona?.avatar?.id && persona?.voice?.id) out.push(member(persona.id, persona.name, persona.avatar, persona.voice.id, out.length));
           continue;
         }
         if (!entry?.avatarId || !entry?.voiceId) continue;
         const avatar = await anam('GET', `/v1/avatars/${encodeURIComponent(entry.avatarId)}`).catch(() => ({ id: entry.avatarId }));
-        out.push(member(`cast-${out.length + 1}`, entry.name, { ...avatar, id: entry.avatarId }, entry.voiceId));
+        out.push(member(`cast-${out.length + 1}`, entry.name, { ...avatar, id: entry.avatarId }, entry.voiceId, out.length, entry));
       }
       return out;
     }
@@ -89,7 +146,7 @@ export function createAvatar(cfg) {
     const personas = (list?.data ?? []).filter((x) => x?.avatar?.id && x?.voice?.id && realistic(x.avatar));
     // The owner's own directors first, then the built-in ones; Cara 4 faces before older ones.
     personas.sort((a, b) => Number(!!a.isDefaultPersona) - Number(!!b.isDefaultPersona) || Number(!modelFor(a.avatar)) - Number(!modelFor(b.avatar)));
-    return personas.slice(0, MAX_CAST).map((x) => member(x.id, x.name, x.avatar, x.voice.id));
+    return personas.slice(0, MAX_CAST).map((x, i) => member(x.id, x.name, x.avatar, x.voice.id, i));
   }
 
   async function castMembers() {
@@ -100,9 +157,16 @@ export function createAvatar(cfg) {
   }
 
   return {
-    /** The directors an artist can pick: a name and a face, nothing about who makes them. */
+    /** The directors an artist can pick: a name, a face and what they're like, nothing about who makes them. */
     async cast() {
-      return (await castMembers()).map(({ id, name, image, video }) => ({ id, name, ...(image ? { image } : {}), ...(video ? { video } : {}) }));
+      return (await castMembers()).map(({ id, name, image, video, personality: p }) => ({ id, name, style: p.label, line: p.line, ...(image ? { image } : {}), ...(video ? { video } : {}) }));
+    },
+
+    /** Who the director is, for the words they say: their name and how they talk. */
+    async persona(castId) {
+      const cast = await castMembers().catch(() => []);
+      const pick = cast.find((c) => c.id === castId);
+      return pick ? { name: pick.name, brief: pick.personality.brief } : undefined;
     },
 
     /**
@@ -114,7 +178,8 @@ export function createAvatar(cfg) {
       const cast = await castMembers();
       if (cast.length === 0) throw new ProviderError('No director faces are set up on this server yet.', 501, 'NO_CAST');
       const pick = cast.find((c) => c.id === input.castId) ?? cast[0];
-      const minutes = Math.max(2, Math.min(60, Math.round(Number(input.minutes) || 30)));
+      const minutes = Math.max(1, Math.min(60, Number(input.minutes) || 10));
+      const expressive = isExpressive(pick.avatarModel);
       const out = await anam('POST', '/v1/auth/session-token', {
         clientLabel: 'showtime-director',
         // The SDK retries a failed start up to 3 times.
@@ -126,13 +191,18 @@ export function createAvatar(cfg) {
           voiceId: pick.voiceId,
           llmId: 'CUSTOMER_CLIENT_V1',
           ...(pick.avatarModel ? { avatarModel: pick.avatarModel } : {}),
+          ...(expressive ? { directorNotes: { presetStyle: pick.personality.style, expressivity: pick.personality.expressivity } } : {}),
           languageCode: 'en',
           skipGreeting: true,
-          maxSessionLengthSeconds: minutes * 60,
+          maxSessionLengthSeconds: Math.round(minutes * 60),
         },
+      }).catch((err) => {
+        // Every line is in use, or this month's minutes are gone: say it like a person, keep the chat open.
+        if (err instanceof ProviderError && (err.status === 429 || err.status === 402)) throw new ProviderError("Your director's on another set right now. Try again in a minute, or type to them here.", 429, 'DIRECTOR_BUSY');
+        throw err;
       });
       if (typeof out?.sessionToken !== 'string') throw new ProviderError('The director could not start a session.', 502);
-      return { sessionToken: out.sessionToken, castId: pick.id, name: pick.name };
+      return { sessionToken: out.sessionToken, castId: pick.id, name: pick.name, expressive, seconds: Math.round(minutes * 60) };
     },
   };
 }

@@ -6,8 +6,8 @@ import { StyleSheet, View } from 'react-native';
 import { Check, ChevronDown, ChevronUp, Lock, Sparkles, X } from '@/components/icons';
 import { removeTake } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
-import { autoStills, canChangeShot, coverageTakes, isSceneLocked, lockScene, locationRef, nextScene, sceneName, scenesOf, setSceneShot, takesFor, unlockScene, type Scene } from '@/engine/production';
-import { coverFor, FRAMING_NAME, shotTitle } from '@/engine/shots';
+import { autoStills, canChangeShot, coverageTakes, isRealLook, isSceneLocked, locationRef, lockScene, sceneName, scenesOf, setSceneShot, shotList, takesFor, unlockScene, type Scene } from '@/engine/production';
+import { coverFor, FRAMING_NAME } from '@/engine/shots';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
@@ -17,21 +17,21 @@ import { color, radius, space } from '@/theme/tokens';
 
 import { Button } from '../Button';
 import { Frame } from '../Frame';
+import { MediaImage } from '../MediaImage';
 import { Press } from '../Press';
-import { SectionTitle } from '../Screen';
+import { SceneSteps } from '../SceneSteps';
 import { SetGuide3D } from '../SetGuide3D';
 import { ShootTimeline } from '../ShootTimeline';
 import { ShotPicker } from '../ShotPicker';
 import { T } from '../T';
 
 /**
- * The shoot, one scene at a time. Each scene opens with its set guide (where to stand, where the
- * phone goes), then the artist records it as many times as they want and locks it. The AI editor
- * picks the best take of every scene.
+ * The shoot, one scene at a time and nothing else on the screen: where it is, the director's shot, the
+ * set guide, your takes and what the director said about them. Lock it in and the next one opens.
  */
-export function SceneShoot({ project }: { project: Project }) {
+export function SceneShoot({ project, index, onGo }: { project: Project; index: number; onGo: (i: number) => void }) {
   const scenes = scenesOf(project);
-  const next = nextScene(project);
+  const scene = scenes[index];
   const real = project.backgrounds === 'real';
   // Start frames are for the switch: shooting where you are, there's nothing to match.
   const stills = real ? [] : autoStills(project);
@@ -40,80 +40,59 @@ export function SceneShoot({ project }: { project: Project }) {
   useEffect(() => {
     if (due) makeSwitchPreviews(project.id);
   }, [due, project.id]);
-  const [big, setBig] = useState<number | null>(null);
+  const [whole, setWhole] = useState(false);
+  if (!scene) return null;
+  const still = stills.find((s) => s.scene === index);
   return (
     <>
-      <ShootTimeline project={project} />
-      {scenes.map((scene) => (
-        <SceneBlock key={scene.section.id} project={project} scene={scene} open={next?.index === scene.index} />
-      ))}
-      {/* First time only, and after the scenes: the next scene and its Record button come first. */}
-      {project.takes.length === 0 ? (
-        <View style={styles.explain}>
-          <T v="heading">How the shoot works</T>
-          <T v="caption" c="smoke">
-            1. Before each scene, the set guide shows the shot, where to stand and where to put your phone.{'\n'}2. Record that scene as many times as you want. Shoot it again closer or wider and the
-            editor cuts between the two on the beat.{'\n'}3. Lock it when you&apos;re happy. The AI editor picks your best take.{'\n'}
-            {real
-              ? '4. Then I cut it on the beat. What you shoot is what people see, so pick spots that look good.'
-              : '4. I screenshot your best take and match it to the location we planned. No extra steps.'}
-          </T>
-        </View>
-      ) : null}
-      {stills.length ? (
-        <View style={styles.block}>
-          <SectionTitle detail="Pulled from each scene's best take and matched to its planned location automatically. The last one is you, switched: a preview of how the scene comes out.">
-            Screenshots, matched
-          </SectionTitle>
-          {stills.map((s) => {
-            const scene = scenes[s.scene];
-            const kind = scene?.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
-            const preview = project.previews?.[s.scene];
-            const fresh = preview && preview.takeId === s.takeId && preview.refId === s.location?.id ? preview : undefined;
-            const previewUri = fresh?.state === 'ready' && fresh.mediaId ? mediaUrlNow(fresh.mediaId) : undefined;
-            return (
-              <View key={`${s.takeId}-${s.scene}`}>
-                <View style={styles.matchRow}>
-                  <View style={styles.matchThumb}>
-                    <Frame kind="room" thumb={s.thumb} relit={false} rounded={false} />
-                  </View>
-                  <T v="caption" c="smoke">
-                    →
-                  </T>
-                  <View style={styles.matchThumb}>
-                    {s.location?.uri ? <Image source={{ uri: s.location.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Frame kind={kind} noArtist relit rounded={false} />}
-                  </View>
-                  <T v="caption" c="smoke">
-                    =
-                  </T>
-                  <Press
-                    onPress={() => previewUri && setBig((x) => (x === s.scene ? null : s.scene))}
-                    disabled={!previewUri}
-                    style={styles.matchThumb}
-                    accessibilityLabel={previewUri ? `See ${scene ? sceneName(scene) : 'this scene'} switched, bigger` : 'Switched preview'}
-                  >
-                    {previewUri ? <Image source={{ uri: previewUri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
-                  </Press>
-                  <View style={styles.flex}>
-                    <T v="callout" numberOfLines={1}>
-                      {scene ? sceneName(scene) : `Scene ${s.scene + 1}`}
-                    </T>
-                    <T v="caption" c="smoke">
-                      {fresh?.state === 'making' ? 'Switching you in' : fresh?.state === 'failed' ? `Frame at ${formatTime(s.t)}. Preview didn't come back.` : `Frame at ${formatTime(s.t)}`}
-                    </T>
-                  </View>
-                </View>
-                {big === s.scene && previewUri ? <Image source={{ uri: previewUri }} style={styles.bigPreview} contentFit="cover" accessibilityLabel="You, switched" /> : null}
-              </View>
-            );
-          })}
-        </View>
-      ) : null}
+      <SceneSteps scenes={scenes} index={index} done={(i) => isSceneLocked(project, i)} onGo={onGo} />
+      <SceneBlock key={scene.section.id} project={project} scene={scene} />
+      {still ? <Switched project={project} scene={scene} still={still} /> : null}
+      <Press onPress={() => setWhole((v) => !v)} style={styles.stepsToggle} accessibilityRole="button" accessibilityState={{ expanded: whole }}>
+        <T v="callout">{whole ? 'Hide the whole shoot' : 'See the whole shoot'}</T>
+        {whole ? <ChevronUp size={18} color={color.smoke} /> : <ChevronDown size={18} color={color.smoke} />}
+      </Press>
+      {whole ? <ShootTimeline project={project} /> : null}
     </>
   );
 }
 
-function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; open: boolean }) {
+/** A frame of the scene's best take, its background, and the artist switched into it. */
+function Switched({ project, scene, still }: { project: Project; scene: Scene; still: ReturnType<typeof autoStills>[number] }) {
+  const [big, setBig] = useState(false);
+  const kind = scene.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
+  const preview = project.previews?.[still.scene];
+  const fresh = preview && preview.takeId === still.takeId && preview.refId === still.location?.id ? preview : undefined;
+  const uri = fresh?.state === 'ready' && fresh.mediaId ? mediaUrlNow(fresh.mediaId) : undefined;
+  return (
+    <View style={styles.block}>
+      <T v="heading">You, switched</T>
+      <View style={styles.matchRow}>
+        <View style={styles.matchThumb}>
+          <Frame kind="room" thumb={still.thumb} relit={false} rounded={false} />
+        </View>
+        <T v="caption" c="smoke">
+          +
+        </T>
+        <View style={styles.matchThumb}>
+          {still.location?.mediaId ? <MediaImage mediaId={still.location.mediaId} uri={still.location.uri} style={StyleSheet.absoluteFill} /> : still.location?.uri ? <Image source={{ uri: still.location.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Frame kind={kind} noArtist relit rounded={false} />}
+        </View>
+        <T v="caption" c="smoke">
+          =
+        </T>
+        <Press onPress={() => setBig((v) => !v)} disabled={!uri} style={styles.matchThumb} accessibilityLabel={uri ? 'See yourself switched, bigger' : 'Switched preview'}>
+          {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+        </Press>
+        <T v="caption" c="smoke" style={styles.flex}>
+          {fresh?.state === 'making' ? 'Switching you in' : fresh?.state === 'failed' ? "The preview didn't come back. Your take is fine." : uri ? 'Tap to see it bigger' : 'From your best take'}
+        </T>
+      </View>
+      {big && uri ? <Image source={{ uri }} style={styles.bigPreview} contentFit="cover" accessibilityLabel="You, switched" /> : null}
+    </View>
+  );
+}
+
+function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
   const apply = useApp((s) => s.apply);
   const takes = takesFor(project, scene.index);
   const locked = isSceneLocked(project, scene.index);
@@ -123,36 +102,44 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
   const shotAt = [...new Set(takes.map((t) => t.framing ?? guide?.framing))].filter((f) => f !== undefined);
   const cover = guide ? coverFor(guide) : undefined;
   const offerCover = !!guide && !!cover && takes.length > 0 && shotAt.length === 1 && !shotAt.includes(cover) && canChangeShot(project, scene.index);
-  // Scene 1 places the video in the song, so it goes first.
-  const waiting = project.takes.length === 0 && scene.index > 0 && !project.partPicked;
-  // The background is locked first, so you know exactly where you're going.
-  const needsBackground = !!scene.look?.options?.length && !scene.look.locationLocked;
   const ref = locationRef(scene.look);
   const kind = scene.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
   // Kept as shot in a switched video: no background, no switch.
   const kept = project.backgrounds !== 'real' && !!scene.look?.real;
-  const record = () => router.push(`/project/${project.id}/record?scene=${scene.index}`);
+  const real = isRealLook(project, scene.look);
+  const lyrics = shotList(project)[scene.index]?.lyrics;
   const [allSteps, setAllSteps] = useState(false);
 
   return (
-    <View style={[styles.scene, open && styles.sceneOpen]}>
+    <View style={styles.scene}>
       <View style={styles.sceneTop}>
-        <View style={styles.locThumb}>{ref?.uri ? <Image source={{ uri: ref.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Frame kind={kind} noArtist relit rounded={false} />}</View>
         <View style={styles.flex}>
-          <T v="label" numberOfLines={1}>
-            {sceneName(scene)}
+          <T v="title" accessibilityRole="header">
+            {sceneName(scene).split(' · ').pop()}
           </T>
-          <T v="caption" c="smoke">{`${formatTime(scene.section.end - scene.section.start)} · ${takes.length} ${takes.length === 1 ? 'take' : 'takes'}${guide ? ` · ${shotTitle(guide)}` : ''}`}</T>
+          <T v="caption" c="smoke">{`Scene ${scene.index + 1} · ${formatTime(scene.section.start)} to ${formatTime(scene.section.end)} of the song`}</T>
         </View>
         {locked ? (
           <View style={styles.lockedPill}>
             <Lock size={12} color={color.stage} />
             <T v="micro" c="stage">
-              Locked
+              Locked in
             </T>
           </View>
         ) : null}
       </View>
+      {lyrics ? (
+        <T v="body" c="smoke" numberOfLines={3}>{`"${lyrics}"`}</T>
+      ) : null}
+
+      {real ? null : (
+        <View style={styles.place}>
+          {ref?.mediaId ? <MediaImage mediaId={ref.mediaId} uri={ref.uri} style={StyleSheet.absoluteFill} /> : ref?.uri ? <Image source={{ uri: ref.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : <Frame kind={kind} noArtist relit rounded={false} />}
+          <View style={styles.placeTag}>
+            <T v="micro">Where you end up</T>
+          </View>
+        </View>
+      )}
 
       {scene.look?.spot || scene.look?.stage || kept ? (
         <View style={styles.where}>
@@ -169,7 +156,57 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
         </View>
       ) : null}
 
-      {open && guide ? (
+      {/* What you got so far comes before how to set it up: once there's a take, it's about the take. */}
+      {takes.length ? (
+        <View style={styles.block}>
+          {takes.map((t, i) => (
+            <View key={t.id} style={styles.take}>
+              <View style={styles.takeThumb}>
+                <Frame kind="room" thumb={t.thumb} relit={false} rounded={false} />
+              </View>
+              <View style={styles.flex}>
+                <T v="callout">{t.scene === scene.index ? `Take ${i + 1}` : `${t.label}, runs through here`}</T>
+                <T v="caption" c="smoke">{`${formatTime(t.end - t.start)}${t.framing ? ` · ${FRAMING_NAME[t.framing]}` : ''}${t.flag ? ` · ${t.flag}` : ''}`}</T>
+                {t.review ? (
+                  <T v="caption" c={t.review.verdict === 'keep' ? 'success' : 'accentText'}>
+                    {`${t.review.verdict === 'keep' ? 'Keeper' : 'Run it back'}${t.review.note ? `: ${t.review.note}` : ''}`}
+                  </T>
+                ) : null}
+              </View>
+              {carry.some((c) => c.id === t.id) ? (
+                <View style={styles.bestPill}>
+                  <Sparkles size={12} color={color.accentText} />
+                  <T v="micro" c="accentText">
+                    Best
+                  </T>
+                </View>
+              ) : null}
+              {!locked && !project.shootLocked ? (
+                <Press onPress={() => apply(project.id, (p) => removeTake(p, t.id))} hitSlop={8} style={styles.drop} accessibilityLabel={`Delete take ${i + 1}`}>
+                  <X size={18} color={color.ash} />
+                </Press>
+              ) : null}
+            </View>
+          ))}
+          {offerCover && cover ? (
+            <View style={styles.cover}>
+              <T v="caption" c="smoke">{`Want it to hit harder? Shoot it again as a ${FRAMING_NAME[cover].toLowerCase()} and I cut between the two on the beat.`}</T>
+              <Button
+                label={`Set up a ${FRAMING_NAME[cover].toLowerCase()} take`}
+                variant="quiet"
+                onPress={() => {
+                  haptic.select();
+                  apply(project.id, (p) => setSceneShot(p, scene.index, cover, { by: 'artist' }));
+                }}
+              />
+            </View>
+          ) : shotAt.length > 1 ? (
+            <T v="caption" c="smoke">{`I'll cut between your ${shotAt.map((f) => FRAMING_NAME[f!].toLowerCase()).join(' and ')} on the beat.`}</T>
+          ) : null}
+        </View>
+      ) : null}
+
+      {guide && !locked && !project.shootLocked ? (
         <>
           <ShotPicker project={project} scene={scene} guide={guide} />
           <SetGuide3D guide={guide} height={240} />
@@ -183,117 +220,67 @@ function SceneBlock({ project, scene, open }: { project: Project; scene: Scene; 
           {allSteps ? guide.steps.map((step, i) => <T key={i} v="caption" c="smoke">{`${i + 1}. ${step}`}</T>) : null}
         </>
       ) : null}
-
-      {takes.map((t) => (
-        <View key={t.id} style={styles.take}>
-          <View style={styles.takeThumb}>
-            <Frame kind="room" thumb={t.thumb} relit={false} rounded={false} />
-          </View>
-          <View style={styles.flex}>
-            <T v="callout">{`Take ${takes.indexOf(t) + 1}`}</T>
-            <T v="caption" c="smoke">{`${formatTime(t.end - t.start)}${t.framing ? ` · ${FRAMING_NAME[t.framing]}` : ''}${t.flag ? ` · ${t.flag}` : ''}`}</T>
-            {t.review ? (
-              <T v="caption" c={t.review.verdict === 'keep' ? 'chalk' : 'accentText'} numberOfLines={3}>
-                {`${t.review.verdict === 'keep' ? 'Keeper' : 'Run it back'}${t.review.note ? `: ${t.review.note}` : ''}`}
-              </T>
-            ) : null}
-          </View>
-          {carry.some((c) => c.id === t.id) ? (
-            <View style={styles.bestPill}>
-              <Sparkles size={12} color={color.accentText} />
-              <T v="micro" c="accentText">
-                AI pick
-              </T>
-            </View>
-          ) : null}
-          {!locked && !project.shootLocked ? (
-            <Press onPress={() => apply(project.id, (p) => removeTake(p, t.id))} hitSlop={8} accessibilityLabel={`Delete take ${takes.indexOf(t) + 1}`}>
-              <X size={18} color={color.ash} />
-            </Press>
-          ) : null}
-        </View>
-      ))}
-
-      {offerCover && cover ? (
-        <View style={styles.cover}>
-          <T v="caption" c="smoke">{`Shoot it again as a ${FRAMING_NAME[cover].toLowerCase()} and I'll cut between the two on the beat.`}</T>
-          <Button
-            label={`Set up a ${FRAMING_NAME[cover].toLowerCase()} take`}
-            variant="quiet"
-            onPress={() => {
-              haptic.select();
-              apply(project.id, (p) => setSceneShot(p, scene.index, cover, { by: 'artist' }));
-            }}
-          />
-        </View>
-      ) : shotAt.length > 1 ? (
-        <T v="caption" c="smoke">{`I'll cut between your ${shotAt.map((f) => FRAMING_NAME[f!].toLowerCase()).join(' and ')} on the beat.`}</T>
-      ) : null}
-
-      {project.shootLocked ? null : locked ? (
-        <Button label="Unlock to shoot more" variant="quiet" onPress={() => apply(project.id, (p) => unlockScene(p, scene.index))} />
-      ) : (
-        <View style={styles.actions}>
-          <Button
-            label={takes.length ? `Another take` : `Record scene ${scene.index + 1}`}
-            // The footer carries the one pink button for the next scene.
-            variant="secondary"
-            disabled={waiting || needsBackground}
-            style={styles.flex}
-            onPress={record}
-          />
-          {takes.length ? (
-            <Button
-              label="Lock scene"
-              icon={Check}
-              variant="secondary"
-              style={styles.flex}
-              onPress={() => {
-                haptic.confirm();
-                apply(project.id, (p) => lockScene(p, scene.index));
-              }}
-            />
-          ) : null}
-        </View>
-      )}
-      {needsBackground ? <Button label="Lock this scene's background first" variant="quiet" onPress={() => router.push(`/project/${project.id}/looks`)} /> : null}
-      {waiting ? (
-        <T v="caption" c="ash">
-          Shoot scene 1 first: it sets where the video starts in the song.
-        </T>
-      ) : null}
     </View>
   );
 }
 
+/**
+ * The scene's one thing to do, always in reach: pick its background, record it, or lock it in. Locked,
+ * it points to the next one.
+ */
+export function SceneFooter({ project, index, next, onGo }: { project: Project; index: number; next?: number; onGo: (i: number | undefined) => void }) {
+  const apply = useApp((s) => s.apply);
+  const scene = scenesOf(project)[index];
+  if (!scene) return null;
+  const n = index + 1;
+  const takes = takesFor(project, index).length;
+  const locked = isSceneLocked(project, index);
+  const record = () => router.push(`/project/${project.id}/record?scene=${index}`);
+  if (locked) {
+    return (
+      <>
+        {next !== undefined ? <Button label={`On to scene ${next + 1}`} onPress={() => onGo(next)} /> : null}
+        <Button
+          label={`Open scene ${n} again`}
+          variant="quiet"
+          onPress={() => {
+            onGo(index);
+            apply(project.id, (p) => unlockScene(p, index));
+          }}
+        />
+      </>
+    );
+  }
+  // The background is locked first, so you know exactly where you're going.
+  if (!isRealLook(project, scene.look) && !!scene.look?.options?.length && !scene.look.locationLocked) {
+    return <Button label={`Pick scene ${n}'s background`} onPress={() => router.push(`/project/${project.id}/looks`)} />;
+  }
+  // Scene 1 places a video nobody picked a part for, so it goes first.
+  if (project.takes.length === 0 && index > 0 && !project.partPicked) return <Button label="Shoot scene 1 first" onPress={() => onGo(0)} />;
+  if (takes === 0) return <Button label={`Record scene ${n}`} onPress={record} />;
+  return (
+    <>
+      <Button
+        label={`Lock in scene ${n}`}
+        icon={Check}
+        onPress={() => {
+          haptic.success();
+          apply(project.id, (p) => lockScene(p, index));
+          onGo(undefined);
+        }}
+      />
+      <Button label="Run it again" variant="quiet" onPress={record} />
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
+  flex: { flex: 1, minWidth: 0 },
   block: { gap: space.m },
-  explain: {
-    gap: space.s,
-    padding: space.l,
-    borderRadius: radius.l,
-    backgroundColor: color.flat,
-    borderWidth: 1,
-    borderColor: color.hairline,
-  },
-  scene: {
-    gap: space.m,
-    padding: space.l,
-    borderRadius: radius.l,
-    backgroundColor: color.curtain,
-    borderWidth: 1,
-    borderColor: color.hairline,
-  },
-  sceneOpen: { borderColor: color.accent },
-  sceneTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
-  locThumb: {
-    width: 72,
-    height: 48,
-    borderRadius: radius.s,
-    overflow: 'hidden',
-    backgroundColor: color.flat,
-  },
+  scene: { gap: space.l },
+  sceneTop: { flexDirection: 'row', alignItems: 'flex-start', gap: space.m },
+  place: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
+  placeTag: { position: 'absolute', left: space.s, top: space.s, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.s, backgroundColor: color.scrim },
   lockedPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -305,12 +292,13 @@ const styles = StyleSheet.create({
   },
   take: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   takeThumb: {
-    width: 40,
-    height: 56,
+    width: 44,
+    height: 62,
     borderRadius: radius.s,
     overflow: 'hidden',
     backgroundColor: color.flat,
   },
+  drop: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
   bestPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -320,13 +308,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     backgroundColor: color.accentSoft,
   },
-  actions: { flexDirection: 'row', gap: space.s },
   cover: { gap: space.xs },
   stepsToggle: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: space.s,
+    minHeight: 44,
   },
   matchRow: { flexDirection: 'row', alignItems: 'center', gap: space.s },
   where: {
@@ -337,7 +324,7 @@ const styles = StyleSheet.create({
   },
   matchThumb: {
     width: 64,
-    height: 40,
+    height: 48,
     borderRadius: radius.s,
     overflow: 'hidden',
     backgroundColor: color.flat,
@@ -345,7 +332,6 @@ const styles = StyleSheet.create({
   bigPreview: {
     width: '100%',
     aspectRatio: 16 / 9,
-    marginTop: space.s,
     borderRadius: radius.m,
     backgroundColor: color.flat,
   },
