@@ -32,7 +32,7 @@ export const MODES: { id: VideoMode; title: string; detail: string }[] = [
   {
     id: 'music',
     title: 'Pro music video',
-    detail: 'The full treatment: scenes about 20 seconds each, new worlds, b-roll and effects on the beat.',
+    detail: 'The full treatment: scenes about 20 seconds each, each with its own shot, plus b-roll and effects on the beat.',
   },
   {
     id: 'live',

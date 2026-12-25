@@ -1,12 +1,15 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { DirectorLoop } from '@/components/director/DirectorFace';
 import { GoogleButton } from '@/components/GoogleButton';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
 import { finishEmailSignIn, finishGoogleSignIn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
+import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
 
 // Sign in with an email link or Google. No passwords. The link opens this screen again with its
@@ -42,6 +45,7 @@ export default function SignInScreen() {
   const [error, setError] = useState<string>();
   const [width, setWidth] = useState(320);
   const verifying = useRef(false);
+  const director = useDirector();
 
   useEffect(() => {
     remember(next);
@@ -95,18 +99,37 @@ export default function SignInScreen() {
     );
 
   const unavailable = status === 'none';
+  // The director's here too. If they were about to talk, or about to lock a plan, it picks up right there.
+  const host = !sent && !unavailable ? director : undefined;
+  const name = host?.name.split(' ')[0];
+  const calling = !!host && !!next?.includes('ring=1');
+  const planning = !!host && !!next?.includes('go=1');
+  const how = options?.signIn.email === false ? 'No password: just your Google account.' : 'No password to remember.';
   return (
     <Screen header={<Header title="Sign in" close fallback="/" />}>
+      {host ? (
+        <View style={styles.face}>
+          <DirectorLoop member={host} style={StyleSheet.absoluteFill} />
+          <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)']} locations={[0.6, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <View style={styles.tag}>
+            <T v="micro">AI director</T>
+          </View>
+        </View>
+      ) : null}
       <View style={styles.block} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         <T v="title" accessibilityRole="header">
-          {sent ? 'Check your email' : 'Sign in to Showtime'}
+          {sent ? 'Check your email' : calling ? `${name}'s ready for you` : planning ? 'One step and we shoot' : 'Sign in to Showtime'}
         </T>
         <T v="body" c="smoke">
           {sent
             ? `We sent a sign-in link to ${sent}. Tap it on this device. It works once, for 20 minutes.`
             : unavailable
               ? 'Sign-in isn’t on here yet. You can still try the demo.'
-              : `Your credits follow you to any device, and your first video is free. ${options?.signIn.email === false ? 'No password: just your Google account.' : 'No password to remember.'}`}
+              : calling
+                ? `Sign in and they call you right away. Your first video is free. ${how}`
+                : planning
+                  ? `Sign in and ${name} locks your plan. Your first video is free. ${how}`
+                : `Your credits follow you to any device, and your first video is free. ${how}`}
         </T>
       </View>
 
@@ -182,6 +205,8 @@ export default function SignInScreen() {
 
 const styles = StyleSheet.create({
   block: { gap: space.m },
+  face: { width: '100%', aspectRatio: 1, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
+  tag: { position: 'absolute', left: space.m, bottom: space.m, paddingHorizontal: space.m, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: color.scrim },
   center: { alignItems: 'center', gap: space.m, paddingTop: space.xl },
   or: { textAlign: 'center' },
   input: {

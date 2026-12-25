@@ -2,7 +2,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
@@ -18,6 +18,9 @@ import { useAccount } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import type { CastMember } from '@/live/client';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
+
+/** From here up, the director gets half the screen instead of all of it. */
+const WIDE = 900;
 
 /** The lineup gets this long to show up before the first screen goes on without it. */
 const LINEUP_MS = 1800;
@@ -57,15 +60,26 @@ function MeetDirector({ director }: { director: CastMember }) {
   const signedOut = useAccount((a) => a.status === 'out');
   const { can, talk } = useTalk();
   const name = director.name.split(' ')[0];
+  const { width, height } = useWindowDimensions();
+  // On a computer they stand next to the words. On a phone they fill the screen.
+  const wide = width >= WIDE && height < width;
   return (
     <View style={styles.page}>
-      <DirectorLoop member={director} style={StyleSheet.absoluteFill} />
-      <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.92)', 'rgba(0,0,0,0.98)']} locations={[0, 0.18, 0.42, 0.74, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      {wide ? (
+        <View style={styles.beside}>
+          <DirectorLoop member={director} style={[styles.portrait, { height: Math.min(720, height - 120) }]} />
+        </View>
+      ) : (
+        <>
+          <DirectorLoop member={director} style={StyleSheet.absoluteFill} />
+          <LinearGradient colors={['rgba(0,0,0,0.6)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.92)', 'rgba(0,0,0,0.98)']} locations={[0, 0.18, 0.42, 0.74, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+        </>
+      )}
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
         <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Showtime AI" />
         <HearVoice member={director} />
       </View>
-      <View style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]}>
+      <View style={[wide ? styles.words : styles.bottom, wide ? null : { paddingBottom: insets.bottom + space.l }]}>
         <View style={styles.tag}>
           <T v="micro">AI director</T>
         </View>
@@ -147,6 +161,9 @@ const styles = StyleSheet.create({
   inset: { width: 92, height: 128, borderRadius: radius.m, overflow: 'hidden', borderWidth: 3, borderColor: '#FFFFFF', transform: [{ rotate: '5deg' }], marginTop: space.xl },
   insetChip: { position: 'absolute', left: 6, top: 6, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.s, backgroundColor: color.scrim },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: gutter, gap: space.m, width: '100%', maxWidth, alignSelf: 'center', marginHorizontal: 'auto' },
+  beside: { position: 'absolute', top: 0, bottom: 0, left: '50%', right: 0, alignItems: 'center', justifyContent: 'center' },
+  portrait: { aspectRatio: 3 / 4, borderRadius: radius.l },
+  words: { position: 'absolute', top: 0, bottom: 0, left: 0, right: '50%', justifyContent: 'center', paddingHorizontal: gutter, gap: space.m, width: '50%', maxWidth: 520, marginHorizontal: 'auto' },
   tag: { alignSelf: 'center', paddingHorizontal: space.m, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
   links: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap' },
   center: { textAlign: 'center' },

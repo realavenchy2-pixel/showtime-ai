@@ -2,10 +2,12 @@ import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { ScanEye } from '@/components/icons';
+import { switchOpens } from '@/engine/production';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
+import { DirectorAvatar } from './director/DirectorAvatar';
 import { Press } from './Press';
 import { T } from './T';
 
@@ -22,13 +24,11 @@ export function ScoutCard({ project }: { project: Project }) {
   if (!spots.length) {
     return (
       <Press onPress={open} scaleTo={0.99} style={styles.card} accessibilityLabel="Show me where you're at">
-        <View style={styles.icon}>
-          <ScanEye size={20} color={color.chalk} />
-        </View>
+        <DirectorAvatar size={44} />
         <View style={styles.flex}>
           <T v="label">Show me where you&apos;re at</T>
           <T v="caption" c="smoke">
-            Walk your director through your spots with your camera. They plan the scenes around them: what stays real, what gets switched, and where to film it.
+            {`Walk me through your spots with your camera. I plan the scenes around them: ${switchOpens(project) ? 'which spot, what light, and where to put the phone.' : 'what stays real, what gets switched, and where to film it.'}`}
           </T>
         </View>
       </Press>
