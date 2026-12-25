@@ -25,8 +25,10 @@ export function useTalk(): Talk {
   const out = useAccount((a) => a.status === 'out');
   const onCall = useCall((s) => s.status === 'live' || s.status === 'connecting');
   const supported = callSupported();
-  // Their faces are there for everyone; talking takes an account, so the minutes have an owner.
-  const signIn = !face && out && !!director;
+  const preview = useApp((s) => s.preview);
+  // Their faces are there for everyone; talking takes an account, so the minutes have an owner. The
+  // preview link is for reviewers: nothing paid runs there and nobody's asked to sign in.
+  const signIn = !face && out && !!director && !preview;
   return {
     can: supported && !!director && (face || signIn),
     signIn,

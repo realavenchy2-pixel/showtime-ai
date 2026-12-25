@@ -57,7 +57,8 @@ function MeetDirector({ director }: { director: CastMember }) {
   const insets = useSafeAreaInsets();
   const start = useStart();
   const markWelcomed = useApp((s) => s.markWelcomed);
-  const signedOut = useAccount((a) => a.status === 'out');
+  const preview = useApp((s) => s.preview);
+  const signedOut = useAccount((a) => a.status === 'out') && !preview;
   const { can, talk } = useTalk();
   const name = director.name.split(' ')[0];
   const { width, height } = useWindowDimensions();
