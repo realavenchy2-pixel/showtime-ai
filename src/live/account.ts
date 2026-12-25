@@ -57,6 +57,8 @@ export async function refreshAccount(): Promise<AccountUser | undefined> {
   }
   try {
     const options = useAccount.getState().options ?? (await accountOptions(url));
+    // Kept before anything else can fail: a session that ran out has to land on signed out, not on the demo.
+    useAccount.setState({ options });
     if (!options.accounts) {
       useAccount.setState({ status: 'none', options });
       return undefined;

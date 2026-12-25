@@ -40,8 +40,9 @@ export default function VideosScreen() {
   const needsAccount = useNeedsAccount();
   const freeVideo = useFreeVideo();
   useRing(ring);
-  // First open: show it working before anything else.
-  if (!seenWelcome) return <Redirect href="/welcome" />;
+  // First open: show it working before anything else. Someone who came in another way and already has a
+  // video lands on it instead.
+  if (!seenWelcome && !last) return <Redirect href="/welcome" />;
 
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>

@@ -1,9 +1,10 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
+import { DirectorAvatar } from '@/components/director/DirectorAvatar';
 import { X } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { goBack } from '@/components/Screen';
@@ -11,8 +12,9 @@ import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { useProject } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
+import { useNeedsAccount } from '@/live/account';
 import { startScouting, stopScouting, useCall } from '@/live/call';
-import { directorCanSee, scoutWalkaround } from '@/live/session';
+import { directorCanSee, scoutWalkaround, useServer } from '@/live/session';
 import { frameOf } from '@/media/frames';
 import { color, radius, space, type } from '@/theme/tokens';
 
@@ -33,38 +35,46 @@ export default function ScoutScreen() {
   const project = useProject(id);
   const insets = useSafeAreaInsets();
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [phase, setPhase] = useState<Phase>('opening');
+  const [stream, setStream] = useState<MediaStream>();
+  const [phase, setPhase] = useState<Phase>(() => (navigator.mediaDevices ? 'opening' : 'blocked'));
   const [frames, setFrames] = useState<string[]>([]);
   const [note, setNote] = useState('');
   const onCall = useCall((s) => s.status === 'live' && s.projectId === id);
+  const checking = useServer((s) => s.status === 'checking');
+  const needsAccount = useNeedsAccount();
 
   // The back camera, no mic: the director's call keeps the mic, and the walkaround only needs to see.
   useEffect(() => {
+    if (!navigator.mediaDevices) return;
     let live = true;
+    let mine: MediaStream | undefined;
     navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
       .then(
-        (stream) => {
-          if (!live) return stream.getTracks().forEach((t) => t.stop());
-          streamRef.current = stream;
-          const el = videoRef.current;
-          if (el) {
-            el.srcObject = stream;
-            void el.play().catch(() => {});
-          }
+        (opened) => {
+          if (!live) return opened.getTracks().forEach((t) => t.stop());
+          mine = opened;
+          setStream(opened);
           setPhase('ready');
         },
         () => live && setPhase('blocked'),
-      ) ?? setPhase('blocked');
+      );
     return () => {
       live = false;
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
+      mine?.getTracks().forEach((t) => t.stop());
       // Leaving mid-walk: stop keeping what they say for it.
       stopScouting();
     };
   }, []);
+
+  // The picture shows up whenever both are there: the camera, and the studio saying the director can look.
+  const canSee = directorCanSee(project);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !stream) return;
+    el.srcObject = stream;
+    void el.play().catch(() => {});
+  }, [stream, canSee]);
 
   // Walking: a frame every 1.6 seconds until there are enough.
   useEffect(() => {
@@ -106,12 +116,21 @@ export default function ScoutScreen() {
     }
   };
 
-  if (!project || !directorCanSee(project)) {
+  if (!project || !canSee) {
+    // The studio is still answering: a moment, not a dead end.
+    if (project && checking) {
+      return (
+        <View style={[styles.page, styles.center]}>
+          <ActivityIndicator color={color.chalk} />
+        </View>
+      );
+    }
     return (
       <View style={[styles.page, styles.center, { paddingTop: insets.top }]}>
         <T v="body" c="smoke" style={styles.textCenter}>
-          Your director can see your spots when the studio is connected.
+          {needsAccount ? 'Sign in and your director can see your spots.' : 'Your director can see your spots when the studio is connected.'}
         </T>
+        {needsAccount && project ? <Button label="Sign in" onPress={() => router.push(`/signin?next=${encodeURIComponent(`/project/${project.id}/scout`)}`)} /> : null}
         <Button label="Back" variant="quiet" onPress={() => goBack(project ? `/project/${project.id}` : '/')} />
       </View>
     );
@@ -126,6 +145,7 @@ export default function ScoutScreen() {
         <Press onPress={() => goBack(`/project/${project.id}`)} hitSlop={10} accessibilityLabel="Close" style={styles.close}>
           <X size={22} color={color.chalk} />
         </Press>
+        <DirectorAvatar size={44} />
         <View style={styles.flex}>
           <T v="label">{walking ? `Walking: ${frames.length} of ${MAX_FRAMES}` : 'Show me where you’re at'}</T>
           <T v="caption" c="smoke">

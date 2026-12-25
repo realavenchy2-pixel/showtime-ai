@@ -13,7 +13,7 @@ import { Video } from '@/components/icons';
 import { LoopVideo } from '@/components/LoopVideo';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
-import { HERO_WIPE, SWITCH_EXAMPLES } from '@/lib/examples';
+import { HERO_WIPE, HERO_WIPE_WIDE, SWITCH_EXAMPLES } from '@/lib/examples';
 import { useAccount } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import type { CastMember } from '@/live/client';
@@ -121,9 +121,10 @@ function BeforeAfter() {
   // The preview link is for reviewers: no sign-in offered there.
   const preview = useApp((s) => s.preview);
   const canSignIn = useAccount((a) => a.status === 'out') && !preview;
+  const { width, height } = useWindowDimensions();
   return (
     <View style={styles.page}>
-      <LoopVideo source={HERO_WIPE} style={StyleSheet.absoluteFill} />
+      <LoopVideo source={width > height ? HERO_WIPE_WIDE : HERO_WIPE} style={StyleSheet.absoluteFill} />
       <LinearGradient colors={['rgba(0,0,0,0.7)', 'rgba(0,0,0,0.05)', 'rgba(0,0,0,0.0)', 'rgba(0,0,0,0.85)', 'rgba(0,0,0,0.97)']} locations={[0, 0.16, 0.42, 0.7, 1]} style={StyleSheet.absoluteFill} />
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
         <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Showtime AI" />
