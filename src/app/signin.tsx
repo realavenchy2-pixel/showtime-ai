@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { DirectorLoop } from '@/components/director/DirectorFace';
@@ -47,6 +47,8 @@ export default function SignInScreen() {
   const [width, setWidth] = useState(320);
   const verifying = useRef(false);
   const director = useDirector();
+  // Their face takes what's left over, so the button is on screen without scrolling.
+  const faceHeight = Math.max(160, Math.min(width, useWindowDimensions().height - 400));
 
   useEffect(() => {
     remember(next);
@@ -109,7 +111,7 @@ export default function SignInScreen() {
   return (
     <Screen header={<Header title="Sign in" close fallback="/" />}>
       {host ? (
-        <View style={styles.face}>
+        <View style={[styles.face, { height: faceHeight }]}>
           <DirectorLoop member={host} style={StyleSheet.absoluteFill} />
           <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.55)']} locations={[0.6, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
           <View style={styles.tag}>
@@ -206,7 +208,7 @@ export default function SignInScreen() {
 
 const styles = StyleSheet.create({
   block: { gap: space.m },
-  face: { width: '100%', aspectRatio: 1, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
+  face: { width: '100%', borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
   tag: { position: 'absolute', left: space.m, bottom: space.m, paddingHorizontal: space.m, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: color.scrim },
   center: { alignItems: 'center', gap: space.m, paddingTop: space.xl },
   or: { textAlign: 'center' },

@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 
+import { friendFilms } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
 import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
 import { planReady } from '@/engine/planTalk';
@@ -26,7 +27,8 @@ export function rollTake(projectId: string): void {
   if (!now) return router.push(`/project/${projectId}/record`);
   // Rolling is a yes to the spot and the frame.
   apply(projectId, approvePhone);
-  const back = useCall.getState().status !== 'off' && useCall.getState().facing === 'environment';
+  // A friend films on the back camera, and so does whoever turned it around on the call.
+  const back = friendFilms(p) || (useCall.getState().status !== 'off' && useCall.getState().facing === 'environment');
   router.push(`/project/${projectId}/record?scene=${now.scene}&roll=1${back ? '&cam=back' : ''}`);
 }
 

@@ -1,4 +1,5 @@
 import { pickPart, setBrief, setFormat, snippetRange, videoRange } from './actions';
+import { friendFilms, friendName } from './crew';
 import { formatTime } from './director';
 import { MODES, modeOf, presetOf, PRESETS } from './formats';
 import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
@@ -77,7 +78,7 @@ export function writePlan(p: Project, notes: PlanNotes): Project {
   return next;
 }
 
-export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'musts';
+export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'musts' | 'crew';
 
 export interface PlanItem {
   id: PlanItemId;
@@ -131,6 +132,7 @@ export function planSoFar(p: Project): PlanItem[] {
     },
     { id: 'about', label: 'The song', value: short(p.songAbout), ask: 'what the song is about', needed: !p.brief?.trim() },
     { id: 'vision', label: 'You see', value: short(p.brief), ask: 'what they see when they hear it: places, moments, the outfit', needed: false },
+    { id: 'crew', label: 'Filming', value: !p.crew ? undefined : friendFilms(p) ? friendName(p) : 'Just you', ask: "who's filming: just them with the phone on a stand, or a friend, and the friend's name", needed: false },
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];
 }

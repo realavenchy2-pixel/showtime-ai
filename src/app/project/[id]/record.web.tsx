@@ -9,6 +9,7 @@ import { RecorderChrome, type RecorderPhase } from '@/components/record/Recorder
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { friendFilms, moveLine } from '@/engine/crew';
 import { CAMERA_LOOKS, cameraLook, cssFilter } from '@/engine/cameraLooks';
 import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
@@ -466,6 +467,7 @@ export default function RecordScreen() {
         onFlip={phase === 'blocked' ? undefined : () => void flip()}
         onClose={() => goBack(`/project/${project.id}`)}
         sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        cue={friendFilms(project) && sceneIndex !== undefined && project.guides?.[sceneIndex] ? moveLine(project.guides[sceneIndex]) : undefined}
         takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
         lookLabel={cameraLook(project.cameraLook).name}
         onLook={() => {

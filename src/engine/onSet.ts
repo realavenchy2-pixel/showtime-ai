@@ -1,4 +1,5 @@
 import { finishShooting } from './actions';
+import { filmLine, friendFilms, moveLine } from './crew';
 import { allScenesLocked, isRealLook, isSceneLocked, lockScene, nextScene, sceneName, scenesOf, type Scene } from './production';
 import { feet, FRAMING_NAME, heightWord, shotTitle } from './shots';
 import { currentStage } from './stages';
@@ -23,8 +24,10 @@ export interface OnSet {
   shot?: string;
   /** Where to stand, in a line. */
   stand?: string;
-  /** Where the phone goes, in a line. */
+  /** Where the phone goes, in a line. With a friend filming, it's said to them. */
   phone?: string;
+  /** What the friend filming does during the take. */
+  move?: string;
   /** What has to be in the frame. */
   frame?: string;
   light?: string;
@@ -96,7 +99,8 @@ export function onSet(p: Project): OnSet | undefined {
       ? {
           shot: shotTitle(guide),
           stand: standLine(up, guide, isRealLook(p, up.look)),
-          phone: phoneLine(guide),
+          phone: friendFilms(p) ? filmLine(guide) : phoneLine(guide),
+          ...(friendFilms(p) ? { move: moveLine(guide) } : {}),
           frame: `${FRAMING_NAME[guide.framing]}, ${IN_FRAME[guide.framing]}`,
           light: guide.light === 'behind camera' ? 'light behind the phone, on your face' : guide.light === 'overhead' ? 'light from above' : `light on your ${guide.light}`,
         }
@@ -160,6 +164,7 @@ export function onSetFor(p: Project): Record<string, unknown> | undefined {
     shot: now.shot,
     stand: now.stand,
     phone: now.phone,
+    move: now.move,
     frame: now.frame,
     light: now.light,
     takes: now.takes,

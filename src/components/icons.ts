@@ -45,6 +45,7 @@ export { default as Link } from 'lucide-react-native/icons/link';
 export { default as WandSparkles } from 'lucide-react-native/icons/wand-sparkles';
 export { default as Rotate3d } from 'lucide-react-native/icons/rotate-3d';
 export { default as Footprints } from 'lucide-react-native/icons/footprints';
+export { default as UsersRound } from 'lucide-react-native/icons/users-round';
 export { default as Video } from 'lucide-react-native/icons/video';
 export { default as Armchair } from 'lucide-react-native/icons/armchair';
 export { default as HandGrab } from 'lucide-react-native/icons/hand-grab';

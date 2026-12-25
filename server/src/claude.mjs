@@ -6,7 +6,7 @@ import { ProviderError } from './beeble.mjs';
 
 /** Mirrors `AgentCommand` in src/engine/agent.ts. A test keeps the two in step. */
 export const COMMAND_ENUMS = {
-  type: ['setLook', 'setFxPack', 'setFxIntensity', 'toggleEffect', 'redoShot', 'approveShots', 'reshuffle', 'addBroll', 'skipBroll', 'run', 'wrapShoot', 'lockEdit', 'setAutonomy', 'goBack', 'idea', 'reshootScene', 'newBackground', 'makeFull', 'remakeBroll', 'setShot'],
+  type: ['setLook', 'setFxPack', 'setFxIntensity', 'toggleEffect', 'redoShot', 'approveShots', 'reshuffle', 'addBroll', 'skipBroll', 'run', 'wrapShoot', 'lockEdit', 'setAutonomy', 'goBack', 'idea', 'reshootScene', 'newBackground', 'makeFull', 'remakeBroll', 'setShot', 'setCrew'],
   location: ['beach', 'alley', 'whiteVoid', 'darkVoid', 'hangingMic', 'custom'],
   pack: ['drill', 'trapHype', 'melodic', 'boomBap', 'dark'],
   intensity: ['Clean', 'Hype', 'Unhinged'],
@@ -39,7 +39,7 @@ const DIRECT_SCHEMA = {
             type: 'string',
             enum: COMMAND_ENUMS.type,
             description:
-              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom.',
+              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom. setCrew: who is filming (friend true when someone is holding the phone for the artist, false when it goes on a stand; name is the friend\'s name when they said it).',
           },
           section: { type: 'string', description: 'A section id, a section label such as "Verse 1", a kind such as "hook" or "verses", or "all".' },
           location: { type: 'string', enum: COMMAND_ENUMS.location },
@@ -60,6 +60,8 @@ const DIRECT_SCHEMA = {
           note: { type: 'string', description: 'For newBackground: the change in the artist\'s words.' },
           framing: { type: 'string', enum: COMMAND_ENUMS.framing, description: 'For setShot: wide is head to toe, medium is waist up, close is chest up.' },
           angle: { type: 'string', enum: COMMAND_ENUMS.angle, description: 'For setShot: low makes the artist look larger than life; level is eye to eye; high looks down.' },
+          friend: { type: 'boolean', description: 'For setCrew: true when a friend films the artist, false when the phone goes on a stand.' },
+          name: { type: 'string', description: "For setCrew: the friend's first name, only if they said it." },
           why: { type: 'string', description: 'For setShot: one short sentence about the moment, not the camera. "This verse is about your grandma, so the camera stays on your face."' },
         },
       },
@@ -118,6 +120,7 @@ const PLANNING = `You two are planning this video right now, and it should feel 
 - When they tell you something that belongs in the plan, write it down with write_plan in the same turn. They see it fill in, so don't announce it.
 - Pitch one picture at a time that fits this song and a place they really have. If they love it, it goes in the vision.
 - Want to see where they are? Ask them to flip the camera and show you.
+- Somewhere in there, find out who's holding the phone: just them with it on a stand, or a friend filming. If a friend is, get the name and note it with change_video, setCrew. If project.crew is there you already know.
 - When project.plan.readyToLock is true and it feels like a video, say the plan back in a sentence or two and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're laying it out, give you a second.
 Never read out what's missing.`;
 
@@ -131,6 +134,17 @@ const ON_SET = `You're on set with them right now and you run it. project.onSet 
 - step "check": a take is in, and onSet.lastTake is what you thought of it. They want another one: call roll. They want to move on (next, keep it, that's the one): call next, then set up the next scene, where it is and its first step.
 - step "wrap": every scene is in. When they say so, call next and it goes to the edit.
 They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it. Distances in feet or big steps, never in meters.`;
+
+/** Someone's holding the phone: the director runs two people, and it has to be clear who gets which note. */
+const TWO_OF_THEM = (name) => {
+  const them = name || 'the friend';
+  return `There are two people with you on this one: the artist, who performs, and ${name ? `${name}, their friend,` : 'a friend'} who holds the phone and is your camera operator. Direct them both, like a director with a crew.
+- Always make it clear who a line is for. Start ${them}'s lines with ${name ? 'their name' : '"camera"'} ("${name || 'Camera'}, take two steps back"), and talk to the artist as "you"${name ? '' : ', or by name once you know it'}. Never give both a note in the same sentence.
+- The artist gets where to stand, the performance and the energy. ${name || 'The friend'} gets where to stand, how high to hold the phone, the move, and holding it steady. In project.onSet, stand is for the artist, and phone and move are for ${them}.
+- The picture is what ${them} is pointing the phone at, so the artist is the one in front of it. In step "spot", have ${them} show you the place with the artist standing in it. In step "phone", get ${them} in position first, then check the frame and fix one thing with one of them. Before you roll, remind ${them} of the move in a few words.
+- You hear them both on one mic and can't tell the voices apart, so go by what's said. If it matters who said it, ask.
+- Hype them both. A good friend on camera is half the video, so tell them when they nail it.${name ? '' : `\n- You don't know the friend's name yet. Ask once, early, and note it with setCrew.`}`;
+};
 
 /** Cues the avatar performs, in its face and its voice. They're never said and never shown. */
 const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, so use it when something is actually funny. One or two cues a turn, matched to what you're saying, and not the same one every time. Never write any other bracketed word.`;
@@ -313,6 +327,9 @@ export function cleanPlan(raw) {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The friend's name, when the artist said it. */
+const crewName = (project) => (typeof project?.crew?.name === 'string' ? project.crew.name.replace(/\s+/g, ' ').trim().slice(0, 40) : '');
+
 const NO_VIDEO = `There's no video started yet. You want to know the song and what they see when they hear it. When they're into it, tell them to tap the button on their screen and bring you the song. You have no way to change anything yet.`;
 
 /** What a turn is about, when it isn't the artist saying something. */
@@ -355,6 +372,7 @@ export async function* talk(cfg, input, opts = {}) {
     persona(input.persona),
     LIVE,
     input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
+    input.project?.crew ? TWO_OF_THEM(crewName(input.project)) : '',
     input.cues ? CUES : 'Never write words in square brackets.',
     sees.length ? SEES : '',
     input.tone === 'unfiltered' ? UNFILTERED : 'Keep the language clean.',
@@ -583,6 +601,9 @@ How the scene was planned: ${JSON.stringify(take.plan ?? {}).slice(0, 1500)}
 
 Check what you can actually see: are they framed the way the shot was called, is anything important cut off, is there light on their face, is it sharp, is the phone steady enough, and does the performance read (energy, presence, looking where it should). If the scene gets switched into a new world, check they're clear of the background and doing what the stage line says. You only see stills: never judge lip sync, timing or sound. Keep it if it's usable; say again only when one more take would clearly fix something that hurts the video.`;
 
+/** A friend shot this take, so the fix may be theirs to make. */
+const CREW_NOTE = (name) => `${name || 'A friend'} filmed this take, handheld on purpose, so don't ask for a stand. If the one fix is about the camera (the frame, the distance, the shake), say it to ${name || 'the friend'}: start with ${name ? 'their name' : '"Camera"'}. If it's the performance, say it to the artist.`;
+
 /**
  * A take just landed: Claude looks at frames of it against the scene's plan. Keep it, or run it back.
  * @param {{ apiKey: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
@@ -594,7 +615,7 @@ export async function review(cfg, input) {
   const take = input.take && typeof input.take === 'object' ? input.take : {};
   // Mid-shoot, a quick look: the fast model at low effort.
   const model = cfg.model || DEFAULT_MODEL;
-  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
+  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew ? CREW_NOTE(crewName(input.project)) : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
   const { out, usage } = await callJson(cfg, { model, content, schema: REVIEW_SCHEMA, maxTokens: 1500, effort: 'low' });
   // Only a clear keep or again counts. Anything else leaves the take unreviewed: never a silent keep.
   const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';
@@ -673,6 +694,12 @@ export function cleanCommands(raw) {
         if (!Number.isInteger(c.scene) || c.scene < 1 || !inSet('framing')) break;
         const why = typeof c.why === 'string' ? c.why.trim().slice(0, 200) : '';
         out.push({ type: c.type, scene: c.scene, framing: c.framing, ...(inSet('angle') ? { angle: c.angle } : {}), ...(why ? { why } : {}) });
+        break;
+      }
+      case 'setCrew': {
+        if (typeof c.friend !== 'boolean') break;
+        const name = typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+        out.push({ type: c.type, friend: c.friend, ...(name ? { name } : {}) });
         break;
       }
       default:

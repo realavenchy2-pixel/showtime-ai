@@ -41,6 +41,7 @@ import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
 import { ScoutCard } from "./ScoutCard";
 import { SongReadCard } from "./SongReadCard";
+import { WhoFilms } from "./WhoFilms";
 import { useStepBack } from "./StepBack";
 import { useFreeVideo, useSwitchOpens } from "@/live/account";
 import { T } from "./T";
@@ -679,6 +680,7 @@ export function PlanBrief({
 
       {step === "camera" ? (
         <View style={styles.group}>
+          <WhoFilms project={project} />
           <T v="heading">Pick your camera</T>
           <T v="caption" c="smoke">
             {real

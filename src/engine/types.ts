@@ -737,6 +737,8 @@ export interface Project {
   boardSeen?: boolean;
   /** On set: what the artist and the director agreed on for a scene (0-based), before the camera rolls. */
   setUp?: { scene: number; spot?: boolean; phone?: boolean };
+  /** Who's holding the phone. `friend`: someone films the artist, and the director talks to both. Unset is a phone on a stand. */
+  crew?: { friend: boolean; name?: string };
   /** Every image this project generated. */
   library?: LibraryItem[];
   /** Every export, oldest first. */

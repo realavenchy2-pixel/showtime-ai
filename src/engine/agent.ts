@@ -29,6 +29,7 @@ import {
   toggleEffect,
 } from './actions';
 import { buildShots } from './broll';
+import { setCrew } from './crew';
 import { nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
@@ -118,7 +119,8 @@ export type AgentCommand =
   | { type: 'newBackground'; scene: number; note?: string }
   | { type: 'makeFull' }
   | { type: 'remakeBroll'; n: number }
-  | { type: 'setShot'; scene: number; framing: Framing; angle?: ShotAngle; why?: string };
+  | { type: 'setShot'; scene: number; framing: Framing; angle?: ShotAngle; why?: string }
+  | { type: 'setCrew'; friend: boolean; name?: string };
 
 export interface CommandResult {
   project: Project;
@@ -262,6 +264,13 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
           : `Scene ${cmd.scene} is already a ${name}.`;
       return result(next, `Scene ${cmd.scene} is a ${name} now. The set guide moved with it.`, blocked);
     }
+    case 'setCrew': {
+      const next = setCrew(p, cmd.friend, cmd.name);
+      // Said twice, it's still true: nothing to report.
+      if (next === p) return { project: p, ok: true, note: '' };
+      const who = next.crew?.name ?? 'your friend';
+      return { project: next, ok: true, note: cmd.friend ? `Got it, ${who} is on the camera. The setup for each scene is for the two of you now.` : 'Got it, just you. The phone goes on a stand.' };
+    }
     case 'idea': {
       const status = stageStatus(p, cmd.stage);
       const next = addIdea(p, cmd.text, cmd.stage);
@@ -382,6 +391,11 @@ export function parseCommands(input: string, p: Project): AgentCommand[] {
   if (stage === 'shoot' && /\b(that'?s a wrap|done (recording|shooting)|cut it|wrap it)\b/.test(text)) out.push({ type: 'wrapShoot' });
   if (stage === 'edit' && /\b(lock it|lock the edit|ship it|it'?s done|that'?s it)\b/.test(text)) out.push({ type: 'lockEdit' });
   if (stage === 'looks' && !p.planApproved && out.length === 0 && /\b(run it|send it|let'?s go|do it|go ahead|looks? good|bet|start)\b/.test(text)) out.push({ type: 'run' });
+
+  // "My cousin Dre is filming", "it's just me".
+  const films = text.match(/\b(?:my )?(?:friend|homie|homeboy|homegirl|cousin|brother|sister|bro|boy|girl|girlfriend|boyfriend|wife|husband|mom|dad|buddy|manager)(?: [a-z]+)?(?: is|'s| will| gonna| going to| can)?(?: be)? (?:filming|recording me|holding the (?:phone|camera)|on (?:the )?camera|shooting (?:me|it|this))\b/);
+  if (films) out.push({ type: 'setCrew', friend: true });
+  else if (/\b(?:filming (?:it )?(?:myself|alone|by myself)|it'?s just me|just me (?:today|here|on this)|phone(?:'s| is)? on a (?:stand|tripod))\b/.test(text)) out.push({ type: 'setCrew', friend: false });
 
   if (out.length === 0) {
     const idea = routeIdea(input);
