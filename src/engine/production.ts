@@ -1173,8 +1173,17 @@ export function setBackgrounds(p: Project, mode: "new" | "real"): Project {
 
 // ---------- Shooting scene by scene ----------
 
+/**
+ * A scene's takes: the ones shot for it. With none of its own, footage that runs straight through it
+ * counts (a long take from the scene before, or a clip the artist brought in).
+ */
 export function takesFor(p: Project, sceneIndex: number): Take[] {
-  return p.takes.filter((t) => t.scene === sceneIndex);
+  const own = p.takes.filter((t) => t.scene === sceneIndex);
+  if (own.length) return own;
+  const scene = scenesOf(p)[sceneIndex];
+  if (!scene) return own;
+  const { start, end } = scene.section;
+  return p.takes.filter((t) => Math.min(end, t.end) - Math.max(start, t.start) >= (end - start) * 0.9);
 }
 
 export function isSceneLocked(p: Project, sceneIndex: number): boolean {

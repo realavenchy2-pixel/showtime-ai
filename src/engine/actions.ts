@@ -10,7 +10,7 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, guideFor, isReal, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart } from './production';
+import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
 import { videoCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
@@ -40,6 +40,7 @@ import type {
   RefImage,
   Resolution,
   Scout,
+  Section,
   Shot,
   Song,
   StageId,
@@ -221,14 +222,12 @@ export function setBrief(p: Project, text: string): Project {
 }
 
 /**
- * The first take says where the video starts. The plan was laid out from the top of the song;
- * here it moves to the artist's start point, with scenes, looks and cutaways in the same order.
+ * The same plan over another part of the song: scenes, looks, shots and cutaways keep their order.
+ * Scene n of the new layout takes the look planned for the same stretch of the old one.
  */
-function placeVideo(p: Project, start: number): Project {
+function layOver(p: Project, range: { start: number; end: number } | undefined): Project {
   const song = p.song;
-  if (!song || !p.length || p.takes.length > 0 || p.partPicked) return p;
-  const range = rangeFor(song, start, p.length);
-  if (JSON.stringify(range) === JSON.stringify(p.range)) return p;
+  if (!song || JSON.stringify(range) === JSON.stringify(p.range)) return p;
   const scened = song.sections.some((s) => s.scene) || isOneTake(p);
   const placed = scened ? withScenes(song, range, isOneTake(p)) : song;
   let looks = p.looks;
@@ -239,7 +238,6 @@ function placeVideo(p: Project, start: number): Project {
     looks = Object.fromEntries(
       placed.sections.map((s) => {
         if (!s.scene) return [s.id, p.looks[s.id] ?? suggested[s.id]];
-        // Scene n of the new layout takes the look planned for the same stretch of the old one.
         const i = after.indexOf(s);
         const from = before[Math.min(before.length - 1, Math.floor((i * before.length) / after.length))];
         return [s.id, (from && p.looks[from.id]) ?? suggested[s.id]];
@@ -248,6 +246,39 @@ function placeVideo(p: Project, start: number): Project {
   }
   // Cutaways are laid out again inside the new range, in the same order.
   return arrangeBroll({ ...p, range, song: placed, looks });
+}
+
+/** Nobody picked the part: the first take says where the video starts. */
+function placeVideo(p: Project, start: number): Project {
+  if (!p.song || !p.length || p.takes.length > 0 || p.partPicked) return p;
+  return layOver(p, rangeFor(p.song, start, p.length));
+}
+
+/** The latest the video can start: a snippet needs its whole length after it, a full song a few bars. */
+export function latestVideoStart(p: Project): number {
+  const song = p.song;
+  if (!song) return 0;
+  const now = videoRange(p);
+  return round(Math.max(0, videoLength(p) === 'full' ? now.end - 4 * barSec(song.bpm) : song.durationSec - (now.end - now.start)));
+}
+
+/**
+ * Before the first take, the artist can slide the whole video to start anywhere in the song. A
+ * snippet keeps its length; a full song runs from there to where it ended. The plan comes along:
+ * the same scenes, places and shots, in the same order.
+ */
+export function moveVideo(p: Project, start: number): Project {
+  const song = p.song;
+  if (!song || p.takes.length > 0 || p.shootLocked || p.job || p.versions?.length) return p;
+  const now = videoRange(p);
+  const at = round(clamp(start, 0, latestVideoStart(p)));
+  const end = videoLength(p) === 'full' ? now.end : round(Math.min(song.durationSec, at + (now.end - now.start)));
+  const whole = at < 0.05 && end > song.durationSec - 0.05;
+  const moved = layOver(p, whole ? undefined : { start: at, end });
+  if (moved === p) return p;
+  const next: Project = { ...moved, partPicked: true };
+  // A full song that starts later can have fewer scenes: the set guides follow.
+  return p.guides?.length && scenesOf(next).length !== p.guides.length ? makeGuides(next) : next;
 }
 
 function placementLine(p: Project): string {
@@ -473,6 +504,25 @@ export interface NewTake {
   scene?: number;
 }
 
+/** How much of a scene a stretch of the song covers, 0 to 1. */
+function sceneShare(scene: { section: Section }, start: number, end: number): number {
+  const { section } = scene;
+  return Math.max(0, Math.min(section.end, end) - Math.max(section.start, start)) / Math.max(0.001, section.end - section.start);
+}
+
+/**
+ * The scene a take is filed under: the one it was shot for, unless it barely touches it and covers
+ * another one instead. Footage brought in with no scene belongs to none: it counts wherever it plays.
+ */
+function sceneForTake(p: Project, start: number, end: number, wanted: number | undefined): number | undefined {
+  const scenes = scenesOf(p);
+  if (wanted === undefined || !scenes[wanted]) return wanted;
+  const own = sceneShare(scenes[wanted], start, end);
+  if (own >= 0.25) return wanted;
+  const best = scenes.map((s) => ({ i: s.index, share: sceneShare(s, start, end) })).sort((a, b) => b.share - a.share)[0];
+  return best && best.share > own ? best.i : wanted;
+}
+
 export function addTake(p: Project, input: NewTake): Project {
   if (!p.song || p.shootLocked) return p;
   const before = p;
@@ -485,7 +535,8 @@ export function addTake(p: Project, input: NewTake): Project {
   const end = clamp(start + input.durationSec, start, song.durationSec);
   if (end - start < 0.5) return before;
   // Shot for a scene: the take keeps the scene's framing, so the cut knows its coverage.
-  const guide = input.scene === undefined ? undefined : p.guides?.[input.scene];
+  const scene = sceneForTake(p, start, end, input.scene);
+  const guide = scene === undefined ? undefined : p.guides?.[scene];
   const planned: TakeAngle | undefined = guide ? (guide.angle === 'low' ? 'Low angle' : guide.framing === 'close' ? 'Close-up' : 'Wide') : undefined;
   const take: Take = {
     id: uid('take'),
@@ -505,11 +556,12 @@ export function addTake(p: Project, input: NewTake): Project {
     lagMs: Math.round(input.lagMs ?? 0),
     sync: input.sync ?? 'clock',
     flag: input.flag,
-    scene: input.scene,
+    scene,
     ...(guide ? { framing: guide.framing } : {}),
   };
   let next: Project = { ...p, takes: [...p.takes, take] };
-  next = post(next, 'director', takeLine(next, take), { stage: 'shoot' });
+  const moved = input.scene !== undefined && scene !== undefined && scene !== input.scene ? ` It covers scene ${scene + 1}, so I filed it there.` : '';
+  next = post(next, 'director', `${takeLine(next, take)}${moved}`, { stage: 'shoot' });
   return withIntro(before, next);
 }
 
@@ -539,7 +591,10 @@ export function removeTake(p: Project, takeId: string): Project {
   if (p.shootLocked || p.job) return p;
   const take = p.takes.find((t) => t.id === takeId);
   if (!take) return p;
-  return post({ ...p, takes: p.takes.filter((t) => t.id !== takeId) }, 'system', `Removed ${take.label.toLowerCase()}.`);
+  const next: Project = { ...p, takes: p.takes.filter((t) => t.id !== takeId) };
+  // A scene with nothing left in it can't stay locked.
+  const locks = Object.fromEntries(Object.entries(p.sceneLocks ?? {}).filter(([i, on]) => on && takesFor(next, Number(i)).length > 0));
+  return post(p.sceneLocks ? { ...next, sceneLocks: locks } : next, 'system', `Removed ${take.label.toLowerCase()}.`);
 }
 
 export function addClip(p: Project, input: Omit<Clip, 'id'>): Project {
@@ -592,7 +647,8 @@ export function coverage(p: Project): number {
 export function finishShooting(p: Project): Project {
   if (p.takes.length === 0 || p.shootLocked || p.job) return p;
   const before = p;
-  let next: Project = { ...p, shootLocked: true };
+  // The retakes lined up for this shoot are done with it.
+  let next: Project = { ...p, shootLocked: true, retakeOrder: undefined };
   next = withIntro(before, next);
   return startJob(next, 'cut', 'Sorting takes and cutting on the beat', 3000);
 }

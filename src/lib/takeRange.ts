@@ -1,58 +1,71 @@
 import { useState } from 'react';
 
-import { rangeFor, videoRange } from '@/engine/actions';
+import { moveVideo, videoRange } from '@/engine/actions';
 import { scenesOf } from '@/engine/production';
+import { endFor, homePart, latestStart, partNote, settleEnd, settleStart, startPresets, startsVideo } from '@/engine/takePart';
 import type { Project } from '@/engine/types';
 
-/** Snaps a moment to the nearest beat, so a take starts where the music does. */
-function onBeat(p: Project, t: number): number {
-  const song = p.song!;
-  const beat = 60 / song.bpm;
-  return song.downbeatSec + Math.round((t - song.downbeatSec) / beat) * beat;
-}
-
 /**
- * Where the next take starts and stops. The artist picks the start right before recording:
- * tap the song, or listen and hit "Start here". The first take places the video in the song
- * (a snippet runs about 30 seconds from there); later takes stay inside it.
+ * Where the next take starts and stops. It opens on what the take is for; the artist can slide the
+ * song, drag either bar or tap a preset, and record from anywhere. Before the first take the start is
+ * also where the whole video starts, so sliding it moves the video (`move` applies that).
  */
-export function useTakeRange(p: Project | undefined, sceneIndex?: number) {
+export function useTakeRange(p: Project | undefined, sceneIndex: number | undefined, move: (fn: (p: Project) => Project) => void) {
   const [startAt, setStartAt] = useState<number | undefined>();
-  const song = p?.song;
-  const placing = !!p && !!song && !!p.length && p.takes.length === 0 && !p.partPicked;
-  // Shooting one scene: the take covers that scene. Before the video is placed, scene 1 starts wherever the artist picks.
-  const scene = p && sceneIndex !== undefined ? scenesOf(p)[sceneIndex] : undefined;
-  const sceneLen = scene ? scene.section.end - scene.section.start : 0;
-  const bounds = !p || !song ? { start: 0, end: 0 } : placing ? { start: 0, end: song.durationSec } : scene ? { start: scene.section.start, end: scene.section.end } : videoRange(p);
-  const latest = Math.max(bounds.start, bounds.end - 2);
-  const from = Math.round(Math.max(bounds.start, Math.min(latest, startAt ?? bounds.start)) * 1000) / 1000;
-  const to =
-    placing && scene && song
-      ? Math.min(song.durationSec, from + sceneLen)
-      : placing && p?.length && song
-        ? (rangeFor(song, from, p.length)?.end ?? song.durationSec)
-        : bounds.end;
+  const [endAt, setEndAt] = useState<number | undefined>();
+  const home = p?.song ? homePart(p, sceneIndex) : { start: 0, end: 0 };
+  // Where the plan had the video when the recorder opened, to come back to.
+  const [opened] = useState(home.start);
+  const first = !!p && startsVideo(p, sceneIndex);
+  const from = first ? home.start : (startAt ?? home.start);
+  const to = p?.song ? endFor(p, sceneIndex, from, endAt) : 0;
 
-  const startFrom = (t: number) => {
-    if (!p?.song) return;
-    const clamped = Math.max(bounds.start, Math.min(latest, onBeat(p, t)));
-    setStartAt(Math.round(clamped * 1000) / 1000);
+  /** Starts the take at exactly `at`. A first take takes the video with it, and an end the artist set comes along. */
+  const place = (at: number): number => {
+    if (!p) return at;
+    if (first) {
+      if (Math.abs(at - from) > 0.01) {
+        move((x) => moveVideo(x, at));
+        if (endAt !== undefined) setEndAt(endAt + (at - from));
+      }
+    } else {
+      setStartAt(at);
+    }
+    return at;
   };
 
   return {
-    /** True until the first take: where it starts is where the video starts. */
-    placing,
-    /** The stretch of song the strip shows and the artist can start in. */
-    bounds,
+    /** True until the first take of the video: where it starts is where the video starts. */
+    first,
     from,
     to,
-    /** The artist moved the start away from the top. */
-    custom: startAt !== undefined && from > bounds.start + 0.05,
-    /** Back to the top of the song, or of the video once it's placed. */
-    fromTop: () => setStartAt(undefined),
-    /** Start the take at song time `t`, on the beat. */
-    startFrom,
+    latest: p ? latestStart(p, sceneIndex) : 0,
+    /** The part of the song that ends up in the video. */
+    video: p ? videoRange(p) : { start: 0, end: 0 },
+    scenes: p ? scenesOf(p).filter((s) => s.section.scene).map((s) => ({ label: `Scene ${s.index + 1}`, start: s.section.start, end: s.section.end, on: s.index === (sceneIndex ?? -1) })) : [],
+    presets: p ? startPresets(p, sceneIndex, opened) : [],
+    /** What the take covers when that isn't simply its scene. */
+    note: p ? partNote(p, sceneIndex, { start: from, end: to }) : undefined,
+    /** Where it would stop if it started at `t`, for the end bar while the song slides. */
+    endOf: (t: number) => (!p ? t : first ? t + (to - from) : endFor(p, sceneIndex, t, endAt)),
+    /** Start at song time `t`, on the beat. Returns the start as used. */
+    startFrom: (t: number) => (p ? place(settleStart(p, sceneIndex, t)) : t),
+    /** A preset: exactly where it says. */
+    startExact: place,
+    /** The start bar, dragged on its own: the end stays where it is. */
+    trimStart: (t: number) => {
+      if (!p) return;
+      const at = settleStart(p, sceneIndex, t);
+      if (first) {
+        move((x) => moveVideo(x, at));
+        setEndAt(to);
+      } else {
+        setStartAt(at);
+        setEndAt(to);
+      }
+    },
+    trimEnd: (t: number) => p && setEndAt(settleEnd(p, from, t)),
     /** "Start here" while the song plays. A tap lands a moment after the spot the artist heard, so it backs off first. */
-    startHere: (t: number) => startFrom(t - 0.25),
+    startHere: (t: number) => (p ? place(settleStart(p, sceneIndex, t - 0.25)) : t),
   };
 }

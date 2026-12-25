@@ -18,7 +18,7 @@ import { haptic } from '@/lib/haptics';
 import { pauseCall, resumeCall } from '@/live/call';
 import { reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
-import { audioContext, playPrimed, primeElement, scheduleClick, songPeaks, songUrl } from '@/media/audio.web';
+import { audioContext, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
 import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
 import { saveRecording } from '@/media/takes.web';
 import { color } from '@/theme/tokens';
@@ -67,9 +67,9 @@ export default function RecordScreen() {
   const [stream, setStream] = useState<MediaStream | null>(null);
 
   const song = project?.song;
-  const take = useTakeRange(project, sceneIndex);
+  const take = useTakeRange(project, sceneIndex, (fn) => project && apply(project.id, fn));
   const { from, to } = take;
-  const listenUntil = take.bounds.end;
+  const songEnd = song?.durationSec ?? 0;
   const n = project?.takes.length ?? 0;
   const pro = useProCamera({
     videoRef,
@@ -124,10 +124,9 @@ export default function RecordScreen() {
   // The song, loaded and ready before the first take. Keyed on the audio, so placing the video doesn't reload it.
   const audioId = song?.audioId;
   const source = song?.source;
-  const savedPeaks = song?.peaks;
   useEffect(() => {
     if (!audioId || !source) return;
-    const track = { audioId, source, peaks: savedPeaks } as Song;
+    const track = { audioId, source } as Song;
     let live = true;
     const audio = new Audio();
     audio.preload = 'auto';
@@ -135,8 +134,9 @@ export default function RecordScreen() {
     void songUrl(track).then((url) => {
       if (live && url) audio.src = url;
     });
-    void songPeaks(track)
-      .then((p) => live && setPeaks(p))
+    // The rough waveform shows right away; the close-up one takes over once the song is decoded.
+    void songWave(track)
+      .then((p) => live && p.length && setPeaks(p))
       .catch(() => {});
     return () => {
       live = false;
@@ -145,7 +145,7 @@ export default function RecordScreen() {
       audio.load();
       audioRef.current = null;
     };
-  }, [audioId, source, savedPeaks]);
+  }, [audioId, source]);
 
   const stop = async () => {
     const session = sessionRef.current;
@@ -172,12 +172,22 @@ export default function RecordScreen() {
     }
     setPhase('idle');
   };
+  /** Since when the song has been stopped mid-take (a call came in, headphones came out). */
+  const quietSince = useRef(0);
   const onTick = useEffectEvent(() => {
     const audio = audioRef.current;
     const take = takeRef.current;
     if (!audio || !take) return;
     const t = audio.currentTime;
     setSongTime(t);
+    if (audio.paused && !audio.ended) {
+      quietSince.current ||= performance.now();
+      // Try once to pick it back up; if the phone keeps the song stopped, save what we have.
+      if (performance.now() - quietSince.current > 900) return void stop();
+      void audio.play().catch(() => {});
+    } else {
+      quietSince.current = 0;
+    }
     if (take.samples.length < 12 && !audio.paused && t > take.from) take.samples.push(t - (performance.now() - take.startedPerf) / 1000);
     if (t >= to - 0.03 || audio.ended) void stop();
   });
@@ -193,7 +203,7 @@ export default function RecordScreen() {
     const audio = audioRef.current;
     if (!audio) return;
     setSongTime(audio.currentTime);
-    if (audio.paused || audio.currentTime >= listenUntil - 0.03) {
+    if (audio.paused || audio.currentTime >= songEnd - 0.03) {
       audio.pause();
       setListening(false);
     }
@@ -213,7 +223,7 @@ export default function RecordScreen() {
   const scrub = (t: number) => {
     const audio = audioRef.current;
     if (!audio || phase !== 'idle') return;
-    const at = Math.max(take.bounds.start, Math.min(listenUntil - 0.5, t));
+    const at = Math.max(0, Math.min(songEnd - 0.5, t));
     setSongTime(at);
     const now = performance.now();
     if (now - lastSeek.current > 45) {
@@ -299,10 +309,27 @@ export default function RecordScreen() {
     try {
       await playPrimed(audio);
     } catch {
-      showToast('The song could not start. Check that this tab is allowed to play sound.');
+      // A take with no song can't be lined up, so nothing is kept.
+      takeRef.current = null;
+      await session.stop().catch(() => undefined);
+      showToast('The song could not start. Check that this tab is allowed to play sound, then record again.');
+      setPhase('idle');
+      return;
     }
+    quietSince.current = 0;
     haptic.confirm();
     setPhase('recording');
+  };
+
+  /** Called off during the count-in: nothing was recorded. */
+  const cancel = () => {
+    if (phase !== 'countin') return;
+    runRef.current += 1;
+    takeRef.current = null;
+    audioRef.current?.pause();
+    if (sessionRef.current?.recording) void sessionRef.current.stop().catch(() => undefined);
+    haptic.select();
+    setPhase('idle');
   };
 
   const flip = async () => {
@@ -312,7 +339,7 @@ export default function RecordScreen() {
       await session.flip();
       setFacing(session.facing);
     } catch {
-      showToast('This device has one camera.');
+      showToast("The other camera didn't open, so you're still on this one.");
     }
   };
 
@@ -326,23 +353,39 @@ export default function RecordScreen() {
       to={to}
       takes={project.takes}
       planned={project.takePlan[n]}
-      placing={take.placing}
-      custom={take.custom}
-      video={take.placing ? undefined : take.bounds}
+      first={take.first}
+      latest={take.latest}
+      endOf={take.endOf}
+      scenes={take.scenes}
+      presets={take.presets}
+      note={take.note}
       peaks={peaks}
       blocked={blocked}
       listening={listening}
       onListen={phase === 'blocked' ? undefined : listen}
-      onFromTop={() => {
-        stopListening();
-        take.fromTop();
-      }}
-      onScrub={scrub}
+      onSlide={scrub}
       onStartAt={(t) => {
-        // Let go: that's the start. The song keeps playing from there so you hear it.
+        const at = take.startFrom(t);
+        // The song keeps playing from the exact spot the take starts, so you hear it.
         const audio = audioRef.current;
-        if (audio && !audio.paused) audio.currentTime = Math.max(take.bounds.start, Math.min(listenUntil - 0.5, t));
-        take.startFrom(t);
+        if (audio && !audio.paused) audio.currentTime = at;
+        setSongTime(at);
+        haptic.select();
+        return at;
+      }}
+      onPreset={(t) => {
+        take.startExact(t);
+        const audio = audioRef.current;
+        if (audio && !audio.paused) audio.currentTime = t;
+        setSongTime(t);
+        haptic.select();
+      }}
+      onTrimStart={(t) => {
+        take.trimStart(t);
+        haptic.select();
+      }}
+      onTrimEnd={(t) => {
+        take.trimEnd(t);
         haptic.select();
       }}
       onStartHere={() => {
@@ -351,6 +394,7 @@ export default function RecordScreen() {
         take.startHere(t);
         haptic.select();
       }}
+      onCancel={cancel}
       onRecord={() => void record()}
       onStop={() => void stop()}
       onFlip={phase === 'blocked' ? undefined : () => void flip()}

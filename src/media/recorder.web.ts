@@ -150,14 +150,23 @@ export class CameraSession {
     }
   }
 
+  /** Switches cameras. Phones open one at a time, so the old one closes first; if the other won't open, it comes back. */
   async flip(): Promise<void> {
     if (this.recording) return;
-    const next: Facing = this.facing === 'user' ? 'environment' : 'user';
+    const was = this.facing;
+    const next: Facing = was === 'user' ? 'environment' : 'user';
     this.stream.getTracks().forEach((t) => t.stop());
-    this.stream = await openStream(next);
-    this.facing = next;
+    let failed: unknown;
+    try {
+      this.stream = await openStream(next);
+      this.facing = next;
+    } catch (err) {
+      failed = err;
+      this.stream = await openStream(was);
+    }
     this.listen();
     this.onStream?.(this.stream);
+    if (failed) throw failed;
   }
 
   /** Starts writing the take. Resolves once the first frame is being recorded. */

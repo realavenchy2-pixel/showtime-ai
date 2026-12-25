@@ -53,4 +53,4 @@ export { default as Mic } from 'lucide-react-native/icons/mic';
 export { default as MicOff } from 'lucide-react-native/icons/mic-off';
 export { default as PhoneOff } from 'lucide-react-native/icons/phone-off';
 export { default as ScanEye } from 'lucide-react-native/icons/scan-eye';
-export { Flame } from 'lucide-react-native';
+export { default as Flame } from 'lucide-react-native/icons/flame';

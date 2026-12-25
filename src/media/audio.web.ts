@@ -1,6 +1,6 @@
 import type { Song } from '@/engine/types';
 
-import { analyzeTrack, envelopes, mixToMono, type Analysis } from './analyze';
+import { analyzeTrack, envelopes, mixToMono, peaks, type Analysis } from './analyze';
 import { demoAudioUrl, mediaBlob, mediaUrl, mediaUrlNow, saveMedia } from './library';
 import type { ImportedSong } from './types';
 
@@ -33,8 +33,19 @@ function titleFromFile(name: string): string {
   return base || 'Untitled';
 }
 
-const onsetCache = new Map<string, Promise<Float32Array>>();
-const analysisCache = new Map<string, Analysis>();
+/** What the recorder reads from a song: its hits over time, and the waveform close up. */
+interface SongDetail {
+  onset: Float32Array;
+  peaks: number[];
+}
+
+/** Waveform points a second close up: enough to see every hit. */
+const DETAIL_RATE = 10;
+const detailCache = new Map<string, Promise<SongDetail>>();
+
+function detailOf(mono: Float32Array, sampleRate: number): SongDetail {
+  return { onset: envelopes(mono, sampleRate).onset, peaks: peaks(mono, Math.max(1, Math.round((mono.length / sampleRate) * DETAIL_RATE))) };
+}
 
 /** Reads a song file the artist picked: saves it, finds the tempo and bar grid. */
 export async function importSong(file: File): Promise<ImportedSong & { analysis: Analysis }> {
@@ -42,8 +53,7 @@ export async function importSong(file: File): Promise<ImportedSong & { analysis:
   const { mono, sampleRate } = await decodeMono(data.slice(0));
   const analysis = analyzeTrack(mono, sampleRate);
   const audioId = await saveMedia(file, 'song');
-  onsetCache.set(audioId, Promise.resolve(envelopes(mono, sampleRate).onset));
-  analysisCache.set(audioId, analysis);
+  detailCache.set(audioId, Promise.resolve(detailOf(mono, sampleRate)));
   return {
     audioId,
     title: titleFromFile(file.name),
@@ -73,20 +83,30 @@ async function songData(song: Song): Promise<ArrayBuffer | undefined> {
   return (await mediaBlob(song.audioId))?.arrayBuffer();
 }
 
-/** The song's hits over time, for lining takes up by ear. Decoded once per song. */
-export function songOnsets(song: Song): Promise<Float32Array> {
+/** Decoded once per song, however many things ask. */
+function songDetail(song: Song): Promise<SongDetail> {
   const key = song.audioId ?? song.id;
-  let cached = onsetCache.get(key);
+  let cached = detailCache.get(key);
   if (!cached) {
     cached = songData(song).then(async (data) => {
-      if (!data) return new Float32Array(0);
+      if (!data) return { onset: new Float32Array(0), peaks: [] };
       const { mono, sampleRate } = await decodeMono(data);
-      return envelopes(mono, sampleRate).onset;
+      return detailOf(mono, sampleRate);
     });
-    cached.catch(() => onsetCache.delete(key));
-    onsetCache.set(key, cached);
+    cached.catch(() => detailCache.delete(key));
+    detailCache.set(key, cached);
   }
   return cached;
+}
+
+/** The song's hits over time, for lining takes up by ear. */
+export function songOnsets(song: Song): Promise<Float32Array> {
+  return songDetail(song).then((d) => d.onset);
+}
+
+/** The waveform close up, for picking the exact spot a take starts. */
+export function songWave(song: Song): Promise<number[]> {
+  return songDetail(song).then((d) => d.peaks);
 }
 
 /** Waveform peaks for a song that does not carry its own (the demo beats). */
@@ -95,7 +115,6 @@ export async function songPeaks(song: Song, count = 240): Promise<number[]> {
   const data = await songData(song);
   if (!data) return [];
   const { mono } = await decodeMono(data);
-  const { peaks } = await import('./analyze');
   return peaks(mono, count);
 }
 
