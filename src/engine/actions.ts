@@ -11,6 +11,7 @@ import {
   withScenes,
 } from './samples';
 import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
+import { DEFAULT_CAMERA_LOOK } from './cameraLooks';
 import { needsUpscale, sizeCredits, videoCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
@@ -88,7 +89,7 @@ function withIntro(before: Project, after: Project): Project {
 }
 
 /** The stretch of song time the video covers: the snippet the artist picked, or the whole song. */
-export function videoRange(p: Project): { start: number; end: number } {
+export function videoRange(p: Pick<Project, 'song' | 'range'>): { start: number; end: number } {
   const duration = p.song?.durationSec ?? 0;
   if (!p.range) return { start: 0, end: duration };
   const start = clamp(p.range.start, 0, duration);
@@ -383,7 +384,8 @@ export function formatName(f: Format): string {
 /** Stage 1: the track, vibe and formats. An imported track arrives already mapped. */
 export function createProject(input: NewProjectInput): Project {
   let p = blankProject(input.song.title);
-  p = { ...p, pipeline: input.pipeline ?? 'demo' };
+  // The camera that's picked until they pick another one: what the viewfinder shows is what the video gets.
+  p = { ...p, pipeline: input.pipeline ?? 'demo', cameraLook: DEFAULT_CAMERA_LOOK };
   if (input.path) p = setPath(p, input.path, input.approveEachStep);
   p = post(p, 'system', p.pipeline === 'live' ? LIVE_NOTE : DEMO_NOTE);
   return pitchIdeas(setSong(p, input, true));

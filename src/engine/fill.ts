@@ -76,6 +76,6 @@ export function removeFill(p: Project, id: string): Project {
 }
 
 /** Finished changes, in order, for the composition. */
-export function readyFills(p: Project): Fill[] {
+export function readyFills(p: Pick<Project, 'fills'>): Fill[] {
   return (p.fills ?? []).filter((f) => f.state === 'ready' && !!f.mediaId).sort((a, b) => a.start - b.start);
 }

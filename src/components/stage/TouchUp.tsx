@@ -10,7 +10,7 @@ import { sceneName, scenesOf } from '@/engine/production';
 import { useApp } from '@/engine/store';
 import { makeFullSong, newBackground, reshootScene, reshootScenes, touchUpBroll, touchUpEdit, touchUpOptions } from '@/engine/touchup';
 import type { Format, Project, Version } from '@/engine/types';
-import { partTitle, versionTitle } from '@/engine/versions';
+import { versionTitle } from '@/engine/versions';
 import { exportFileName } from '@/lib/exportRun';
 import { haptic } from '@/lib/haptics';
 import { makeLocations, sendToDirector } from '@/live/session';
@@ -265,11 +265,6 @@ export function VersionsList({ project, skipLatest }: { project: Project; skipLa
       ))}
     </View>
   );
-}
-
-/** "v2 · Full song" for the export screen title. */
-export function latestTitle(v: Version): string {
-  return `Your video · v${v.n} · ${partTitle(v)}`;
 }
 
 const styles = StyleSheet.create({

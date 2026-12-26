@@ -311,6 +311,8 @@ export interface Version {
   id: string;
   /** 1, 2, 3 in the order they were exported. */
   n: number;
+  /** What the artist calls it. Its files are named after it. */
+  title?: string;
   part: 'snippet' | 'full';
   range: { start: number; end: number };
   at: number;
@@ -323,6 +325,20 @@ export interface Version {
   files?: { format: Format; mediaId: string; extension: string }[];
   /** What it was made from, to tell the next version what changed. */
   recipe: VersionRecipe;
+}
+
+/**
+ * A clip made out of the shoot besides the video itself, kept under a title of its own (edits.ts).
+ * `reveal`: the raw take, a flash, then the finished video of the same moment. `behind`: how it got shot.
+ */
+export interface SavedEdit {
+  id: string;
+  kind: 'reveal' | 'behind';
+  title: string;
+  mediaId: string;
+  extension: string;
+  seconds: number;
+  at: number;
 }
 
 /** The last few seconds of the call before a take rolled: the director calling it. On the device, with the video. */
@@ -627,7 +643,7 @@ export interface LibraryItem {
 }
 
 /** Built-in camera looks, each modeled on a camera music videos are shot on. */
-export type CameraLookId = 'alexa' | 'venice' | 'fx3' | 'red' | 'canon' | 'pocket' | 'film500t' | 'natural';
+export type CameraLookId = 'alexa' | 'venice' | 'fx3' | 'red' | 'canon' | 'pocket' | 'film500t' | 'film250d' | 'doublex' | 'natural';
 
 /** `auto`: the director runs the pipeline and stops only where it needs the artist. `ask`: it stops at every step. */
 export type Autonomy = 'auto' | 'ask';
@@ -762,6 +778,8 @@ export interface Project {
   library?: LibraryItem[];
   /** Every export, oldest first. */
   versions?: Version[];
+  /** Clips made out of the shoot, each with its own title. Newest last. */
+  edits?: SavedEdit[];
   /** Switch renders kept from earlier versions. */
   renders?: SavedRender[];
   job?: Job;

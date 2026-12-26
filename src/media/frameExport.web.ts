@@ -33,6 +33,11 @@ async function codecsFor(width: number, height: number): Promise<{ sound: AudioC
   return sound ? { sound } : undefined;
 }
 
+/** Whether this browser can really write one: having the encoders isn't enough, some can't write the sound. */
+export async function canWriteFrames(width: number, height: number): Promise<boolean> {
+  return !!(await codecsFor(width, height));
+}
+
 /** Something that plays before the video starts: a clip, with its own sound. */
 export interface Opener {
   blob: Blob;
@@ -166,16 +171,26 @@ function within<T>(work: Promise<T>): Promise<T> {
   return Promise.race([work, stalled]).finally(() => clearTimeout(timer));
 }
 
+/** Stretches shown some other way than the video, on the same clock and under the same song, each one ending in a flash. */
+export interface Before {
+  comp: Composition;
+  parts: { start: number; end: number }[];
+}
+
+/** How long the white takes to clear. */
+const FLASH_SEC = 0.3;
+
 export interface FrameOptions extends ExportOptions {
   fps: number;
   opener?: Opener;
-  /** Draws on top of every frame of the video itself. */
-  stamp?: (g: CanvasRenderingContext2D, width: number, height: number) => void;
+  before?: Before;
+  /** Draws on top of every frame of the video itself. `at` is song time. */
+  stamp?: (g: CanvasRenderingContext2D, width: number, height: number, at: number) => void;
 }
 
 /** The finished video, or undefined when this browser can't write it this way. */
 export async function exportFrames(comp: Composition, songUrl: string, opts: FrameOptions): Promise<ExportResult | undefined> {
-  const { fps, opener, stamp } = opts;
+  const { fps, opener, before, stamp } = opts;
   const { width, height } = frameSize(comp.aspect, opts.size);
   const codecs = await codecsFor(width, height);
   if (!codecs) return undefined;
@@ -187,20 +202,27 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
   const sound = await mix(comp, songUrl, opener);
   stopped();
 
-  const canvas = document.createElement('canvas');
-  const compositor = new Compositor(canvas);
-  compositor.resize(width, height);
-  // No players: the frames are handed over one by one.
-  compositor.setComposition(comp, new Map());
+  const drawer = (what: Composition) => {
+    const canvas = document.createElement('canvas');
+    const compositor = new Compositor(canvas);
+    compositor.resize(width, height);
+    // No players: the frames are handed over one by one.
+    compositor.setComposition(what, new Map());
+    return { comp: what, canvas, compositor };
+  };
+  const video = drawer(comp);
+  const other = before && drawer(before.comp);
+  /** Which of the two is up at this moment of the song. */
+  const upAt = (t: number) => (other && before?.parts.some((x) => t >= x.start - 1e-6 && t < x.end - 1e-6) ? other : video);
 
   // With something before the video or on top of it, every frame goes onto a page of its own first.
-  const page = opener || stamp ? document.createElement('canvas') : undefined;
+  const page = opener || other || stamp ? document.createElement('canvas') : undefined;
   if (page) Object.assign(page, { width, height });
   const g = page?.getContext('2d', { alpha: false });
 
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
-  const picture = new CanvasSource(page ?? canvas, { codec: 'avc', bitrate: bitrateFor(width * height), keyFrameInterval: 2 });
+  const picture = new CanvasSource(page ?? video.canvas, { codec: 'avc', bitrate: bitrateFor(width * height), keyFrameInterval: 2 });
   const audio = new AudioBufferSource({ codec: codecs.sound, bitrate: 256_000 });
   output.addVideoTrack(picture, { frameRate: fps });
   output.addAudioTrack(audio);
@@ -210,13 +232,13 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
   try {
     await output.start();
     const total = Math.max(1, Math.round((comp.durationSec - comp.startSec) * fps));
-    const before = opener ? Math.round(opener.seconds * fps) : 0;
-    const progress = (done: number) => opts.onProgress?.(done / (before + total));
+    const lead = opener ? Math.round(opener.seconds * fps) : 0;
+    const progress = (done: number) => opts.onProgress?.(done / (lead + total));
     if (opener && g) {
       const reel = new Reel({ blob: opener.blob }, { width, height });
       reels.set('opener', reel);
       let i = 0;
-      const moments = reel.at(Array.from({ length: before }, (_, k) => k / fps));
+      const moments = reel.at(Array.from({ length: lead }, (_, k) => k / fps));
       for await (const shown of { [Symbol.asyncIterator]: () => ({ next: () => within(moments.next()) }) }) {
         stopped();
         // Nothing at this moment: the last frame stays up.
@@ -235,19 +257,21 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
     for (let i = 0; i < total; i++) {
       stopped();
       const t = timeOf(i);
-      const seg = segmentAt(comp.segments, t);
+      const up = upAt(t);
+      const segAt = (at: number) => (upAt(at) === up ? segmentAt(up.comp.segments, at) : undefined);
+      const seg = segAt(t);
       if (seg !== on) {
         await frames?.return(undefined);
         frames = undefined;
         on = seg;
         const source = seg?.source;
-        const src = source && comp.sources.find((s) => s.id === source.id);
+        const src = source && up.comp.sources.find((s) => s.id === source.id);
         if (seg && source && src && (src.mediaId || src.url)) {
           let reel = reels.get(src.id);
           if (!reel) reels.set(src.id, (reel = new Reel(src, { width, height })));
           frames = reel.at(
             (function* () {
-              for (let k = i; k < total && segmentAt(comp.segments, timeOf(k)) === seg; k++) yield source.mediaAt + (timeOf(k) - seg.start);
+              for (let k = i; k < total && segAt(timeOf(k)) === seg; k++) yield source.mediaAt + (timeOf(k) - seg.start);
             })(),
           );
         }
@@ -259,14 +283,19 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
         // Nothing at this moment: the last frame stays up.
         shown = c ? { image: c, width: c.width, height: c.height } : null;
       }
-      compositor.render(t, false, shown);
+      up.compositor.render(t, false, shown);
       if (g) {
-        g.drawImage(canvas, 0, 0);
-        stamp?.(g, width, height);
+        g.drawImage(up.canvas, 0, 0);
+        const flashed = before?.parts.reduce((last, x) => (x.end <= t + 1e-6 ? Math.max(last, x.end) : last), -1) ?? -1;
+        if (flashed >= 0 && t - flashed < FLASH_SEC) {
+          g.fillStyle = `rgba(255,255,255,${((1 - (t - flashed) / FLASH_SEC) ** 2).toFixed(3)})`;
+          g.fillRect(0, 0, width, height);
+        }
+        stamp?.(g, width, height, t);
       }
-      await within(picture.add((before + i) / fps, 1 / fps));
+      await within(picture.add((lead + i) / fps, 1 / fps));
       if (i % 6 === 0) {
-        progress(before + i);
+        progress(lead + i);
         await breathe();
       }
     }
@@ -283,6 +312,7 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
   } finally {
     await frames?.return(undefined).catch(() => undefined);
     for (const reel of reels.values()) reel.close();
-    compositor.dispose();
+    video.compositor.dispose();
+    other?.compositor.dispose();
   }
 }

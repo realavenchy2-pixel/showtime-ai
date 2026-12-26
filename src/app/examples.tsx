@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { CameraLookPicker } from '@/components/CameraLookPicker';
+import { CameraLookPicker } from '@/components/camera/CameraLookPicker';
 import { Clapperboard, Film, Scissors, Share2, Video, type LucideIcon } from '@/components/icons';
 import { LoopVideo } from '@/components/LoopVideo';
 import { Press } from '@/components/Press';
@@ -114,7 +114,7 @@ export default function ExamplesScreen() {
       )}
 
       <View style={styles.block}>
-        <SectionTitle detail="Each one is modeled on a real cinema camera. Tap through them on a raw frame.">Pick a camera</SectionTitle>
+        <SectionTitle detail="Each one is modeled on a real cinema camera or film stock. Turn the dial.">Pick a camera</SectionTitle>
         <CameraLookPicker value={look} onChange={setLook} />
       </View>
 

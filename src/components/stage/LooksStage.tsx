@@ -57,7 +57,7 @@ import {
 } from "@/engine/production";
 import { makeLocations } from "@/live/session";
 import { Press } from "../Press";
-import { CameraLookPicker } from "../CameraLookPicker";
+import { CameraLookPicker } from "../camera/CameraLookPicker";
 
 const LOOK_OPTIONS: { value: LocationKind | "custom"; label: string }[] = [
   ...LOCATIONS.map((l) => ({ value: l.id, label: l.title })),
@@ -230,6 +230,7 @@ export function LooksStage({ project }: { project: Project }) {
             </SectionTitle>
             <CameraLookPicker
               value={project.cameraLook}
+              frame={project.takes.find((t) => t.thumb)?.thumb}
               onChange={(id) => apply(project.id, (p) => setCameraLook(p, id))}
             />
           </View>

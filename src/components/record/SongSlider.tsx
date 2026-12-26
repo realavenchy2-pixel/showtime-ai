@@ -12,7 +12,11 @@ import { T } from '../T';
 /** The start line sits here, as a share of the width, and the take fills this much of it. */
 const LEAD = 0.18;
 const SPAN = 0.6;
-const HEIGHT = 64;
+/** The scene names, the waveform and the times each get their own strip, so nothing's written over the bars. */
+const TOP = 16;
+const WAVE = 52;
+const FOOT = 14;
+const HEIGHT = TOP + WAVE + FOOT;
 /** Pixels per second at the closest zoom: any closer and there's nothing more to see. */
 const MAX_ZOOM = 24;
 /** One drawing never gets wider than this many seconds, so long songs stay light. */
@@ -293,6 +297,7 @@ export function SongSlider({ song, peaks, from, to, endOf, latest, at, rolling, 
   return (
     <View style={styles.wrap} onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}>
       <View style={styles.view}>
+        <View style={styles.strip} pointerEvents="none" />
         {width && peaks?.length ? (
           <ScrollView
             ref={scroller}
@@ -311,13 +316,13 @@ export function SongSlider({ song, peaks, from, to, endOf, latest, at, rolling, 
             onAccessibilityAction={(e) => nudge(e.nativeEvent.actionName === 'increment' ? bar : -bar)}>
             <View style={[styles.song, { left: x0, width: duration * zoom }]} pointerEvents="none">
               {scenes.map((s) => (
-                <View key={s.label} style={[styles.scene, s.on && styles.sceneOn, { left: s.start * zoom, width: Math.max(0, (s.end - s.start) * zoom - 2) }]}>
+                <View key={s.label} style={[styles.scene, { left: s.start * zoom, width: Math.max(0, (s.end - s.start) * zoom - 2) }]}>
                   <T v="micro" c={s.on ? 'chalk' : 'smoke'} numberOfLines={1} style={styles.sceneLabel}>
                     {s.label}
                   </T>
                 </View>
               ))}
-              <Wave peaks={peaks} duration={duration} zoom={zoom} height={HEIGHT} />
+              <Wave peaks={peaks} duration={duration} zoom={zoom} height={WAVE} />
               {Array.from({ length: Math.floor(duration / marks) + 1 }, (_, i) => i * marks).map((t) => (
                 <View key={t} style={[styles.mark, { left: t * zoom }]}>
                   <T v="micro" c="smoke" style={styles.tabular}>
@@ -376,25 +381,25 @@ export function SongSlider({ song, peaks, from, to, endOf, latest, at, rolling, 
 
 const styles = StyleSheet.create({
   wrap: { gap: 6 },
-  view: { height: HEIGHT, borderRadius: radius.s, overflow: 'hidden', backgroundColor: 'rgba(242,240,236,0.08)' },
+  view: { height: HEIGHT, overflow: 'hidden' },
+  strip: { position: 'absolute', left: 0, right: 0, top: TOP, bottom: FOOT, borderRadius: radius.s, backgroundColor: 'rgba(242,240,236,0.08)' },
   song: { position: 'absolute', top: 0, bottom: 0 },
-  chunk: { position: 'absolute', top: 0 },
-  scene: { position: 'absolute', top: 0, height: 15, overflow: 'hidden', borderLeftWidth: 1, borderLeftColor: 'rgba(242,240,236,0.45)', paddingLeft: 4 },
-  sceneOn: { backgroundColor: 'rgba(242,240,236,0.16)' },
-  sceneLabel: { fontSize: 9, lineHeight: 14, letterSpacing: 0.4 },
-  mark: { position: 'absolute', bottom: 0, paddingLeft: 3, borderLeftWidth: 1, borderLeftColor: 'rgba(242,240,236,0.25)' },
-  dim: { position: 'absolute', top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.55)' },
-  frame: { position: 'absolute', top: 0, bottom: 0, borderTopWidth: 2, borderBottomWidth: 2, borderColor: color.chalk },
-  played: { position: 'absolute', top: 2, bottom: 2, backgroundColor: 'rgba(242,240,236,0.2)' },
+  chunk: { position: 'absolute', top: TOP },
+  scene: { position: 'absolute', top: 0, height: TOP, overflow: 'hidden', borderLeftWidth: 1, borderLeftColor: 'rgba(242,240,236,0.45)', paddingLeft: 5 },
+  sceneLabel: { fontSize: 10, lineHeight: TOP - 2, letterSpacing: 0.4 },
+  mark: { position: 'absolute', bottom: 0, height: FOOT, justifyContent: 'center', paddingLeft: 3, borderLeftWidth: 1, borderLeftColor: 'rgba(242,240,236,0.25)' },
+  dim: { position: 'absolute', top: TOP, bottom: FOOT, backgroundColor: 'rgba(0,0,0,0.55)' },
+  frame: { position: 'absolute', top: TOP, bottom: FOOT, borderTopWidth: 2, borderBottomWidth: 2, borderColor: color.chalk },
+  played: { position: 'absolute', top: TOP + 2, bottom: FOOT + 2, backgroundColor: 'rgba(242,240,236,0.2)' },
   // REC red only while the camera rolls.
   recorded: { backgroundColor: 'rgba(255,71,87,0.34)' },
-  head: { position: 'absolute', top: 0, bottom: 0, width: 2, marginLeft: -1, backgroundColor: color.chalk },
-  grab: { position: 'absolute', top: 0, bottom: 0, width: 44, alignItems: 'center', justifyContent: 'center' },
+  head: { position: 'absolute', top: TOP, bottom: FOOT, width: 2, marginLeft: -1, backgroundColor: color.chalk },
+  grab: { position: 'absolute', top: TOP, bottom: FOOT, width: 44, alignItems: 'center', justifyContent: 'center' },
   grabOff: { opacity: 0.5 },
   bar: { width: 8, height: '100%', borderRadius: 4, backgroundColor: color.chalk },
-  bubble: { position: 'absolute', top: 6, width: 48, alignItems: 'center', paddingVertical: 2, borderRadius: radius.pill, backgroundColor: color.chalk },
+  bubble: { position: 'absolute', top: TOP + 4, width: 48, alignItems: 'center', paddingVertical: 2, borderRadius: radius.pill, backgroundColor: color.chalk },
   map: { height: 18, borderRadius: 4, overflow: 'hidden', backgroundColor: 'rgba(242,240,236,0.06)' },
   mapPart: { position: 'absolute', top: 0, bottom: 0, borderWidth: 1.5, borderColor: color.chalk, borderRadius: 3, backgroundColor: 'rgba(242,240,236,0.14)' },
   mapHead: { position: 'absolute', top: 0, bottom: 0, width: 2, marginLeft: -1, backgroundColor: color.chalk },
-  tabular: { fontVariant: ['tabular-nums'], fontSize: 9, letterSpacing: 0.2, paddingHorizontal: space.xs / 2 },
+  tabular: { fontVariant: ['tabular-nums'], fontSize: 10, lineHeight: FOOT - 1, letterSpacing: 0.2, paddingHorizontal: space.xs / 2 },
 });

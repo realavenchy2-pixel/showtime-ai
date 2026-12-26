@@ -48,3 +48,11 @@ export interface ImportedSong {
   /** A first guess at the song's layout, when the audio could be read. */
   sections?: Section[];
 }
+
+/** What's heard on a raw take: the song, lined up under it, or what the mic picked up in the room. */
+export type RawSound = 'song' | 'room';
+
+export interface RawTake {
+  blob: Blob;
+  extension: 'mp4' | 'mov';
+}

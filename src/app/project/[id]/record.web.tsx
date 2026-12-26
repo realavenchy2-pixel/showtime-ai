@@ -10,11 +10,10 @@ import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { friendFilms, moveLine } from '@/engine/crew';
-import { CAMERA_LOOKS, cameraLook, cssFilter } from '@/engine/cameraLooks';
+import { cssFilter } from '@/engine/cameraLooks';
 import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
-import { playShutter } from '@/lib/shutter';
-import type { Song } from '@/engine/types';
+import type { CameraLookId, Song } from '@/engine/types';
 import { stayAwake } from '@/lib/awake';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
@@ -84,6 +83,8 @@ export default function RecordScreen() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   /** The take the director is looking at, with what they thought of it on screen. */
   const [watched, setWatched] = useState<{ takeId: string; watching: boolean }>();
+  /** The camera going by on the dial. */
+  const [passing, setPassing] = useState<CameraLookId>();
 
   const window = useWindowDimensions();
   const song = project?.song;
@@ -470,13 +471,11 @@ export default function RecordScreen() {
         sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
         cue={friendFilms(project) && sceneIndex !== undefined && project.guides?.[sceneIndex] ? moveLine(project.guides[sceneIndex]) : undefined}
         takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
-        lookLabel={cameraLook(project.cameraLook).name}
-        onLook={() => {
-          const i = CAMERA_LOOKS.findIndex((l) => l.id === cameraLook(project.cameraLook).id);
-          const next = CAMERA_LOOKS[(i + 1) % CAMERA_LOOKS.length];
-          apply(project.id, (p) => setCameraLook(p, next.id));
-          haptic.select();
-          playShutter();
+        camera={{
+          value: project.cameraLook,
+          // The viewfinder turns with the dial; the project gets the one it stops on.
+          onPass: setPassing,
+          onPick: (id) => apply(project.id, (p) => setCameraLook(p, id)),
         }}
         viewfinder={pro.viewfinder}
         status={pro.status}
@@ -498,7 +497,7 @@ export default function RecordScreen() {
             // A selfie preview reads like a mirror; the saved take is not flipped.
             transform: facing === 'user' ? 'scaleX(-1)' : undefined,
             // The camera look, live. The take itself is saved ungraded.
-            filter: cssFilter(project.cameraLook),
+            filter: cssFilter(passing ?? project.cameraLook),
           }}
         />
       </RecorderChrome>

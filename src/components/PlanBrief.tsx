@@ -35,7 +35,7 @@ import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
 
 import { Button } from "./Button";
-import { CameraLookPicker } from "./CameraLookPicker";
+import { CameraLookPicker } from "./camera/CameraLookPicker";
 import { FormatPick } from "./FormatPick";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";

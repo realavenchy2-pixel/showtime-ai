@@ -1,4 +1,5 @@
 import { lookKey } from './broll';
+import { editFileName } from './edits';
 import { FX_PACKS } from './fx';
 import { needsUpscale } from './pricing';
 import { scenesOf } from './production';
@@ -121,9 +122,9 @@ export function partTitle(v: Pick<Version, 'part'>): string {
   return v.part === 'full' ? 'Full song' : 'Snippet';
 }
 
-/** "v2 · Full song" */
+/** What the artist called it, or "v2 · Full song". */
 export function versionTitle(v: Version): string {
-  return `v${v.n} · ${partTitle(v)}`;
+  return v.title ?? `v${v.n} · ${partTitle(v)}`;
 }
 
 /** "Keef, v2, full song": how the version reads anywhere outside the app. */
@@ -131,8 +132,7 @@ export function versionName(p: Project, v: Version): string {
   return `${p.title}, v${v.n}, ${partTitle(v).toLowerCase()}`;
 }
 
-/** "keef-v2-full-song": the start of every file name in a version, so files sort in order. */
-export function versionSlug(title: string, v: Pick<Version, 'n' | 'part'>): string {
-  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'showtime';
-  return `${slug}-v${v.n}-${v.part === 'full' ? 'full-song' : 'snippet'}`;
+/** The start of every file name in a version: "keef-v2-full-song", or "keef-the-one-for-ig" once it has a title. */
+export function versionSlug(title: string, v: Pick<Version, 'n' | 'part' | 'title'>): string {
+  return editFileName({ title }, v.title ?? `v${v.n} ${v.part === 'full' ? 'full song' : 'snippet'}`, '').replace(/\.$/, '');
 }

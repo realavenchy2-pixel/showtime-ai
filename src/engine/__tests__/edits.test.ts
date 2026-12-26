@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest';
+
+import { addTake, buildEdit, createProject, exportVideo, finishShooting, lockEdit, setAutonomy, settle, videoRange } from '../actions';
+import { settleAuto } from '../agent';
+import { lockPlan } from '../brief';
+import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, renameEdit, renameVersion, revealPlans } from '../edits';
+import { scenesOf } from '../production';
+import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
+import type { Project } from '../types';
+import { versionSlug, versionTitle } from '../versions';
+
+/** Shot where they are, one take that runs the whole snippet, cut, edited and exported. */
+function finished(): Project {
+  const song = withScenes({ ...songFromDemo(DEMO_TRACKS[0]), analyzed: true });
+  let p = setAutonomy(lockPlan(settle(createProject({ song, formats: ['9:16'] })), { brief: 'My garage, then the roof', length: 'snippet' }), 'ask');
+  p = addTake(p, { source: 'record', fromSec: 16, durationSec: 60, mediaId: 'take-1' });
+  p = settleAuto(finishShooting(p));
+  p = settle(buildEdit(p));
+  return settle(exportVideo(lockEdit(p)));
+}
+
+describe('titles', () => {
+  it('every clip gets one, no two the same, and they can call it what they want', () => {
+    let p = finished();
+    p = keepEdit(p, { kind: 'reveal', mediaId: 'm1', extension: 'mp4', seconds: 13 }, 1);
+    p = keepEdit(p, { kind: 'reveal', mediaId: 'm2', extension: 'mp4', seconds: 13 }, 2);
+    p = keepEdit(p, { kind: 'behind', mediaId: 'm3', extension: 'mp4', seconds: 15 }, 3);
+    expect(p.edits!.map((e) => e.title)).toEqual(['Raw to finished', 'Raw to finished 2', 'How we shot it']);
+    p = renameEdit(p, p.edits![1].id, '  App   promo\n ');
+    expect(p.edits![1].title).toBe('App promo');
+    // Emptied by accident: it keeps the one it had.
+    expect(renameEdit(p, p.edits![1].id, '   ')).toBe(p);
+    const after = dropEdit(p, p.edits![0].id);
+    expect(after.edits!.map((e) => e.title)).toEqual(['App promo', 'How we shot it']);
+    expect(droppedEdits(p, after)).toEqual(['m1']);
+    expect(droppedEdits(p, undefined)).toEqual(['m1', 'm2', 'm3']);
+  });
+
+  it('keeps the last dozen and says which files can go', () => {
+    let p = finished();
+    for (let i = 0; i < 14; i++) p = keepEdit(p, { kind: 'reveal', mediaId: `m${i}`, extension: 'mp4', seconds: 13 }, i);
+    expect(p.edits).toHaveLength(12);
+    expect(p.edits![0].mediaId).toBe('m2');
+  });
+
+  it('name the final edit and its files too, and clearing it goes back to the number', () => {
+    let p = finished();
+    const id = p.versions![0].id;
+    expect(versionTitle(p.versions![0])).toBe('v1 · Snippet');
+    p = renameVersion(p, id, 'The one for IG');
+    expect(versionTitle(p.versions![0])).toBe('The one for IG');
+    expect(versionSlug(p.title, p.versions![0])).toBe('out-the-mud-the-one-for-ig');
+    p = renameVersion(p, id, '');
+    expect(versionTitle(p.versions![0])).toBe('v1 · Snippet');
+    expect(versionSlug(p.title, p.versions![0])).toBe('out-the-mud-v1-snippet');
+  });
+
+  it('file names are plain, in any language, and never repeat the song', () => {
+    expect(editFileName({ title: "Ain't Me" }, 'Raw to finished', 'mp4')).toBe('aint-me-raw-to-finished.mp4');
+    expect(editFileName({ title: 'Keef' }, 'Keef promo!!', 'mp4')).toBe('keef-promo.mp4');
+    expect(editFileName({ title: 'Corazón' }, 'Versión 2 / final', 'mp4')).toBe('corazon-version-2-final.mp4');
+    expect(editFileName({ title: '???' }, '...', 'mp4')).toBe('showtime.mp4');
+    expect(cleanTitle('x'.repeat(200))).toHaveLength(60);
+  });
+
+  it('a raw take is called by its scene and take', () => {
+    const p = finished();
+    expect(rawTitle(p, { ...p.takes[0], scene: 1 })).toBe('Scene 2, take 0, raw');
+    const two: Project = { ...p, takes: [{ ...p.takes[0], id: 'a', scene: 1 }, { ...p.takes[0], id: 'b', scene: 0 }, { ...p.takes[0], id: 'c', scene: 1 }] };
+    expect(two.takes.map((t) => rawTitle(two, t))).toEqual(['Scene 2, take 1, raw', 'Scene 1, take 1, raw', 'Scene 2, take 2, raw']);
+    expect(rawTitle(p, { ...p.takes[0], scene: undefined, label: 'Wide take' })).toBe('Wide take, raw');
+  });
+});
+
+describe('raw to finished', () => {
+  const p = finished();
+  const bar = barSec(p.song!.bpm);
+  const onBar = (t: number) => Math.abs((t - p.song!.downbeatSec) / bar - Math.round((t - p.song!.downbeatSec) / bar));
+
+  it('waits for a finished video', () => {
+    expect(revealPlans({ ...p, versions: [] })).toEqual({});
+  });
+
+  it('flashes on a downbeat, out of a take that was rolling the whole way in', () => {
+    const { one } = revealPlans(p);
+    const range = videoRange(p);
+    expect(one!.raw).toHaveLength(1);
+    const [raw] = one!.raw;
+    expect(raw.takeId).toBe(p.takes[0].id);
+    expect(raw.start).toBe(one!.start);
+    expect(onBar(raw.end)).toBeLessThan(0.01);
+    expect(raw.end - raw.start).toBeGreaterThan(2);
+    expect(one!.start).toBeGreaterThanOrEqual(range.start - 0.01);
+    expect(one!.end).toBeLessThanOrEqual(range.end + 0.01);
+    // More of the finished video than of the raw.
+    expect(one!.end - raw.end).toBeGreaterThan(raw.end - raw.start);
+  });
+
+  it('lands where the background changes, when there is a switched part', () => {
+    const range = videoRange(p);
+    const from = range.start + (range.end - range.start) * 0.6;
+    const switched: Project = { ...p, shots: [{ ...({} as Project['shots'][number]), id: 's', takeId: p.takes[0].id, start: from, end: range.end, status: 'approved', renderUrl: 'https://files.test/s.mp4' }] };
+    expect(revealPlans(switched).one!.raw[0].end).toBeGreaterThanOrEqual(from - 0.01);
+  });
+
+  it('can do it at the top of every scene', () => {
+    const { each } = revealPlans(p);
+    const scenes = scenesOf(p);
+    expect(scenes.length).toBeGreaterThan(1);
+    expect(each!.raw).toHaveLength(scenes.length);
+    each!.raw.forEach((r, i) => {
+      expect(r.start).toBeCloseTo(Math.max(videoRange(p).start, scenes[i].section.start), 2);
+      expect(r.end - r.start).toBeGreaterThan(0.3);
+      expect(r.end - r.start).toBeLessThan((scenes[i].section.end - scenes[i].section.start) / 2);
+    });
+    expect(each!.end - each!.start).toBeLessThanOrEqual(45.01);
+  });
+
+  it('has nothing raw to show for a part no take covers', () => {
+    expect(revealPlans({ ...p, takes: [{ ...p.takes[0], mediaId: undefined }] })).toEqual({ one: undefined, each: undefined });
+  });
+});

@@ -12,10 +12,6 @@ import { mediaBlob } from './library';
 // finished video with the song. Upright, about fifteen seconds, made on this device. It says the
 // director is an AI in both halves, wherever it ends up.
 
-export function canShowBehind(): boolean {
-  return typeof VideoEncoder !== 'undefined' && typeof VideoDecoder !== 'undefined' && typeof AudioEncoder !== 'undefined';
-}
-
 /** Who called it, and where it was made, on the finished half. The call's half has the same on it already. */
 function credit(name: string) {
   return (g: CanvasRenderingContext2D, width: number, height: number): void => {

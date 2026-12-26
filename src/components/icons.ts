@@ -62,3 +62,5 @@ export { default as VideoOff } from 'lucide-react-native/icons/video-off';
 export { default as Volume2 } from 'lucide-react-native/icons/volume-2';
 export { default as Minimize2 } from 'lucide-react-native/icons/minimize-2';
 export { default as Keyboard } from 'lucide-react-native/icons/keyboard';
+export { default as Pencil } from 'lucide-react-native/icons/pencil';
+export { default as Trash } from 'lucide-react-native/icons/trash';

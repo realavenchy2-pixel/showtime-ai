@@ -5,11 +5,12 @@ import { StyleSheet, View } from 'react-native';
 import { Check, Monitor, Smartphone } from '@/components/icons';
 import { formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
+import { renameVersion } from '@/engine/edits';
 import { exportTotal, exportWords } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
-import { latestVersion } from '@/engine/versions';
+import { latestVersion, versionTitle } from '@/engine/versions';
 import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
 import { useExportPrice, useOwner } from '@/live/account';
 import { showPrice } from '@/live/prices';
@@ -25,9 +26,10 @@ import { PlayerView } from '../player/PlayerView';
 import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
-import { HowWeShotIt } from './HowWeShotIt';
+import { TitleField } from '../TitleField';
+import { ShootEdits } from './ShootEdits';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
-import { latestTitle, TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
+import { TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
 
 const FORMATS: { id: Format; title: string; detail: string }[] = [
   { id: '16:9', title: 'YouTube', detail: 'Wide, 16:9' },
@@ -134,11 +136,12 @@ export function ExportStage({ project }: { project: Project }) {
         <>
           {latest ? (
             <View style={stageStyles.block}>
-              <SectionTitle detail={latest.changes.length ? latest.changes.join('. ') : 'Tap one to save it or send it straight to an app.'}>{latestTitle(latest)}</SectionTitle>
+              <SectionTitle detail={latest.changes.length ? latest.changes.join('. ') : 'Tap one to save it or send it straight to an app.'}>Your video</SectionTitle>
+              <TitleField value={versionTitle(latest)} onChange={(title) => apply(project.id, (p) => renameVersion(p, latest.id, title))} label="Title of this video" />
               <VersionFiles project={project} version={latest} />
             </View>
           ) : null}
-          <HowWeShotIt project={project} />
+          <ShootEdits project={project} />
           {project.isSample ? null : <TouchUpCard project={project} />}
           <VersionsList project={project} skipLatest={!!latest} />
         </>
