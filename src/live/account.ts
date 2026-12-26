@@ -7,12 +7,15 @@ import { useApp } from '@/engine/store';
 import { isAsShot, switchedSeconds, videoCredits, type ExportPrice } from '@/engine/pricing';
 import type { Project, UpscaleLook } from '@/engine/types';
 
+import { keepWayBack, type WayBack } from '@/lib/paying';
+
 import {
   accountOptions,
   checkoutUrl,
   emailSignIn,
   getMe,
   googleSignIn,
+  paymentStatus,
   quoteVideo,
   portalUrl,
   sameOriginServer,
@@ -34,6 +37,8 @@ import { connectServer, forProject, paidOnServer, useServer } from './session';
 interface AccountState {
   /** `unknown` until the server has answered once. */
   status: 'unknown' | 'none' | 'out' | 'in';
+  /** There's no studio behind this copy of the app, so buying is pretend. Not the same as a studio that didn't answer. */
+  demo?: boolean;
   options?: AccountOptions;
   user?: AccountUser;
 }
@@ -53,7 +58,7 @@ function mirror(user: AccountUser): void {
 export async function refreshAccount(): Promise<AccountUser | undefined> {
   const url = server();
   if (!url) {
-    useAccount.setState({ status: 'none' });
+    useAccount.setState({ status: 'none', demo: true });
     return undefined;
   }
   try {
@@ -61,7 +66,7 @@ export async function refreshAccount(): Promise<AccountUser | undefined> {
     // Kept before anything else can fail: a session that ran out has to land on signed out, not on the demo.
     useAccount.setState({ options });
     if (!options.accounts) {
-      useAccount.setState({ status: 'none', options });
+      useAccount.setState({ status: 'none', demo: true, options });
       return undefined;
     }
     const session = savedSession();
@@ -127,30 +132,23 @@ function open(url: string): void {
   else void Linking.openURL(url);
 }
 
-const BEFORE = 'showtime:before-pay';
-
-/** Opens Stripe Checkout for a plan or a credit pack. */
-export async function buy(item: BuyItem): Promise<void> {
+/** Opens Stripe Checkout for a plan or a credit pack. `way`: where they were, to land back on it after. */
+export async function buy(item: BuyItem, way: WayBack = {}): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
   const { url } = await checkoutUrl({ url: need(), session }, item);
-  try {
-    // Checkout leaves the app: the page they come back to needs to know what "more" is.
-    sessionStorage.setItem(BEFORE, String(useAccount.getState().user?.credits ?? 0));
-  } catch {
-    // Without it the page they come back to goes by the first balance it reads.
-  }
+  keepWayBack(way);
   open(url);
 }
 
-/** The balance when they went to pay, on this tab. */
-export function balanceBeforePaying(): number | undefined {
-  try {
-    const raw = sessionStorage.getItem(BEFORE);
-    return raw === null ? undefined : Number(raw);
-  } catch {
-    return undefined;
-  }
+/** Asks the studio about a payment they just came back from. `ready`: its credits are on the account, and on every screen. */
+export async function checkPayment(id: string): Promise<{ paid: boolean; ready: boolean }> {
+  const session = savedSession();
+  if (!session) throw new StudioError('Sign in to see your payment.', 401, 'SIGN_IN');
+  const { paid, ready, user } = await paymentStatus({ url: need(), session }, id);
+  useAccount.setState((s) => ({ status: 'in', options: s.options, user }));
+  mirror(user);
+  return { paid, ready };
 }
 
 /** Opens the artist's Stripe billing page for their plan: cancel, change the card, see receipts. */
@@ -161,11 +159,14 @@ export async function manageBilling(): Promise<void> {
   open(url);
 }
 
-/** Payments are real here: the server takes them, so the paywall opens Stripe Checkout instead of the demo purchase. */
-export function paymentsLive(): boolean {
-  const s = useAccount.getState();
-  // The preview link keeps the demo's simulated purchases.
-  return !useApp.getState().preview && s.status !== 'none' && s.status !== 'unknown' && !!s.options?.payments;
+/**
+ * How buying works here. `live`: Stripe Checkout. `demo`: pretend, only in the preview link or a copy of
+ * the app with no studio. `closed`: the studio doesn't take payments yet. `asking`: it hasn't answered, so
+ * nothing can be bought, for real or pretend.
+ */
+export function useBuying(): 'live' | 'demo' | 'closed' | 'asking' {
+  const preview = useApp((s) => s.preview);
+  return useAccount((a) => (preview || a.demo ? 'demo' : a.options?.payments ? 'live' : a.options ? 'closed' : 'asking'));
 }
 
 /**

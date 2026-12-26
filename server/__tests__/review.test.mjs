@@ -231,12 +231,19 @@ describe('coming back from paying', () => {
     expect((await back(other.session, 'cs_test_1')).status).toBe(404);
     expect((await back(session, 'nonsense')).status).toBe(400);
   });
-  it('waits for the plan to start', async () => {
+  it('starts a plan once, whichever of the two hears about it first', async () => {
     const { session } = await google('a@example.com');
     const [me] = await db(`SELECT id FROM users`);
-    stripeSessions.cs_test_2 = { id: 'cs_test_2', mode: 'subscription', client_reference_id: me.id, metadata: { user_id: me.id, item: 'standard' }, invoice: 'in_1', payment_status: 'paid', status: 'complete' };
-    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: false });
-    await db(`INSERT INTO ledger (ref, user_id, delta, reason) VALUES ('stripe:in_1', $1, 2, 'plan')`, [me.id]);
-    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: true });
+    stripeSessions.cs_test_2 = { id: 'cs_test_2', mode: 'subscription', client_reference_id: me.id, metadata: { user_id: me.id, item: 'standard' }, invoice: 'in_1', customer: 'cus_1', payment_status: 'paid', status: 'complete' };
+    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: true, user: { credits: 2, plan: 'Standard' } });
+    expect(await back(session, 'cs_test_2')).toMatchObject({ user: { credits: 2 } });
+    // Cancelled since: the old receipt says it was paid, and the plan stays off.
+    await db(`UPDATE users SET plan = 'none'`);
+    const old = await back(session, 'cs_test_2');
+    expect(old.user.plan).toBeUndefined();
+    expect(old.user.credits).toBe(2);
+    // Paid with no invoice yet: the credits are on their way.
+    stripeSessions.cs_test_3 = { ...stripeSessions.cs_test_2, id: 'cs_test_3', invoice: null };
+    expect(await back(session, 'cs_test_3')).toMatchObject({ paid: true, ready: false });
   });
 });

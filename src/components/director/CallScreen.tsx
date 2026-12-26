@@ -17,6 +17,7 @@ import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
+import { paywallPath } from '@/lib/paying';
 import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setCamera, setMuted, setTyping, setView, startCall, stillTyping, typeInstead, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
@@ -238,7 +239,7 @@ function CallError({ name }: { name: string }) {
       {s.fix === 'signin' ? (
         <Button label="Sign in" onPress={() => leave(`/signin?next=${encodeURIComponent(`${back}?ring=1`)}`)} />
       ) : s.fix === 'credits' ? (
-        <Button label="Get credits" onPress={() => leave('/paywall')} />
+        <Button label="Get credits" onPress={() => leave(paywallPath(s.projectId ? { back } : {}))} />
       ) : s.fix === 'tomorrow' ? (
         <Button label={`Type to ${firstName(name)} instead`} onPress={() => (s.projectId ? leave(back) : dismissCall())} />
       ) : (

@@ -12,10 +12,13 @@ interface Props {
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** The other way to go, when it isn't just calling it off. */
+  otherLabel?: string;
+  onOther?: () => void;
 }
 
 /** In-app confirmation for choices that undo work, like going back to an earlier stage. */
-export function Dialog({ visible, title, body, confirmLabel, onConfirm, onCancel }: Props) {
+export function Dialog({ visible, title, body, confirmLabel, onConfirm, onCancel, otherLabel, onOther }: Props) {
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <View style={styles.scrim}>
@@ -26,6 +29,7 @@ export function Dialog({ visible, title, body, confirmLabel, onConfirm, onCancel
           </T>
           <View style={styles.actions}>
             <Button label={confirmLabel} onPress={onConfirm} />
+            {otherLabel && onOther ? <Button label={otherLabel} variant="secondary" onPress={onOther} /> : null}
             <Button label="Cancel" variant="quiet" onPress={onCancel} />
           </View>
         </View>

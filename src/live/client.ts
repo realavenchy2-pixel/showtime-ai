@@ -572,6 +572,11 @@ export function checkoutUrl(cfg: ServerConfig, item: BuyItem): Promise<{ url: st
   return call(cfg, 'POST', '/v1/billing/checkout', { item });
 }
 
+/** Back from checkout: whether that payment went through, and whether its credits are here. */
+export function paymentStatus(cfg: ServerConfig, id: string): Promise<{ paid: boolean; ready: boolean; user: AccountUser }> {
+  return call(cfg, 'GET', `/v1/billing/session?id=${encodeURIComponent(id)}`, undefined, 20000);
+}
+
 export function portalUrl(cfg: ServerConfig): Promise<{ url: string }> {
   return call(cfg, 'POST', '/v1/billing/portal', {});
 }

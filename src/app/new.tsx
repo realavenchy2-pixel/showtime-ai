@@ -20,6 +20,7 @@ import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
 import { lockQuickPlan } from '@/lib/quickLock';
 import { firstName } from '@/lib/names';
+import { openPaywall } from '@/lib/paying';
 import { shortOfCredits, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
 import { moveCallTo } from '@/live/call';
 import { useDirector } from '@/live/cast';
@@ -74,7 +75,7 @@ export default function NewVideoScreen() {
     if (shortOfCredits(latest)) {
       // The plan is filled in and waits: after buying, one tap locks it.
       showToast(`${priceLine(latest)}. Get credits and your plan is ready.`);
-      router.push('/paywall');
+      openPaywall({ back: `/project/${id}?go=1`, doing: 'plan' });
       return;
     }
     lockQuickPlan(id);

@@ -9,6 +9,7 @@ import { GoogleButton } from '@/components/GoogleButton';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
 import { firstName } from '@/lib/names';
+import { inApp } from '@/lib/paying';
 import { finishEmailSignIn, finishGoogleSignIn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
@@ -20,7 +21,8 @@ const NEXT = 'showtime:next';
 
 function remember(next: string | undefined) {
   try {
-    if (next?.startsWith('/')) localStorage.setItem(NEXT, next);
+    const to = inApp(next);
+    if (to) localStorage.setItem(NEXT, to);
   } catch {
     // Lands on home instead.
   }
@@ -30,7 +32,7 @@ function destination(): string {
   try {
     const next = localStorage.getItem(NEXT);
     localStorage.removeItem(NEXT);
-    return next?.startsWith('/') ? next : '/';
+    return inApp(next) ?? '/';
   } catch {
     return '/';
   }

@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 
 import { Check } from '@/components/icons';
 import { LoopVideo } from '@/components/LoopVideo';
@@ -7,14 +7,18 @@ import { HERO_WIPE_WIDE } from '@/lib/examples';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { Dialog } from '@/components/Dialog';
+import { SaveBanner, saveOriginals } from '@/components/SaveBanner';
 import { Press } from '@/components/Press';
 import { goBack, Header, Screen, SectionTitle } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { useApp, type PlanId } from '@/engine/store';
-import { buy, manageBilling, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { buy, manageBilling, refreshAccount, useAccount, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
 import type { BuyItem } from '@/live/client';
 import { haptic } from '@/lib/haptics';
+import { keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
+import { unsavedLine, useUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
 
 // The same items and prices the server sells (server/src/stripe.mjs). A credit covers a started minute
@@ -52,6 +56,9 @@ function packsFor(opens: string | undefined): { credits: number; item: BuyItem; 
 }
 
 export default function PaywallScreen() {
+  // What they were in the middle of: it's where they land after, whether they paid or backed out of it.
+  const asked = readWayBack(useLocalSearchParams<{ back?: string; doing?: string }>());
+  const [way] = useState(() => (asked.back ? asked : keptWayBack()));
   const plan = useApp((s) => s.plan);
   const opens = useSwitchOpens();
   const freeVideo = useFreeVideo();
@@ -61,20 +68,30 @@ export default function PaywallScreen() {
   const addCredits = useApp((s) => s.addCredits);
   const setPlan = useApp((s) => s.setPlan);
 
-  // Real payments when the server takes them: sign in, then Stripe Checkout. The demo's purchases are simulated.
-  const preview = useApp((s) => s.preview);
-  const live = useAccount((a) => !preview && a.status !== 'none' && a.status !== 'unknown' && !!a.options?.payments);
+  // Real payments when the studio takes them: sign in, then Stripe Checkout. Only the demo pretends.
+  const buying = useBuying();
+  const live = buying === 'live';
+  const shut = buying === 'closed' || buying === 'asking';
   const signedIn = useAccount((a) => a.status === 'in');
   const [busy, setBusy] = useState<BuyItem | 'manage' | null>(null);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (buying === 'asking') void refreshAccount().finally(() => setTries((n) => n + 1));
+  }, [buying]);
+  // Checkout leaves this page, and a take that's only in this tab wouldn't be here when they get back.
+  const loose = useUnsaved((s) => s.items);
+  const [leaving, setLeaving] = useState<BuyItem>();
 
-  const checkout = async (item: BuyItem) => {
+  const checkout = async (item: BuyItem, sure = false) => {
     if (!signedIn) {
-      router.push({ pathname: '/signin', params: { next: '/paywall' } });
+      router.push(`/signin?next=${encodeURIComponent(paywallPath(way))}` as never);
       return;
     }
+    if (loose.length && !sure) return setLeaving(item);
+    setLeaving(undefined);
     setBusy(item);
     try {
-      await buy(item);
+      await buy(item, way);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Checkout didn’t open. Try again.');
       setBusy(null);
@@ -99,11 +116,12 @@ export default function PaywallScreen() {
     addCredits(pack.credits);
     haptic.success();
     showToast(`${pack.credits} ${pack.credits === 1 ? 'credit' : 'credits'} added`);
-    goBack();
+    goBack(way.back);
   };
 
   return (
-    <Screen header={<Header title="Credits and plans" close />}>
+    <Screen header={<Header title="Credits and plans" close fallback={way.back} />}>
+      <SaveBanner inset />
       <Press onPress={() => router.push('/examples')} style={styles.preview} accessibilityLabel="Watch a real before and after, then see more examples">
         <LoopVideo source={HERO_WIPE_WIDE} style={StyleSheet.absoluteFill} />
         <View style={styles.previewCaption}>
@@ -138,8 +156,15 @@ export default function PaywallScreen() {
           ? signedIn
             ? 'Checkout is secure with Stripe. Plans renew monthly; cancel any time from your account.'
             : 'Sign in first, so your credits follow you to any device.'
-          : 'Demo prices. Purchases here are simulated, nothing is charged.'}
+          : buying === 'demo'
+            ? 'Demo prices. Purchases here are simulated, nothing is charged.'
+            : buying === 'closed'
+              ? "Buying credits isn't open yet."
+              : tries
+                ? "The studio didn't answer, so nothing can be bought right now. Check your connection."
+                : 'Getting the prices ready.'}
       </T>
+      {buying === 'asking' && tries ? <Button label="Try again" variant="secondary" onPress={() => void refreshAccount()} /> : null}
       {live && signedIn && plan !== 'Free trial' ? (
         <Button label={busy === 'manage' ? 'Opening…' : 'Manage subscription'} variant="secondary" onPress={() => void manage()} disabled={!!busy} />
       ) : null}
@@ -154,7 +179,7 @@ export default function PaywallScreen() {
                 {pack.note}
               </T>
             </View>
-            <Button label={busy === pack.item ? 'Opening…' : `Buy for ${pack.price}`} variant="secondary" onPress={() => buyPack(pack)} disabled={!!busy} />
+            <Button label={busy === pack.item ? 'Opening…' : `Buy for ${pack.price}`} variant="secondary" onPress={() => buyPack(pack)} disabled={!!busy || shut} />
           </View>
         ))}
       </View>
@@ -176,9 +201,9 @@ export default function PaywallScreen() {
                 addCredits(p.credits);
                 haptic.success();
                 showToast(`${p.id} plan started, ${p.credits} credits added`);
-                goBack();
+                goBack(way.back);
               }}
-              disabled={active || !!busy}
+              disabled={active || !!busy || shut}
               scaleTo={0.99}
               style={[styles.card, active && styles.cardActive]}
               accessibilityLabel={`${p.id} plan, ${p.price}${active ? ', current plan' : ''}`}>
@@ -200,6 +225,16 @@ export default function PaywallScreen() {
           );
         })}
       </View>
+      <Dialog
+        visible={!!leaving}
+        title="Save it before you go"
+        body={`${unsavedLine(loose)}, and paying opens another page. Save the original first, or it could be gone when you're back.`}
+        confirmLabel={loose.length === 1 ? 'Save original' : 'Save originals'}
+        onConfirm={() => void saveOriginals().then((safe) => safe && setLeaving(undefined))}
+        otherLabel="Pay without saving"
+        onOther={() => leaving && void checkout(leaving, true)}
+        onCancel={() => setLeaving(undefined)}
+      />
     </Screen>
   );
 }

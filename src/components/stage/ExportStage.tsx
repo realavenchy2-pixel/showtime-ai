@@ -15,6 +15,7 @@ import { useExportPrice, useOwner } from '@/live/account';
 import { showPrice } from '@/live/prices';
 import { useUpscaleLooks } from '@/live/session';
 import { haptic } from '@/lib/haptics';
+import { openPaywall } from '@/lib/paying';
 import { canExport, prepareExportAudio } from '@/media/exporter';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -81,7 +82,7 @@ export function ExportStage({ project }: { project: Project }) {
     // Before anything waits: wake the song's player while this is still the tap.
     const audio = onDevice ? prepareExportAudio(project.song) : undefined;
     const outcome = await runExport(project.id, audio);
-    if (outcome === 'needCredits') router.push('/paywall');
+    if (outcome === 'needCredits') openPaywall({ back: `/project/${project.id}/export`, doing: 'export' });
     if (outcome === 'needServer') router.push('/account');
     if (outcome === 'done') haptic.success();
   };
