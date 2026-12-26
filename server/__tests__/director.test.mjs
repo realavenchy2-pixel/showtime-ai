@@ -256,8 +256,31 @@ describe('the director on a call', () => {
     expect(sent.tools.map((t) => t.name)).toEqual(['write_plan', 'run_the_set', 'change_video']);
     // Nothing to roll yet: while they plan, the only thing it can call is the lock.
     expect(sent.tools[1].input_schema.properties.call.enum).toEqual(['lock_plan']);
-    expect(sent.messages[0].content.at(-1).text).toContain('Ask for one missing thing at a time');
+    expect(sent.messages[0].content.at(-1).text).toContain('one thing at a time, the way a friend asks');
+    expect(sent.messages[0].content.at(-1).text).toContain('Theirs first.');
     expect(cleanPlan({ setup: 'yacht', about: '  ' })).toBeUndefined();
+  });
+
+  it('opens on what they came for: the hook, the song it heard, or the song still playing', async () => {
+    const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Yo.']) });
+    const ask = async (input) => {
+      await listen(talk({ apiKey: 'ak', fetch }, input));
+      return { text: fetch.calls.at(-1).body.messages[0].content.at(-1).text, tools: fetch.calls.at(-1).body.tools };
+    };
+    const plan = { has: {}, stillToAsk: [], readyToLock: false };
+    const heard = await ask({ kind: 'open', project: { plan, song: { words: ['4s They said the roof was the limit'] }, songRead: { heard: true } } });
+    expect(heard.text).toContain('You listened to their song before you got on');
+    expect(heard.text).toContain('They said the roof was the limit');
+    // It never acts like it knows words it hasn't heard.
+    const listening = await ask({ kind: 'open', project: { plan, song: { listening: true } } });
+    expect(listening.text).toContain("haven't heard all of it");
+    expect(listening.text).not.toContain('You listened to their song before you got on');
+    const hook = await ask({ kind: 'open', project: { hook: true, onSet: { scene: 1, of: 1, step: 'phone' } } });
+    expect(hook.text).toContain('They want to shoot the hook right now');
+    expect(hook.text).toContain('one take of the part that hits');
+    const back = await ask({ kind: 'heard', project: { plan, songRead: { heard: true } } });
+    expect(back.text).toContain('when the headphones come off');
+    expect(back.tools).toBeUndefined();
   });
 
   it('runs the set: where to stand, the yes, the phone, roll it, next', async () => {

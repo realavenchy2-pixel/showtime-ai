@@ -42,8 +42,12 @@ export function nextStep(projectId: string): void {
     if (nextOnSet(p) === p) return;
     haptic.success();
     apply(projectId, nextOnSet);
-    // The shoot's over, so the video itself is what to look at while it's cut.
-    if (now.step === 'wrap') router.dismissTo(`/project/${projectId}`);
+    // The shoot's over, so the video itself is what to look at while it's cut. A hook's done already.
+    if (p.hook) {
+      setView('mini');
+      router.dismissTo(`/project/${projectId}`);
+      router.push(`/project/${projectId}/export`);
+    } else if (now.step === 'wrap') router.dismissTo(`/project/${projectId}`);
     return;
   }
   if (currentStage(p)?.id === 'looks' && !p.planApproved) {

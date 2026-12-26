@@ -148,7 +148,8 @@ export function makeFullSong(p: Project, target?: { start: number; end: number }
   for (const s of sections) if (!looks[s.id]) looks[s.id] = suggested[s.id];
 
   const whole = range.start < 0.05 && range.end > song.durationSec - 0.05;
-  next = { ...next, song: { ...song, sections }, looks, range: whole ? undefined : range, length: 'full', partPicked: true };
+  // A hook that grows is a whole video now, shot in scenes.
+  next = { ...next, song: { ...song, sections }, looks, range: whole ? undefined : range, length: 'full', partPicked: true, ...(p.hook ? { hook: undefined, format: { mode: 'music' as const } } : {}) };
 
   // Scene numbers moved: takes, locks, guides and library items follow their scene, not its number.
   const newScenes = scenesOf(next);

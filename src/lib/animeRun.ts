@@ -1,18 +1,20 @@
 import { router } from 'expo-router';
 
 import { relineAnime, startAnime } from '@/engine/anime';
+import { PRICE } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { Song } from '@/engine/types';
-import { refreshAccount, shortOfCredits } from '@/live/account';
+import { owed, refreshAccount } from '@/live/account';
 import { bringAnime, redoShot, redoTheHero, rewriteShot, writeStoryboard, type AnimeOutcome } from '@/live/anime';
 import type { ServerConfig } from '@/live/client';
-import { goLive, host, readSong, studioFor } from '@/live/session';
+import { goLive, host, studioFor } from '@/live/session';
 
 import { stayAwake } from './awake';
+import { hearSong } from './hear';
 import { openPaywall } from './paying';
 
-// The steps of an anime snippet as the artist's taps: each one runs on the studio with their credits, keeps
-// the screen on while it does, and sends them to sign in or to buy when that's what's missing.
+// The steps of an anime snippet as the artist's taps: each one runs on the studio on their account, keeps
+// the screen on while it does, and sends them to sign in or to pay when that's what's missing.
 
 const pageOf = (projectId: string) => `/project/${projectId}/anime`;
 
@@ -29,7 +31,7 @@ async function run(projectId: string, step: (cfg: ServerConfig) => Promise<Anime
   const sleep = stayAwake(`anime-${projectId}`);
   try {
     const outcome = await step(cfg);
-    if (outcome === 'needCredits') openPaywall({ back: pageOf(projectId), doing: 'anime' });
+    if (outcome === 'unpaid') openPaywall({ back: pageOf(projectId), doing: 'anime', due: PRICE.anime });
     if (outcome === 'signIn') toSignIn(projectId);
     return outcome;
   } finally {
@@ -41,11 +43,12 @@ async function run(projectId: string, step: (cfg: ServerConfig) => Promise<Anime
 
 export const writeAnime = (projectId: string) => run(projectId, (cfg) => writeStoryboard(host, cfg, projectId));
 
-/** Draws the hero and every shot. Short of credits, it says so before anything starts. */
+/** Draws the hero and every shot. Short of what it costs, it says so before anything starts. */
 export async function drawAnime(projectId: string): Promise<AnimeOutcome> {
-  if (shortOfCredits(useApp.getState().projects[projectId])) {
-    openPaywall({ back: pageOf(projectId), doing: 'anime' });
-    return 'needCredits';
+  const due = owed(useApp.getState().projects[projectId]);
+  if (due) {
+    openPaywall({ back: pageOf(projectId), doing: 'anime', due });
+    return 'unpaid';
   }
   return run(projectId, (cfg) => bringAnime(host, cfg, projectId, 'art'));
 }
@@ -60,10 +63,8 @@ export function newAnime(song: Song, input: { from?: number; seconds?: number } 
   const app = useApp.getState();
   const id = app.createProject({ song, formats: ['9:16'], path: 'vision', approveEachStep: false });
   app.apply(id, (p) => startAnime(p, input));
-  // Heard already for another video: the words and the feel carry over, so there's nothing to wait for.
-  const heard = Object.values(app.projects).find((p) => p.song?.audioId === song.audioId && p.songRead?.source === 'live');
-  if (heard) app.apply(id, (p) => relineAnime({ ...p, songRead: heard.songRead, song: { ...p.song!, lyrics: p.song!.lyrics.length ? p.song!.lyrics : heard.song!.lyrics } }));
   goLive(id);
-  readSong(id);
+  hearSong(id);
+  app.apply(id, relineAnime);
   return pageOf(id);
 }

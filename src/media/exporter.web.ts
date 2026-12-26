@@ -4,7 +4,7 @@ import type { Song } from '@/engine/types';
 import { audioContext, playPrimed, primeElement, songUrlNow } from './audio.web';
 import { Compositor } from './compositor.web';
 import type { Composition } from './composition';
-import { exportFrames } from './frameExport.web';
+import { canWriteFrames, exportFrames } from './frameExport.web';
 import { mediaBlob } from './library';
 import { frameSize, sourceUrls } from './player.web';
 import { recordingMime } from './recorder.web';
@@ -215,3 +215,6 @@ async function recordComposition(comp: Composition, songUrl: string, opts: Expor
     wait();
   });
 }
+
+/** Whether this browser can write a file this size frame by frame. */
+export const canWriteAt = (width: number, height: number): Promise<boolean> => canWriteFrames(width, height);

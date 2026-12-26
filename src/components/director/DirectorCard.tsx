@@ -17,7 +17,7 @@ import { useTalk } from './useTalk';
  * The director's face and one line from them, with the call a tap away. Goes wherever the director has
  * something to say. Tapping the face is how you change who you work with.
  */
-export function DirectorCard({ line, projectId, label, kicker }: { line: string; projectId?: string; label?: string; kicker?: string }) {
+export function DirectorCard({ line, projectId, label, kicker, quiet }: { line: string; projectId?: string; label?: string; kicker?: string; /** Just what they say: the way to talk to them is somewhere else on the screen. */ quiet?: boolean }) {
   const director = useDirector();
   const { can, onCall, talk } = useTalk();
   const [picking, setPicking] = useState(false);
@@ -31,7 +31,7 @@ export function DirectorCard({ line, projectId, label, kicker }: { line: string;
           {kicker ?? (director ? director.name : 'Your director')}
         </T>
         <T v="body">{line}</T>
-        {can && !onCall ? <Button label={label ?? `Talk to ${director ? firstName(director.name) : 'your director'}`} variant="secondary" icon={Video} onPress={() => talk(projectId)} style={styles.talk} /> : null}
+        {can && !onCall && !quiet ? <Button label={label ?? `Talk to ${director ? firstName(director.name) : 'your director'}`} variant="secondary" icon={Video} onPress={() => talk(projectId)} style={styles.talk} /> : null}
       </View>
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} projectId={projectId} />
     </View>

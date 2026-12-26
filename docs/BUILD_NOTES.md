@@ -17,7 +17,7 @@ Pipeline, 8 stages: `song → shoot → cut → looks → switch → broll → e
 
 - `src/engine/` pure project model and transitions (no UI). `agent.ts` is the autopilot and the command vocabulary the chat (and later Claude) uses. `fx.ts` builds effect cues on the beat grid. `switchx.ts` holds provider limits and costs.
 - `src/media/` real media: song analysis, take sync, recorder, player (WebGL compositor), export. Web first; native files are best-effort.
-- `server/` the key-holding API (Beeble, Claude, optional fal/OpenAI/Google). Not deployed yet.
+- `server/` the key-holding API (Beeble, Claude, optional fal/OpenAI/Google). Runs on Vercel next to the web app (`api/index.mjs`).
 - `scripts/make-demo-beats.py` synthesizes the three original demo beats in `assets/audio/`.
 
 ## Facts checked on 2026-11-13
@@ -172,7 +172,18 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
   - Not run on real keys yet. The first one on the live site is the real check
 - [x] Fixed, from the anime work: fal says a job that failed is `COMPLETED`, with the error beside it or a 4xx at the result's address. That was read as a lost connection, so cutaways, sounds, changed parts and bigger sizes that failed were waited on for ten minutes, their money wasn't let go and no backup ran (`falresult.mjs`)
 - [x] Pictures from OpenAI come back as JPEG. A PNG at that size is close to the 4.5 MB one Vercel answer can carry
-- [ ] Before the switch opens: `SPEND_PROJECT_USD` doesn't count switched footage (credits do). Look at the real cost of redos in the first week
+- [x] Pay as you go (Dec 26, 2026): dollars, no credits and no plans. `server/src/prices.mjs` and `src/engine/pricing.ts` hold the same prices. Limits follow the money: a video can cost 60% of what it sold for, the free one $4, and talking has room of its own. Older notes above that say credits are history (`users.credits` holds dollars now, converted once at 39 to 1)
+- [x] Shoot my hook (Dec 26, 2026, `engine/hook.ts`, `lib/hookRun.ts`): a song, one take of the part that hits, done. No plan, no board. Signed out it opens on the camera and they sign in to save it; signed in with talking on, the call comes first. The free one finishes by itself once the words are in
+  - The reveal (`takeReveal`, `components/director/Reveal`): the take plays back raw, a flash on the downbeat, then finished, before they decide to keep it
+  - Angles (`angles.ts`): one take is cut on the beat into wide, medium and close by cropping in, around the face the take review found. The same face is what other shapes crop to
+  - Light (`light.ts`, `useLight`): one line about the room's light before the take. It reads the room, never the person
+  - Shoot the next part (`setUpNext`) keeps the look, so a song turns into a week of posts
+- [x] Ready to post (`engine/posts.ts`, `media/posts.web.ts`, `components/stage/Posts`): raw to finished, run it back, how we shot it, and up to 6 upright reels chopped out of a full video, made on the device with one tap and part of the price
+- [x] "Directed by Nova" on the last second and a half (`lib/credit.ts`), with an address that opens on that director (`/[director]`). Always on the free one, a switch on paid ones
+- [x] The planning talk: the director has the song's words before the call (`song.words`), says a moment back, asks for theirs, then gives its own, and the storyboard comes up when they agree (`PLANNING`, `opening`, `heard` in `claude.mjs`)
+- [x] A take is written to the device while it rolls (`markRolling`, `savePart`), and one cut off by a dead tab is back when the app opens (`lib/rescue.web.ts`)
+- [x] Phones export 1080p up to a minute and a half where the browser can write frames (`deviceExportSize`); longer ones, or recording as it plays, stay 720p
+- [ ] Before the switch opens: the per-video limit doesn't count switched footage (its price covers it). Look at the real cost of redos in the first week
 - [ ] Payments are in Stripe's test mode. Live: swap `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for the live ones and add the live webhook at `https://www.showtimeai.app/api/v1/stripe/webhook` (with `www`: the bare domain redirects and Stripe doesn't follow it)
 - [ ] Google sign-in is in Testing, for listed accounts only. Publish it in Google Cloud once the terms and privacy pages are live
 - [ ] Anam is on the free plan: 30 minutes a month, 3-minute calls, one at a time, with a watermark. Explorer is the smallest that fits a beta

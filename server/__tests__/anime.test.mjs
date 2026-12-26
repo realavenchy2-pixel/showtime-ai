@@ -52,13 +52,13 @@ const call = (path, { method = 'POST', body, session, project = 'anime-1', owner
   app(
     new Request(`https://x.app/api${path}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(owner ? { 'x-showtime-key': 'owner-code' } : session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, 'x-showtime-anime': '1' },
+      headers: { 'content-type': 'application/json', ...(owner ? { 'x-showtime-key': 'owner-code' } : session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, 'x-showtime-kind': 'anime' },
       body: body ? JSON.stringify(body) : undefined,
     }),
   );
-const signIn = async (email, credits = 0) => {
+const signIn = async (email, balance = 0) => {
   const { session } = await (await call('/v1/auth/google', { body: { credential: email } })).json();
-  if (credits) await db(`UPDATE users SET credits = $1 WHERE email = $2`, [credits, email]);
+  if (balance) await db(`UPDATE users SET credits = $1 WHERE email = $2`, [balance, email]);
   return session;
 };
 const me = async (session) => (await (await call('/v1/me', { method: 'GET', session })).json()).user;
@@ -95,20 +95,22 @@ describe('the storyboard', () => {
   it('is free to see: nothing is charged and the free first video is still there', async () => {
     const session = await signIn('a@example.com');
     expect((await write(session)).status).toBe(200);
-    expect(await me(session)).toMatchObject({ credits: 0, freeVideo: true });
+    expect(await me(session)).toMatchObject({ balance: 0, freeVideo: true });
   });
 
-  it('somebody with nothing left still sees a few a day, and nothing else opens up for them', async () => {
+  it('somebody with nothing left still sees theirs before they pay, until their time with the director runs out', async () => {
     const session = await signIn('a@example.com');
     // Their free video's used and they've never paid.
     const [{ id }] = await db(`SELECT id FROM users WHERE email = 'a@example.com'`);
     await db(`INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free')`, [`free:${id}`, id]);
     expect((await me(session)).freeVideo).toBe(false);
     for (let i = 0; i < 8; i++) expect((await write(session)).status).toBe(200);
-    expect((await write(session)).status).toBe(402);
-    expect((await call('/v1/director', { session, body: { text: 'hi', project: {} } })).status).toBe(402);
     expect((await drawHero(session)).status).toBe(402);
     expect(drawn).toHaveLength(0);
+    await db(`UPDATE budgets SET usd = 4.95 WHERE key LIKE 'talk:%'`);
+    const res = await write(session);
+    expect(res.status).toBe(402);
+    expect((await res.json()).error).toMatchObject({ code: 'NO_BALANCE', message: expect.stringContaining('next video brings more') });
   });
 
   it("asked for twice by the same name, it's the one that was written", async () => {
@@ -154,24 +156,24 @@ describe('the storyboard', () => {
 });
 
 describe('the drawings', () => {
-  it('the first one takes half a credit, and nothing after it does', async () => {
-    const session = await signIn('a@example.com', 1);
-    expect(await (await call('/v1/quote', { session, body: { anime: true } })).json()).toMatchObject({ kind: null, due: 0.5, free: false });
+  it('the first one takes the price of an anime snippet, and nothing after it does', async () => {
+    const session = await signIn('a@example.com', 30);
+    expect(await (await call('/v1/quote', { session, body: { kind: 'anime' } })).json()).toMatchObject({ kind: null, due: 19, free: false });
     expect((await drawHero(session)).status).toBe(200);
-    expect((await me(session)).credits).toBe(0.5);
+    expect((await me(session)).balance).toBe(11);
     await Promise.all([1, 2, 3].map((n) => drawShot(session, n)));
     await move(session, 1);
     await call('/v1/videos/charge', { session, body: {} });
-    expect(await me(session)).toMatchObject({ credits: 0.5, freeVideo: true });
-    expect(await (await call('/v1/quote', { session, body: { anime: true } })).json()).toMatchObject({ kind: 'anime', due: 0 });
+    expect(await me(session)).toMatchObject({ balance: 11, freeVideo: true });
+    expect(await (await call('/v1/quote', { session, body: { kind: 'anime' } })).json()).toMatchObject({ kind: 'anime', due: 0 });
   });
 
-  it("the free first video isn't spent on it, and nothing is drawn without a credit", async () => {
-    const session = await signIn('a@example.com');
+  it("the free first video isn't spent on it, and nothing is drawn before it's paid for", async () => {
+    const session = await signIn('a@example.com', 18);
     const res = await drawHero(session);
     expect(res.status).toBe(402);
     expect(drawn).toHaveLength(0);
-    expect((await me(session)).freeVideo).toBe(true);
+    expect(await me(session)).toMatchObject({ balance: 18, freeVideo: true });
     // And nothing's left set aside for it.
     expect((await db(`SELECT coalesce(sum(usd), 0)::float AS s FROM budgets`))[0].s).toBe(0);
   });
@@ -231,14 +233,14 @@ describe('the motion', () => {
   });
 
   it('asked for twice, it runs once', async () => {
-    const session = await signIn('a@example.com', 1);
+    const session = await signIn('a@example.com', 19);
     const [a, b] = [await (await move(session, 1)).json(), await (await move(session, 1)).json()];
     expect(b.id).toBe(a.id);
     expect(moved).toHaveLength(1);
   });
 
   it('a shot that fails gives its money back, in words that name nobody', async () => {
-    const session = await signIn('a@example.com', 1);
+    const session = await signIn('a@example.com', 19);
     const out = await (await move(session, 1)).json();
     const held = async () => Number((await db(`SELECT usd FROM budgets WHERE key LIKE 'video:%'`))[0].usd);
     expect(await held()).toBeCloseTo(3 * 0.157, 3);
@@ -257,7 +259,7 @@ describe('the motion', () => {
   });
 
   it('a whole 30-second snippet fits in what one video can spend, with room to redo half of it', async () => {
-    const session = await signIn('a@example.com', 1);
+    const session = await signIn('a@example.com', 19);
     await drawHero(session);
     for (let n = 1; n <= 10; n++) {
       expect((await drawShot(session, n)).status).toBe(200);

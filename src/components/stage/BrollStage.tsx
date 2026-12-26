@@ -3,10 +3,12 @@ import { StyleSheet, TextInput, View } from 'react-native';
 
 import { Plus } from '@/components/icons';
 import { addBrollIdea, approveBroll, brollToMake, generateBroll, skipStage } from '@/engine/actions';
+import { nextActions } from '@/engine/director';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
+import { runAction } from '@/lib/useRunAction';
 import { color, radius, space, type } from '@/theme/tokens';
 
 import { Button } from '../Button';
@@ -30,6 +32,8 @@ export function BrollStage({ project }: { project: Project }) {
   const own = ideas.some((i) => i.keep && i.clipId && i.status === 'idea');
   const back = ideas.some((i) => i.status === 'clip');
   const current = status === 'current' || status === 'needs_you';
+  // Cutaways cost money to make, so an unpaid video waits here with its price on the button.
+  const pay = project.owes ? nextActions(project).primary : undefined;
 
   const add = () => {
     const shot = text.trim();
@@ -52,12 +56,21 @@ export function BrollStage({ project }: { project: Project }) {
           <Button label="Keep these clips" onPress={() => apply(project.id, approveBroll)} />
         ) : current ? (
           <>
-            <Button
-              label={toMake === 0 && own ? 'Use your clips' : toMake === 1 ? 'Generate 1 clip' : `Generate ${toMake} clips`}
-              disabled={toMake === 0 && !own}
-              onPress={() => apply(project.id, (p) => generateBroll(p))}
-            />
+            {pay?.run === 'payForBroll' ? (
+              <Button label={pay.label} onPress={() => runAction(project.id, pay)} />
+            ) : (
+              <Button
+                label={toMake === 0 && own ? 'Use your clips' : toMake === 1 ? 'Generate 1 clip' : `Generate ${toMake} clips`}
+                disabled={toMake === 0 && !own}
+                onPress={() => apply(project.id, (p) => generateBroll(p))}
+              />
+            )}
             {back ? null : <Button label="Skip b-roll" variant="quiet" onPress={() => apply(project.id, (p) => skipStage(p, 'broll'))} />}
+            {pay?.run === 'payForBroll' ? (
+              <T v="caption" c="ash" style={styles.center}>
+                {"That's the whole video. Skip them and you pay when you save it."}
+              </T>
+            ) : null}
           </>
         ) : (
           <WrappedNote text={project.backgrounds === 'real' ? 'These generate after the cut. Their spots are set now.' : 'These generate after the switch. Their spots are set now, so the switch skips those seconds.'} />
@@ -112,6 +125,7 @@ export function BrollStage({ project }: { project: Project }) {
 }
 
 const styles = StyleSheet.create({
+  center: { textAlign: 'center' },
   addRow: {
     flexDirection: 'row',
     gap: space.s,

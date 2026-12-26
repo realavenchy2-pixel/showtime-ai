@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { quickBrief } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
-import { shortOfCredits } from '@/live/account';
+import { owed } from '@/live/account';
 import { lockPlan } from '@/live/session';
 
 import { openPaywall } from './paying';
@@ -21,15 +21,16 @@ export function lockQuickPlan(projectId: string): void {
  */
 export function useQuickLock(go: string | undefined, project: Project | undefined): void {
   const id = project?.id;
-  const due = go === '1' && !!project && project.pipeline === 'live' && !!project.quickStart && !project.planApproved;
+  const ready = go === '1' && !!project && project.pipeline === 'live' && !!project.quickStart && !project.planApproved;
   useEffect(() => {
-    if (!due || !id) return;
+    if (!ready || !id) return;
     router.setParams({ go: undefined });
-    if (shortOfCredits(useApp.getState().projects[id])) {
-      // Back from paying, the plan is filled in and waits: new credits are never spent without a tap.
-      openPaywall({ back: `/project/${id}`, doing: 'plan' });
+    const due = owed(useApp.getState().projects[id]);
+    if (due) {
+      // Back from paying, the plan is filled in and waits: money is never spent without a tap.
+      openPaywall({ back: `/project/${id}`, doing: 'plan', due });
       return;
     }
     lockQuickPlan(id);
-  }, [due, id]);
+  }, [ready, id]);
 }

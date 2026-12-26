@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest';
+
+import { addTake, connectLive, createProject, finishJob, setTakeReview } from '../actions';
+import { runAgent, settleAuto } from '../agent';
+import { anglesOver, cutsAngles, setAngles } from '../angles';
+import { nextActions } from '../director';
+import { buildComposition } from '../../media/composition';
+import { HOOK_SECONDS, setUpHook, wrapHook } from '../hook';
+import { nextOnSet, onSet } from '../onSet';
+import { scenesOf } from '../production';
+import { songFromImport, withScenes } from '../samples';
+import { currentStage } from '../stages';
+import { summarize } from '../summary';
+import { makeFullSong, reshootScene, touchUpBroll } from '../touchup';
+import type { LiveCaps, Project } from '../types';
+
+const song = (bpm = 120, durationSec = 170) => {
+  const peaks = Array.from({ length: 170 }, (_, i) => (i >= 60 && i < 90 ? 1 : 0.4));
+  return withScenes(songFromImport({ audioId: 'a1', title: 'Broke', durationSec, bpm, downbeatSec: 0.5, peaks, sections: [] }, true));
+};
+const fresh = (bpm?: number) => createProject({ song: song(bpm), formats: ['9:16'], path: 'ai' });
+const hook = (opts?: Parameters<typeof setUpHook>[1], bpm?: number) => setUpHook(fresh(bpm), opts);
+
+function shoot(p: Project, over: { start?: number; end?: number } = {}): Project {
+  const range = p.range!;
+  const start = over.start ?? range.start;
+  const end = over.end ?? range.end + 0.6;
+  return addTake(p, { source: 'record', fromSec: start, durationSec: end - start, mediaOffsetSec: 0.3, fps: 24, width: 1080, height: 1920, mediaId: `take-${p.takes.length + 1}`, scene: 0 });
+}
+
+describe('shoot my hook', () => {
+  it('joins the live studio when they sign in to save it, once', () => {
+    const caps = { switch: false, switchSoon: 'early January', resolutions: [720], maxFrames: 240, maxRefs: 1, model: 'switchx', broll: [], references: false, director: true, songRead: true } as unknown as LiveCaps;
+    const kept = wrapHook(shoot(hook()));
+    expect(kept.pipeline).toBe('demo');
+    const joined = connectLive(kept, caps);
+    expect(joined.pipeline).toBe('live');
+    expect(joined.shots).toEqual(kept.shots);
+    expect(joined.shootLocked).toBe(true);
+  });
+
+  it('is planned on the spot: the part that hits, one scene, where they are, ready to roll', () => {
+    const p = hook();
+    expect(p.planApproved).toBe(true);
+    expect(p.backgrounds).toBe('real');
+    expect(p.range!.end - p.range!.start).toBeCloseTo(16, 1);
+    // The loud part of the song, from right on a downbeat.
+    expect(((p.range!.start - 0.5) / 2) % 1).toBeCloseTo(0, 6);
+    expect(p.range!.start).toBeGreaterThan(55);
+    expect(p.range!.start).toBeLessThan(75);
+    expect(scenesOf(p)).toHaveLength(1);
+    expect(p.guides).toHaveLength(1);
+    expect(p.guides![0]).toMatchObject({ framing: 'medium', angle: 'level', upright: true });
+    expect(currentStage(p)?.id).toBe('shoot');
+    // No storyboard, no spot to agree on first.
+    expect(onSet(p)).toMatchObject({ step: 'roll', scene: 0, of: 1, title: 'Where you are' });
+    expect(nextActions(p).primary).toEqual({ label: 'Shoot my hook', open: 'record' });
+    expect(summarize(p)).toMatchObject({ hook: true, onSet: { step: 'roll' } });
+  });
+
+  it('starts where they said, for as long as they said', () => {
+    const p = hook({ from: 20, seconds: HOOK_SECONDS[1] });
+    expect(p.range).toEqual({ start: 20.5, end: 50.5 });
+    expect(scenesOf(p)).toHaveLength(1);
+  });
+
+  it("isn't for a plan that's locked, or a song nobody's listened to", () => {
+    const p = hook();
+    expect(setUpHook(p)).toBe(p);
+    const raw = createProject({ song: { ...song(), analyzed: false }, formats: ['9:16'] });
+    expect(setUpHook(raw)).toBe(raw);
+  });
+
+  it('keeping the take is the whole video: cut, graded, nothing to wait for', () => {
+    const shot = shoot(hook());
+    expect(onSet(shot)?.step).toBe('check');
+    expect(nextActions(shot)).toMatchObject({ primary: { run: 'keepHook' }, secondary: { open: 'record' } });
+    const kept = nextOnSet(shot);
+    expect(kept.shootLocked).toBe(true);
+    expect(kept.job).toBeUndefined();
+    expect(currentStage(kept)?.id).toBe('export');
+    expect(kept.cut.segments.every((s) => s.takeId === shot.takes[0].id)).toBe(true);
+    expect(kept.cut.segments[0].start).toBeCloseTo(kept.range!.start, 2);
+    expect(kept.fx.effects.kineticLyrics).toBe(true);
+    // The director has nothing left to do by itself.
+    expect(runAgent(kept)).toBe(kept);
+    expect(nextActions(kept).primary).toEqual({ label: 'Export the video', open: 'export' });
+  });
+
+  it("there's nothing to keep without a take, and it's only kept once", () => {
+    const p = hook();
+    expect(wrapHook(p)).toBe(p);
+    const kept = wrapHook(shoot(p));
+    expect(wrapHook(kept)).toBe(kept);
+  });
+
+  it('run back twice, the one the director liked is the one in the video', () => {
+    let p = shoot(shoot(hook()));
+    p = setTakeReview(p, p.takes[0].id, { verdict: 'keep', note: 'That look at the end.' });
+    p = setTakeReview(p, p.takes[1].id, { verdict: 'again', note: 'You looked away.' });
+    expect(new Set(wrapHook(p).cut.segments.map((s) => s.takeId))).toEqual(new Set([p.takes[0].id]));
+  });
+
+  it('everything else is a touch-up away', () => {
+    const done = (p: Project): Project => {
+      const running: Project = { ...p, job: { id: 'j', stage: 'export', label: '', progress: 0, elapsedMs: 0, durationMs: 1, external: true } };
+      return finishJob(running);
+    };
+    const v1 = done(wrapHook(shoot(hook())));
+    expect(v1.versions).toHaveLength(1);
+    // Shot again: the same take-it-or-run-it-back, then a new version.
+    const again = shoot(reshootScene(v1, 0));
+    expect(onSet(again)?.step).toBe('check');
+    expect(currentStage(wrapHook(again))?.id).toBe('export');
+    // Cutaways get their page, with the director's ideas on it and none of them picked.
+    const broll = touchUpBroll(v1);
+    expect(broll.broll.ideas.length).toBeGreaterThan(0);
+    expect(broll.broll.ideas.every((i) => !i.keep)).toBe(true);
+    // The whole song is a video in scenes, with the hook's take still in it.
+    const full = makeFullSong(v1);
+    expect(full.hook).toBeUndefined();
+    expect(scenesOf(full).length).toBeGreaterThan(3);
+    expect(full.takes[0].scene).toBe(scenesOf(full).findIndex((s) => s.section.start === v1.range!.start));
+  });
+
+  it("cutaways made for it stay when it's shot again", () => {
+    let p = shoot(hook());
+    p = wrapHook(p);
+    p = touchUpBroll(p);
+    const [idea] = p.broll.ideas;
+    p = { ...p, broll: { approved: false, ideas: p.broll.ideas.map((i) => (i.id === idea.id ? { ...i, keep: true, status: 'clip' as const, mediaId: 'b1' } : i)) } };
+    const again = wrapHook(shoot({ ...reshootScene({ ...p, final: { builds: 1, locked: true } }, 0) }));
+    expect(again.broll.approved).toBe(true);
+    expect(again.broll.ideas.find((i) => i.id === idea.id)).toMatchObject({ keep: true, status: 'approved' });
+  });
+
+  it("a video that isn't one is shot the way it always was", () => {
+    const p = settleAuto(fresh());
+    expect(p.hook).toBeUndefined();
+    expect(p.planApproved).toBe(false);
+  });
+});
+
+describe('angles on one take', () => {
+  it('cuts on the downbeats, opens and closes on the whole frame, and misses nothing', () => {
+    const s = song(120);
+    const cuts = anglesOver(s, 60.5, 76.5);
+    expect(cuts[0]).toEqual({ start: 60.5, end: 64.5 });
+    expect(cuts[cuts.length - 1].crop).toBeUndefined();
+    expect(cuts[cuts.length - 1].end).toBe(76.5);
+    cuts.slice(1).forEach((c, i) => {
+      expect(c.start).toBe(cuts[i].end);
+      expect((c.start - s.downbeatSec) % 2).toBeCloseTo(0, 6);
+      // Two angles in a row are never the same one.
+      expect(c.crop?.zoom).not.toBe(cuts[i].crop?.zoom);
+    });
+    expect(cuts.some((c) => (c.crop?.zoom ?? 1) > 1.4)).toBe(true);
+  });
+
+  it('never flickers, at any tempo and from any moment', () => {
+    for (const bpm of [62, 78, 96, 120, 143, 168, 190]) {
+      for (const start of [10, 10.4, 11.13, 12.9]) {
+        for (const length of [4, 7.5, 15, 16.2, 30, 41]) {
+          const cuts = anglesOver(song(bpm), start, start + length);
+          expect(cuts[0].start).toBe(start);
+          expect(cuts[cuts.length - 1].end).toBeCloseTo(start + length, 6);
+          for (const c of cuts) expect(c.end - c.start).toBeGreaterThan(cuts.length > 1 ? 1 : 0);
+        }
+      }
+    }
+  });
+
+  it('leaves a short stretch alone, and centers on their face when the director saw where it is', () => {
+    expect(anglesOver(song(), 60, 63)).toEqual([{ start: 60, end: 63 }]);
+    const tight = anglesOver(song(), 60.5, 76.5, { x: 0.3, y: 0.2 }).find((c) => c.crop);
+    expect(tight!.crop).toMatchObject({ x: 0.3, y: 0.2 });
+  });
+
+  it('frames the whole shot around their face too, so another shape never crops them out', () => {
+    const p = shoot(hook());
+    const seen = setAngles(setTakeReview(p, p.takes[0].id, { verdict: 'keep', note: 'Good.', face: { x: 0.7, y: 0.3 } }), false);
+    const kept = wrapHook(seen);
+    expect(buildComposition(kept, { format: '1:1' })!.segments.filter((x) => x.kind === 'take').every((x) => x.crop?.zoom === 1 && x.crop.x === 0.7)).toBe(true);
+    expect(buildComposition(wrapHook(setAngles(p, false)))!.segments.some((x) => x.crop)).toBe(false);
+  });
+
+  it('is on for a hook, off for a live performance, and a switch in the edit', () => {
+    const p = hook();
+    expect(cutsAngles(p)).toBe(true);
+    expect(cutsAngles({ ...p, format: { mode: 'live' } })).toBe(false);
+    expect(cutsAngles(setAngles(p, false))).toBe(false);
+    const locked = wrapHook(shoot(p));
+    expect(setAngles(locked, false)).toBe(locked);
+  });
+});

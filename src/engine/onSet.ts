@@ -1,5 +1,6 @@
 import { finishShooting } from './actions';
 import { filmLine, friendFilms, moveLine } from './crew';
+import { wrapHook } from './hook';
 import { allScenesLocked, isRealLook, isSceneLocked, lockScene, nextScene, sceneName, scenesOf, type Scene } from './production';
 import { feet, FRAMING_NAME, heightWord, shotTitle } from './shots';
 import { currentStage } from './stages';
@@ -89,7 +90,8 @@ export function onSet(p: Project): OnSet | undefined {
   // A shot changed after a take moves the phone, so the phone gets set again before the next one.
   const moved = p.setUp?.scene === up.index && p.setUp.phone === false;
   const unpicked = !isRealLook(p, up.look) && !!up.look?.options?.length && !up.look.locationLocked;
-  const step: SetStep = boardIsNext(p) ? 'board' : unpicked ? 'background' : takes.length && !moved ? 'check' : !ok.spot ? 'spot' : !ok.phone ? 'phone' : 'roll';
+  // A hook is one take where they already are: it can roll from the first second.
+  const step: SetStep = p.hook ? (takes.length && !moved ? 'check' : 'roll') : boardIsNext(p) ? 'board' : unpicked ? 'background' : takes.length && !moved ? 'check' : !ok.spot ? 'spot' : !ok.phone ? 'phone' : 'roll';
   return {
     scene: up.index,
     of: scenes.length,
@@ -146,6 +148,8 @@ export function nextOnSet(p: Project): Project {
   const now = onSet(p);
   if (!now) return p;
   if (now.step === 'board') return markBoardSeen(p);
+  // Keeping a hook's take is the whole shoot, and the video.
+  if (p.hook) return wrapHook(p);
   if (now.step === 'wrap') return finishShooting(p);
   if (!ownTakes(p, now.scene).length || isSceneLocked(p, now.scene)) return p;
   return lockScene(p, now.scene);

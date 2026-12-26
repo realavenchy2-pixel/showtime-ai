@@ -25,7 +25,7 @@
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
-//   DELETE /v1/upscale/:id          stop it (one that hadn't started gives its credit back)
+//   DELETE /v1/upscale/:id          stop it (one that hadn't started gives its price back)
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
@@ -35,11 +35,13 @@
 //   POST /v1/auth/email             email a one-time sign-in link                                (public)
 //   POST /v1/auth/verify            trade the link's token for a session                         (public)
 //   POST /v1/auth/google            trade a Google ID token for a session                        (public)
-//   POST /v1/stripe/webhook         Stripe's events: the only way credits are added                (public, signed)
-//   GET  /v1/me                     the signed-in artist: email, plan, credits
+//   POST /v1/stripe/webhook         Stripe's events: the only way a balance goes up               (public, signed)
+//   GET  /v1/me                     the signed-in artist: email, balance, whether the free video is still there
 //   POST /v1/auth/signout           end this session
-//   POST /v1/billing/checkout       a Stripe Checkout page for a plan or a credit pack
-//   POST /v1/billing/portal         the artist's Stripe billing page for their plan
+//   POST /v1/billing/checkout       a Stripe Checkout page to add to their balance
+//   GET  /v1/billing/session        back from it: did that payment go through
+//   POST /v1/quote                  what a video costs right now, from the ledger
+//   POST /v1/videos/charge          charge a video made all on the device, as it exports
 //
 // The switch opens when SWITCH is "on" (and its key is set). Until then nothing can be charged for it and
 // the app says when it opens (SWITCH_WHEN, "early January"). Everything else runs live without it.
@@ -47,10 +49,10 @@
 // Who may call the rest (all of it signed in with `authorization: Bearer <session>` unless said):
 //   - testers and the owner with the access code (header `x-showtime-key`, SHOWTIME_APP_KEY)
 //   - the owner signed in with an email in OWNER_EMAILS: full access, never charged
-//   - an artist. The heavy steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named
-//     in `x-showtime-project` the first time: 1 credit, or half for a video shot where they are
-//     (`x-showtime-real: 1`, which then can't use the switch) or an anime snippet (`x-showtime-anime: 1`). The light steps (song read, director,
-//     downloads) need an account that has paid for something or still has the free video to make.
+//   - an artist. The heavy steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named in
+//     `x-showtime-project` the first time, for what `x-showtime-kind` says it is: a `hook`, a whole `video` shot
+//     where they are, an `anime` snippet, or `switched` into new places (prices.mjs). Only the last one can use
+//     the switch. The light steps (song read, director, takes, calls) come out of the time their account has.
 // With no access code and no database the server is open, for local development.
 
 import { neon } from '@neondatabase/serverless';
@@ -110,13 +112,11 @@ function allowedHost(url) {
 /** Routes anyone may call: health, sign-in and Stripe's webhook. */
 const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options']);
 /** Routes that only make sense for a signed-in artist. */
-const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal', '/v1/billing/session']);
+const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/session']);
 /** Steps that spend real money on a video: the first one charges it. */
 const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/, /^\/v1\/anime\/(draw|move)$/];
-/** What an artist with nothing left can still do for an anime snippet, a few times a day: have the song heard and see the storyboard. */
-const TASTES = { '/v1/anime/board': 8, '/v1/song/upload': 3, '/v1/song/read': 3 };
-/** Prices and the charge for a video made on the device: signed in, but no studio access needed to ask. */
-const QUOTE = new Set(['/v1/quote', '/v1/videos/charge']);
+/** What a video can be charged as (prices.mjs). */
+const KINDS = ['hook', 'video', 'anime', 'switched'];
 
 /** Of the paid steps, the ones a video shot where the artist is never uses. */
 const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/];
@@ -182,7 +182,7 @@ export function createApp(env, deps = {}) {
     return {
       'access-control-allow-origin': allow,
       'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-real, x-showtime-anime',
+      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-kind',
       'access-control-max-age': '86400',
       vary: 'origin',
     };
@@ -521,24 +521,24 @@ export function createApp(env, deps = {}) {
         if (method === 'GET' && path === '/v1/billing/session') return json(request, await need(billing, 'Payments').returned(account, url.searchParams.get('id')));
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
         if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(account, await body(request), appUrl(request, url)));
-        if (method === 'POST' && path === '/v1/billing/portal') return json(request, await need(billing, 'Payments').portal(account, appUrl(request, url)));
       }
 
       // An artist pays for a video the first time it spends real money, and only once the request
       // has been checked: each paid route calls pay() after validating its input, right before the
-      // provider. Checking on a job that already started costs nothing. The light steps need a paid
-      // account. The owner's access code is never charged.
+      // provider. Checking on a job that already started costs nothing. The owner is never charged.
       const projectId = request.headers.get('x-showtime-project');
-      // With the switch closed every video is shot where they are, whatever the app says: nobody can be
-      // charged the switched price for something that can't be switched.
-      const realVideo = !switchOn || request.headers.get('x-showtime-real') === '1';
-      const anime = request.headers.get('x-showtime-anime') === '1' || path.startsWith('/v1/anime/');
+      /**
+       * What this video is. With the switch closed none of them is a switched one, whatever the app says:
+       * nobody can be charged that price for something that can't be switched.
+       */
+      const kindFrom = (said) => (path.startsWith('/v1/anime/') ? 'anime' : !KINDS.includes(said) || (said === 'switched' && !switchOn) ? 'video' : said);
+      const kind = kindFrom(request.headers.get('x-showtime-kind'));
       let charge;
       const pay = async () => {
         if (!user) return undefined;
-        charge ??= await accounts.chargeVideo(user.id, projectId, realVideo, anime);
+        charge ??= await accounts.chargeVideo(user.id, projectId, kind);
         if (charge.kind !== 'video' && SWITCH_ONLY.some((re) => re.test(path)))
-          throw new ProviderError(anime ? 'An anime snippet has no switch.' : 'This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
+          throw new ProviderError(kind === 'anime' ? 'An anime snippet has no switch.' : 'This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
         return charge;
       };
       /**
@@ -546,14 +546,14 @@ export function createApp(env, deps = {}) {
        * app names its jobs, so a retry or a lost answer gets the job that's already running. `hold` says what
        * to set aside when it isn't the usual (the video's share, the artist's day and the studio's).
        */
-      const work = (kind, input, usd, start, hold = () => accounts.hold(user, projectId, usd)) => {
+      const work = (step, input, usd, start, hold = () => accounts.hold(user, projectId, usd, kind)) => {
         const run = async () => (await pay(), start());
         if (!accounts) return run();
         const id = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID();
-        return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? hold() : []), run);
+        return accounts.once(`${step}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? hold() : []), run);
       };
       /**
-       * The light steps count toward the artist's day and the studio's, not toward a video. A guess is set
+       * The light steps come out of the artist's time with their director, not out of a video. A guess is set
        * aside first; `took` puts what it really cost in its place, and nothing if it never came back.
        */
       const light = async (step) => ({ step, holds: user ? await accounts.hold(user, undefined, LIGHT_USD[step]) : [] });
@@ -588,22 +588,18 @@ export function createApp(env, deps = {}) {
           services: await checkup({ env, fetch: doFetch, face: avatar ? () => avatar.tryout() : undefined, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
         });
       }
-      if (user && path !== '/v1/capabilities' && !HEAVY.some((re) => re.test(path)) && !QUOTE.has(path) && !(await accounts.canUseStudio(user, projectId)) && !(anime && TASTES[path] && (await accounts.taste(user, path, TASTES[path])))) {
-        throw new ProviderError('Get credits to use the live studio.', 402, 'NO_CREDITS');
-      }
-
       // ---------- Prices: one quote, from the ledger, and the charge for a video made on the device ----------
       if (method === 'POST' && path === '/v1/quote') {
         if (!user) return json(request, { owner: true, due: 0 });
         const input = await body(request);
-        return json(request, await accounts.quote(user, projectId, { real: input.real === true, anime: input.anime === true, seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look, finished: input.finished }));
+        return json(request, await accounts.quote(user, projectId, { kind: kindFrom(input.kind), seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look, finished: input.finished }));
       }
       if (method === 'POST' && path === '/v1/videos/charge') {
         // A video with no paid step yet (shot where you are, all on the device) is charged as it
-        // exports: the free first one is used up here, once, or half a credit.
+        // exports. The free first one is used up here, once.
         if (!user) return json(request, { owner: true });
         const out = await pay();
-        return json(request, { ...out, credits: (await accounts.userBy('id', user.id))?.credits ?? undefined });
+        return json(request, { charged: out.charged, kind: out.kind, ...(out.free ? { free: true } : {}), balance: publicUser(await accounts.userBy('id', user.id)).balance });
       }
 
       if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? await accounts.describe(account) : undefined, admin });
@@ -629,9 +625,9 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         if (typeof input.sourceUri !== 'string') throw new ProviderError('A switch needs sourceUri.', 400);
         const b = needSwitch();
-        // Native 1080p switching is Premium's: it costs three times 720p at the provider.
+        // 720p for artists, which is what the price of a minute covers: 1080p costs three times as much to make.
         const asked = [720, 1080, 2160].includes(input.resolution) ? input.resolution : 720;
-        const resolution = user && user.plan !== 'Premium' ? Math.min(asked, 720) : asked;
+        const resolution = user ? Math.min(asked, 720) : asked;
         const idempotencyKey = String(input.idempotencyKey ?? crypto.randomUUID()).slice(0, 200);
         // Seconds of the video this shot covers: they count toward the video's switched minutes,
         // once per shot (a redo of the same shot counts nothing more).
@@ -641,8 +637,8 @@ export function createApp(env, deps = {}) {
         await pay();
         const took = user ? await accounts.chargeSwitch(user.id, projectId, seconds, input.meterKey ?? idempotencyKey, usd) : undefined;
         if (!user) await meter({ ref: `switchsec:owner:${projectId}:${input.meterKey ?? idempotencyKey}`, provider: 'switch', units: seconds, usd });
-        // New footage is paid for with credits. A redo is free to the artist and not to us, so it counts toward the day.
-        const set = user && !took?.counted ? await accounts.hold(user, undefined, usd) : [];
+        // New footage is paid for by the minute. A redo is free to the artist and not to us, so it comes out of what the video has.
+        const set = user && !took?.counted ? await accounts.hold(user, projectId, usd, kind) : [];
         try {
           const started = await b.startSwitch({
             sourceUri: input.sourceUri,
@@ -789,7 +785,7 @@ export function createApp(env, deps = {}) {
         if (seconds > MAX_FINISHED_SECONDS + 1) throw new ProviderError('1440p and 4K go up to ten minutes a file.', 413, 'TOO_LONG');
         const usd = seconds * UPSCALE_USD[detail ? 'detail' : 'clean'];
         const key = (input.jobId = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID());
-        // Every second of it is paid for, with credits or the plan's own minutes, so no limit holds it up.
+        // Every second of it is paid for, so no limit holds it up.
         const count = async () => {
           await pay();
           await accounts.countUpscale(user, projectId, { key, seconds, detail, usd });
@@ -864,7 +860,7 @@ export function createApp(env, deps = {}) {
         const brain = need(claude, 'The director');
         const out = await thinking('review', async () => review(brain, { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input) }));
         // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
-        return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}) });
+        return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}), ...(out.face ? { face: out.face } : {}) });
       }
 
       if (method === 'POST' && path === '/v1/director/live') {
@@ -883,7 +879,7 @@ export function createApp(env, deps = {}) {
             project: input.project && typeof input.project === 'object' ? input.project : undefined,
             history: Array.isArray(input.history) ? input.history : [],
             text: input.text,
-            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
+            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'heard', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
             tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
             persona: await personaFor(input),
             cues: input.cues === true,
@@ -930,10 +926,11 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/director/call') {
         const input = await body(request);
         const face = need(avatar, "The director's face");
-        // Face time is billed by the minute, so each artist gets a share a day. The owner has no limit.
-        // By the service's clock, not the browser's: what the last calls really ran.
+        // Face time is billed by the minute, so each artist gets a share a day, out of what they have in all. The
+        // owner has no limit. By the service's clock, not the browser's: what the last calls really ran.
         if (user) await accounts.settleFaces(user, (id) => face.ran(id));
-        const [left, longest = MAX_CALL_MINUTES] = await Promise.all([user ? accounts.faceMinutesLeft(user) : MAX_CALL_MINUTES, face.callMinutes()]);
+        const [{ minutes: left, spent }, longest = MAX_CALL_MINUTES] = await Promise.all([user ? accounts.faceMinutesLeft(user) : { minutes: MAX_CALL_MINUTES }, face.callMinutes()]);
+        if (left < 1 && spent) throw new ProviderError("That's all the camera time you have with your director for now. Your next video brings more.", 402, 'FACE_SPENT');
         if (left < 1) throw new ProviderError("That's all your face time for today. Your director's still in the chat, and back on camera tomorrow.", 429, 'FACE_LIMIT');
         const minutes = Math.min(MAX_CALL_MINUTES, longest, left);
         const callId = crypto.randomUUID();

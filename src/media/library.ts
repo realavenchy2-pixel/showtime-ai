@@ -61,3 +61,7 @@ export async function storeAgain(): Promise<number> {
 export async function saveToDevice(_blob: Blob, _filename: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
   throw new Error('Saving the finished video on this device arrives with the studio server. Export from the web app for now.');
 }
+
+export async function saveAllToDevice(_items: { blob: Blob; filename: string }[]): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  throw new Error('Saving the finished video on this device arrives with the studio server. Export from the web app for now.');
+}

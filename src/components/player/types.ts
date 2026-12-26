@@ -15,5 +15,7 @@ export interface PlayerProps {
   cue?: { time: number; key: number; play?: boolean; until?: number };
   /** Tallest the picture may get, for vertical formats on a phone. */
   maxHeight?: number;
+  /** Signed at the end, the way the file will be. */
+  credit?: { by: string; where: string };
   style?: StyleProp<ViewStyle>;
 }

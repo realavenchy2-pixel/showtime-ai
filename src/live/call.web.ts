@@ -150,6 +150,9 @@ let framedFor: string | undefined;
 /** The plan was locked already, so a lock from here on is this call's: the storyboard gets walked through. */
 let planned = false;
 let showBoard = false;
+/** They've said something about the song already, or it was heard before the call: finishing it is only news once. */
+let knowsSong = false;
+let justHeard = false;
 
 /** What to come back to after the recorder closes. */
 let resumeTo: Omit<CallOptions, 'resume'> | undefined;
@@ -575,10 +578,8 @@ function callIt(set: SetCall, projectId: string): void {
 /** The director's brain didn't answer. The call goes on with the built-in lines, or says why it can't. */
 async function stumble(mine: Line, err: unknown): Promise<void> {
   const code = err instanceof StudioError ? err.code : undefined;
-  if (code === 'NO_CREDITS' || code === 'SIGN_IN') {
-    fail(code === 'SIGN_IN' ? 'Sign in to keep talking to your director.' : 'Get credits to keep working with your director.', code === 'SIGN_IN' ? 'signin' : 'credits');
-    return;
-  }
+  if (code === 'SIGN_IN') return fail('Sign in to keep talking to your director.', 'signin');
+  if (code === 'NO_BALANCE') return fail("That's all the time you have with your director for now. Your next video brings more.", 'pay');
   const p = project();
   const say = async (text: string) => {
     const words = spoken(plainWords(stripCues(text)));
@@ -668,6 +669,11 @@ function next(): void {
     void speak('board');
     return;
   }
+  if (justHeard) {
+    justHeard = false;
+    void speak('heard');
+    return;
+  }
   // What they thought of a take is only worth saying while that take is still the question.
   const p = project();
   const lines = news.splice(0).filter((x) => !x.takeId || (!!p && verdictStands(p, x.takeId))).map((x) => x.text).slice(-3);
@@ -693,7 +699,12 @@ function collectNews(): void {
     told.add(m.id);
     news.push({ text: m.text.slice(0, 500), takeId: m.takeId });
   }
-  if (news.length || showBoard) next();
+  // They were listening to the song while the two of them talked, and it just ended.
+  if (!knowsSong && p.songRead?.source === 'live') {
+    knowsSong = true;
+    justHeard = !p.planApproved;
+  }
+  if (news.length || showBoard || justHeard) next();
   frameUp();
 }
 
@@ -814,7 +825,7 @@ function measure(stream: MediaStream): void {
 /** How they were talking, for the next call to pick up: off stays off. A browser with no mic is worked out again. */
 const manner = (s: CallState) => ({ muted: s.muted && !s.noMic, loud: s.loud, typing: s.typing && !s.noMic });
 
-function fail(message: string, fix?: 'signin' | 'credits' | 'tomorrow'): void {
+function fail(message: string, fix?: 'signin' | 'pay' | 'tomorrow'): void {
   const s = useCall.getState();
   teardown();
   useCall.setState({ ...IDLE, status: 'error', projectId: s.projectId, castId: s.castId, name: s.name, ...manner(s), view: 'full', error: message, fix });
@@ -902,7 +913,11 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   logFor = topic;
   logWith = them;
   nudged = false;
-  if (!input.resume) news = [];
+  if (!input.resume) {
+    news = [];
+    justHeard = false;
+    knowsSong = !!input.projectId && useApp.getState().projects[input.projectId]?.songRead?.source === 'live';
+  }
   planned = input.projectId ? !!useApp.getState().projects[input.projectId]?.planApproved : false;
   ready = new Promise((resolve) => (markReady = resolve));
   useCall.setState({ ...IDLE, status: 'connecting', view: input.view ?? 'full', projectId: input.projectId, castId: input.castId, facing: input.facing ?? 'user', muted: input.muted ?? false, loud: input.loud ?? false, typing: input.typing ?? false, clips: input.resume ? useCall.getState().clips : [] });
@@ -920,7 +935,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   if (got.status === 'rejected') {
     letGo();
     const err = got.reason as StudioError;
-    const fix = err?.code === 'SIGN_IN' ? 'signin' : err?.code === 'NO_CREDITS' ? 'credits' : err?.code === 'FACE_LIMIT' ? 'tomorrow' : undefined;
+    const fix = err?.code === 'SIGN_IN' ? 'signin' : err?.code === 'NO_BALANCE' || err?.code === 'FACE_SPENT' ? 'pay' : err?.code === 'FACE_LIMIT' ? 'tomorrow' : undefined;
     return fail(err instanceof Error && err.message ? plainWords(err.message) : 'Your director could not get on the call. Try again in a minute.', fix);
   }
   const own = inputs.status === 'fulfilled' ? inputs.value : {};

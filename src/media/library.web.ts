@@ -69,6 +69,60 @@ const write = (run: (store: IDBObjectStore) => void): Promise<boolean> =>
     run(t.objectStore(STORE));
   }, false);
 
+// ---------- A take while it's still rolling ----------
+
+// Every second of it goes to disk as it's written, so a phone that kills the tab mid-take can't lose it.
+const ROLLING = 'showtime:rolling';
+
+export interface Rolling {
+  key: string;
+  projectId: string;
+  scene?: number;
+  type: string;
+  width: number;
+  height: number;
+  fps: number;
+  /** Where the song was when the first frame was written. */
+  songAt: number;
+  /** Pieces on disk so far. */
+  parts: number;
+}
+
+export function markRolling(take: Rolling | undefined): void {
+  try {
+    if (take) localStorage.setItem(ROLLING, JSON.stringify(take));
+    else localStorage.removeItem(ROLLING);
+  } catch {
+    // Then it's only in this tab until it's saved, like before.
+  }
+}
+
+export function rollingTake(): Rolling | undefined {
+  try {
+    const x = JSON.parse(localStorage.getItem(ROLLING) ?? 'null') as Rolling | null;
+    return x?.key && x.projectId && x.parts > 0 ? x : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const savePart = (key: string, n: number, blob: Blob): Promise<boolean> => write((s) => s.put(blob, `rolling-${key}-${n}`));
+
+export async function readParts(take: Rolling): Promise<Blob | undefined> {
+  const parts: Blob[] = [];
+  for (let n = 0; n < take.parts; n++) {
+    const part = await read<Blob>(`rolling-${take.key}-${n}`);
+    if (!part) break;
+    parts.push(part);
+  }
+  return parts.length ? new Blob(parts, { type: take.type }) : undefined;
+}
+
+export const dropParts = (key: string, parts: number): Promise<boolean> =>
+  write((s) => {
+    for (let n = 0; n <= parts; n++) s.delete(`rolling-${key}-${n}`);
+  });
+
 let asked = false;
 /** Asks the browser not to clear this out by itself when space runs low. Firefox would stop and ask the artist, so not there. */
 function askToKeep(): void {
@@ -163,6 +217,34 @@ export async function saveToDevice(blob: Blob, filename: string): Promise<'share
       // Sharing files is blocked here: it downloads instead.
     }
   }
+  download(blob, filename);
+  return 'downloaded';
+}
+
+/**
+ * Several at once. A phone gets one share sheet with all of them, so one tap puts the lot in the camera roll;
+ * everywhere else they download one after the other.
+ */
+export async function saveAllToDevice(items: { blob: Blob; filename: string }[]): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const files = items.map((x) => new File([x.blob], x.filename, { type: x.blob.type }));
+  const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
+  if (nav.canShare?.({ files }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try {
+      await nav.share({ files });
+      return 'shared';
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return 'cancelled';
+    }
+  }
+  for (const x of items) {
+    download(x.blob, x.filename);
+    // A browser drops downloads that start on top of each other.
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  return 'downloaded';
+}
+
+function download(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -171,5 +253,4 @@ export async function saveToDevice(blob: Blob, filename: string): Promise<'share
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
-  return 'downloaded';
 }

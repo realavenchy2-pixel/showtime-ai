@@ -109,7 +109,7 @@ describe('the walkaround', () => {
     expect(composeBrief(p)).toContain('Real spots the director saw on the walkaround: Basement (Low ceiling, concrete walls; One warm lamp)');
     expect(summarize(p).scout).toMatchObject({ spots: [{ name: 'Basement' }, { name: 'Backyard' }] });
     expect(callOpener(p)).toMatch(/saw your spots/);
-    expect(callOpener(fresh())).toMatch(/Show me where you're at|Bring me the song/);
+    expect(callOpener(fresh())).toMatch(/What do you see when you hear it|Bring me the song/);
   });
 });
 

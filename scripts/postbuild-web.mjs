@@ -9,7 +9,7 @@ const base = (process.argv[3] ?? '').replace(/\/$/, '');
 const manifest = {
   name: 'Showtime AI',
   short_name: 'Showtime',
-  description: 'Record your verse with the song playing. Your director cuts, switches the world around you and builds the video.',
+  description: 'A director in your phone. Bring your song: your AI director hears it, sees your room, calls the take and cuts the video.',
   start_url: `${base}/`,
   scope: `${base}/`,
   display: 'standalone',
@@ -30,6 +30,11 @@ const head = `
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Showtime" />
     <meta name="description" content="${manifest.description}" />
+    <meta property="og:title" content="Showtime AI: a director in your phone" />
+    <meta property="og:description" content="Bring your song, do one take, post it tonight. Your first video is free." />
+    <meta property="og:image" content="https://www.showtimeai.app/icons/share.jpg" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="manifest" href="${base}/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="${base}/icons/icon-180.png" />
     <style>

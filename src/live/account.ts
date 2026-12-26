@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { exportCost } from '@/engine/actions';
 import { animeStarted } from '@/engine/anime';
 import { useApp } from '@/engine/store';
-import { ANIME_CREDITS, finishedSeconds, isAsShot, sizeCredits, switchedSeconds, videoCredits, type ExportPrice, type SizePrice } from '@/engine/pricing';
+import { finishedSeconds, kindOf, sizePrice, switchedSeconds, videoPrice, type ExportPrice, type SizePrice } from '@/engine/pricing';
 import type { Project, UpscaleLook } from '@/engine/types';
 
 import { keepWayBack, type WayBack } from '@/lib/paying';
@@ -18,7 +18,6 @@ import {
   googleSignIn,
   paymentStatus,
   quoteVideo,
-  portalUrl,
   sameOriginServer,
   savedSession,
   saveSession,
@@ -27,12 +26,12 @@ import {
   verifySignIn,
   type AccountOptions,
   type AccountUser,
-  type BuyItem,
+  type Payment,
   type Quote,
 } from './client';
 import { connectServer, forProject, paidOnServer, useServer } from './session';
 
-// The signed-in artist: their email, plan and credits, which live on the studio server. Signing in
+// The signed-in artist: their email and their balance, which live on the studio server. Signing in
 // is what turns the live studio on for an artist; signed out, the app runs as the demo.
 
 interface AccountState {
@@ -50,9 +49,9 @@ function server(): string | undefined {
   return sameOriginServer();
 }
 
-/** The artist's balance and plan, mirrored into the app so every screen shows the real numbers. */
+/** The artist's balance, mirrored into the app so every screen shows the real number. */
 function mirror(user: AccountUser): void {
-  useApp.setState({ credits: user.credits, plan: user.plan ?? 'Free trial' });
+  useApp.setState({ balance: user.balance });
 }
 
 /** Asks the server how sign-in works here and who's signed in. Call on start and after a payment. */
@@ -73,6 +72,7 @@ export async function refreshAccount(): Promise<AccountUser | undefined> {
     const session = savedSession();
     if (!session) {
       useAccount.setState({ status: 'out', options, user: undefined });
+      if (!useApp.getState().preview) useApp.setState({ balance: 0 });
       return undefined;
     }
     const { user } = await getMe({ url, session });
@@ -84,6 +84,7 @@ export async function refreshAccount(): Promise<AccountUser | undefined> {
     if (err instanceof StudioError && err.code === 'SIGN_IN') {
       saveSession(undefined);
       useAccount.setState((s) => ({ status: s.options?.accounts ? 'out' : 'none', user: undefined }));
+      if (!useApp.getState().preview) useApp.setState({ balance: 0 });
     } else if (useAccount.getState().status === 'unknown') useAccount.setState({ status: 'none' });
     return undefined;
   }
@@ -94,7 +95,7 @@ async function signedIn(result: { session: string; user: AccountUser }): Promise
   useAccount.setState({ status: 'in', user: result.user });
   useApp.setState({ seenWelcome: true, preview: false });
   mirror(result.user);
-  // The live studio, with this artist's credits.
+  // The live studio, on this artist's account.
   await connectServer();
   return result.user;
 }
@@ -123,7 +124,7 @@ export async function signOut(): Promise<void> {
   if (session && url) await signOutServer({ url, session }).catch(() => undefined);
   saveSession(undefined);
   useAccount.setState((s) => ({ status: s.options?.accounts ? 'out' : 'none', user: undefined }));
-  useApp.setState({ credits: 0, plan: 'Free trial' });
+  useApp.setState({ balance: 0 });
   await connectServer();
 }
 
@@ -133,16 +134,16 @@ function open(url: string): void {
   else void Linking.openURL(url);
 }
 
-/** Opens Stripe Checkout for a plan or a credit pack. `way`: where they were, to land back on it after. */
-export async function buy(item: BuyItem, way: WayBack = {}): Promise<void> {
+/** Opens Stripe Checkout for one payment. `way`: where they were, to land back on it after. */
+export async function pay(payment: Payment, way: WayBack = {}): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
-  const { url } = await checkoutUrl({ url: need(), session }, item);
+  const { url } = await checkoutUrl({ url: need(), session }, payment);
   keepWayBack(way);
   open(url);
 }
 
-/** Asks the studio about a payment they just came back from. `ready`: its credits are on the account, and on every screen. */
+/** Asks the studio about a payment they just came back from. `ready`: it's on their balance, and on every screen. */
 export async function checkPayment(id: string): Promise<{ paid: boolean; ready: boolean }> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in to see your payment.', 401, 'SIGN_IN');
@@ -150,14 +151,6 @@ export async function checkPayment(id: string): Promise<{ paid: boolean; ready: 
   useAccount.setState((s) => ({ status: 'in', options: s.options, user }));
   mirror(user);
   return { paid, ready };
-}
-
-/** Opens the artist's Stripe billing page for their plan: cancel, change the card, see receipts. */
-export async function manageBilling(): Promise<void> {
-  const session = savedSession();
-  if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
-  const { url } = await portalUrl({ url: need(), session });
-  open(url);
 }
 
 /**
@@ -171,21 +164,19 @@ export function useBuying(): 'live' | 'demo' | 'closed' | 'asking' {
 }
 
 /**
- * Before a live video's plan is locked: does the artist have the credits it will take? The owner's
- * access code and the demo never ask.
+ * What a signed-in artist would owe for this video if its paid work started now, when that's more than they
+ * have. 0 when they can go ahead: it's covered, it's the free one, or nobody's charged. A video shot where
+ * they are is paid for when it's saved, so it's never held up by this.
  */
-export function shortOfCredits(p: Project | undefined): boolean {
+export function owed(p: Project | undefined): number {
   const s = useServer.getState();
   const a = useAccount.getState();
-  if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return false;
-  // Never the free one, and paid for once: with its first drawing.
-  if (p.anime) return !animeStarted(p.anime) && a.user.credits < ANIME_CREDITS;
-  // The same price the server charges (pricing.ts): half shot where you are, or a credit a started
-  // minute of switched footage. The first video shot where you are is free.
-  // Not told yet whether it's still there: the studio decides when the work starts, and says so if it isn't.
-  const real = isAsShot(p);
-  if (real && a.user.freeVideo !== false) return false;
-  return a.user.credits < videoCredits(p);
+  if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return 0;
+  // Paid for once, with its first drawing.
+  const kind = kindOf(p);
+  if (kind === 'anime' ? animeStarted(p.anime!) : kind !== 'switched') return 0;
+  const price = videoPrice(p);
+  return a.user.balance < price ? price : 0;
 }
 
 /** An export's price, once it's known. `checking` while the studio works it out; `failed` when it couldn't say. */
@@ -205,24 +196,22 @@ export interface PriceNow {
  */
 export function useExportPrice(p: Project, upscale?: { factor: number; look: UpscaleLook }): PriceNow {
   const owner = useOwner();
-  const plan = useApp((s) => s.plan);
-  const credits = useApp((s) => s.credits);
+  const balance = useApp((s) => s.balance);
   const status = useServer((s) => s.status);
   const live = !owner && status === 'on' && paidOnServer(p);
-  const anime = !!p.anime;
-  const real = !anime && isAsShot(p);
+  const kind = kindOf(p);
   const seconds = Math.round(switchedSeconds(p));
   const [tries, setTries] = useState(0);
   const [answer, setAnswer] = useState<{ key: string; quote?: Quote }>();
   const { factor, look } = upscale ?? {};
   const finished = finishedSeconds(p);
   // The price follows the video's shapes and length, the size picked and the balance, not every change to the project.
-  const key = `${p.id}:${anime ? 'anime' : real}:${seconds}:${finished}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
+  const key = `${p.id}:${kind}:${seconds}:${finished}:${factor ?? ''}:${look ?? ''}:${balance}:${(p.versions ?? []).length}:${tries}`;
   useEffect(() => {
     const cfg = live ? forProject(useServer.getState().config, p) : undefined;
     if (!cfg) return;
     let on = true;
-    quoteVideo(cfg, { real, ...(anime ? { anime } : {}), seconds, factor, look, finished })
+    quoteVideo(cfg, { kind, seconds, factor, look, finished })
       .then((quote) => on && setAnswer({ key, quote }))
       .catch(() => on && setAnswer({ key }));
     return () => {
@@ -231,17 +220,17 @@ export function useExportPrice(p: Project, upscale?: { factor: number; look: Ups
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, key]);
   const again = () => setTries((n) => n + 1);
-  const sizes = owner ? { size: 0, detail: 0 } : sizeCredits(p, plan);
+  const sizes = owner ? { size: 0, detail: 0 } : sizePrice(p);
   if (owner) return { state: 'ready', price: { video: 0, extras: 0, free: false, paid: true }, sizes, again };
   if (!live) {
-    const extras = exportCost({ ...p, creditsPaid: videoCredits(p) }, plan);
-    const video = exportCost(p, plan) - extras;
-    return { state: 'ready', price: { video, extras, free: false, paid: !!p.creditsPaid }, sizes, again };
+    const extras = exportCost({ ...p, paid: videoPrice(p) });
+    const video = exportCost(p) - extras;
+    return { state: 'ready', price: { video, extras, free: false, paid: !!p.paid }, sizes, again };
   }
   if (answer?.key !== key) return { state: 'checking', sizes, again };
   const q = answer.quote;
   if (!q) return { state: 'failed', sizes, again };
-  return { state: 'ready', price: { video: q.due, extras: q.extras ?? 0, free: q.free, paid: q.paid > 0 }, sizes: { size: q.size ?? sizes.size, detail: q.detail ?? sizes.detail }, again };
+  return { state: 'ready', price: { video: q.due, extras: q.extras, free: q.free, paid: q.paid > 0 }, sizes: { size: q.size, detail: q.detail }, again };
 }
 
 /**

@@ -3,6 +3,7 @@ import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
 import { currentStage, stageStatus } from './stages';
 import { boardIsNext } from './storyboard';
+import { usd, videoPrice } from './pricing';
 import { SWITCHX } from './switchx';
 import type { AttachmentKind, Project, StageId, Take } from './types';
 import { latestVersion } from './versions';
@@ -11,7 +12,7 @@ import { latestVersion } from './versions';
 // one big button is. With the studio server connected Claude writes the chat replies; these
 // lines stay the same either way so the app reads the same in demo mode.
 
-export type RunCommand = 'finishShooting' | 'approvePlan' | 'makePlates' | 'startSwitch' | 'generateBroll' | 'buildEdit' | 'lockEdit' | 'skip';
+export type RunCommand = 'finishShooting' | 'keepHook' | 'approvePlan' | 'makePlates' | 'startSwitch' | 'generateBroll' | 'payForBroll' | 'buildEdit' | 'lockEdit' | 'skip';
 
 export interface NextAction {
   label: string;
@@ -43,6 +44,8 @@ export function nextActions(p: Project): ActionSet {
       return { primary: { label: 'Pick your song', open: 'song' } };
     case 'shoot': {
       const n = p.takes.length;
+      // One take is the whole video: shoot it, then keep it.
+      if (p.hook) return n ? { primary: { label: 'Keep it and finish', run: 'keepHook' }, secondary: { label: 'Run it back', open: 'record' } } : { primary: { label: 'Shoot my hook', open: 'record' } };
       // Scene by scene: the next scene to shoot is the one thing to do.
       if (p.guides?.length) {
         // The whole shoot at a glance comes before the first scene, once.
@@ -75,6 +78,8 @@ export function nextActions(p: Project): ActionSet {
       const n = p.broll.ideas.filter((i) => i.keep && i.status === 'idea' && i.at !== undefined && !i.clipId).length;
       // New ideas get made before the clips that are back get reviewed, so nothing new is dropped.
       if (status === 'needs_you' && n === 0) return { primary: { label: 'Review b-roll', open: 'broll' } };
+      // They wait on the price of the video, so the button says it.
+      if (p.owes && n) return { primary: { label: `Make ${n === 1 ? 'the cutaway' : `${n} cutaways`}, ${usd(videoPrice(p))}`, run: 'payForBroll' }, secondary: { label: 'Skip the cutaways', run: 'skip' } };
       return {
         primary: n ? { label: n === 1 ? 'Generate 1 clip' : `Generate ${n} clips`, run: 'generateBroll' } : { label: 'Pick b-roll', open: 'broll' },
         secondary: { label: 'Skip b-roll', run: 'skip' },
@@ -216,13 +221,17 @@ export function callOpener(p: Project, typed = false): string {
       return "I'm here. Bring me the song and tell me where it posts.";
     case 'looks':
       if (!p.planApproved) {
-        if (typed) return 'A few questions and I lay out your whole shoot, scene by scene.';
+        const heard = p.songRead?.source === 'live';
+        if (typed) return `${heard ? 'I listened to it. ' : ''}A few questions and I lay out your whole shoot, scene by scene.`;
         return p.scout
           ? "I saw your spots. Tell me what you're feeling and we'll lock the plan."
-          : "Talk to me. What do you see when you hear it? Show me where you're at and we'll plan it right here.";
+          : heard
+            ? "I listened to it. Tell me what you see when you hear it, then I'll tell you mine."
+            : "Talk to me. What do you see when you hear it? Tell me yours, then I'll tell you mine.";
       }
       return "Plan's locked. Let's lock the backgrounds and get you on camera.";
     case 'shoot': {
+      if (p.hook) return p.takes.length ? 'We keeping that one, or running it back?' : "Let me look at you. Get your face in the light, then say roll it.";
       if (boardIsNext(p)) return 'Your storyboard is ready. Look it over and tell me when you want to shoot.';
       const next = nextScene(p);
       return next ? `Scene ${next.index + 1} is up. Run it and I'll tell you if we got it.` : "That's every scene. Say the word and I'll cut it.";
@@ -232,7 +241,7 @@ export function callOpener(p: Project, typed = false): string {
     case 'switch':
       return "Your scenes are going into their new worlds. I'll flag anything that needs a second look.";
     case 'broll':
-      return 'B-roll time. Tell me any shots you want and I make them.';
+      return p.owes ? 'Your cut is done. Want the cutaways on it, or are we skipping them?' : 'B-roll time. Tell me any shots you want and I make them.';
     case 'edit':
       return "The edit's next. Tell me what to change, harder or cleaner.";
     case 'export':

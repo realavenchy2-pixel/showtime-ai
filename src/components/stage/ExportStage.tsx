@@ -1,24 +1,31 @@
 import { router } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { Check, Monitor, Smartphone } from '@/components/icons';
-import { formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
+import { Check, ChevronRight, Monitor, Smartphone } from '@/components/icons';
+import { setCredit, setExportFormats, setResolution, setUpscaler, videoRange } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { renameVersion } from '@/engine/edits';
-import { exportTotal, exportWords } from '@/engine/pricing';
+import { nextPart } from '@/engine/hook';
+import { exportTotal, exportWords, PRICE, usd } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
 import { latestVersion, versionTitle } from '@/engine/versions';
-import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
-import { useAnimeOn, useExportPrice, useOwner } from '@/live/account';
+import { cancelExport, deliveredDimensions, deviceExportSize, runExport, runs, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
+import { useAccount, useAnimeOn, useExportPrice, useNeedsAccount, useOwner } from '@/live/account';
+import { useDirector } from '@/live/cast';
 import { showPrice } from '@/live/prices';
-import { useUpscaleLooks } from '@/live/session';
+import { paidOnServer, useServer, useUpscaleLooks } from '@/live/session';
 import { newAnime } from '@/lib/animeRun';
+import { directorCredit } from '@/lib/credit';
+import { hearSong } from '@/lib/hear';
+import { goShoot, nextHook } from '@/lib/hookRun';
+import { firstName } from '@/lib/names';
 import { haptic } from '@/lib/haptics';
 import { openPaywall } from '@/lib/paying';
 import { canExport, prepareExportAudio } from '@/media/exporter';
+import { canMakeClips } from '@/media/reveal';
 import { color, radius, space } from '@/theme/tokens';
 
 import { AnimeCard } from '../anime/AnimeCard';
@@ -29,6 +36,9 @@ import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
 import { TitleField } from '../TitleField';
+import { Toggle } from '../Toggle';
+import { useTalk } from '../director/useTalk';
+import { Posts } from './Posts';
 import { ShootEdits } from './ShootEdits';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
 import { TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
@@ -43,7 +53,7 @@ const FORMATS: { id: Format; title: string; detail: string }[] = [
 /** Stage 8: pick where it posts and how sharp, render, and save the files. */
 export function ExportStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
-  const credits = useApp((s) => s.credits);
+  const balance = useApp((s) => s.balance);
   const { height } = useWindowDimensions();
   const status = stageStatus(project, 'export');
   const state = project.exportState;
@@ -54,21 +64,28 @@ export function ExportStage({ project }: { project: Project }) {
   // 1440p and 4K come from Topaz on the studio server. Without one they can't be picked.
   const blocked = (resolution: Resolution) => onDevice && upscalesOnServer(resolution) && !canUpscale;
   const upscaling = onDevice && upscalesOnServer(state.resolution) && canUpscale;
-  const phoneSize = deviceExportSize() < 1920;
+  const phoneSize = deviceExportSize(runs(project)) < 1920;
   const owner = useOwner();
   const anime = useAnimeOn() && !project.isSample && !!project.song;
   const latest = latestVersion(project);
   // One price, all of it, for the button, the line above it and what the director says.
-  const price = useExportPrice(project, upscaling ? { factor: upscaleFactor(state.resolution), look: state.upscaler ?? 'clean' } : undefined);
+  const price = useExportPrice(project, upscaling ? { factor: upscaleFactor(state.resolution, runs(project)), look: state.upscaler ?? 'clean' } : undefined);
   const words = price.price && exportWords(price.price, { version: latest ? latest.n + 1 : 1, picked: `${state.resolution}${state.upscaler === 'detail' ? ' with max detail' : ''}` });
   const due = price.price ? exportTotal(price.price) : undefined;
   const note = words?.note;
   useEffect(() => showPrice(project.id, price.price, note));
-  // What a bigger size, and max detail on top of it, add for this video on this plan.
+  // What a bigger size, and max detail on top of it, add for this video.
   const { size: sizeExtra, detail: detailExtra } = price.sizes;
-  const plusCredits = (n: number) => `+${formatCredits(n)}`;
-  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Needs the studio server' : sizeExtra > 0 ? plusCredits(sizeExtra) : 'Included');
+  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? (needsAccount ? 'Sign in first' : 'Needs the studio server') : sizeExtra > 0 ? `+${usd(sizeExtra)}` : 'Included');
   const editable = !state.done && !project.job && project.final.locked;
+  const needsAccount = useNeedsAccount() && !project.isSample;
+  const director = useDirector();
+  const name = director ? firstName(director.name) : 'your director';
+  // Signed at the end, always on the free one. `director` is what makes it change when they pick somebody else.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const signed = useMemo(() => directorCredit(), [director]);
+  const keepsCredit = !!price.price?.free;
+  const credit = state.noCredit && !keepsCredit ? undefined : signed;
 
   const shotFor = project.formats[0];
   const toggle = (format: Format) => {
@@ -80,20 +97,54 @@ export function ExportStage({ project }: { project: Project }) {
   };
 
   const start = async () => {
-    // Short for the size they picked: say so now, not after minutes of rendering.
-    if (due && due > credits) return openPaywall({ back: `/project/${project.id}/export`, doing: 'export' });
+    // Short of what it costs: say so now, not after minutes of rendering.
+    const payFor = () => openPaywall({ back: `/project/${project.id}/export`, doing: 'export', due });
+    if (due && due > balance) return payFor();
     // Before anything waits: wake the song's player while this is still the tap.
     const audio = onDevice ? prepareExportAudio(project.song) : undefined;
     const outcome = await runExport(project.id, audio);
-    if (outcome === 'needCredits') openPaywall({ back: `/project/${project.id}/export`, doing: 'export' });
+    if (outcome === 'unpaid') payFor();
     if (outcome === 'needServer') router.push('/account');
     if (outcome === 'done') haptic.success();
   };
 
+  // A free hook finishes by itself: they kept the take, so there's nothing left to ask. It waits a moment for
+  // the words to be heard, and only where the file can be written without a tap.
+  const [quiet, setQuiet] = useState(false);
+  useEffect(() => {
+    let on = true;
+    void canMakeClips().then((yes) => on && setQuiet(yes));
+    return () => {
+      on = false;
+    };
+  }, []);
+  const [late, setLate] = useState(false);
+  const hearing = !!project.hook && project.songReadState === 'reading' && !late;
+  useEffect(() => {
+    if (!hearing) return;
+    const timer = setTimeout(() => setLate(true), WORDS_MS);
+    return () => clearTimeout(timer);
+  }, [hearing]);
+  // Shot before they signed in: nobody has heard the song yet. The words belong on it, so that's first.
+  const open = useServer((x) => x.status === 'on');
+  const noAccounts = useAccount((a) => a.status === 'none');
+  const joined = noAccounts || (open && (owner || paidOnServer(project)));
+  useEffect(() => {
+    if (project.hook && !latest && joined) hearSong(project.id);
+  }, [project.hook, project.id, latest, joined]);
+  const byItself = !!project.hook && joined && editable && !latest && quiet && !needsAccount && due === 0;
+  const went = useRef(false);
+  const go = useEffectEvent(() => void start());
+  useEffect(() => {
+    if (!byItself || hearing || went.current) return;
+    went.current = true;
+    go();
+  }, [byItself, hearing]);
+
   const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : (words?.button ?? (price.state === 'failed' ? 'Check the price again' : 'Checking the price'));
   // Crop, exact size, length and price together, right above the button.
   const main = state.formats[0];
-  const dims = main ? deliveredDimensions(main, state.resolution) : undefined;
+  const dims = main ? deliveredDimensions(main, state.resolution, runs(project)) : undefined;
   const range = project.range ?? { start: 0, end: project.song?.durationSec ?? 0 };
   const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)}${owner || !words ? '' : ` · ${words.due}`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
   // The balance only matters when something's due.
@@ -101,7 +152,7 @@ export function ExportStage({ project }: { project: Project }) {
     ? 'Your studio: nothing is charged.'
     : price.state === 'failed'
       ? "The studio didn't answer, so the price isn't in yet. Nothing was charged."
-      : [note, due ? `You have ${formatCredits(credits)}.` : ''].filter(Boolean).join(' ');
+      : [note, due && balance ? `You have ${usd(balance)}.` : ''].filter(Boolean).join(' ');
 
   return (
     <StageScreen
@@ -115,7 +166,16 @@ export function ExportStage({ project }: { project: Project }) {
           </>
         ) : state.done ? (
           <WrappedNote text={`${latest ? `v${latest.n} is exported.` : 'Exported.'} Touch it up below, or tap Export on the slate to render it again in other sizes.`} />
-        ) : status === 'locked' ? null : (
+        ) : status === 'locked' ? null : needsAccount ? (
+          <>
+            <Button label="Sign in and save it" onPress={() => router.push(`/signin?next=${encodeURIComponent(`/project/${project.id}/export`)}`)} />
+            <T v="caption" c="ash" style={styles.center}>
+              Your first one&apos;s free. It stays right here while you do.
+            </T>
+          </>
+        ) : byItself ? (
+          <Button label={hearing ? 'Putting your words on it' : 'Finishing your video'} busy onPress={() => undefined} />
+        ) : (
           <>
             <T v="caption" c="chalk" style={styles.center}>
               {summaryLine}
@@ -134,7 +194,7 @@ export function ExportStage({ project }: { project: Project }) {
           </>
         )
       }>
-      <PlayerView project={project} effects maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
+      <PlayerView project={project} effects credit={state.done ? undefined : credit} maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
 
       {state.done ? (
         <>
@@ -145,8 +205,10 @@ export function ExportStage({ project }: { project: Project }) {
               <VersionFiles project={project} version={latest} />
             </View>
           ) : null}
+          <Posts project={project} />
+          <NextPart project={project} price={owner ? undefined : usd(PRICE.hook)} />
           <ShootEdits project={project} />
-          {anime ? <AnimeCard title="Same song, in anime" line="A quick one to post next to it. No camera." price={owner ? undefined : '½ credit'} onPress={() => router.push(newAnime(project.song!, { from: project.range?.start }) as never)} /> : null}
+          {anime ? <AnimeCard title="Same song, in anime" line="A quick one to post next to it. No camera." price={owner ? undefined : usd(PRICE.anime)} onPress={() => router.push(newAnime(project.song!, { from: project.range?.start }) as never)} /> : null}
           {project.isSample ? null : <TouchUpCard project={project} />}
           <VersionsList project={project} skipLatest={!!latest} />
         </>
@@ -171,7 +233,7 @@ export function ExportStage({ project }: { project: Project }) {
                   <View style={stageStyles.flex}>
                     <T v="callout">{f.title}</T>
                     <T v="caption" c="smoke">
-                      {`${f.detail}, ${deliveredDimensions(f.id, state.resolution).width} x ${deliveredDimensions(f.id, state.resolution).height}`}
+                      {`${f.detail}, ${deliveredDimensions(f.id, state.resolution, runs(project)).width} x ${deliveredDimensions(f.id, state.resolution, runs(project)).height}`}
                     </T>
                   </View>
                   <View style={[styles.check, on && styles.checkOn]}>{on ? <Check size={14} color={color.stage} /> : null}</View>
@@ -182,7 +244,7 @@ export function ExportStage({ project }: { project: Project }) {
 
           <View style={stageStyles.block}>
             <SectionTitle
-              detail={`${phoneSize ? 'This phone renders up to 720p.' : '720p and 1080p render here.'} ${canUpscale ? `1440p and 4K get upscaled after the render${owner ? '' : ': 1 credit covers 10 finished minutes, every shape and touch-up'}.` : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
+              detail={`${phoneSize ? 'This phone renders one this long at 720p.' : '720p and 1080p render here.'} ${canUpscale ? `1440p and 4K get upscaled after the render${owner ? '' : `, ${usd(PRICE.size)} for each half minute of finished video`}.` : needsAccount ? '1440p and 4K open once you sign in.' : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
               How sharp
             </SectionTitle>
             <Chips<Resolution>
@@ -199,9 +261,19 @@ export function ExportStage({ project }: { project: Project }) {
             />
           </View>
 
+          <View style={styles.credit}>
+            <View style={stageStyles.flex}>
+              <T v="callout">{`Directed by ${signed.by}`}</T>
+              <T v="caption" c="smoke">
+                {keepsCredit ? `${name === 'your director' ? 'Your director' : name} signs the end of the free one.` : `On the last second and a half, with ${signed.link}.`}
+              </T>
+            </View>
+            <Toggle value={!!credit} onChange={(on) => apply(project.id, (p) => setCredit(p, on))} label={`Directed by ${signed.by} at the end`} disabled={!editable || keepsCredit} />
+          </View>
+
           {upscaling ? (
             <View style={stageStyles.block}>
-              <SectionTitle detail={`The upscale runs after the render here. Both keep your timing and sound.${owner ? '' : ' Max detail takes its own credit, good for 3 finished minutes.'}`}>Upscaler</SectionTitle>
+              <SectionTitle detail={`The upscale runs after the render here. Both keep your timing and sound.${owner ? '' : ` Max detail is ${usd(PRICE.detail)} more for each half minute.`}`}>Upscaler</SectionTitle>
               <Chips<UpscaleLook>
                 label="Upscaler"
                 value={state.upscaler ?? 'clean'}
@@ -209,7 +281,7 @@ export function ExportStage({ project }: { project: Project }) {
                 onChange={(look) => apply(project.id, (p) => setUpscaler(p, look))}
                 options={[
                   { value: 'clean', label: 'Clean', detail: 'True to your footage', disabled: !looks.includes('clean') },
-                  { value: 'detail', label: 'Max detail', detail: `Rebuilds fine detail${detailExtra > 0 ? `, ${plusCredits(detailExtra)}` : ''}`, disabled: !looks.includes('detail') },
+                  { value: 'detail', label: 'Max detail', detail: `Rebuilds fine detail${detailExtra > 0 ? `, +${usd(detailExtra)}` : ''}`, disabled: !looks.includes('detail') },
                 ]}
               />
             </View>
@@ -221,7 +293,46 @@ export function ExportStage({ project }: { project: Project }) {
   );
 }
 
+/** How long a free hook waits for its words before it goes without them. */
+const WORDS_MS = 14_000;
+
+/** The same song has more in it: the next part that hits, shot to look like this one. */
+function NextPart({ project, price }: { project: Project; price?: string }) {
+  const { can, signIn, talk } = useTalk();
+  const projects = useApp((s) => s.projects);
+  const song = project.song;
+  const range = videoRange(project);
+  const seconds = Math.min(30, Math.round(range.end - range.start));
+  const next = useMemo(() => {
+    if (!song || project.isSample || project.anime || !project.hook) return undefined;
+    const shot = Object.values(projects).filter((p) => p.song?.audioId === song.audioId && p.takes.length && p.range).map((p) => p.range!);
+    return nextPart(song, shot, seconds);
+  }, [project, projects, seconds, song]);
+  if (!next) return null;
+  return (
+    <Press
+      onPress={() => {
+        haptic.confirm();
+        const id = nextHook(project, next.start);
+        if (id) goShoot(id, can && !signIn ? talk : undefined);
+      }}
+      scaleTo={0.99}
+      style={styles.next}
+      accessibilityLabel={`Shoot the next part, ${formatTime(next.start)} to ${formatTime(next.end)}`}>
+      <View style={stageStyles.flex}>
+        <T v="label">Shoot the next part</T>
+        <T v="caption" c="smoke">
+          {`${formatTime(next.start)} to ${formatTime(next.end)}, same look, same shoot.${price ? ` ${price} when you keep it.` : ''}`}
+        </T>
+      </View>
+      <ChevronRight size={20} color={color.chalk} />
+    </Press>
+  );
+}
+
 const styles = StyleSheet.create({
+  credit: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  next: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 72, padding: space.l, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairlineStrong },
   center: {
     textAlign: 'center',
   },

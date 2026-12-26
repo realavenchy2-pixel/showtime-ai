@@ -11,7 +11,7 @@ import {
   videoRange,
 } from "@/engine/actions";
 import { formatTime } from "@/engine/director";
-import { switchCredits } from "@/engine/pricing";
+import { minutesOf, PRICE, usd } from "@/engine/pricing";
 import { MODES, presetOf, presetsFor } from "@/engine/formats";
 import {
   addPlanRef,
@@ -29,7 +29,8 @@ import { useApp } from "@/engine/store";
 import type { Project, VideoLength, VideoMode } from "@/engine/types";
 import { haptic } from "@/lib/haptics";
 import { lockPlanNow } from "@/lib/planLock";
-import { directorCanSee, readSong, useServer } from "@/live/session";
+import { hearSong } from "@/lib/hear";
+import { directorCanSee, useServer } from "@/live/session";
 import { pickImage } from "@/media/pick";
 import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
@@ -81,7 +82,7 @@ export function PlanBrief({
   const audioId = project.song?.audioId;
   const canRead = !!project.live?.songRead;
   useEffect(() => {
-    if (canRead && audioId) readSong(project.id);
+    if (canRead && audioId) hearSong(project.id);
   }, [project.id, audioId, canRead]);
   const { thinking, lock } = usePlanLock(project);
   const back = useStepBack(project);
@@ -143,12 +144,9 @@ export function PlanBrief({
   const busy = project.planApproved || !!project.job || thinking;
   const isVision = project.path === "vision";
   const real = project.backgrounds === "real";
-  // The price of the part picked, said where it's picked: 1 credit a started minute switched.
-  const partPrice = (seconds: number) => {
-    if (real) return freeVideo ? " Shot where you are, it's free." : " Shot where you are, it's half a credit.";
-    const n = switchCredits(seconds);
-    return ` Switched, it's ${n} ${n === 1 ? "credit" : "credits"}: 1 for each started minute.`;
-  };
+  // The price of the part picked, said where it's picked.
+  const partPrice = (seconds: number) =>
+    real ? (freeVideo ? " Your first one's free." : ` ${usd(PRICE.video)}, paid when you save it.`) : ` ${usd(PRICE.minute * minutesOf(seconds))} in new places, ${usd(PRICE.minute)} a minute.`;
   const chooseWhere = (mode: "new" | "real") => {
     haptic.select();
     apply(project.id, (p) => setBackgrounds(p, mode));
@@ -368,7 +366,7 @@ export function PlanBrief({
           )}
           <Mode
             title="Shoot where I am"
-            detail={`Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, ${freeVideo ? "and your first one is free" : "for half a credit"}.`}
+            detail={`Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, ${freeVideo ? "and your first one is free" : `for ${usd(PRICE.video)}`}.`}
             on={real}
             onPress={() => chooseWhere("real")}
           />

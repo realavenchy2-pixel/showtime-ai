@@ -41,6 +41,9 @@ export function summarize(p: Project): Record<string, unknown> {
           bpm: p.song.bpm,
           seconds: Math.round(p.song.durationSec),
           hasLyrics: p.song.lyrics.length > 0,
+          // Its words, while the video's still being talked about, and whether it's still being listened to.
+          words: !p.planApproved || p.hook ? wordsOf(p) : undefined,
+          listening: p.songReadState === 'reading' || undefined,
           // Scenes are the plan's units; "Before" and "After" are song outside the video.
           sections: sections.map((s) => ({ id: s.id, label: s.label, kind: s.scene ? 'scene' : s.kind, start: Math.round(s.start), end: Math.round(s.end) })),
         }
@@ -82,6 +85,8 @@ export function summarize(p: Project): Record<string, unknown> {
     crew: crewFor(p),
     // While it's being shot: the scene that's up, which step it's on, and how it's set up.
     onSet: onSetFor(p),
+    // The fast one: a single take of the part that hits, shot where they are, finished when they keep it.
+    hook: p.hook || undefined,
     switch: {
       model: p.switchSettings.model,
       maxFrames: p.switchSettings.maxFrames,
@@ -119,6 +124,8 @@ export function summarize(p: Project): Record<string, unknown> {
     // How the song reads, and songs it sounds like with what their videos do: inspiration only.
     songRead: p.songRead
       ? {
+          // Really listened to, not only measured on the phone.
+          heard: p.songRead.source === 'live' || undefined,
           genres: p.songRead.genres,
           moods: p.songRead.moods.map((m) => m.name),
           energy: p.songRead.energyLevel,
@@ -154,6 +161,16 @@ export function summarize(p: Project): Record<string, unknown> {
     // How much there is to make, never what it costs: the price is the export's own (live/prices.ts).
     toRender: { switchSeconds: Math.round(budget.switchFrames / 30), brollSeconds: budget.brollSeconds },
   };
+}
+
+/** The song's words with the second each line lands: all of it for a plan, the part itself for a hook. */
+function wordsOf(p: Project): { at: number; line: string }[] | undefined {
+  const { start, end } = videoRange(p);
+  const lines = (p.song?.lyrics ?? [])
+    .filter((l) => l.words.length && (!p.hook || (l.words[0].t >= start - 1 && l.words[0].t < end)))
+    .map((l) => ({ at: Math.round(l.words[0].t), line: l.words.map((w) => w.text).join(' ').slice(0, 120) }))
+    .slice(0, 70);
+  return lines.length ? lines : undefined;
 }
 
 /** The last few chat lines, for the director's memory of the conversation. */

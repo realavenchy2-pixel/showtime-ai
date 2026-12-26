@@ -45,27 +45,27 @@ async function fetchFake(url, init = {}) {
   return new Response('no', { status: 404 });
 }
 
-const call = (path, { method = 'GET', body, session, project = 'proj-1', real = true } = {}) =>
+const call = (path, { method = 'GET', body, session, project = 'proj-1', kind = 'video' } = {}) =>
   app(
     new Request(`https://x.app/api${path}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, ...(real ? { 'x-showtime-real': '1' } : {}) },
+      headers: { 'content-type': 'application/json', ...(session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, 'x-showtime-kind': kind },
       body: body ? JSON.stringify(body) : undefined,
     }),
   );
-const signIn = async (email, credits = 0, plan) => {
+const signIn = async (email, balance = 0) => {
   const { session } = await (await call('/v1/auth/google', { method: 'POST', body: { credential: email } })).json();
-  if (credits || plan) await db(`UPDATE users SET credits = $1, plan = $2 WHERE email = $3`, [credits, plan ?? 'none', email]);
+  if (balance) await db(`UPDATE users SET credits = $1 WHERE email = $2`, [balance, email]);
   return session;
 };
-const left = async (session) => (await (await call('/v1/me', { session })).json()).user.credits;
+const left = async (session) => (await (await call('/v1/me', { session })).json()).user.balance;
 const spent = async () => Object.fromEntries((await db(`SELECT key, usd FROM budgets`)).map((r) => [r.key.split(':')[0], Number(r.usd)]));
 /** Asks for one shape of an export that really runs `real` seconds (what the app says can be something else). */
 const upscale = async (session, n, real, more = {}) => {
   lengths[`/in/${n}.mp4`] = real;
   return call('/v1/upscale', { method: 'POST', session, body: { videoUrl: `https://v3.fal.media/in/${n}.mp4`, factor: 2, look: 'clean', seconds: real, jobId: `job-${n}`, exportId: 'e1', ...more } });
 };
-const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, body: { real: true, factor: 2, look: 'clean', ...body } })).json();
+const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, body: { kind: 'video', factor: 2, look: 'clean', ...body } })).json();
 
 const start = (env = {}) => (app = createApp({ ...ENV, ...env }, { sql: db, fetch: fetchFake }));
 beforeEach(async () => {
@@ -77,116 +77,109 @@ beforeEach(async () => {
   start();
 });
 
-describe('bigger sizes, by the minute', () => {
-  it('one credit covers ten finished minutes, whichever size and shape, touch-ups too', async () => {
-    const session = await signIn('a@example.com', 5);
-    // Three minutes in four shapes is twelve finished minutes: two credits, and it says so first.
-    expect(await quote(session, { finished: 720 })).toMatchObject({ extras: 2, size: 2 });
-    for (let n = 1; n <= 4; n++) expect((await upscale(session, n, 180)).status).toBe(200);
-    expect(await left(session)).toBe(3);
-    // Eight minutes are still covered: a touch-up in two shapes, at the bigger size this time, is free.
-    expect(await quote(session, { finished: 360, factor: 4 })).toMatchObject({ extras: 0, size: 0 });
-    await upscale(session, 5, 180, { factor: 4 });
-    await upscale(session, 6, 180, { factor: 4 });
-    expect(await left(session)).toBe(3);
-    // Eighteen so far. Three more run past twenty.
-    expect(await quote(session, { finished: 180 })).toMatchObject({ extras: 1 });
+describe('bigger sizes, by the half minute', () => {
+  it('$5 for each half minute of finished video, every shape and touch-up counted, said first', async () => {
+    const session = await signIn('a@example.com', 100);
+    // Half a minute of a song is whole bars: 32 seconds is still half a minute.
+    expect(await quote(session, { finished: 32 })).toMatchObject({ extras: 5, size: 5 });
+    // Three minutes in two shapes is six finished minutes.
+    expect(await quote(session, { finished: 360 })).toMatchObject({ extras: 55, size: 55 });
+    for (let n = 1; n <= 2; n++) expect((await upscale(session, n, 180)).status).toBe(200);
+    expect(await left(session)).toBe(45);
+    // What's left of the last half minute is still there: 25 seconds more, at the bigger size this time, are covered.
+    expect(await quote(session, { finished: 25, factor: 4 })).toMatchObject({ extras: 0, size: 0 });
+    await upscale(session, 3, 25, { factor: 4 });
+    expect(await left(session)).toBe(45);
+    expect(await quote(session, { finished: 30 })).toMatchObject({ extras: 5 });
   });
 
-  it('most detail costs three times as much to make, so a credit covers three minutes of it', async () => {
-    const session = await signIn('a@example.com', 9);
-    // Three and a half minutes: one credit for the size, two for the detail.
-    expect(await quote(session, { finished: 210, look: 'detail' })).toMatchObject({ extras: 3, size: 1, detail: 2 });
-    await upscale(session, 1, 210, { look: 'detail' });
-    expect(await left(session)).toBe(6);
-    // Two and a half minutes of detail are left on it. A short touch-up fits.
-    expect(await quote(session, { finished: 30, look: 'detail' })).toMatchObject({ extras: 0 });
+  it('max detail costs three times as much to make, so it adds $10 on top', async () => {
+    const session = await signIn('a@example.com', 100);
+    expect(await quote(session, { finished: 30, look: 'detail' })).toMatchObject({ extras: 15, size: 5, detail: 10 });
+    await upscale(session, 1, 30, { look: 'detail' });
+    expect(await left(session)).toBe(85);
     // The price of each choice comes back whichever one is picked, so the buttons can say it.
-    expect(await quote(session, { finished: 210, look: 'clean' })).toMatchObject({ extras: 0, size: 0, detail: 1 });
+    expect(await quote(session, { finished: 60, look: 'clean' })).toMatchObject({ extras: 10, size: 10, detail: 20 });
+  });
+
+  it('always leaves more than it costs to make', async () => {
+    for (const [look, cost] of [['clean', 0.08], ['detail', 0.26]])
+      for (const seconds of [15, 32, 60, 180, 600]) {
+        const { extras } = await quote(await signIn(`${look}${seconds}@example.com`, 10), { finished: seconds, look });
+        expect(extras).toBeGreaterThan(seconds * cost * 1.5);
+      }
   });
 
   it("goes by how long the file really runs, not by what it's told", async () => {
-    const session = await signIn('a@example.com', 5);
+    const session = await signIn('a@example.com', 200);
     expect((await upscale(session, 1, 600, { seconds: 5 })).status).toBe(200);
-    expect(await quote(session, { finished: 30 })).toMatchObject({ extras: 1 });
+    expect(await left(session)).toBe(200 - 18 * 5);
     // Longer than a song: no.
     expect((await upscale(session, 2, 1200, { seconds: 5 })).status).toBe(413);
     expect(jobs).toHaveLength(1);
     // A file it can't read goes by what the app says, and gets checked again when it comes back.
     lengths['/in/3.mp4'] = undefined;
     const job = await (await call('/v1/upscale', { method: 'POST', session, body: { videoUrl: 'https://v3.fal.media/in/3.mp4', factor: 2, seconds: 5, jobId: 'job-3' } })).json();
-    expect(await left(session)).toBe(3);
+    expect(await left(session)).toBe(110);
     state.r2 = 'COMPLETED';
     lengths['/out/r2.mp4'] = 590;
     expect((await (await call(`/v1/upscale/${encodeURIComponent(job.id)}`, { session })).json()).status).toBe('ready');
-    // Twenty minutes, counted whole.
-    expect(await quote(session, { finished: 30 })).toMatchObject({ extras: 1 });
+    // Counted whole: the next one pays for what this one didn't say.
+    expect((await quote(session, { finished: 30 })).extras).toBeGreaterThan(80);
     expect(Number((await db(`SELECT sum(units) AS s FROM usage WHERE provider = 'upscale'`))[0].s)).toBe(1190);
   });
 
   it('gives back what a failed one took, and only what nothing else is using', async () => {
-    const session = await signIn('a@example.com', 5);
-    const one = await (await upscale(session, 1, 300, { look: 'detail' })).json();
-    const two = await (await upscale(session, 2, 240, { look: 'clean' })).json();
-    // One for the size (nine minutes), two for five minutes of detail.
-    expect(await left(session)).toBe(2);
+    const session = await signIn('a@example.com', 100);
+    // 100 seconds with detail is three half minutes of each; 20 more fit in the third.
+    const one = await (await upscale(session, 1, 80, { look: 'detail' })).json();
+    expect(await left(session)).toBe(100 - 15 - 30);
+    const two = await (await upscale(session, 2, 20, { look: 'clean' })).json();
+    expect(await left(session)).toBe(55);
     state.r1 = 'FAILED';
     for (let i = 0; i < 3; i++) await call(`/v1/upscale/${encodeURIComponent(one.id)}`, { session });
-    // The detail comes back. The size credit is still covering the other one.
-    expect(await left(session)).toBe(4);
+    // The detail comes back, and two of the three half minutes. One is still covering the other file.
+    expect(await left(session)).toBe(95);
     state.r2 = 'FAILED';
     await call(`/v1/upscale/${encodeURIComponent(two.id)}`, { session });
-    expect(await left(session)).toBe(5);
+    expect(await left(session)).toBe(100);
     // And the next try is charged like the first.
     await upscale(session, 3, 60);
-    expect(await left(session)).toBe(4);
+    expect(await left(session)).toBe(90);
   });
 
-  it('two at once never share the last of a credit', async () => {
-    const session = await signIn('a@example.com', 2);
-    const all = await Promise.all([upscale(session, 1, 400), upscale(session, 2, 400), upscale(session, 3, 400)]);
-    // Twenty minutes is what two credits buy: all three fit, and both are taken.
+  it('two at once never share the last of a balance', async () => {
+    const session = await signIn('a@example.com', 15);
+    const all = await Promise.all([upscale(session, 1, 35), upscale(session, 2, 35), upscale(session, 3, 35)]);
     expect(all.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(await left(session)).toBe(0);
     expect((await upscale(session, 4, 30)).status).toBe(402);
     expect(jobs).toHaveLength(3);
     // Nothing of the one that was refused is kept.
-    expect(Number((await db(`SELECT sum(units) AS s FROM usage WHERE provider = 'upscale'`))[0].s)).toBe(1200);
-  });
-
-  it('Premium comes with ten minutes a month, then it goes by credits like everyone', async () => {
-    const session = await signIn('a@example.com', 3, 'Premium');
-    expect(await quote(session, { finished: 540 })).toMatchObject({ extras: 0, size: 0 });
-    for (let n = 1; n <= 3; n++) await upscale(session, n, 180);
-    expect(await left(session)).toBe(3);
-    expect(await quote(session, { finished: 180 })).toMatchObject({ extras: 1 });
-    await upscale(session, 4, 180);
-    expect(await left(session)).toBe(2);
-    // What the plan covered never counts against the credit.
-    expect(await quote(session, { finished: 400 })).toMatchObject({ extras: 0 });
+    expect(Number((await db(`SELECT sum(units) AS s FROM usage WHERE provider = 'upscale'`))[0].s)).toBe(105);
   });
 });
 
 describe('stopping an upscale', () => {
   it('stops the job, and gives it all back when it had not started yet', async () => {
-    const session = await signIn('a@example.com', 2);
+    const session = await signIn('a@example.com', 40);
     const job = await (await upscale(session, 1, 180)).json();
-    expect(await left(session)).toBe(1);
+    expect(await left(session)).toBe(10);
     const stop = await call(`/v1/upscale/${encodeURIComponent(job.id)}`, { method: 'DELETE', session });
     expect(await stop.json()).toEqual({ stopped: true });
     expect(cancelled).toEqual(['r1']);
-    expect(await left(session)).toBe(2);
+    expect(await left(session)).toBe(40);
   });
-  it('counts the minutes once it is running, and nobody else can stop it', async () => {
-    const session = await signIn('a@example.com', 2);
-    const other = await signIn('b@example.com', 2);
+  it('counts it once it is running, and nobody else can stop it', async () => {
+    const session = await signIn('a@example.com', 40);
+    const other = await signIn('b@example.com', 40);
     const job = await (await upscale(session, 1, 180)).json();
     state.r1 = 'IN_PROGRESS';
     expect((await call(`/v1/upscale/${encodeURIComponent(job.id)}`, { method: 'DELETE', session: other })).status).toBe(404);
     expect(cancelled).toEqual([]);
     await call(`/v1/upscale/${encodeURIComponent(job.id)}`, { method: 'DELETE', session });
     expect(cancelled).toEqual(['r1']);
-    expect(await left(session)).toBe(1);
+    expect(await left(session)).toBe(10);
   });
 });
 
@@ -246,13 +239,42 @@ describe('thinking', () => {
 
 describe('while the switch is closed', () => {
   it('nobody is charged for one, whatever the app says the video is', async () => {
-    const session = await signIn('a@example.com', 3);
-    const made = await call('/v1/broll', { method: 'POST', session, project: 'proj-9', real: false, body: { prompt: 'rain', durationSec: 5, jobId: 'x:0' } });
+    const session = await signIn('a@example.com', 40);
+    const made = await call('/v1/broll', { method: 'POST', session, project: 'proj-9', kind: 'switched', body: { prompt: 'rain', durationSec: 5, jobId: 'x:0' } });
     expect(made.status).toBe(200);
-    expect(await left(session)).toBe(3);
+    expect(await left(session)).toBe(40);
     // A picture of them somewhere else is the switch's, so it waits for the switch.
-    expect((await call('/v1/preview', { method: 'POST', session, project: 'proj-9', real: false, body: { person: 'data:x', place: 'data:y' } })).status).toBeGreaterThanOrEqual(400);
-    expect(await left(session)).toBe(3);
+    expect((await call('/v1/preview', { method: 'POST', session, project: 'proj-9', kind: 'switched', body: { person: 'data:x', place: 'data:y' } })).status).toBeGreaterThanOrEqual(400);
+    expect(await left(session)).toBe(40);
+  });
+});
+
+describe('what a video can use up', () => {
+  /** Cutaways, five seconds each at 40 cents, until it says stop. */
+  const cutaways = async (session, project, kind) => {
+    let made = 0;
+    while (made < 60 && (await call('/v1/broll', { method: 'POST', session, project, kind, body: { prompt: 'rain', durationSec: 5, jobId: `c:${made}` } })).status === 200) made++;
+    return Math.round(made * 40) / 100;
+  };
+  it('is a share of its own price, so every kind of video makes money', async () => {
+    start({ SPEND_DAY_USD: '500', SPEND_STUDIO_DAY_USD: '500' });
+    const session = await signIn('a@example.com', 100);
+    // The first one's free: it has its own ceiling.
+    expect(await cutaways(session, 'free-1', 'hook')).toBe(4);
+    expect(await cutaways(session, 'hook-1', 'hook')).toBe(5.2);
+    expect(await cutaways(session, 'video-1', 'video')).toBe(11.2);
+    // A hook that grew into a whole video can use what a whole video can.
+    await call('/v1/videos/charge', { method: 'POST', session, project: 'hook-1', kind: 'video', body: {} });
+    await db(`DELETE FROM jobs`);
+    expect(await cutaways(session, 'hook-1', 'video')).toBe(6);
+    expect(await left(session)).toBe(100 - 9 - 19 - 10);
+  });
+  it('a day of sales makes room for the work they paid for', async () => {
+    start({ SPEND_DAY_USD: '2', SPEND_STUDIO_DAY_USD: '2' });
+    const session = await signIn('a@example.com', 60);
+    await call('/v1/videos/charge', { method: 'POST', session, project: 'free-1', kind: 'hook', body: {} });
+    // $2 a day would stop it at five. $19 paid today brings $11.40 more, which is what this one can use.
+    expect(await cutaways(session, 'video-1', 'video')).toBe(11.2);
   });
 });
 

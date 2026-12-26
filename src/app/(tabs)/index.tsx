@@ -15,9 +15,9 @@ import { Press } from '@/components/Press';
 import { ProgressTicks } from '@/components/ProgressTicks';
 import { T } from '@/components/T';
 import { trackerView } from '@/engine/stages';
-import { formatCredits } from '@/engine/actions';
 import { animeSays } from '@/engine/anime';
 import { callOpener } from '@/engine/director';
+import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
@@ -31,7 +31,7 @@ export default function VideosScreen() {
   const insets = useSafeAreaInsets();
   const order = useApp((s) => s.order);
   const projects = useApp((s) => s.projects);
-  const credits = useApp((s) => s.credits);
+  const balance = useApp((s) => s.balance);
   // Your own videos first, the newest on top; the samples sit under them as demos.
   const all = order.map((id) => projects[id]).filter(Boolean);
   const items = [...all.filter((p) => !p.isSample), ...all.filter((p) => p.isSample)];
@@ -64,25 +64,20 @@ export default function VideosScreen() {
             <View style={styles.topRow}>
               <Image source={require('../../../assets/images/logo-lockup.png')} style={styles.logo} resizeMode="contain" accessibilityRole="header" accessibilityLabel="Showtime AI" />
               {owner ? (
-                <Press onPress={() => router.push('/account')} style={[styles.credits, styles.word]} accessibilityLabel="Your studio. Open your account">
+                <Press onPress={() => router.push('/account')} style={styles.balance} accessibilityLabel="Your studio. Open your account">
                   <T v="callout">Owner</T>
                 </Press>
               ) : needsAccount ? (
-                <Press onPress={() => router.push('/signin')} style={[styles.credits, styles.word]} accessibilityLabel="Sign in">
+                <Press onPress={() => router.push('/signin')} style={styles.balance} accessibilityLabel="Sign in">
                   <T v="callout">Sign in</T>
                 </Press>
-              ) : freeVideo && credits === 0 ? (
-                <Press onPress={() => router.push('/new')} style={[styles.credits, styles.word]} accessibilityLabel="Your first video is free. Start it">
+              ) : freeVideo && !balance ? (
+                <Press onPress={() => router.push('/new')} style={styles.balance} accessibilityLabel="Your first video is free. Start it">
                   <T v="callout">1 free video</T>
                 </Press>
               ) : (
-                <Press onPress={() => router.push('/paywall')} style={styles.credits} accessibilityLabel={`${formatCredits(credits)}. Get more`}>
-                  <T v="label" c="chalk">
-                    {formatCredits(credits).split(' ')[0]}
-                  </T>
-                  <T v="caption" c="smoke">
-                    {formatCredits(credits).split(' ')[1]}
-                  </T>
+                <Press onPress={() => router.push('/paywall')} style={styles.balance} accessibilityLabel={`You have ${usd(balance)} to spend. Add more`}>
+                  <T v="callout">{usd(balance)}</T>
                 </Press>
               )}
             </View>
@@ -192,21 +187,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  credits: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: space.xs,
+  balance: {
     minHeight: 44,
     paddingHorizontal: space.l,
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: color.hairlineStrong,
-    justifyContent: 'center',
-    paddingTop: space.s,
-  },
-  word: {
     alignItems: 'center',
-    paddingTop: 0,
+    justifyContent: 'center',
   },
   sectionTitle: {
     marginTop: space.s,

@@ -13,17 +13,16 @@ import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
-import { formatCredits } from '@/engine/actions';
+import { PRICE, usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import { manageBilling, signOut, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { signOut, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import { OWN_ID } from '@/live/ownDirector';
 import { directorTone, setUnfiltered, useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
 export default function AccountScreen() {
-  const credits = useApp((s) => s.credits);
-  const plan = useApp((s) => s.plan);
+  const balance = useApp((s) => s.balance);
   const account = useAccount((a) => a.status);
   const email = useAccount((a) => a.user?.email);
   const hasCode = useServer((s) => !!s.config?.key);
@@ -56,22 +55,22 @@ export default function AccountScreen() {
         <View style={styles.balance}>
           <T v="title">Your first video is free</T>
           <T v="caption" c="smoke">
-            Sign in to make it and to talk to your director. Your credits follow you to any device.
+            Sign in to make it and to talk to your director. After that you pay for what you make, no subscription.
           </T>
           <Button label="Sign in" onPress={() => router.push('/signin')} />
         </View>
       ) : (
         <View style={styles.balance}>
           <View style={styles.balanceRow}>
-            <T v="display">{freeVideo && credits === 0 ? '1' : formatCredits(credits).split(' ')[0]}</T>
+            <T v="display">{freeVideo && !balance ? '1' : usd(balance)}</T>
             <T v="callout" c="smoke">
-              {freeVideo && credits === 0 ? 'free video, ready when you are' : credits > 0 && credits <= 1 ? 'video credit left' : 'video credits left'}
+              {freeVideo && !balance ? 'free video, ready when you are' : 'to spend'}
             </T>
           </View>
           <T v="caption" c="smoke">
-            {`${freeVideo ? 'Your first video shot where you are is free. After that a' : 'A'} video shot where you are is half a credit. Switched into new places it's 1 credit for each started minute. Touch-ups are free.`}
+            {`${freeVideo ? 'Your first video is free. After that a' : 'A'} hook is ${usd(PRICE.hook)} and a full video ${usd(PRICE.video)}, paid when you save it. Touch-ups are free, and nothing renews.`}
           </T>
-          <Button label="Get credits" variant="secondary" onPress={() => router.push('/paywall')} />
+          <Button label={freeVideo && !balance ? 'What things cost' : 'Add to your balance'} variant="secondary" onPress={() => router.push('/paywall')} />
         </View>
       )}
 
@@ -84,15 +83,8 @@ export default function AccountScreen() {
         <View style={styles.balance}>
           <T v="label">Signed in</T>
           <T v="caption" c="smoke">
-            {`${email ?? 'Your account'}${plan !== 'Free trial' ? ` · ${plan} plan` : ''}. Your videos stay on this device; your credits follow you.`}
+            {`${email ?? 'Your account'}. Your videos stay on this device; your balance follows you.`}
           </T>
-          {plan !== 'Free trial' ? (
-            <Button
-              label="Manage subscription"
-              variant="secondary"
-              onPress={() => void manageBilling().catch((err) => showToast(err instanceof Error ? err.message : 'That didn’t open. Try again.'))}
-            />
-          ) : null}
           <Button label="Sign out" variant="quiet" onPress={() => void signOut().then(() => showToast('Signed out'))} />
         </View>
       ) : null}
@@ -101,7 +93,7 @@ export default function AccountScreen() {
       {account === 'none' || account === 'unknown' || hasCode || showCode ? <ServerCard /> : owner ? null : <Button label="Have an access code?" variant="quiet" onPress={() => setShowCode(true)} />}
 
       <View>
-        {owner ? null : <Row icon={FileText} label="Plan" detail={plan} onPress={() => router.push('/paywall')} />}
+        {owner ? null : <Row icon={FileText} label="What things cost" detail="Pay as you go, no subscription" onPress={() => router.push('/paywall')} />}
         {director ? <Row icon={SlidersHorizontal} label={made ? `Change ${director.id === OWN_ID ? director.name : 'the director you made'}` : 'Make your own director'} detail="Face, voice, attitude, name and what they call you" onPress={() => router.push('/director')} /> : null}
         <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
         <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
@@ -109,7 +101,7 @@ export default function AccountScreen() {
 
       <T v="caption" c="ash">
         {account === 'in' || account === 'out'
-          ? `Payments are secure with Stripe. Cancel a plan any time from Manage subscription.${opens ? ` Putting you somewhere new opens in ${opens}.` : ''}`
+          ? `Payments are secure with Stripe, and nothing renews.${opens ? ` Putting you somewhere new opens in ${opens}.` : ''}`
           : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
       </T>
       <View style={styles.legal}>

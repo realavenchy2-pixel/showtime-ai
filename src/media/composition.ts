@@ -1,4 +1,5 @@
 import { HOLD_SEC, videoRange } from '@/engine/actions';
+import { anglesOver, cutsAngles, type Crop } from '@/engine/angles';
 import { ANIME_FPS, animeCues } from '@/engine/anime';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
@@ -26,6 +27,8 @@ export interface CompSegment {
   tag?: string;
   /** How far the picture pushes in from start to end: a drawing that holds still. */
   push?: number;
+  /** A closer angle on the same take. */
+  crop?: Crop;
   /** Performance a finished SwitchX shot covers (the file itself, or its stand-in in demo mode). */
   switched?: boolean;
   kind: 'take' | 'broll' | 'gap';
@@ -65,7 +68,24 @@ export interface Composition {
   stepFps?: number;
   /** Premium sound effects under the song: where each starts, how long it plays, and its file on this device. */
   sfx: { at: number; dur: number; mediaId: string }[];
+  /** Straight from the camera until here, then a flash and the finished picture. */
+  rawUntil?: number;
+  /** The last moment belongs to whoever directed it. */
+  credit?: Credit;
 }
+
+/** "Directed by", over the end of the video, the way a music video signs off. */
+export interface Credit {
+  /** Song time it comes up. */
+  at: number;
+  title: string;
+  by: string;
+  /** Who that is and where to find them. */
+  where: string;
+}
+
+/** How long the credit is up. */
+export const CREDIT_SEC = 1.7;
 
 export function aspectOf(format: Format): number {
   return format === '16:9' ? 16 / 9 : format === '9:16' ? 9 / 16 : format === '4:5' ? 4 / 5 : 1;
@@ -84,6 +104,8 @@ export interface CompositionOptions {
   soloTakeId?: string;
   /** Put the finished "change any part" clips in. Off when rendering the stretch to change. */
   fills?: boolean;
+  /** Who directed it, to sign the end of it. */
+  credit?: Omit<Credit, 'at' | 'title'>;
 }
 
 /**
@@ -191,7 +213,10 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
   const effects = opts.effects ?? p.final.builds > 0;
   const pack = effects ? fxPack(p.fx.pack, p.fx) : undefined;
   const range = videoRange(p);
+  if (effects && !solo && cutsAngles(p)) segments = withAngles(p, segments);
+  if (!solo) segments = segments.map((seg) => onTheFace(p, seg));
   return {
+    ...signed(p.title, range.end, opts.credit),
     title: p.title,
     startSec: range.start,
     durationSec: range.end,
@@ -213,6 +238,61 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
         })
       : [],
   };
+}
+
+const signed = (title: string, end: number, credit: CompositionOptions['credit']): Pick<Composition, 'credit'> => (credit ? { credit: { ...credit, title, at: end - CREDIT_SEC } } : {});
+
+/** Where the director saw their face in this footage, when they've watched it back. */
+function faceOf(p: Picture, sourceId: string): { x: number; y: number } | undefined {
+  const takeId = sourceId.startsWith('shot:') ? p.shots.find((s) => `shot:${s.id}` === sourceId)?.takeId : sourceId;
+  return p.takes.find((t) => t.id === takeId)?.review?.face;
+}
+
+/** A shape narrower than what was shot crops in around their face instead of the middle of the room. */
+function onTheFace(p: Picture, seg: CompSegment): CompSegment {
+  const face = seg.kind === 'take' && !seg.crop && seg.source ? faceOf(p, seg.source.id) : undefined;
+  return face ? { ...seg, crop: { zoom: 1, ...face } } : seg;
+}
+
+/** Long stretches of one take become a few angles on it. What's on screen stays the same footage at the same moment. */
+function withAngles(p: Picture, segments: CompSegment[]): CompSegment[] {
+  const song = p.song!;
+  const joined: CompSegment[] = [];
+  for (const seg of segments) {
+    const last = joined[joined.length - 1];
+    const goesOn = last?.kind === 'take' && seg.kind === 'take' && !!seg.source && last.source?.id === seg.source.id && Math.abs(last.end - seg.start) < 0.02 && Math.abs(last.source.mediaAt + (seg.start - last.start) - seg.source.mediaAt) < 0.05;
+    if (goesOn && last.grade === seg.grade) joined[joined.length - 1] = { ...last, end: seg.end };
+    else joined.push(seg);
+  }
+  return joined.flatMap((seg) => {
+    const { source } = seg;
+    if (seg.kind !== 'take' || !source || source.id.startsWith('fill:')) return [seg];
+    return anglesOver(song, seg.start, seg.end, faceOf(p, source.id)).map((a) => ({ ...seg, start: a.start, end: a.end, source: { ...source, mediaAt: source.mediaAt + (a.start - seg.start) }, ...(a.crop ? { crop: a.crop } : {}) }));
+  });
+}
+
+/** How long it's raw before the flash, about, and how much of the finished picture comes after it. */
+const REVEAL_RAW_SEC = 2.2;
+const REVEAL_SEC = 13;
+
+/**
+ * A take the moment it lands: straight from the camera, a flash on the downbeat, and there's the video it
+ * makes. The same picture the export would write, from this take alone.
+ */
+export function takeReveal(p: Project, takeId: string): Composition | null {
+  const take = p.takes.find((t) => t.id === takeId);
+  if (!take?.mediaId || !p.song) return null;
+  const { bpm, downbeatSec } = p.song;
+  const bar = 240 / bpm;
+  const range = videoRange(p);
+  const start = Math.max(take.start, Math.min(range.start, take.end - 1));
+  const last = Math.min(take.end, Math.max(range.end, start + 1));
+  let flash = downbeatSec + Math.ceil((start + REVEAL_RAW_SEC * 0.8 - downbeatSec) / bar - 0.02) * bar;
+  if (flash > last - 1.5) flash = start + (last - start) * 0.3;
+  const end = last - start > REVEAL_SEC + bar ? Math.min(last, flash + Math.round((REVEAL_SEC - REVEAL_RAW_SEC) / bar) * bar) : last;
+  const only: Project = { ...p, shots: [], fills: undefined, cut: { ...p.cut, segments: [{ id: 'reveal', sectionId: '', start, end, takeId }] }, broll: { ...p.broll, ideas: [] }, range: { start, end } };
+  const comp = buildComposition(only, { effects: true });
+  return comp && { ...comp, rawUntil: flash };
 }
 
 /** The words sung in this part, so a line cut off by where it starts doesn't open with words nobody hears. */
@@ -242,6 +322,7 @@ function animeComposition(p: Picture, song: NonNullable<Project['song']>, opts: 
   });
   const effects = opts.effects ?? true;
   return {
+    ...signed(p.anime?.title ?? p.title, range.end, opts.credit),
     title: p.title,
     startSec: range.start,
     durationSec: range.end,

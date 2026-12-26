@@ -1,31 +1,42 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Button } from '@/components/Button';
+import { DirectorAvatar } from '@/components/director/DirectorAvatar';
+import { Reveal } from '@/components/director/Reveal';
 import { TakeVerdict } from '@/components/director/TakeVerdict';
+import { useTalk } from '@/components/director/useTalk';
+import { Press } from '@/components/Press';
 import { useProCamera } from '@/components/record/proCamera';
 import { RecorderChrome, type RecorderPhase } from '@/components/record/RecorderChrome';
+import { useLight } from '@/components/record/useLight';
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { friendFilms, moveLine } from '@/engine/crew';
 import { cssFilter } from '@/engine/cameraLooks';
+import { LIGHT_LINE } from '@/engine/light';
+import { videoRange } from '@/engine/actions';
 import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
 import type { CameraLookId, Song } from '@/engine/types';
 import { stayAwake } from '@/lib/awake';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
+import { firstName } from '@/lib/names';
+import { nextStep } from '@/lib/runSet';
 import { pauseCall, resumeCall } from '@/live/call';
+import { useDirector } from '@/live/cast';
 import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
 import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
-import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
+import { dropParts, markRolling, rollingTake, savePart } from '@/media/library.web';
+import { cameraSupported, CameraSession, grabStill, recordingMime, type Facing } from '@/media/recorder.web';
 import { takePlayer } from '@/media/takeAudio.web';
 import { saveRecording } from '@/media/takes.web';
 import { isUnsaved } from '@/media/unsaved';
-import { color } from '@/theme/tokens';
+import { color, radius, space } from '@/theme/tokens';
 
 const NO_CAMERA = {
   title: "The camera can't open here",
@@ -83,6 +94,8 @@ export default function RecordScreen() {
   const [stream, setStream] = useState<MediaStream | null>(null);
   /** The take the director is looking at, with what they thought of it on screen. */
   const [watched, setWatched] = useState<{ takeId: string; watching: boolean }>();
+  /** The take that's playing itself back, raw and then finished. The camera's off for it: a phone plays the song properly again. */
+  const [revealing, setRevealing] = useState<string>();
   /** The camera going by on the dial. */
   const [passing, setPassing] = useState<CameraLookId>();
 
@@ -92,6 +105,10 @@ export default function RecordScreen() {
   const { from, to } = take;
   const songEnd = song?.durationSec ?? 0;
   const n = project?.takes.length ?? 0;
+  const hook = !!project?.hook;
+  const light = useLight(videoRef, hook && phase === 'idle' && !revealing);
+  const director = useDirector();
+  const { can, signIn, talk } = useTalk();
   const pro = useProCamera({
     videoRef,
     stream,
@@ -112,10 +129,11 @@ export default function RecordScreen() {
     return () => resumeCall();
   }, []);
 
-  // Camera: open once, close on the way out.
+  // Camera: open while there's something to shoot, close on the way out and while a take plays back.
+  const off = !!revealing;
   useEffect(() => {
     let live = true;
-    if (!cameraSupported()) return;
+    if (off || !cameraSupported()) return;
     const attach = (next: MediaStream) => {
       setStream(next);
       const el = videoRef.current;
@@ -143,7 +161,7 @@ export default function RecordScreen() {
       sessionRef.current?.close();
       sessionRef.current = null;
     };
-  }, [lens]);
+  }, [lens, off]);
 
   // The song, loaded and ready before the first take. Keyed on the audio, so placing the video doesn't reload it.
   const audioId = song?.audioId;
@@ -172,6 +190,15 @@ export default function RecordScreen() {
     };
   }, [audioId, source]);
 
+  /** The take that's being kept on disk while it rolls. */
+  const rollingKey = useRef<string>(undefined);
+  const settled = () => {
+    const kept = rollingTake();
+    rollingKey.current = undefined;
+    markRolling(undefined);
+    if (kept) void dropParts(kept.key, kept.parts);
+  };
+
   const stop = async () => {
     const session = sessionRef.current;
     const audio = audioRef.current;
@@ -187,20 +214,29 @@ export default function RecordScreen() {
       const clockStart = median(take.samples) ?? take.from;
       const rec = await saveRecording(raw, song, clockStart, still, outputLag());
       apply(project.id, (p) => addRecorded(p, rec, take.from, false, sceneIndex));
+      settled();
       haptic.success();
       // The director watches it and says keep it or run it back.
       const latest = useApp.getState().projects[project.id];
       const saved = latest?.takes.at(-1);
+      const seen = !!saved && directorCanSee(latest);
+      if (saved && seen) {
+        setWatched({ takeId: saved.id, watching: true });
+        void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));
+      }
+      // Long enough to be something: it plays back by itself, straight from the camera and then finished. Rolling
+      // by voice through a whole shoot, that's for the first one: after it the director wants the next scene.
+      if (saved && saved.end - saved.start >= 4 && (!hands || hook || latest.takes.length === 1)) {
+        setPhase('opening');
+        setRevealing(saved.id);
+        return;
+      }
       if (hands) {
         // Back to the director, who's watching it as the call comes back on.
-        if (saved && directorCanSee(latest)) void reviewTake(project.id, saved.id);
         goBack(`/project/${project.id}`);
         return;
       }
-      if (saved && directorCanSee(latest)) {
-        setWatched({ takeId: saved.id, watching: true });
-        void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));
-      } else showToast(isUnsaved(rec.mediaId) ? `Got take ${n + 1}, but your browser couldn't store it. Save the original from the video's page before you close it.` : `Take ${n + 1} saved and lined up with the song`);
+      if (!seen) showToast(isUnsaved(rec.mediaId) ? `Got take ${n + 1}, but your browser couldn't store it. Save the original from the video's page before you close it.` : `Take ${n + 1} saved and lined up with the song`);
     } catch {
       showToast('That take could not be saved. Try again.');
     }
@@ -324,6 +360,20 @@ export default function RecordScreen() {
       });
     }
 
+    // Each second goes to disk as it's written: a tab that dies mid-take still has it when they're back.
+    const key = Date.now().toString(36);
+    const { width, height, fps } = session.settings();
+    session.onPart = (blob, part) => {
+      const now = takeRef.current;
+      const songAt = (now && median(now.samples)) ?? from - 0.3;
+      void savePart(key, part, blob).then((ok) => {
+        // Saved for good, or called off, before this got here.
+        if (!ok || rollingKey.current !== key) return;
+        markRolling({ key, projectId: project!.id, scene: sceneIndex, type: blob.type || recordingMime() || 'video/webm', width, height, fps, songAt, parts: part + 1 });
+      });
+    };
+    rollingKey.current = key;
+
     // The camera rolls just before the downbeat so the first frame is never late.
     await waitUntil(ac, downbeat - 0.3, cancelled);
     if (cancelled()) return;
@@ -345,6 +395,7 @@ export default function RecordScreen() {
       // A take with no song can't be lined up, so nothing is kept.
       takeRef.current = null;
       await session.stop().catch(() => undefined);
+      settled();
       showToast('The song could not start. Check that this tab is allowed to play sound, then record again.');
       setPhase('idle');
       return;
@@ -383,6 +434,7 @@ export default function RecordScreen() {
     takeRef.current = null;
     audioRef.current?.pause();
     if (sessionRef.current?.recording) void sessionRef.current.stop().catch(() => undefined);
+    settled();
     haptic.select();
     setPhase('idle');
   };
@@ -407,6 +459,30 @@ export default function RecordScreen() {
         ? "Turn your phone upright. This one's vertical."
         : "Turn your phone sideways. This one's wide. If the picture doesn't turn with it, switch off your phone's rotation lock."
       : undefined;
+  const played = revealing ? project.takes.find((t) => t.id === revealing) : undefined;
+  if (played) {
+    const again = () => {
+      setWatched(undefined);
+      setRevealing(undefined);
+      // Called by voice, the next one goes by itself too, as soon as the camera's back.
+      rolled.current = false;
+    };
+    return (
+      <Reveal
+        project={project}
+        take={played}
+        watching={watched?.takeId === played.id && watched.watching}
+        onAgain={again}
+        onKeep={() => {
+          // A hook's one take is the whole video. A scene's is locked on its page, or on the call.
+          if (hook) nextStep(project.id);
+          else goBack(`/project/${project.id}`);
+        }}
+        // Called by voice, nobody's near the phone: the director comes back on and asks.
+        onOver={hands ? () => goBack(`/project/${project.id}`) : undefined}
+      />
+    );
+  }
   const seen = watched && phase === 'idle' ? project.takes.find((t) => t.id === watched.takeId) : undefined;
   const seenN = seen ? (sceneIndex === undefined ? seen.n : project.takes.filter((t) => t.scene === seen.scene).findIndex((t) => t.id === seen.id) + 1) : 0;
 
@@ -468,7 +544,7 @@ export default function RecordScreen() {
         onStop={() => void stop()}
         onFlip={phase === 'blocked' ? undefined : () => void flip()}
         onClose={() => goBack(`/project/${project.id}`)}
-        sceneLabel={sceneIndex !== undefined ? recordLabel(project, sceneIndex) : undefined}
+        sceneLabel={sceneIndex !== undefined && !hook ? recordLabel(project, sceneIndex) : undefined}
         cue={friendFilms(project) && sceneIndex !== undefined && project.guides?.[sceneIndex] ? moveLine(project.guides[sceneIndex]) : undefined}
         takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
         camera={{
@@ -480,7 +556,31 @@ export default function RecordScreen() {
         viewfinder={pro.viewfinder}
         status={pro.status}
         tools={pro.tools}
-        readout={pro.readout}>
+        readout={pro.readout}
+        simple={hook}
+        says={
+          hook ? (
+            <View style={styles.says}>
+              <DirectorAvatar size={40} />
+              <View style={styles.flex}>
+                <T v="callout" accessibilityLiveRegion="polite">
+                  {light ? LIGHT_LINE[light] : `${Math.round(videoRange(project).end - videoRange(project).start)} seconds, one take. Let me see your light.`}
+                </T>
+                {can && director && !hands ? (
+                  <Press
+                    onPress={() => {
+                      talk(project.id);
+                      if (!signIn) goBack(`/project/${project.id}`);
+                    }}
+                    hitSlop={8}
+                    accessibilityLabel={`Get ${firstName(director.name)} on the line first`}>
+                    <T v="caption" c="accentText">{`Get ${firstName(director.name)} on the line first`}</T>
+                  </Press>
+                ) : null}
+              </View>
+            </View>
+          ) : undefined
+        }>
         <video
           ref={videoRef}
           muted
@@ -505,3 +605,8 @@ export default function RecordScreen() {
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  says: { flexDirection: 'row', alignItems: 'center', gap: space.m, width: '100%', maxWidth: 420, padding: space.m, borderRadius: radius.m, backgroundColor: 'rgba(7,7,10,0.72)', borderWidth: 1, borderColor: color.hairlineStrong },
+  flex: { flex: 1, minWidth: 0, gap: 4 },
+});

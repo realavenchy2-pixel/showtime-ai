@@ -8,6 +8,7 @@ import { DingHost } from '@/components/director/DingHost';
 import { DirectorStage } from '@/components/director/DirectorStage';
 import { ToastHost } from '@/components/Toast';
 import { useApp } from '@/engine/store';
+import { rescueTake } from '@/lib/rescue';
 import { refreshAccount } from '@/live/account';
 import { loadCast } from '@/live/cast';
 import { startSession } from '@/live/session';
@@ -44,6 +45,7 @@ export default function RootLayout() {
   useEffect(() => startSession(), []);
   useEffect(() => {
     void refreshAccount();
+    void rescueTake();
     // Their faces are on the first screen, before anyone signs in.
     void loadCast();
   }, []);

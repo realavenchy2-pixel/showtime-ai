@@ -146,6 +146,8 @@ export interface TakeReview {
   at: number;
   /** The frame the note is about, saved on this device. */
   frameMediaId?: string;
+  /** Where their face is in the picture, 0 to 1 from the left and the top: what a closer angle centers on. */
+  face?: { x: number; y: number };
 }
 
 /** One of the artist's real spots, as the director saw it on the walkaround. */
@@ -410,7 +412,10 @@ export interface AnimePlan {
  */
 export interface SavedEdit {
   id: string;
-  kind: 'reveal' | 'behind';
+  /** Raw to finished, how we shot it, a take that got sent back and the one after it, or a part of a longer video. */
+  kind: 'reveal' | 'behind' | 'again' | 'reel';
+  /** Which of the director's own picks it is (posts.ts). */
+  post?: string;
   title: string;
   mediaId: string;
   extension: string;
@@ -544,6 +549,8 @@ export interface FxPlan {
   effects: Record<FxEffectId, boolean>;
   /** Premium sound effects on the cutaways, under the song. */
   sfx?: boolean;
+  /** A scene shot in one take gets cut like there were more cameras on it: closer and back, on the bar. */
+  angles?: boolean;
 }
 
 /** One effect hit on the timeline. The player and the exporter both read these. */
@@ -560,9 +567,6 @@ export type Resolution = '720p' | '1080p' | '1440p' | '4K';
 
 /** How 1440p and 4K are upscaled on the studio server: Topaz Proteus (clean) or Topaz Starlight (detail). */
 export type UpscaleLook = 'clean' | 'detail';
-
-/** The artist's plan. Free trial is pay per video with credits; Standard and Premium are subscriptions. */
-export type PlanId = 'Free trial' | 'Standard' | 'Premium';
 
 export interface Job {
   id: string;
@@ -791,13 +795,16 @@ export interface Project {
     formats: Format[];
     resolution: Resolution;
     done: boolean;
-    creditsCharged: number;
+    /** Dollars this export took, on the device's own count. */
+    charged: number;
     /** What the video had paid before this render started, to go back to if it doesn't finish. */
     paidBefore?: number;
     /** For 1440p and 4K. Clean when unset. */
     upscaler?: UpscaleLook;
     /** Finished files rendered on this device. */
     files?: { format: Format; mediaId: string; extension: string }[];
+    /** They took the director's credit off the end. */
+    noCredit?: boolean;
   };
   skipped: StageId[];
   /** Picked right after the song. Unset on projects made before paths existed. */
@@ -835,10 +842,14 @@ export interface Project {
   scout?: Scout;
   /** Scenes picked for retakes, in the order to shoot them (grouped by spot). */
   retakeOrder?: number[];
-  /** Video credits paid so far (on the device's own count): a touch-up pays only for what it adds. */
-  creditsPaid?: number;
+  /** Dollars this video has paid for itself (on the device's own count): one that grows pays only for what it adds. */
+  paid?: number;
+  /** The cutaways wait: the studio makes them once the video's paid for. */
+  owes?: boolean;
   /** Started with one tap from the song: the director answered the plan's questions. */
   quickStart?: 'real' | 'new';
+  /** One take of the part that hits, right where they are: planned on the spot, finished as soon as they keep it (hook.ts). */
+  hook?: boolean;
   /** Change any part: redrawn stretches of the finished video. */
   fills?: Fill[];
   /** Switch previews by scene: the artist's frame from the take put into the scene's background. */

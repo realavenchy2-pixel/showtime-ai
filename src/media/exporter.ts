@@ -32,3 +32,8 @@ export function canExport(): boolean {
 export async function exportComposition(_comp: Composition, _songUrl: string, _opts: ExportOptions): Promise<ExportResult> {
   throw new Error('Rendering on the phone arrives with the studio server. Export from the web app for now.');
 }
+
+/** Files are written frame by frame in the browser for now (exporter.web.ts). */
+export async function canWriteAt(_width: number, _height: number): Promise<boolean> {
+  return false;
+}
