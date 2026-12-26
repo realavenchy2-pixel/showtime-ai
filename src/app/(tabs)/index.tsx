@@ -3,6 +3,8 @@ import { Plus, Video } from '@/components/icons';
 import { FlatList, Image, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AnimeCard } from '@/components/anime/AnimeCard';
+import { DirectorSays } from '@/components/anime/DirectorSays';
 import { Button } from '@/components/Button';
 import { DirectorCard } from '@/components/director/DirectorCard';
 import { DirectorLineup } from '@/components/director/DirectorLineup';
@@ -14,13 +16,14 @@ import { ProgressTicks } from '@/components/ProgressTicks';
 import { T } from '@/components/T';
 import { trackerView } from '@/engine/stages';
 import { formatCredits } from '@/engine/actions';
+import { animeSays } from '@/engine/anime';
 import { callOpener } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
 import { firstName } from '@/lib/names';
-import { useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
+import { useAnimeOn, useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
@@ -40,6 +43,7 @@ export default function VideosScreen() {
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const freeVideo = useFreeVideo();
+  const anime = useAnimeOn();
   useRing(ring);
   // First open: show it working before anything else. Someone who came in another way and already has a
   // video lands on it instead.
@@ -86,7 +90,8 @@ export default function VideosScreen() {
             {last ? (
               <>
                 <Button label={`Continue ${last.song?.title ?? 'your video'}`} onPress={() => router.push(`/project/${last.id}`)} />
-                <DirectorCard line={callOpener(last, !can)} projectId={last.id} />
+                {/* An anime snippet has nothing to call about: it's made on its page. */}
+                {last.anime ? <DirectorSays line={animeSays(last)} /> : <DirectorCard line={callOpener(last, !can)} projectId={last.id} />}
               </>
             ) : director ? (
               <DirectorLineup>
@@ -98,6 +103,7 @@ export default function VideosScreen() {
               </T>
             )}
             <Button label="New video" icon={Plus} variant={last || (director && can) ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
+            {anime ? <AnimeCard title="Anime snippet" line="No camera. Bring a song, get original anime to post." onPress={() => router.push('/new?make=anime')} /> : null}
             <Press onPress={() => router.push('/examples')} style={styles.examples} accessibilityLabel="See what Showtime can do">
               <T v="callout" c="accentText">
                 See what it can do

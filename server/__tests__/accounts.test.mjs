@@ -125,7 +125,7 @@ const me = async (session) => (await (await call('/v1/me', { session })).json())
 describe('signing in', () => {
   it('emails a one-time link back to the app, and the link gives a session', async () => {
     const options = await (await call('/v1/account/options')).json();
-    expect(options).toEqual({ accounts: true, signIn: { email: true, google: 'client.apps.googleusercontent.com' }, payments: true, switch: { on: false, when: 'early January' } });
+    expect(options).toEqual({ accounts: true, signIn: { email: true, google: 'client.apps.googleusercontent.com' }, payments: true, switch: { on: false, when: 'early January' }, anime: false });
     const session = await signIn('Artist@Example.com ');
     expect(mail.sent[0]).toMatchObject({ to: ['artist@example.com'], from: 'Showtime AI <hello@showtimeai.app>', subject: 'Your Showtime AI sign-in link' });
     expect(mail.sent[0].text).toContain('https://www.showtimeai.app/signin?token=');

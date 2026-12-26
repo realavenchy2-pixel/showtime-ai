@@ -11,12 +11,14 @@ import { Press } from '@/components/Press';
 import { Header, Screen, SectionTitle } from '@/components/Screen';
 import { BeforeAfter } from '@/components/showcase/BeforeAfter';
 import { T } from '@/components/T';
+import { ANIME_STYLES } from '@/engine/anime';
 import { REF_QUALITY_NOTE } from '@/engine/production';
 import { SAMPLE_IDS } from '@/engine/sampleProjects';
 import { useApp } from '@/engine/store';
 import type { CameraLookId } from '@/engine/types';
+import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { FINISHED_SNIPPETS, SWITCH_EXAMPLES } from '@/lib/examples';
-import { useSwitchOpens } from '@/live/account';
+import { useAnimeOn, useSwitchOpens } from '@/live/account';
 import { color, radius, space } from '@/theme/tokens';
 
 /** What works right now, for while the new places aren't open. */
@@ -32,6 +34,7 @@ export default function ExamplesScreen() {
   const [look, setLook] = useState<CameraLookId>('fx3');
   const markWelcomed = useApp((s) => s.markWelcomed);
   const opens = useSwitchOpens();
+  const anime = useAnimeOn();
   const places = (
     <>
       <View style={styles.block}>
@@ -113,6 +116,22 @@ export default function ExamplesScreen() {
         places
       )}
 
+      {anime ? (
+        <View style={styles.block}>
+          <SectionTitle detail="Fifteen or thirty seconds of your song, drawn from your lyrics and cut on the beat. A hero made for it, or you.">No camera? Make it anime</SectionTitle>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+            {ANIME_STYLES.map((s) => (
+              <View key={s.id} style={styles.drawing}>
+                <Image source={ANIME_PICTURE[s.id]} style={StyleSheet.absoluteFill} contentFit="cover" accessibilityLabel={`${s.name}. ${s.feel}`} />
+                <View style={styles.snippetLabel}>
+                  <T v="micro">{s.name}</T>
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+
       <View style={styles.block}>
         <SectionTitle detail="Each one is modeled on a real cinema camera or film stock. Turn the dial.">Pick a camera</SectionTitle>
         <CameraLookPicker value={look} onChange={setLook} />
@@ -143,6 +162,7 @@ const styles = StyleSheet.create({
   block: { gap: space.m },
   row: { gap: space.m },
   snippet: { width: 120, aspectRatio: 9 / 16, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
+  drawing: { width: 168, aspectRatio: 0.8, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
   snippetLabel: { position: 'absolute', left: space.s, bottom: space.s, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.s, backgroundColor: color.scrim },
   refRow: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   ref: { width: 96, height: 54, borderRadius: radius.s },

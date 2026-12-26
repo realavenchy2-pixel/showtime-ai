@@ -1,0 +1,287 @@
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
+
+import { videoRange } from '@/engine/actions';
+import { ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
+import { formatTime } from '@/engine/director';
+import { useApp } from '@/engine/store';
+import type { Project } from '@/engine/types';
+import { writeAnime } from '@/lib/animeRun';
+import { ANIME_PICTURE } from '@/lib/animeStyles';
+import { haptic } from '@/lib/haptics';
+import { removeMedia } from '@/media/library';
+import { pickImage } from '@/media/pick';
+import { pictureData } from '@/media/pictures';
+import { useSongPreview } from '@/media/preview';
+import { color, radius, space, type } from '@/theme/tokens';
+
+import { Button } from '../Button';
+import { Chips } from '../Chips';
+import { Check, ImagePlus, Pause, Play } from '../icons';
+import { MediaImage } from '../MediaImage';
+import { Press } from '../Press';
+import { RangeBar } from '../RangeBar';
+import { Header, Screen, SectionTitle } from '../Screen';
+import { StageGlyph } from '../StageGlyph';
+import { T } from '../T';
+import { showToast } from '../Toast';
+import { DirectorSays } from './DirectorSays';
+
+/** Somewhere to start, for a quick post: a tap fills the box and they can change it. */
+const IDEAS = ['Rooftop chase in a storm', 'Me against a giant', 'From nothing to the throne', 'Racing the sun home'];
+
+/**
+ * Before the storyboard: how it's drawn, who's in it, what happens, which part of the song and its words.
+ * Everything already has an answer, so a quick post is one tap on the button.
+ */
+export function AnimeSetup({ project }: { project: Project }) {
+  const apply = useApp((s) => s.apply);
+  const a = project.anime!;
+  const song = project.song!;
+  const range = videoRange(project);
+  const set = (patch: Parameters<typeof setAnimeSetup>[1]) => apply(project.id, (p) => setAnimeSetup(p, patch));
+  const preview = useSongPreview(song, { stopAt: range.end });
+  const inPart = preview.time >= range.start - 0.1 && preview.time < range.end - 0.2;
+
+  const words = animeWords(project);
+  const [draft, setDraft] = useState<string>();
+  const keepWords = () => {
+    if (draft !== undefined) apply(project.id, (p) => setAnimeWords(p, draft));
+    setDraft(undefined);
+  };
+  const listening = project.songReadState === 'reading' && !words && !draft;
+  const needs = animeNeeds(a);
+
+  const addPhoto = async () => {
+    const picked = await pickImage();
+    if (!picked) return;
+    // One this browser can't open would only fail later, with less to say about it.
+    if (!(await pictureData((await fetch(picked.uri).then((r) => r.blob())) as Blob, 64).catch(() => undefined))) {
+      void removeMedia(picked.mediaId);
+      showToast("That photo couldn't be opened. Try a JPG or a screenshot of it.");
+      return;
+    }
+    if (a.hero.photoId) void removeMedia(a.hero.photoId);
+    set({ photoId: picked.mediaId });
+  };
+
+  const write = () => {
+    keepWords();
+    preview.pause();
+    void writeAnime(project.id);
+  };
+
+  return (
+    <Screen
+      header={<Header kicker="Anime snippet" title={project.title} fallback="/" />}
+      footer={
+        <>
+          <Button label={listening ? 'Listening for the words' : 'Write the storyboard'} busy={listening} disabled={!!needs} onPress={write} />
+          {listening ? <Button label="Write it without the words" variant="quiet" disabled={!!needs} onPress={write} /> : null}
+          <T v="caption" c="ash" style={styles.center}>
+            {needs ?? 'Free. You read every shot before anything gets drawn.'}
+          </T>
+        </>
+      }>
+      <DirectorSays line={a.error ?? "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it."} />
+
+      <View style={styles.block}>
+        <SectionTitle>How it&apos;s drawn</SectionTitle>
+        <View style={styles.styles} accessibilityRole="radiogroup" accessibilityLabel="Style">
+          {ANIME_STYLES.map((s) => {
+            const on = a.style === s.id;
+            return (
+              <Press
+                key={s.id}
+                onPress={() => {
+                  haptic.select();
+                  set({ style: s.id });
+                }}
+                style={[styles.style, on && styles.styleOn]}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${s.name}. ${s.feel}`}>
+                <Image source={ANIME_PICTURE[s.id]} style={StyleSheet.absoluteFill} contentFit="cover" />
+                <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.86)']} style={styles.shade} />
+                <View style={styles.styleText}>
+                  <T v="label">{s.name}</T>
+                  <T v="caption" numberOfLines={2}>
+                    {s.feel}
+                  </T>
+                </View>
+                {on ? (
+                  <View style={styles.tick}>
+                    <Check size={14} color={color.stage} strokeWidth={3} />
+                  </View>
+                ) : null}
+              </Press>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.block}>
+        <SectionTitle>Who&apos;s the hero</SectionTitle>
+        <Chips<'made' | 'me'>
+          label="Hero"
+          value={a.hero.who}
+          onChange={(who) => set({ who })}
+          options={[
+            { value: 'made', label: 'Made for the song', detail: 'I come up with them' },
+            { value: 'me', label: 'Me', detail: 'Drawn from a photo' },
+          ]}
+        />
+        {a.hero.error ? (
+          <T v="caption" c="accentText">
+            {a.hero.error}
+          </T>
+        ) : null}
+        {a.hero.who === 'me' ? (
+          <View style={styles.photoRow}>
+            <Press onPress={() => void addPhoto()} style={styles.photo} accessibilityLabel={a.hero.photoId ? 'Change the photo' : 'Add a photo of you'}>
+              {a.hero.photoId ? <MediaImage mediaId={a.hero.photoId} style={StyleSheet.absoluteFill} label="Your photo" /> : <ImagePlus size={24} color={color.chalk} />}
+            </Press>
+            <View style={styles.flex}>
+              <T v="callout">{a.hero.photoId ? 'Tap it to use another one' : 'Add a photo of you'}</T>
+              <T v="caption" c="smoke">
+                Your face, looking at the camera, light on you. It&apos;s only used to draw you.
+              </T>
+              {a.hero.photoId ? (
+                <Press
+                  onPress={() => {
+                    haptic.select();
+                    set({ mine: !a.hero.mine });
+                  }}
+                  style={styles.promise}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: !!a.hero.mine }}
+                  accessibilityLabel="This is me, and I'm 18 or older">
+                  <View style={[styles.box, a.hero.mine && styles.boxOn]}>{a.hero.mine ? <Check size={14} color={color.stage} strokeWidth={3} /> : null}</View>
+                  <T v="callout" style={styles.flex}>
+                    This is me, and I&apos;m 18 or older
+                  </T>
+                </Press>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
+        <TextInput
+          value={a.hero.asked ?? ''}
+          onChangeText={(asked) => set({ asked })}
+          placeholder={a.hero.who === 'me' ? 'What are you wearing in it?' : 'Any wishes? A white coat, a wolf'}
+          placeholderTextColor={color.ash}
+          style={styles.input}
+          maxLength={400}
+          accessibilityLabel="What the hero should look like"
+        />
+      </View>
+
+      <View style={styles.block}>
+        <SectionTitle detail="Leave it blank and I take it from your lyrics.">What happens</SectionTitle>
+        <TextInput
+          value={a.idea ?? ''}
+          onChangeText={(idea) => set({ idea })}
+          placeholder="What do you see when you hear it?"
+          placeholderTextColor={color.ash}
+          style={[styles.input, styles.tall]}
+          multiline
+          maxLength={600}
+          accessibilityLabel="What happens in it"
+        />
+        <View style={styles.ideas}>
+          {IDEAS.map((idea) => (
+            <Press
+              key={idea}
+              onPress={() => {
+                haptic.select();
+                set({ idea });
+              }}
+              style={styles.idea}
+              accessibilityLabel={`Use this idea: ${idea}`}>
+              <T v="caption">{idea}</T>
+            </Press>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.block}>
+        <SectionTitle>The part of the song</SectionTitle>
+        <Chips<number>
+          label="Length"
+          value={a.seconds}
+          onChange={(seconds) => set({ seconds })}
+          options={ANIME_SECONDS.map((n) => ({ value: n, label: `${n} seconds`, disabled: song.durationSec < n - 2 }))}
+        />
+        <RangeBar song={song} range={range} mode="window" playhead={preview.playing ? preview.time : undefined} onChange={(r) => animePart(song, a.seconds, r.start).start !== range.start && set({ from: r.start })} />
+        <View style={styles.playRow}>
+          <Press
+            onPress={() => {
+              haptic.select();
+              if (preview.playing) preview.pause();
+              else preview.play(inPart ? undefined : range.start);
+            }}
+            disabled={!preview.ready}
+            style={[styles.play, !preview.ready && styles.off]}
+            accessibilityLabel={preview.playing ? 'Pause the song' : 'Play this part'}>
+            {preview.playing ? <Pause size={18} color={color.stage} /> : <Play size={18} color={color.stage} />}
+          </Press>
+          <T v="callout" style={styles.tabular}>{`${formatTime(range.start)} to ${formatTime(range.end)}`}</T>
+          <T v="caption" c="smoke">{`${a.shots.length} shots`}</T>
+        </View>
+      </View>
+
+      <View style={styles.block}>
+        <SectionTitle detail={listening ? undefined : words ? "Fix any I heard wrong. They steer the story and go on screen." : "I couldn't make these out. Type them, a line at a time, and I match the action to them."}>The words in it</SectionTitle>
+        {listening ? (
+          <View style={styles.listening}>
+            <StageGlyph status="working" size={18} />
+            <T v="callout" c="smoke">
+              Listening to your song
+            </T>
+          </View>
+        ) : (
+          <TextInput
+            value={draft ?? words}
+            onChangeText={setDraft}
+            onBlur={keepWords}
+            placeholder="No words in this part"
+            placeholderTextColor={color.ash}
+            style={[styles.input, styles.words]}
+            multiline
+            maxLength={1200}
+            accessibilityLabel="The words in this part of the song"
+          />
+        )}
+      </View>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  center: { textAlign: 'center' },
+  tabular: { fontVariant: ['tabular-nums'] },
+  block: { gap: space.m },
+  styles: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
+  style: { width: '48.8%', aspectRatio: 0.86, borderRadius: radius.m, overflow: 'hidden', borderWidth: 2, borderColor: color.hairline, backgroundColor: color.flat, justifyContent: 'flex-end' },
+  styleOn: { borderColor: color.chalk },
+  shade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '62%' },
+  styleText: { padding: space.m, gap: 2 },
+  tick: { position: 'absolute', top: space.s, right: space.s, width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.chalk },
+  photoRow: { flexDirection: 'row', gap: space.m },
+  photo: { width: 92, height: 92, borderRadius: radius.m, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  promise: { flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: 44 },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: color.smoke, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: color.chalk, borderColor: color.chalk },
+  input: { ...type.body, color: color.chalk, minHeight: 48, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  tall: { minHeight: 84, textAlignVertical: 'top' },
+  words: { minHeight: 128, textAlignVertical: 'top' },
+  ideas: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
+  idea: { minHeight: 36, justifyContent: 'center', paddingHorizontal: space.m, borderRadius: radius.pill, borderWidth: 1, borderColor: color.hairlineStrong },
+  playRow: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  play: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.chalk, alignItems: 'center', justifyContent: 'center' },
+  off: { opacity: 0.4 },
+  listening: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 48, paddingHorizontal: space.l, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+});

@@ -1,4 +1,5 @@
 import { HOLD_SEC, videoRange } from '@/engine/actions';
+import { ANIME_FPS, animeCues } from '@/engine/anime';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
 import { cameraLook, lookGrade } from '@/engine/cameraLooks';
@@ -20,8 +21,11 @@ export interface CompSegment {
   };
   /** Stand-in color for the look, until a real switched shot replaces the footage. */
   grade?: Grade;
-  /** Shown over generated stand-ins: which cutaway this is. */
+  /** Shown over generated stand-ins: which cutaway this is, and what it's called there. */
   caption?: string;
+  tag?: string;
+  /** How far the picture pushes in from start to end: a drawing that holds still. */
+  push?: number;
   /** Performance a finished SwitchX shot covers (the file itself, or its stand-in in demo mode). */
   switched?: boolean;
   kind: 'take' | 'broll' | 'gap';
@@ -33,6 +37,8 @@ export interface CompSource {
   mediaId?: string;
   /** A remote file, e.g. a switched shot from the server. */
   url?: string;
+  /** A picture, not a video. */
+  still?: boolean;
   angle: TakeAngle;
 }
 
@@ -55,6 +61,8 @@ export interface Composition {
   letterbox: boolean;
   lyrics: LyricLine[];
   kineticLyrics: boolean;
+  /** The footage changes only this often, under a camera and effects that move on every frame: drawn on twos. */
+  stepFps?: number;
   /** Premium sound effects under the song: where each starts, how long it plays, and its file on this device. */
   sfx: { at: number; dur: number; mediaId: string }[];
 }
@@ -108,7 +116,7 @@ function overShots(shots: Shot[], takeId: string, start: number, end: number): {
   return out;
 }
 
-const PICTURE_PARTS = ['song', 'takes', 'clips', 'cut', 'shots', 'looks', 'broll', 'fills', 'fx', 'cameraLook', 'final', 'formats', 'range', 'skipped', 'title'] as const satisfies readonly (keyof Project)[];
+const PICTURE_PARTS = ['song', 'takes', 'clips', 'cut', 'shots', 'looks', 'broll', 'fills', 'fx', 'cameraLook', 'final', 'formats', 'range', 'skipped', 'title', 'anime'] as const satisfies readonly (keyof Project)[];
 
 /** The parts of a project the picture is made from, and nothing else gets read: a player only draws again when one changes. */
 export type Picture = Pick<Project, (typeof PICTURE_PARTS)[number]>;
@@ -116,7 +124,9 @@ export type Picture = Pick<Project, (typeof PICTURE_PARTS)[number]>;
 /** Whether two would draw the same. A shot's progress changes five times a second in the switch; only what's back shows. */
 export function samePicture(a: Picture, b: Picture): boolean {
   const back = (p: Picture) => p.shots.map((s) => `${s.status[0]}${s.renderUrl ? 1 : 0}`).join('');
-  return PICTURE_PARTS.every((part) => a[part] === b[part] || (part === 'shots' && back(a) === back(b)));
+  // The same for anime: what's being made comes and goes, what's drawn is what shows.
+  const drawn = (p: Picture) => p.anime?.shots.map((s) => [s.start, s.end, s.beat, s.art?.mediaId, s.clip?.mediaId].join()).join('|');
+  return PICTURE_PARTS.every((part) => a[part] === b[part] || (part === 'shots' && back(a) === back(b)) || (part === 'anime' && drawn(a) === drawn(b)));
 }
 
 export function buildComposition(p: Picture, opts: CompositionOptions = {}): Composition | null {
@@ -131,6 +141,8 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
     sources.set(t.id, src);
     return src;
   };
+
+  if (p.anime) return animeComposition(p, song, opts);
 
   let segments: CompSegment[] = [];
   const solo = opts.soloTakeId ? takes.get(opts.soloTakeId) : undefined;
@@ -192,7 +204,7 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
     // The camera look the artist picked, or the effects pack's grade on projects from before camera looks.
     ...(effects && p.cameraLook ? { look: cameraLook(p.cameraLook).science ? p.cameraLook : undefined, grade: lookGrade(p.cameraLook, pack?.grade) } : { grade: pack?.grade ?? NEUTRAL_GRADE }),
     letterbox: !!pack?.letterbox && (opts.format ?? previewFormat(p)) === '16:9',
-    lyrics: song.lyrics,
+    lyrics: lyricsIn(song.lyrics, range),
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
     sfx: p.fx.sfx
       ? cutawayWindows(p, 'shown').flatMap((w) => {
@@ -200,6 +212,51 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
           return idea?.sfxMediaId ? [{ at: w.start, dur: w.end - w.start, mediaId: idea.sfxMediaId }] : [];
         })
       : [],
+  };
+}
+
+/** The words sung in this part, so a line cut off by where it starts doesn't open with words nobody hears. */
+function lyricsIn(lyrics: LyricLine[], range: { start: number; end: number }): LyricLine[] {
+  return lyrics.flatMap((l) => {
+    const words = l.words.filter((w) => w.t >= range.start - 0.08 && w.t < range.end);
+    return words.length ? [words.length === l.words.length ? l : { ...l, words }] : [];
+  });
+}
+
+/** How far a drawing pushes in while it holds. */
+const HELD_PUSH = 0.09;
+
+/**
+ * An anime snippet: every shot is its clip, or its drawing with a slow push until there is one, so it plays
+ * to the song from the first drawing on. Its color is the drawing's own.
+ */
+function animeComposition(p: Picture, song: NonNullable<Project['song']>, opts: CompositionOptions): Composition {
+  const range = videoRange(p);
+  const sources: CompSource[] = [];
+  const segments = p.anime!.shots.map((s, i): CompSegment => {
+    const from = s.clip ? { mediaId: s.clip.mediaId, url: s.clip.url } : s.art ? { mediaId: s.art.mediaId, still: true } : undefined;
+    if (!from) return { start: s.start, end: s.end, kind: 'gap', tag: `SHOT ${i + 1}`, caption: s.beat || s.line };
+    const id = `anime:${from.mediaId}`;
+    sources.push({ id, angle: 'Wide', ...from });
+    return { start: s.start, end: s.end, kind: 'take', source: { id, mediaAt: 0 }, ...(s.clip ? {} : { push: HELD_PUSH }) };
+  });
+  const effects = opts.effects ?? true;
+  return {
+    title: p.title,
+    startSec: range.start,
+    durationSec: range.end,
+    bpm: song.bpm,
+    downbeatSec: song.downbeatSec,
+    aspect: aspectOf(opts.format ?? previewFormat(p)),
+    segments,
+    sources,
+    cues: effects ? animeCues(p) : [],
+    grade: NEUTRAL_GRADE,
+    letterbox: false,
+    lyrics: lyricsIn(song.lyrics, range),
+    kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
+    stepFps: ANIME_FPS,
+    sfx: [],
   };
 }
 

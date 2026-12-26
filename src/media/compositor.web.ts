@@ -200,6 +200,10 @@ export class Compositor {
   private lutOf?: CameraLookId;
   private comp?: Composition;
   private videos = new Map<string, HTMLVideoElement>();
+  /** Footage that's one picture: a drawing that holds. */
+  private stills = new Map<string, HTMLImageElement>();
+  /** Which of its few drawings a second is up, for footage that moves on twos. */
+  private drawnStep = -1;
   private urls = new Map<string, string>();
   private standIn = document.createElement('canvas');
   private overlay = document.createElement('canvas');
@@ -290,9 +294,18 @@ export class Compositor {
         this.videos.delete(id);
       }
     }
+    for (const [id, still] of this.stills) if (urls.get(id) !== still.dataset.url) this.stills.delete(id);
     for (const src of comp.sources) {
       const url = urls.get(src.id);
-      if (!url || this.videos.has(src.id)) continue;
+      if (!url || this.videos.has(src.id) || this.stills.has(src.id)) continue;
+      if (src.still) {
+        const still = new Image();
+        still.crossOrigin = 'anonymous';
+        still.dataset.url = url;
+        still.src = url;
+        this.stills.set(src.id, still);
+        continue;
+      }
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
@@ -322,7 +335,8 @@ export class Compositor {
   ready(t: number): boolean {
     const seg = this.comp && segmentAt(this.comp.segments, t);
     const video = seg?.source && this.videos.get(seg.source.id);
-    return !video || video.readyState >= 2;
+    const still = seg?.source && this.stills.get(seg.source.id);
+    return still ? still.complete : !video || video.readyState >= 2;
   }
 
   private follow(video: HTMLVideoElement, target: number, playing: boolean): void {
@@ -371,6 +385,7 @@ export class Compositor {
 
     // Footage: keep the file on screen in step with the song, and warm up the next one before its cut.
     const video = seg?.source && picture === undefined ? this.videos.get(seg.source.id) : undefined;
+    const still = seg?.source && picture === undefined ? this.stills.get(seg.source.id) : undefined;
     const upcoming = nextSource(comp.segments, t, seg?.source?.id);
     for (const [id, v] of this.videos) {
       if (v === video) continue;
@@ -381,6 +396,8 @@ export class Compositor {
       }
     }
     let hasSrc = false;
+    /** The picture for this moment isn't loaded yet, so what's up is still the last one. */
+    let waiting = false;
     // A stutter holds the picture and lets it jump forward four times across its beat.
     const step = stutter ? Math.floor(((t - stutter.t) / stutter.dur) * 4) : -1;
     const hold = stutter !== undefined && step === this.holdUntilStep && this.lastSourceId === (seg?.source?.id ?? '');
@@ -393,10 +410,25 @@ export class Compositor {
         this.srcAspect = picture.width / picture.height;
       }
       hasSrc = !!picture || !!this.lastSourceId;
+    } else if (still && seg?.source) {
+      if (still.complete && still.naturalWidth > 0) {
+        if (this.lastSourceId !== seg.source.id) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, still);
+          this.srcAspect = still.naturalWidth / still.naturalHeight;
+        }
+        hasSrc = true;
+      } else {
+        waiting = true;
+        hasSrc = !!this.lastSourceId;
+      }
     } else if (video && seg?.source) {
       this.follow(video, seg.source.mediaAt + (t - seg.start), playing);
+      // On twos: between two drawings the one that's up stays up. Scrubbing always shows the frame asked for.
+      const drawing = comp.stepFps && playing ? Math.floor((t - seg.start) * comp.stepFps + 1e-3) : -1;
+      const held = drawing >= 0 && drawing === this.drawnStep && this.lastSourceId === seg.source.id;
       if (video.readyState >= 2 && video.videoWidth > 0) {
-        if (!hold) {
+        this.drawnStep = drawing;
+        if (!hold && !held) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
           this.srcAspect = video.videoWidth / video.videoHeight;
         }
@@ -413,7 +445,7 @@ export class Compositor {
       }
       hasSrc = true;
     }
-    this.lastSourceId = seg?.source?.id ?? (seg ? 'stand-in' : '');
+    if (!waiting) this.lastSourceId = seg?.source?.id ?? (seg ? 'stand-in' : '');
 
     // Cover fit: fill the frame, crop what spills over.
     const out = this.canvas.width / this.canvas.height;
@@ -427,7 +459,8 @@ export class Compositor {
     gl.uniform1f(this.loc.uHasSrc, hasSrc ? 1 : 0);
     gl.uniform1f(this.loc.uOverlayOn, overlayOn ? 1 : 0);
     gl.uniform1f(this.loc.uTime, t);
-    gl.uniform1f(this.loc.uZoom, 1 + fx.punchIn * 0.12 + fx.stutter * 0.04 * (step + 1));
+    const pushed = seg?.push ? (seg.push * (t - seg.start)) / Math.max(0.1, seg.end - seg.start) : 0;
+    gl.uniform1f(this.loc.uZoom, 1 + pushed + fx.punchIn * 0.12 + fx.stutter * 0.04 * (step + 1));
     gl.uniform2f(this.loc.uShake, Math.sin(t * 91.7) * shakeAmt, Math.cos(t * 73.3) * shakeAmt);
     gl.uniform1f(this.loc.uRgb, fx.rgbSplit);
     gl.uniform1f(this.loc.uGlitch, fx.glitch);
@@ -471,8 +504,10 @@ export class Compositor {
       g.font = `800 ${size}px Sora_800ExtraBold, Sora, sans-serif`;
       g.textBaseline = 'alphabetic';
       const words = shown.map((w) => w.text.toUpperCase());
-      // Wrap to two lines at most, centered in the lower third.
-      const maxWidth = c.width * 0.86;
+      // Wrap to two lines at most, centered in the lower third. Upright, it stays clear of where TikTok and
+      // Reels put the caption and the buttons.
+      const tall = c.width / c.height < 0.7;
+      const maxWidth = c.width * (tall ? 0.78 : 0.86);
       const lines: string[][] = [[]];
       for (const w of words) {
         const row = lines[lines.length - 1];
@@ -484,7 +519,7 @@ export class Compositor {
         const text = row.join(' ');
         const width = g.measureText(text).width;
         const x = (c.width - width) / 2;
-        const y = c.height * 0.82 + (i - (rows.length - 1)) * size * 1.05;
+        const y = c.height * (tall ? 0.74 : 0.82) + (i - (rows.length - 1)) * size * 1.05;
         g.lineWidth = Math.max(2, size * 0.09);
         g.strokeStyle = 'rgba(0,0,0,0.85)';
         g.lineJoin = 'round';
@@ -536,7 +571,7 @@ export class Compositor {
       g.fillStyle = '#A9A49D';
       g.font = '600 15px system-ui, sans-serif';
       g.textAlign = 'center';
-      g.fillText(seg.kind === 'broll' ? 'B-ROLL' : 'NO TAKE COVERS THIS PART', w / 2, h / 2 - 16);
+      g.fillText(seg.tag ?? (seg.kind === 'broll' ? 'B-ROLL' : 'NO TAKE COVERS THIS PART'), w / 2, h / 2 - 16);
       if (seg.caption) {
         g.fillStyle = '#F2F0EC';
         g.font = '500 17px system-ui, sans-serif';
@@ -608,6 +643,7 @@ export class Compositor {
       video.load();
     }
     this.videos.clear();
+    this.stills.clear();
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

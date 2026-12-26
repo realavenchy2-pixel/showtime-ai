@@ -5,6 +5,7 @@ import type { PlanId, Project, Resolution } from './types';
 // What a video costs, in one place. The studio server charges by the same rules (accounts.mjs):
 //
 // - Shot where you are, or every scene kept as shot: half a credit, and the first one is free.
+// - An anime snippet, up to 30 seconds: half a credit, redos included. Never the free one.
 // - Switched: 1 credit for each started minute of switched footage, so a 30-second snippet is 1
 //   credit and a full 3-minute song is 3. The switch is billed per frame by the provider, so a
 //   flat price per video lost money on long songs.
@@ -17,12 +18,13 @@ import type { PlanId, Project, Resolution } from './types';
 
 export const SWITCH_SECONDS_PER_CREDIT = 60;
 export const REAL_CREDITS = 0.5;
+export const ANIME_CREDITS = 0.5;
 export const SIZE_SECONDS_PER_CREDIT = 600;
 export const DETAIL_SECONDS_PER_CREDIT = 180;
 
 /** Seconds of the video that go through the switch: every scene not kept as shot. */
 export function switchedSeconds(p: Project): number {
-  if (p.backgrounds === 'real') return 0;
+  if (p.anime || p.backgrounds === 'real') return 0;
   let total = 0;
   for (const scene of scenesOf(p)) if (!isRealLook(p, scene.look)) total += Math.max(0, scene.section.end - scene.section.start);
   return Math.round(total * 10) / 10;
@@ -40,6 +42,7 @@ export function isAsShot(p: Project): boolean {
 
 /** The video's own price, before extras and before the free first video. */
 export function videoCredits(p: Project): number {
+  if (p.anime) return ANIME_CREDITS;
   return isAsShot(p) ? REAL_CREDITS : switchCredits(switchedSeconds(p));
 }
 
@@ -82,6 +85,7 @@ export function sizeCredits(p: Project, plan?: PlanId): SizePrice {
 
 /** The price in a few words, for the button that starts the paid work: "2 credits: 1:30 switched". */
 export function priceLine(p: Project, opts: { free?: boolean } = {}): string {
+  if (p.anime) return 'Half a credit: an anime snippet, redos included';
   if (isAsShot(p)) return opts.free ? 'Free: your first video shot where you are' : 'Half a credit: shot where you are, no switch';
   const secs = switchedSeconds(p);
   const n = switchCredits(secs);

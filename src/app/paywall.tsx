@@ -1,8 +1,11 @@
+import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 
 import { Check } from '@/components/icons';
 import { LoopVideo } from '@/components/LoopVideo';
+import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { HERO_WIPE_WIDE } from '@/lib/examples';
 import { StyleSheet, View } from 'react-native';
 
@@ -14,7 +17,7 @@ import { goBack, Header, Screen, SectionTitle } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { useApp, type PlanId } from '@/engine/store';
-import { buy, manageBilling, refreshAccount, useAccount, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { buy, manageBilling, refreshAccount, useAccount, useAnimeOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
 import type { BuyItem } from '@/live/client';
 import { haptic } from '@/lib/haptics';
 import { keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
@@ -26,9 +29,10 @@ import { color, radius, space } from '@/theme/tokens';
 
 type Plan = { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; credits: number; perks: string[] };
 
-/** What each plan gets you today. Until the switch opens, that's videos shot where you are. */
-function plansFor(opens: string | undefined): Plan[] {
-  const now = opens ? '2 credits a month: 4 videos shot where you are' : '2 credits a month: 2 minutes in new places, or 4 videos shot where you are';
+/** What each plan gets you today. Until the switch opens, that's videos shot where you are, and anime. */
+function plansFor(opens: string | undefined, anime: boolean): Plan[] {
+  const four = anime ? '4 videos, shot where you are or anime' : '4 videos shot where you are';
+  const now = opens ? `2 credits a month: ${four}` : `2 credits a month: 2 minutes in new places, or ${four}`;
   const later = opens ? `From ${opens}, new places: ` : 'New places ';
   return [
     {
@@ -48,10 +52,11 @@ function plansFor(opens: string | undefined): Plan[] {
   ];
 }
 
-function packsFor(opens: string | undefined): { credits: number; item: BuyItem; price: string; note: string }[] {
+function packsFor(opens: string | undefined, anime: boolean): { credits: number; item: BuyItem; price: string; note: string }[] {
+  const videos = (n: string) => (anime ? `${n} videos, shot where you are or anime` : `${n} videos shot where you are`);
   return [
-    { credits: 1, item: 'pack1', price: '$79', note: opens ? `Two videos shot where you are, or a minute in new places from ${opens}` : 'Up to a minute in new places, or two videos shot where you are' },
-    { credits: 3, item: 'pack3', price: '$199', note: opens ? `Six videos shot where you are, or 3 minutes in new places from ${opens}. Save $38` : 'A full song in new places (up to 3 minutes), or six shot where you are. Save $38' },
+    { credits: 1, item: 'pack1', price: '$79', note: opens ? `${videos('Two')}. Or a minute in new places from ${opens}` : `Up to a minute in new places, or ${videos('two')}` },
+    { credits: 3, item: 'pack3', price: '$199', note: opens ? `${videos('Six')}. Or 3 minutes in new places from ${opens}. Save $38` : `A full song in new places (up to 3 minutes), or ${videos('six')}. Save $38` },
   ];
 }
 
@@ -64,8 +69,11 @@ export default function PaywallScreen() {
   const freeVideo = useFreeVideo();
   const owner = useOwner();
   // Premium is for new places at full size: until they open there's nothing in it for anyone who isn't on it.
-  const plans = plansFor(opens).filter((p) => p.id !== 'Premium' || !opens || plan === 'Premium');
-  const packs = packsFor(opens);
+  const anime = useAnimeOn();
+  // Their storyboard's waiting on half a credit: say that, not that something else is free.
+  const drawing = way.doing === 'anime' && !owner;
+  const plans = plansFor(opens, anime).filter((p) => p.id !== 'Premium' || !opens || plan === 'Premium');
+  const packs = packsFor(opens, anime);
   const addCredits = useApp((s) => s.addCredits);
   const setPlan = useApp((s) => s.setPlan);
 
@@ -123,12 +131,24 @@ export default function PaywallScreen() {
   return (
     <Screen header={<Header title="Credits and plans" close fallback={way.back} />}>
       <SaveBanner inset />
-      <Press onPress={() => router.push('/examples')} style={styles.preview} accessibilityLabel="Watch a real before and after, then see more examples">
-        <LoopVideo source={HERO_WIPE_WIDE} style={StyleSheet.absoluteFill} />
-        <View style={styles.previewCaption}>
-          <T v="micro">{opens ? `New places open in ${opens}` : 'Real before → after · see more examples'}</T>
+      {drawing ? (
+        <View style={styles.waiting}>
+          <Image source={ANIME_PICTURE.gloss} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={{ top: '12%', left: '50%' }} />
+          <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
+          <View style={styles.waitingText}>
+            <T v="title">Your storyboard is saved</T>
+            <T v="body">Half a credit draws it, brings it to life and covers redos. One credit makes two of them.</T>
+            <Button label={busy === 'pack1' ? 'Opening…' : `Get 1 credit, ${packs[0].price}`} onPress={() => buyPack(packs[0])} disabled={!!busy || shut} />
+          </View>
         </View>
-      </Press>
+      ) : (
+        <Press onPress={() => router.push('/examples')} style={styles.preview} accessibilityLabel="Watch a real before and after, then see more examples">
+          <LoopVideo source={HERO_WIPE_WIDE} style={StyleSheet.absoluteFill} />
+          <View style={styles.previewCaption}>
+            <T v="micro">{opens ? `New places open in ${opens}` : 'Real before → after · see more examples'}</T>
+          </View>
+        </Press>
+      )}
       {owner ? (
         <View style={styles.free}>
           <T v="label">You own this studio</T>
@@ -138,7 +158,7 @@ export default function PaywallScreen() {
         </View>
       ) : null}
       {/* Nobody should pay before they've had the free one. */}
-      {freeVideo && !owner ? (
+      {freeVideo && !owner && !drawing ? (
         <View style={styles.free}>
           <T v="label">Your first video is free</T>
           <T v="caption" c="smoke">
@@ -149,8 +169,8 @@ export default function PaywallScreen() {
       ) : null}
       <T v="body" c="smoke">
         {opens
-          ? `A video shot where you are is half a credit. Putting you in new places opens in ${opens}, at 1 credit for each started minute. Credits don't expire, so what you get now is there when it does.`
-          : 'A video shot where you are is half a credit. In new places it\'s 1 credit for each started minute, so a 30-second snippet is 1 credit and a 3-minute song is 3. You always see the full price first.'}
+          ? `A video shot where you are is half a credit${anime ? ', and so is an anime snippet' : ''}. Putting you in new places opens in ${opens}, at 1 credit for each started minute. Credits don't expire, so what you get now is there when it does.`
+          : `A video shot where you are is half a credit${anime ? ', and so is an anime snippet' : ''}. In new places it's 1 credit for each started minute, so a 30-second snippet is 1 credit and a 3-minute song is 3. You always see the full price first.`}
       </T>
       <T v="caption" c="ash">
         {live
@@ -241,6 +261,8 @@ export default function PaywallScreen() {
 }
 
 const styles = StyleSheet.create({
+  waiting: { minHeight: 380, borderRadius: radius.l, overflow: 'hidden', justifyContent: 'flex-end', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  waitingText: { padding: space.l, gap: space.m },
   preview: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
   previewCaption: { position: 'absolute', left: space.m, bottom: space.m, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.s, backgroundColor: color.scrim },
   free: {

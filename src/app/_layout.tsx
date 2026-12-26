@@ -74,6 +74,7 @@ export default function RootLayout() {
         <Stack.Screen name="privacy" />
         <Stack.Screen name="project/[id]/library" />
         <Stack.Screen name="project/[id]/board" />
+        <Stack.Screen name="project/[id]/anime" />
         <Stack.Screen name="tutorial/[stage]" options={{ presentation: 'modal' }} />
       </Stack>
       <DirectorStage />

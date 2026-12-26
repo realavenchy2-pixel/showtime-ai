@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 // and what they were doing is kept on this tab until they're back.
 
 /** What they were in the middle of, for the button that takes them back to it. */
-export type Doing = 'export' | 'plan';
+export type Doing = 'export' | 'plan' | 'anime';
 
 export interface WayBack {
   back?: string;
@@ -18,13 +18,13 @@ export function inApp(path: unknown): string | undefined {
 
 export function readWayBack(input: { back?: unknown; doing?: unknown } | undefined): WayBack {
   const back = inApp(input?.back);
-  return back ? { back, ...(input?.doing === 'export' || input?.doing === 'plan' ? { doing: input.doing } : {}) } : {};
+  return back ? { back, ...(input?.doing === 'export' || input?.doing === 'plan' || input?.doing === 'anime' ? { doing: input.doing } : {}) } : {};
 }
 
-/** "Continue export", "Continue plan": the button after paying. */
+/** "Continue export", "Continue plan", "Draw my anime": the button after paying. */
 export function wayBackLabel({ back, doing }: WayBack): string {
   if (!back) return 'Make a video';
-  return doing === 'export' ? 'Continue export' : doing === 'plan' ? 'Continue plan' : 'Back to your video';
+  return doing === 'export' ? 'Continue export' : doing === 'plan' ? 'Continue plan' : doing === 'anime' ? 'Draw my anime' : 'Back to your video';
 }
 
 /** The paywall, knowing where to go after. */

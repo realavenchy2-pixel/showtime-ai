@@ -276,10 +276,11 @@ describe('Backgrounds', () => {
     const res = await post(createApp(keys, { fetch }), { prompt: 'A rooftop at night', aspect: '16:9' });
     expect(res.status).toBe(200);
     const out = await res.json();
-    expect(out).toEqual({ uri: 'beeble://uploads/u1/reference', dataUrl: `data:image/png;base64,${PNG}` });
+    expect(out).toEqual({ uri: 'beeble://uploads/u1/reference', dataUrl: `data:image/jpeg;base64,${PNG}` });
     const calls = painted(fetch);
     expect(calls).toHaveLength(1);
-    expect(calls[0].body).toMatchObject({ model: 'gpt-image-2.6-sunburst', quality: 'high', size: '1536x1024' });
+    // As JPEG: a PNG this size in base64 can be bigger than one answer may carry.
+    expect(calls[0].body).toMatchObject({ model: 'gpt-image-2.6-sunburst', quality: 'high', size: '1536x1024', output_format: 'jpeg' });
     expect(calls[0].body.prompt).toMatch(/no people in frame\. A rooftop at night/);
   });
 

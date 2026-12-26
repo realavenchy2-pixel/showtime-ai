@@ -1,0 +1,179 @@
+import { useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
+
+import { videoRange } from '@/engine/actions';
+import { rethinkAnime } from '@/engine/anime';
+import { formatTime } from '@/engine/director';
+import { formatCredits } from '@/engine/pricing';
+import { useApp } from '@/engine/store';
+import type { AnimeShot, Project } from '@/engine/types';
+import { drawAnime, rewriteAnimeShot, toSignIn } from '@/lib/animeRun';
+import { haptic } from '@/lib/haptics';
+import { useExportPrice, useNeedsAccount } from '@/live/account';
+import { color, radius, space, type } from '@/theme/tokens';
+
+import { Button } from '../Button';
+import { ArrowUp, Pencil } from '../icons';
+import { Press } from '../Press';
+import { Header, Screen, SectionTitle } from '../Screen';
+import { StageGlyph } from '../StageGlyph';
+import { T } from '../T';
+import { DirectorSays } from './DirectorSays';
+
+/** The storyboard, before anything's drawn or paid for: every shot in a line, and any of them can be another idea. */
+export function AnimeBoard({ project }: { project: Project }) {
+  const apply = useApp((s) => s.apply);
+  const a = project.anime!;
+  const from = videoRange(project).start;
+  const needsAccount = useNeedsAccount();
+  const price = useExportPrice(project);
+  const due = price.price?.video;
+  const changing = a.shots.some((s) => s.making === 'words');
+  const label = needsAccount ? 'Sign in to draw it' : due ? `Draw it, ${formatCredits(due)}` : 'Draw it';
+
+  return (
+    <Screen
+      header={<Header kicker="Anime snippet" title={project.title} fallback="/" />}
+      footer={
+        <>
+          <Button
+            label={price.state === 'checking' && !needsAccount ? 'Checking the price' : price.state === 'failed' ? 'Check the price again' : label}
+            busy={price.state === 'checking' && !needsAccount}
+            disabled={changing}
+            onPress={() => (needsAccount ? toSignIn(project.id) : price.state === 'failed' ? price.again() : void drawAnime(project.id))}
+          />
+          <T v="caption" c="ash" style={styles.center}>
+            {due ? 'That covers the drawings, the motion and redos.' : 'About two minutes. You see every drawing before it moves.'}
+          </T>
+        </>
+      }>
+      <View style={styles.head}>
+        <T v="title">{a.title || 'Your storyboard'}</T>
+        {a.note ? <DirectorSays line={a.note} /> : null}
+      </View>
+      {a.error || a.hero.error ? (
+        <View style={styles.notice}>
+          <T v="callout">{a.error ?? a.hero.error}</T>
+          {a.hero.error && !a.error ? (
+            <T v="caption" c="smoke">
+              I made up a hero for now. Change the setup to try another photo.
+            </T>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View style={styles.block}>
+        <SectionTitle>The hero</SectionTitle>
+        <T v="body" c="smoke">
+          {a.hero.look}
+        </T>
+        <T v="body" c="smoke">
+          {a.world}
+        </T>
+      </View>
+
+      <View style={styles.block}>
+        <SectionTitle detail="Cut on the beat of your song. Don't like one? Say what happens instead.">{`${a.shots.length} shots`}</SectionTitle>
+        {a.shots.map((s, i) => (
+          <BoardRow key={s.id} shot={s} n={i + 1} at={s.start - from} disabled={changing} onChange={(said) => void rewriteAnimeShot(project.id, s.id, said)} />
+        ))}
+      </View>
+
+      <Button
+        label="Change the setup"
+        variant="quiet"
+        disabled={changing}
+        onPress={() => {
+          haptic.select();
+          apply(project.id, rethinkAnime);
+        }}
+      />
+    </Screen>
+  );
+}
+
+function BoardRow({ shot, n, at, disabled, onChange }: { shot: AnimeShot; n: number; at: number; disabled: boolean; onChange: (said: string | undefined) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const writing = shot.making === 'words';
+  const send = () => {
+    setOpen(false);
+    setText('');
+    haptic.select();
+    onChange(text.trim() || undefined);
+  };
+  return (
+    <View style={styles.row}>
+      <View style={styles.rowTop}>
+        <View style={styles.n}>
+          <T v="label">{n}</T>
+          <T v="micro" c="ash" style={styles.tabular}>
+            {formatTime(at)}
+          </T>
+        </View>
+        <View style={styles.flex}>
+          <T v="body" c={writing ? 'ash' : 'chalk'}>
+            {shot.beat}
+          </T>
+          {shot.line ? (
+            <T v="caption" c="smoke" numberOfLines={2}>
+              {`“${shot.line}”`}
+            </T>
+          ) : null}
+          {shot.error ? (
+            <T v="caption" c="accentText">
+              {shot.error}
+            </T>
+          ) : null}
+        </View>
+        {writing ? (
+          <StageGlyph status="working" size={20} />
+        ) : (
+          <Press onPress={() => setOpen((o) => !o)} disabled={disabled} hitSlop={8} style={styles.edit} accessibilityLabel={`Change shot ${n}`} accessibilityState={{ expanded: open }}>
+            <Pencil size={18} color={color.smoke} />
+          </Press>
+        )}
+      </View>
+      {open ? (
+        <View style={styles.sayRow}>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            onSubmitEditing={send}
+            autoFocus
+            placeholder="What happens instead"
+            placeholderTextColor={color.ash}
+            style={styles.input}
+            maxLength={400}
+            returnKeyType="send"
+            accessibilityLabel={`What happens in shot ${n} instead`}
+          />
+          <Press onPress={send} style={styles.send} accessibilityLabel="Write it again">
+            <ArrowUp size={20} color={color.stage} />
+          </Press>
+        </View>
+      ) : null}
+      {open ? (
+        <T v="caption" c="ash">
+          Or send it blank and I come up with another one.
+        </T>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0, gap: 2 },
+  center: { textAlign: 'center' },
+  tabular: { fontVariant: ['tabular-nums'] },
+  head: { gap: space.m, paddingTop: space.s },
+  block: { gap: space.m },
+  notice: { gap: space.xs, padding: space.l, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairlineStrong },
+  row: { gap: space.m, padding: space.l, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  rowTop: { flexDirection: 'row', gap: space.m },
+  n: { width: 36, gap: 2 },
+  edit: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', marginTop: -6, marginRight: -6 },
+  sayRow: { flexDirection: 'row', gap: space.s, alignItems: 'center' },
+  input: { ...type.body, flex: 1, minWidth: 0, color: color.chalk, minHeight: 46, paddingHorizontal: space.l, borderRadius: radius.pill, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  send: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: color.chalk },
+});

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { animeBusy, animeSays } from '@/engine/anime';
 import { dingLine } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { Project, StageId } from '@/engine/types';
@@ -47,19 +48,19 @@ export function DingHost() {
 
   useEffect(() => {
     /** What's running, by project, and since when. */
-    const running = new Map<string, { stage: StageId | 'plan'; at: number }>();
+    const running = new Map<string, { stage: StageId | 'plan' | 'anime'; at: number }>();
     const timers = new Set<ReturnType<typeof setTimeout>>();
     let key = 0;
-    const back = (projectId: string, was: { stage: StageId | 'plan'; at: number }) => {
+    const back = (projectId: string, was: { stage: StageId | 'plan' | 'anime'; at: number }) => {
       if (Date.now() - was.at < WORTH_A_DING_MS) return;
       const timer = setTimeout(() => {
         timers.delete(timer);
         const p = useApp.getState().projects[projectId];
-        const text = !p || p.job ? undefined : was.stage === 'plan' ? (p.planApproved ? 'Your storyboard is ready.' : undefined) : dingLine(p);
+        const text = !p || p.job ? undefined : was.stage === 'anime' ? (p.anime && !animeBusy(p.anime) ? animeSays(p) : undefined) : was.stage === 'plan' ? (p.planApproved ? 'Your storyboard is ready.' : undefined) : dingLine(p);
         if (!text) return;
         chime();
         haptic.success();
-        const go = was.stage === 'plan' ? `/project/${projectId}/board` : was.stage === 'export' ? `/project/${projectId}/export` : `/project/${projectId}`;
+        const go = p?.anime ? `/project/${projectId}/anime` : was.stage === 'plan' ? `/project/${projectId}/board` : was.stage === 'export' ? `/project/${projectId}/export` : `/project/${projectId}`;
         const call = useCall.getState();
         // On the line about this video, they tell you themselves.
         if (call.projectId === projectId && (call.status === 'live' || call.status === 'connecting')) return;
@@ -71,7 +72,7 @@ export function DingHost() {
     const look = (projects: Record<string, Project>, thinking: Record<string, boolean>) => {
       for (const p of Object.values(projects)) {
         if (p.isSample) continue;
-        const now = p.job ? p.job.stage : thinking[p.id] && !p.planApproved ? 'plan' : undefined;
+        const now = p.job ? p.job.stage : p.anime ? (animeBusy(p.anime) ? 'anime' : undefined) : thinking[p.id] && !p.planApproved ? 'plan' : undefined;
         const was = running.get(p.id);
         if (now && !was) running.set(p.id, { stage: now, at: Date.now() });
         // The next job in the same run: it's all one wait.

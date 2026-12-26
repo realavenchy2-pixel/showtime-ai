@@ -13,6 +13,11 @@ export interface Cover {
 
 /** Cover for a project tile: the latest take, or the drawn set for sample projects. */
 export function coverFor(p: Project): Cover {
+  if (p.anime) {
+    const { hero, shots } = p.anime;
+    // The last shot is the one made to be a picture.
+    return { thumb: shots[shots.length - 1]?.art?.thumb ?? shots[0]?.art?.thumb ?? hero.art?.thumb, kind: 'darkVoid', relit: true };
+  }
   const thumb = [...p.takes].reverse().find((t) => t.thumb)?.thumb;
   const switched = isStageDone(p, 'switch') || stageStatus(p, 'switch') === 'needs_you';
   const hook = p.song?.sections.find((s) => s.kind === 'hook');

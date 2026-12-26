@@ -21,7 +21,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'What gets sent to make your video',
     body: [
-      'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, and a render when you ask for a bigger size or a change to it.',
+      'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, a photo of you when you ask to be drawn, the drawings so they can move, and a render when you ask for a bigger size or a change to it.',
       'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them delete them on their own schedules.',
     ],
   },

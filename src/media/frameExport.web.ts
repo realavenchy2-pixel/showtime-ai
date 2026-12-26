@@ -141,6 +141,19 @@ class Reel {
   }
 }
 
+/** A drawing that holds, no bigger than the video needs. A canvas, because a bitmap goes into WebGL upside down. */
+async function stillOf(src: Pick<CompSource, 'mediaId' | 'url'>, frame: { width: number; height: number }): Promise<HTMLCanvasElement> {
+  const blob = (src.mediaId ? await mediaBlob(src.mediaId) : undefined) ?? (src.url ? await fetch(src.url).then((r) => (r.ok ? r.blob() : undefined)) : undefined);
+  if (!blob) throw new Error('One of the drawings is missing on this device.');
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.min(1, Math.max(frame.width / bitmap.width, frame.height / bitmap.height) * 1.25);
+  const canvas = document.createElement('canvas');
+  Object.assign(canvas, { width: Math.max(2, Math.round(bitmap.width * scale)), height: Math.max(2, Math.round(bitmap.height * scale)) });
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas;
+}
+
 /** Fills the page with a picture, cropped to its middle. */
 function cover(g: CanvasRenderingContext2D, image: HTMLCanvasElement | OffscreenCanvas, width: number, height: number): void {
   const scale = Math.max(width / image.width, height / image.height);
@@ -254,6 +267,8 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
     }
     const timeOf = (i: number) => comp.startSec + i / fps;
     let on: CompSegment | undefined;
+    /** The drawing this stretch holds, until it's been put up. */
+    let still: HTMLCanvasElement | undefined;
     for (let i = 0; i < total; i++) {
       stopped();
       const t = timeOf(i);
@@ -264,20 +279,30 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
         await frames?.return(undefined);
         frames = undefined;
         on = seg;
+        still = undefined;
         const source = seg?.source;
         const src = source && up.comp.sources.find((s) => s.id === source.id);
-        if (seg && source && src && (src.mediaId || src.url)) {
+        const { stepFps } = up.comp;
+        /** On twos: each drawing stays up until the next one. */
+        const drawnAt = (along: number) => (stepFps ? Math.floor(along * stepFps + 1e-3) / stepFps : along);
+        if (seg && src?.still) still = await stillOf(src, { width, height });
+        else if (seg && source && src && (src.mediaId || src.url)) {
           let reel = reels.get(src.id);
           if (!reel) reels.set(src.id, (reel = new Reel(src, { width, height })));
           frames = reel.at(
             (function* () {
-              for (let k = i; k < total && segAt(timeOf(k)) === seg; k++) yield source.mediaAt + (timeOf(k) - seg.start);
+              for (let k = i; k < total && segAt(timeOf(k)) === seg; k++) yield source.mediaAt + drawnAt(timeOf(k) - seg.start);
             })(),
           );
         }
       }
       let shown: Picture | null | undefined;
-      if (frames) {
+      if (still) {
+        shown = { image: still, width: still.width, height: still.height };
+        still = undefined;
+      } else if (seg?.push !== undefined) {
+        shown = null;
+      } else if (frames) {
         const next = await within(frames.next());
         const c = next.done ? undefined : next.value?.canvas;
         // Nothing at this moment: the last frame stays up.

@@ -173,7 +173,9 @@ export function createSongRead(cfg) {
     },
 
     /**
-     * @param {{ audioUrl: string, mime?: string }} input
+     * `videos: false`: only listen, for something quick that needs the words and the feel. No videos are
+     * looked for or watched, so it's back in half the time and uses none of the day's searches.
+     * @param {{ audioUrl: string, mime?: string, videos?: boolean }} input
      */
     async read(input) {
       if (!cfg.geminiKey) throw new ProviderError('The song read is not set up on this server yet.', 501, 'NOT_CONFIGURED');
@@ -200,7 +202,7 @@ export function createSongRead(cfg) {
       // The first three songs that sound like it and the first two that say the same thing, each
       // with a real video, all watched side by side.
       const similar = [];
-      if (cfg.youtubeKey) {
+      if (cfg.youtubeKey && input.videos !== false) {
         const seen = new Set();
         const lists = [
           { refs: read.soundsLike.slice(0, 5), want: 3, match: 'sound' },

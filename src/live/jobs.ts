@@ -24,7 +24,7 @@ const LOST_TRIES = 5;
 const STARTING_MS = 6 * 60 * 1000;
 
 /** Starts a job, asking again by the same name when the answer got lost. Every other error is the answer. */
-export async function startOnce(start: () => Promise<RemoteJob>, alive: () => boolean, waitMs = 4000): Promise<RemoteJob> {
+export async function startOnce<T = RemoteJob>(start: () => Promise<T>, alive: () => boolean, waitMs = 4000): Promise<T> {
   const began = Date.now();
   for (let lost = 0; ; ) {
     try {

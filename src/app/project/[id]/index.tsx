@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -61,6 +61,9 @@ export default function StudioScreen() {
       </View>
     );
   }
+
+  // Nothing to shoot, cut or switch: it has a page of its own.
+  if (project.anime) return <Redirect href={`/project/${project.id}/anime`} />;
 
   // A sample shows how it works: the director only talks about the artist's own videos.
   const canTalk = can && !project.isSample && project.pipeline === 'live';

@@ -327,6 +327,83 @@ export interface Version {
   recipe: VersionRecipe;
 }
 
+// ---------- Anime snippets ----------
+
+/** How it's drawn. The studio knows what each one means to the painters (server/src/anime.mjs). */
+export type AnimeStyleId = 'cel' | 'gloss' | 'ink' | 'neon';
+
+/** One shot of an anime snippet: a drawing, brought to life for as long as it's on screen. */
+export interface AnimeShot {
+  id: string;
+  /** Song time, on the beat. */
+  start: number;
+  end: number;
+  /** The words sung over it. */
+  line?: string;
+  /** The shot in one plain line, for the artist. */
+  beat: string;
+  /** What's drawn, what happens from there and how the camera moves, for the studio. */
+  frame: string;
+  motion: string;
+  camera: string;
+  /** The drawing. `thumb` is a small copy that's always there. */
+  art?: { mediaId: string; thumb?: string };
+  /** The drawing, moving. */
+  clip?: { mediaId: string; url?: string };
+  /** They kept the drawing as it is, with a slow push on it, instead of having it move. */
+  held?: boolean;
+  /** What's being made for it right now. */
+  making?: 'words' | 'art' | 'clip';
+  /** The motion's running on the studio, to pick back up after a reload. */
+  remoteId?: string;
+  error?: string;
+  /** Goes up each time it's made again, so a new one isn't the old one handed back. */
+  tries?: number;
+  /** The next drawing, or the next motion, starts with the other painter or engine: a real second opinion. */
+  second?: 'art' | 'clip';
+  /** How it was before the last redo, in case that one was better. */
+  before?: Pick<AnimeShot, 'beat' | 'frame' | 'motion' | 'camera' | 'art' | 'clip' | 'held'>;
+}
+
+export interface AnimePlan {
+  style: AnimeStyleId;
+  seconds: number;
+  /** What the artist sees when they hear it, in their words. */
+  idea?: string;
+  hero: {
+    who: 'made' | 'me';
+    /** What they asked for. */
+    asked?: string;
+    /** Their photo, for `me`: kept on this device, and sent only to draw them. */
+    photoId?: string;
+    /** They said it's them in it, and that they're 18 or older. */
+    mine?: boolean;
+    /** How the hero looks, once it's written. */
+    look?: string;
+    art?: { mediaId: string; thumb?: string };
+    making?: boolean;
+    error?: string;
+    tries?: number;
+    /** The next one starts with the other painter. */
+    second?: boolean;
+  };
+  title?: string;
+  world?: string;
+  /** What the director says about it. */
+  note?: string;
+  shots: AnimeShot[];
+  /** Something's been drawn, so it's paid for, and what it's drawn from is settled. */
+  begun?: boolean;
+  /** What they asked for and are waiting on, so it carries on by itself if the page closes in the middle. */
+  goal?: 'board' | 'art' | 'clip';
+  /** Storyboards it's had. Asked for again after one's in, it's a new one. */
+  boards?: number;
+  /** The storyboard is being written. */
+  writing?: boolean;
+  /** Why it stopped, when it wasn't about one shot. */
+  error?: string;
+}
+
 /**
  * A clip made out of the shoot besides the video itself, kept under a title of its own (edits.ts).
  * `reveal`: the raw take, a flash, then the finished video of the same moment. `behind`: how it got shot.
@@ -360,6 +437,8 @@ export interface VersionRecipe {
   broll: { id: string; shot: string }[];
   fx: string;
   cutSeed: number;
+  /** An anime snippet's shots, in order: the file each one plays. */
+  drawn?: string[];
 }
 
 export type BrollStatus = 'idea' | 'clip' | 'approved';
@@ -691,6 +770,8 @@ export interface Project {
   takes: Take[];
   /** What the director said right before each scene rolled, for "How we shot it" (behind.ts). */
   rollCalls?: RollCall[];
+  /** An anime snippet: no shoot, every shot is drawn (anime.ts). */
+  anime?: AnimePlan;
   clips: Clip[];
   shootLocked: boolean;
   cut: { segments: CutSegment[]; locked: boolean; seed: number };

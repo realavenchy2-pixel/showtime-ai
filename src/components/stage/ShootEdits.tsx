@@ -97,11 +97,21 @@ export function ShootEdits({ project }: { project: Project }) {
   return (
     <View style={stageStyles.block}>
       <SectionTitle detail="Made on this device out of what you already shot. Each one keeps the title you give it, and so does its file.">More from this shoot</SectionTitle>
+      {edits.length ? (
+        <T v="micro" c="ash">
+          Already made
+        </T>
+      ) : null}
       {edits.map((edit) => (
         <Row key={edit.id} icon={Film} title={edit.title} detail={`${edit.kind === 'reveal' ? 'Raw, then finished' : 'You and your director'} · ${edit.seconds} sec · ${when(edit.at)}`} open={open === edit.id} onPress={() => flip(edit.id)}>
           <EditOpen project={project} edit={edit} />
         </Row>
       ))}
+      {edits.length && (takes.length || (can && behind)) ? (
+        <T v="micro" c="ash" style={styles.more}>
+          Make another
+        </T>
+      ) : null}
       {can && plan ? (
         <Row icon={Zap} title="Raw to finished" detail="You as the camera saw you, a flash on the beat, and the finished scene. Made for showing people how it's done." open={open === 'reveal'} onPress={() => flip('reveal')}>
           {reveal.one && reveal.each ? (
@@ -227,6 +237,7 @@ function Row({ icon: Icon, title, detail, open, onPress, children }: { icon: Luc
 }
 
 const styles = StyleSheet.create({
+  more: { marginTop: space.s },
   row: { borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline, overflow: 'hidden' },
   head: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 64, paddingHorizontal: space.l, paddingVertical: space.m },
   inside: { gap: space.m, paddingHorizontal: space.l, paddingBottom: space.l },

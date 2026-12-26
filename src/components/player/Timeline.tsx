@@ -41,8 +41,9 @@ export function Timeline({ project, time, onSeek, peaks }: Props) {
   const pct = (t: number) => `${Math.max(0, Math.min(100, ((t - origin) / duration) * 100))}%` as const;
   const span = (from: number, to: number) => `${Math.max(0, ((Math.min(to, range.end) - Math.max(from, origin)) / duration) * 100)}%` as const;
   const shownPeaks = peaks?.length && song.durationSec > 0 ? peaks.slice(Math.floor((range.start / song.durationSec) * peaks.length), Math.ceil((range.end / song.durationSec) * peaks.length)) : peaks;
-  const sections = song.sections.filter((s) => s.end > range.start + 0.01 && s.start < range.end - 0.01);
-  const cuts = project.cut.segments.slice(1).map((s) => s.start);
+  // An anime snippet has shots, not scenes.
+  const sections = project.anime ? [] : song.sections.filter((s) => s.end > range.start + 0.01 && s.start < range.end - 0.01);
+  const cuts = (project.anime?.shots ?? project.cut.segments).slice(1).map((s) => s.start);
   const cutaways = project.broll.ideas.filter((i) => i.keep && i.at !== undefined);
 
   return (

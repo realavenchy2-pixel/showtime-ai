@@ -1,0 +1,254 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+
+import { animeStarted, animeStep, type AnimeStep, rethinkAnime, setAnimeLyrics, shotDone } from '@/engine/anime';
+import { renameVersion } from '@/engine/edits';
+import { useApp } from '@/engine/store';
+import type { AnimePlan, AnimeShot, Project } from '@/engine/types';
+import { latestVersion, versionTitle } from '@/engine/versions';
+import { drawAnime, moveAnime, newAnime } from '@/lib/animeRun';
+import { cancelExport, runExport } from '@/lib/exportRun';
+import { haptic } from '@/lib/haptics';
+import { openPaywall } from '@/lib/paying';
+import { prepareExportAudio } from '@/media/exporter';
+import { color, radius, space } from '@/theme/tokens';
+
+import { Button } from '../Button';
+import { DingMe } from '../DingMe';
+import { ChevronRight, Download } from '../icons';
+import { MediaImage } from '../MediaImage';
+import { PlayerView } from '../player/PlayerView';
+import { Press } from '../Press';
+import { Header, Screen, SectionTitle } from '../Screen';
+import { JobBar } from '../stage/StageChrome';
+import { VersionFiles, VersionsList } from '../stage/TouchUp';
+import { StageGlyph } from '../StageGlyph';
+import { T } from '../T';
+import { TitleField } from '../TitleField';
+import { Toggle } from '../Toggle';
+import { DirectorSays } from './DirectorSays';
+import { ShotMedia } from './ShotMedia';
+import { ShotSheet } from './ShotSheet';
+
+/** A bar and a line for work that's counted in shots. */
+function Progress({ label, done, of }: { label: string; done: number; of: number }) {
+  return (
+    <View style={styles.progress} accessibilityLabel={`${label}, ${done} of ${of}`}>
+      <View style={styles.progressHead}>
+        <T v="callout" style={styles.flex}>
+          {label}
+        </T>
+        <T v="label" c="accent" style={styles.tabular}>{`${done} of ${of}`}</T>
+      </View>
+      <View style={styles.track}>
+        <View style={[styles.fill, { width: `${Math.max(4, Math.round((done / Math.max(1, of)) * 100))}%` }]} />
+      </View>
+    </View>
+  );
+}
+
+/** What the director says about it, from the first drawing on. */
+function lineFor(a: AnimePlan, step: AnimeStep, over: boolean, saved: boolean): string {
+  const stuck = a.shots.filter((s) => s.error).length;
+  if (a.error) return a.error;
+  if (over) return 'Give me a minute with that one. The rest stay as they are.';
+  if (stuck && step === 'ready') return "The new one didn't come out, so I kept the one you had.";
+  if (stuck) return stuck === 1 ? "One shot didn't come out. Tap it to see why, or run it again." : `${stuck} shots didn't come out. Tap one to see why, or run them again.`;
+  switch (step) {
+    case 'drawn':
+      return "Play it with the song. Tap any drawing you'd change, then I bring all of it to life.";
+    case 'moving':
+      return 'It plays with the drawings till each shot starts moving.';
+    case 'ready':
+      return saved ? "Saved. Post it while it's hot." : "Watch it through. Tap any shot you'd change.";
+    default:
+      return a.hero.error ?? (a.shots.some((s) => s.art) ? 'Your hero stays the same in every shot. Tap any drawing when it lands.' : "Drawing your hero first, so it's the same one in every shot.");
+  }
+}
+
+/** One shot being made again, with the rest standing. */
+function OneShot({ label }: { label: string }) {
+  return (
+    <View style={styles.one} accessibilityLiveRegion="polite">
+      <StageGlyph status="working" size={18} />
+      <T v="callout">{label}</T>
+    </View>
+  );
+}
+
+/** From the first drawing to the saved file: the pictures as they land, the song under them, and one thing to do next. */
+export function AnimeWork({ project }: { project: Project }) {
+  const apply = useApp((s) => s.apply);
+  const { height } = useWindowDimensions();
+  const [open, setOpen] = useState<string>();
+  const a = project.anime!;
+  const step = animeStep(a);
+  const n = a.shots.length;
+  const drawn = a.shots.filter((s) => s.art).length;
+  const moving = a.shots.filter(shotDone).length;
+  const stuck = a.shots.filter((s) => s.error).length;
+  const all = drawn === n;
+  const exporting = project.job?.stage === 'export';
+  const saved = project.exportState.done;
+  const latest = latestVersion(project);
+  const wide = project.formats[0] === '16:9';
+  // Just one of them's being done over: say which, not how many of six.
+  const making = a.shots.filter((s) => s.making);
+  const again = (s: AnimeShot) => s.making === 'words' || !!s.tries;
+  const over = making.length === 1 && !a.hero.making && again(making[0]) && a.shots.every((s) => s === making[0] || s.art) ? making[0] : undefined;
+  const overN = over ? a.shots.indexOf(over) + 1 : 0;
+
+  const save = async () => {
+    // Before anything waits: wake the song's player while this is still the tap.
+    const outcome = await runExport(project.id, prepareExportAudio(project.song));
+    if (outcome === 'needCredits') openPaywall({ back: `/project/${project.id}/anime`, doing: 'export' });
+    if (outcome === 'done') haptic.success();
+  };
+
+  const footer = exporting ? (
+    <>
+      <JobBar project={project} />
+      {project.job?.external ? <Button label="Cancel" variant="quiet" onPress={() => cancelExport(project.id)} /> : null}
+    </>
+  ) : over ? (
+    <OneShot label={over.making === 'words' ? `Writing shot ${overN} again` : over.making === 'art' ? `Drawing shot ${overN} again` : `Bringing shot ${overN} to life`} />
+  ) : step === 'drawing' ? (
+    <>
+      <Progress label={a.hero.making ? 'Drawing the hero' : 'Drawing it'} done={drawn} of={n} />
+      <DingMe />
+    </>
+  ) : step === 'moving' ? (
+    <>
+      <Progress label="Bringing it to life" done={moving} of={n} />
+      <DingMe />
+    </>
+  ) : step === 'board' ? (
+    <>
+      <Button label={drawn || a.hero.art ? 'Keep drawing' : 'Try the drawing again'} onPress={() => void drawAnime(project.id)} />
+      {animeStarted(a) ? null : <Button label="Change the setup" variant="quiet" onPress={() => apply(project.id, rethinkAnime)} />}
+    </>
+  ) : step === 'drawn' ? (
+    <>
+      <Button label={moving || stuck ? 'Finish bringing it to life' : 'Bring it to life'} onPress={() => void moveAnime(project.id)} />
+      <T v="caption" c="ash" style={styles.center}>
+        A few minutes. You can leave this page, I&apos;ll ding you.
+      </T>
+    </>
+  ) : saved ? null : (
+    <>
+      <Button label="Save it" icon={Download} onPress={() => void save()} />
+      <T v="caption" c="ash" style={styles.center}>
+        Vertical, 1080p, with your song in it. Ready for TikTok, Reels and Shorts.
+      </T>
+    </>
+  );
+
+  return (
+    <Screen header={<Header kicker="Anime snippet" title={a.title ? `${project.title}: ${a.title}` : project.title} fallback="/" />} footer={footer}>
+      {all ? <PlayerView project={project} effects maxHeight={Math.round(height * 0.5)} label={step === 'drawn' ? 'The drawings' : step === 'moving' ? 'Coming to life' : undefined} /> : null}
+      <DirectorSays line={lineFor(a, step, !!over, saved)} />
+
+      {saved && latest ? (
+        <View style={styles.block}>
+          <SectionTitle>Your video</SectionTitle>
+          <TitleField value={versionTitle(latest)} onChange={(title) => apply(project.id, (p) => renameVersion(p, latest.id, title))} label="Title of this video" />
+          <VersionFiles project={project} version={latest} />
+          <Button label="Make another one from this song" variant="secondary" onPress={() => router.replace(newAnime(project.song!) as never)} />
+        </View>
+      ) : null}
+
+      <View style={styles.block}>
+        <SectionTitle detail={all ? 'Tap one to change it. The rest stay as they are.' : undefined}>The shots</SectionTitle>
+        <View style={styles.grid}>
+          {a.shots.map((s, i) => (
+            <Tile key={s.id} shot={s} n={i + 1} wide={wide} onPress={() => setOpen(s.id)} />
+          ))}
+        </View>
+      </View>
+
+      <Press onPress={() => setOpen('hero')} disabled={!a.hero.art} scaleTo={0.99} style={styles.hero} accessibilityLabel="The hero. Tap to change them">
+        <View style={styles.heroPicture}>
+          {a.hero.art ? <MediaImage mediaId={a.hero.art.mediaId} style={StyleSheet.absoluteFill} label="The hero" /> : a.hero.making ? <StageGlyph status="working" size={20} /> : null}
+        </View>
+        <View style={styles.flex}>
+          <T v="callout">The hero</T>
+          <T v="caption" c="smoke" numberOfLines={2}>
+            {a.hero.look}
+          </T>
+        </View>
+        {a.hero.art ? <ChevronRight size={18} color={color.smoke} /> : null}
+      </Press>
+
+      {all && project.song?.lyrics.length ? (
+        <View style={styles.toggleRow}>
+          <View style={styles.flex}>
+            <T v="callout">Words on screen</T>
+            <T v="caption" c="smoke">
+              Each one lands as it&apos;s said.
+            </T>
+          </View>
+          <Toggle value={!!project.fx.effects.kineticLyrics} onChange={(on) => apply(project.id, (p) => setAnimeLyrics(p, on))} label="Words on screen" disabled={exporting} />
+        </View>
+      ) : null}
+
+      <VersionsList project={project} skipLatest={saved} />
+      {open ? <ShotSheet project={project} shotId={open} onClose={() => setOpen(undefined)} /> : null}
+    </Screen>
+  );
+}
+
+function Tile({ shot, n, wide, onPress }: { shot: AnimeShot; n: number; wide: boolean; onPress: () => void }) {
+  const state = shot.making === 'clip' ? 'Moving' : shot.making === 'art' ? 'Drawing' : shot.making === 'words' ? 'Writing' : undefined;
+  return (
+    <Press onPress={onPress} disabled={!shot.art && !shot.error} style={[styles.tile, wide ? styles.tileWide : styles.tileTall]} accessibilityLabel={`Shot ${n}. ${shot.beat}${state ? `. ${state}` : ''}${shot.error ? `. ${shot.error}` : ''}`}>
+      <ShotMedia shot={shot} label={shot.beat} play />
+      {!shot.art ? (
+        <View style={styles.waiting}>
+          {shot.making ? <StageGlyph status="working" size={20} /> : null}
+          <T v="caption" c={shot.making ? 'smoke' : 'ash'} style={styles.center} numberOfLines={4}>
+            {shot.beat}
+          </T>
+        </View>
+      ) : null}
+      <View style={styles.badge}>
+        <T v="micro">{n}</T>
+      </View>
+      {shot.art && state ? (
+        <View style={styles.state}>
+          <StageGlyph status="working" size={14} />
+          <T v="micro">{state}</T>
+        </View>
+      ) : shot.error ? (
+        <View style={[styles.state, styles.trouble]}>
+          <T v="micro" c="stage">
+            Take a look
+          </T>
+        </View>
+      ) : null}
+    </Press>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  center: { textAlign: 'center' },
+  tabular: { fontVariant: ['tabular-nums'] },
+  block: { gap: space.m },
+  one: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.m, minHeight: 58 },
+  progress: { gap: space.s, paddingVertical: space.s },
+  progressHead: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  track: { height: 4, borderRadius: 2, backgroundColor: color.rig, overflow: 'hidden' },
+  fill: { height: 4, borderRadius: 2, backgroundColor: color.accent },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
+  tile: { borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  tileTall: { width: '31.6%', aspectRatio: 9 / 16 },
+  tileWide: { width: '48.6%', aspectRatio: 16 / 9 },
+  waiting: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.s, padding: space.s },
+  badge: { position: 'absolute', top: 6, left: 6, minWidth: 22, height: 22, paddingHorizontal: 6, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: color.scrim },
+  state: { position: 'absolute', left: 6, right: 6, bottom: 6, minHeight: 26, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: radius.s, backgroundColor: color.scrim },
+  trouble: { backgroundColor: color.chalk },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: space.m, padding: space.m, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  heroPicture: { width: 112, aspectRatio: 16 / 9, borderRadius: radius.s, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 56 },
+});

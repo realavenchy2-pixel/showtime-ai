@@ -3,8 +3,9 @@ import { Linking, Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { exportCost } from '@/engine/actions';
+import { animeStarted } from '@/engine/anime';
 import { useApp } from '@/engine/store';
-import { finishedSeconds, isAsShot, sizeCredits, switchedSeconds, videoCredits, type ExportPrice, type SizePrice } from '@/engine/pricing';
+import { ANIME_CREDITS, finishedSeconds, isAsShot, sizeCredits, switchedSeconds, videoCredits, type ExportPrice, type SizePrice } from '@/engine/pricing';
 import type { Project, UpscaleLook } from '@/engine/types';
 
 import { keepWayBack, type WayBack } from '@/lib/paying';
@@ -177,6 +178,8 @@ export function shortOfCredits(p: Project | undefined): boolean {
   const s = useServer.getState();
   const a = useAccount.getState();
   if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return false;
+  // Never the free one, and paid for once: with its first drawing.
+  if (p.anime) return !animeStarted(p.anime) && a.user.credits < ANIME_CREDITS;
   // The same price the server charges (pricing.ts): half shot where you are, or a credit a started
   // minute of switched footage. The first video shot where you are is free.
   // Not told yet whether it's still there: the studio decides when the work starts, and says so if it isn't.
@@ -206,19 +209,20 @@ export function useExportPrice(p: Project, upscale?: { factor: number; look: Ups
   const credits = useApp((s) => s.credits);
   const status = useServer((s) => s.status);
   const live = !owner && status === 'on' && paidOnServer(p);
-  const real = isAsShot(p);
+  const anime = !!p.anime;
+  const real = !anime && isAsShot(p);
   const seconds = Math.round(switchedSeconds(p));
   const [tries, setTries] = useState(0);
   const [answer, setAnswer] = useState<{ key: string; quote?: Quote }>();
   const { factor, look } = upscale ?? {};
   const finished = finishedSeconds(p);
   // The price follows the video's shapes and length, the size picked and the balance, not every change to the project.
-  const key = `${p.id}:${real}:${seconds}:${finished}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
+  const key = `${p.id}:${anime ? 'anime' : real}:${seconds}:${finished}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
   useEffect(() => {
     const cfg = live ? forProject(useServer.getState().config, p) : undefined;
     if (!cfg) return;
     let on = true;
-    quoteVideo(cfg, { real, seconds, factor, look, finished })
+    quoteVideo(cfg, { real, ...(anime ? { anime } : {}), seconds, factor, look, finished })
       .then((quote) => on && setAnswer({ key, quote }))
       .catch(() => on && setAnswer({ key }));
     return () => {
@@ -260,6 +264,14 @@ export function useNeedsAccount(): boolean {
 export function useOwner(): boolean {
   const code = useServer((s) => s.status === 'on' && !!s.caps?.admin);
   return useAccount((s) => s.status === 'in' && !!s.user?.owner) || code;
+}
+
+/** Anime snippets can be made here. Someone who hasn't signed in yet sees them too. */
+export function useAnimeOn(): boolean {
+  const preview = useApp((s) => s.preview);
+  const caps = useServer((s) => s.status === 'on' && !!s.caps?.anime);
+  const asked = useAccount((s) => s.status === 'out' && !!s.options?.anime);
+  return caps || (asked && !preview);
 }
 
 /** When scenes can be switched into new places, if they can't yet. Undefined when they can, and in the demo. */

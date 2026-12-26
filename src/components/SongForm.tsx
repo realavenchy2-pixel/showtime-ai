@@ -27,7 +27,7 @@ export interface SongChoice {
 }
 
 /** Stage 1: the track. Where it gets posted is picked at export. The video is laid out in scenes by time, not by verse and hook. */
-export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v: SongChoice) => void }) {
+export function SongForm({ value, onChange, seconds = QUICK_SECONDS }: { value: SongChoice; onChange: (v: SongChoice) => void; /** How long the video will be. */ seconds?: number }) {
   const [busy, setBusy] = useState(false);
   /** The song the artist just picked here: it plays as soon as it's loaded. */
   const [fresh, setFresh] = useState<string | undefined>();
@@ -116,7 +116,7 @@ export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v:
 
       {song ? (
         <View style={styles.mapped}>
-          <Listen song={song} autoplay={!!song.audioId && song.audioId === fresh} from={value.from} onFrom={(from) => onChange({ ...value, from })} />
+          <Listen song={song} autoplay={!!song.audioId && song.audioId === fresh} seconds={seconds} from={value.from} onFrom={(from) => onChange({ ...value, from })} />
         </View>
       ) : null}
 
@@ -128,8 +128,8 @@ export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v:
  * The part of the song the video will be, to hear before anything's planned: it's lit on the bar, it's
  * what plays, and it stops where the video would. Drag anywhere else and "Start here" moves it.
  */
-function Listen({ song, autoplay, from, onFrom }: { song: Song; autoplay?: boolean; from?: number; onFrom: (from: number | undefined) => void }) {
-  const part = quickPart(song, from);
+function Listen({ song, autoplay, seconds, from, onFrom }: { song: Song; autoplay?: boolean; seconds: number; from?: number; onFrom: (from: number | undefined) => void }) {
+  const part = quickPart(song, from, seconds);
   const whole = part.end - part.start >= song.durationSec - 0.1;
   /** They went looking around the song, so it plays on past the part. */
   const [roaming, setRoaming] = useState(false);
@@ -141,8 +141,8 @@ function Listen({ song, autoplay, from, onFrom }: { song: Song; autoplay?: boole
   useEffect(() => {
     if (!autoplay || !preview.ready || started.current === song.audioId) return;
     started.current = song.audioId;
-    if (!onCall) preview.play(quickPart(song).start);
-  }, [autoplay, onCall, preview, song]);
+    if (!onCall) preview.play(quickPart(song, undefined, seconds).start);
+  }, [autoplay, onCall, preview, seconds, song]);
   const duration = Math.max(0.001, song.durationSec);
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | undefined>();
@@ -158,10 +158,10 @@ function Listen({ song, autoplay, from, onFrom }: { song: Song; autoplay?: boole
     haptic.success();
     setRoaming(false);
     onFrom(at);
-    preview.play(quickPart(song, at).start);
+    preview.play(quickPart(song, at, seconds).start);
   };
   // Worth offering once they're somewhere that would change it.
-  const here = quickPart(song, shown);
+  const here = quickPart(song, shown, seconds);
   const canStart = !whole && roaming && Math.abs(here.start - part.start) > 0.75;
   const timeAt = (e: GestureResponderEvent) => Math.max(0, Math.min(duration, (e.nativeEvent.locationX / Math.max(1, width)) * duration));
   const nudge = (by: number) => {
@@ -212,7 +212,7 @@ function Listen({ song, autoplay, from, onFrom }: { song: Song; autoplay?: boole
           <View style={styles.flex}>
             <T v="callout" style={styles.tabular}>{`${from === undefined ? 'Strongest part' : 'My pick'}: ${formatTime(part.start)} to ${formatTime(part.end)}`}</T>
             <T v="caption" c="smoke">
-              {canStart ? `Or make it ${formatTime(here.start)} to ${formatTime(here.end)}.` : from === undefined ? `Your video is these ${QUICK_SECONDS} seconds. Drag to find another part.` : 'Your video starts where you said.'}
+              {canStart ? `Or make it ${formatTime(here.start)} to ${formatTime(here.end)}.` : from === undefined ? `Your video is these ${seconds} seconds. Drag to find another part.` : 'Your video starts where you said.'}
             </T>
           </View>
           {canStart ? (

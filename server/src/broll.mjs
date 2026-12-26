@@ -14,6 +14,7 @@
 // https://aistudio.google.com/docs/omni.md, both on 2026-11-14.
 
 import { ProviderError } from './beeble.mjs';
+import { falError, falResult } from './falresult.mjs';
 
 const FAL_QUEUE = 'https://queue.fal.run/';
 const HIGGSFIELD = 'https://api.higgsfield.ai/';
@@ -29,7 +30,7 @@ function unb64url(text) {
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
- * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, fetch?: typeof fetch }} cfg
+ * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, falAnimeModel?: string, falAnimeBackupModel?: string, fetch?: typeof fetch }} cfg
  */
 export function createBroll(cfg) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
@@ -57,7 +58,7 @@ export function createBroll(cfg) {
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => undefined);
-    if (!res.ok) throw new ProviderError(data?.detail?.[0]?.msg ?? data?.detail ?? data?.error ?? `fal answered ${res.status}`, res.status);
+    if (!res.ok) throw falError(data, res.status);
     return data;
   }
 
@@ -95,11 +96,7 @@ export function createBroll(cfg) {
       const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
       const s = await fal('GET', statusUrl);
       const word = String(s.status ?? '').toUpperCase();
-      if (word === 'COMPLETED') {
-        const out = await fal('GET', responseUrl);
-        const url = out?.audio?.[0]?.url;
-        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The sound came back empty.' };
-      }
+      if (word === 'COMPLETED') return falResult({ id, status: s, ask: () => fal('GET', responseUrl), pick: (out) => out?.audio?.[0]?.url, empty: 'The sound came back empty.', broke: 'The sound effects failed.' });
       if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The sound effects failed.' };
       return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
     },
@@ -140,13 +137,42 @@ export function createBroll(cfg) {
       const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
       const s = await fal('GET', statusUrl);
       const word = String(s.status ?? '').toUpperCase();
-      if (word === 'COMPLETED') {
-        const out = await fal('GET', responseUrl);
-        const url = out?.video?.url;
-        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The change came back empty.' };
-      }
+      if (word === 'COMPLETED') return falResult({ id, status: s, ask: () => fal('GET', responseUrl), pick: (out) => out?.video?.url, empty: 'The change came back empty.', broke: 'The change failed.' });
       if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The change failed.' };
       return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
+    },
+
+    /** Brings a drawn frame to life. Runs on fal. */
+    canAnimate() {
+      return !!cfg.falKey;
+    },
+
+    /**
+     * One anime shot: `stillUrl` is its first frame, on fal's storage. Asked about like any cutaway (`status`).
+     * If the first engine won't take it, the backup gets it right away; `backup` starts there, for a shot
+     * the first one couldn't finish.
+     * @param {{ stillUrl: string, prompt: string, seconds: number, aspect: string, backup?: boolean }} job
+     */
+    async animate(job) {
+      if (!cfg.falKey) throw new ProviderError('Anime is not set up on this server.', 501, 'NO_ANIME');
+      const seconds = Math.ceil(Number(job.seconds) || 3);
+      const asks = {
+        kling: () => fal('POST', FAL_QUEUE + (cfg.falAnimeModel || 'fal-ai/kling-video/v4/image-to-video'), { start_image_url: job.stillUrl, prompt: job.prompt, duration: clamp(seconds, 3, 10), resolution: '720p' }),
+        muse: () => fal('POST', FAL_QUEUE + (cfg.falAnimeBackupModel || 'meta/muse-video-2/image-to-video'), { image_url: job.stillUrl, prompt: job.prompt, duration: clamp(seconds, 4, 10), resolution: '720p', aspect_ratio: job.aspect === '16:9' ? '16:9' : '9:16' }),
+      };
+      const order = job.backup ? ['muse', 'kling'] : ['kling', 'muse'];
+      let last;
+      for (const model of order) {
+        try {
+          const q = await asks[model]();
+          if (!q?.status_url || !q?.response_url) throw new ProviderError('The shot did not start.', 502);
+          return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued', model, seconds: clamp(seconds, model === 'kling' ? 3 : 4, 10) };
+        } catch (err) {
+          last = err;
+          console.error(`anime: ${model} would not start`, err instanceof Error ? err.message : err);
+        }
+      }
+      throw last;
     },
 
     /** Which b-roll models this server can run. */
@@ -224,11 +250,7 @@ export function createBroll(cfg) {
       const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
       const s = await fal('GET', statusUrl);
       const word = String(s.status ?? '').toUpperCase();
-      if (word === 'COMPLETED') {
-        const out = await fal('GET', responseUrl);
-        const url = out?.video?.url ?? out?.videos?.[0]?.url;
-        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The clip came back empty.' };
-      }
+      if (word === 'COMPLETED') return falResult({ id, status: s, ask: () => fal('GET', responseUrl), pick: (out) => out?.video?.url ?? out?.videos?.[0]?.url, empty: 'The clip came back empty.', broke: 'The clip failed.' });
       if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The b-roll render failed.' };
       return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
     },

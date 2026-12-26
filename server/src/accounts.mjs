@@ -24,6 +24,8 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
  */
 export const VIDEO_CREDITS = 1;
 export const REAL_VIDEO_CREDITS = 0.5;
+/** An anime snippet, up to 30 seconds, redos included. Never the free one: every second of it is made. */
+export const ANIME_CREDITS = 0.5;
 export const SWITCH_SECONDS_PER_CREDIT = 60;
 
 /**
@@ -505,11 +507,12 @@ export function createAccounts(cfg) {
 
     /**
      * Charges a video once: `video:<project>` for a switched one, `real:<project>` for one shot where
-     * the artist is. The balance check and the ledger row are one statement, so two requests at
+     * the artist is, `anime:<project>` for an anime snippet. The balance check and the ledger row are one statement, so two requests at
      * once can't both spend the same credit, and a second charge for the same video costs nothing.
      */
-    async chargeVideo(userId, projectId, real) {
+    async chargeVideo(userId, projectId, real, anime = false) {
       const project = cleanProject(projectId);
+      if (anime) return { ...(await spend(userId, `anime:${userId}:${project}`, ANIME_CREDITS, 'anime')), kind: 'anime' };
       const owned = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND ref IN ($2, $3, $4)`, [userId, `video:${userId}:${project}`, `real:${userId}:${project}`, `upgrade:${userId}:${project}`]);
       const has = (prefix) => owned.find((r) => r.ref.startsWith(prefix));
       if (has('video:') || has('upgrade:')) return { charged: false, kind: 'video' };
@@ -549,6 +552,18 @@ export function createAccounts(cfg) {
       if (!projectId) return false;
       const free = await q(`SELECT 1 FROM ledger WHERE ref = $1 AND delta = 0 LIMIT 1`, [`real:${user.id}:${cleanProject(projectId)}`]);
       return !!free[0];
+    },
+
+    /**
+     * A few looks a day at something that's normally for artists with credits: `most` of them, then it's no.
+     * Somebody who's out can still see their next storyboard before they decide.
+     */
+    async taste(user, what, most) {
+      const rows = await q(
+        `INSERT INTO budgets (key, usd) VALUES ($1, 1) ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + 1 WHERE budgets.usd + 1 <= $2::numeric RETURNING usd`,
+        [`taste:${what}:${user.id}:${today()}`, most],
+      );
+      return !!rows[0];
     },
 
     /**
@@ -657,12 +672,15 @@ export function createAccounts(cfg) {
     async quote(user, projectId, input = {}) {
       const project = cleanProject(projectId);
       // What the video itself has cost (sizes and detail are extras, paid on their own).
-      const own = ['real', 'video', 'upgrade', 'switchmin'].map((kind) => `${kind}:${user.id}:${project}`);
+      const own = ['real', 'video', 'upgrade', 'switchmin', 'anime'].map((kind) => `${kind}:${user.id}:${project}`);
       const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [user.id, own, `${own[3]}:`]);
       const videoRefs = rows;
       const paid = Math.max(0, -videoRefs.reduce((sum, r) => sum + num(r.delta), 0));
-      const kind = rows.some((r) => r.ref.startsWith('video:') || r.ref.startsWith('upgrade:')) ? 'video' : rows.some((r) => r.ref.startsWith('real:')) ? 'real' : null;
-      const real = input.real === true;
+      const anime = input.anime === true;
+      const kind = anime
+        ? rows.some((r) => r.ref.startsWith('anime:')) ? 'anime' : null
+        : rows.some((r) => r.ref.startsWith('video:') || r.ref.startsWith('upgrade:')) ? 'video' : rows.some((r) => r.ref.startsWith('real:')) ? 'real' : null;
+      const real = input.real === true && !anime;
       const used = await this.switchedSeconds(user.id, project);
       // `seconds` is the switched footage as planned; `adding` is what's about to be switched again
       // (a new background on a scene), which counts on top of what's been switched already.
@@ -670,7 +688,8 @@ export function createAccounts(cfg) {
       const freeLeft = await freeVideoLeft(user);
       const minutesPaid = rows.filter((r) => r.ref.startsWith('switchmin:')).length;
       let due;
-      if (real) due = kind ? 0 : freeLeft ? 0 : REAL_VIDEO_CREDITS;
+      if (anime) due = kind ? 0 : ANIME_CREDITS;
+      else if (real) due = kind ? 0 : freeLeft ? 0 : REAL_VIDEO_CREDITS;
       else if (!kind) due = switchCredits(planned);
       else if (kind === 'real') due = Math.max(0, VIDEO_CREDITS - paid) + Math.max(0, switchCredits(planned) - 1);
       else due = Math.max(0, switchCredits(planned) - 1 - minutesPaid);

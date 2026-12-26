@@ -1,0 +1,280 @@
+import { PGlite } from '@electric-sql/pglite';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { createApp } from '../src/app.mjs';
+
+// Anime snippets: the storyboard, one hero in every drawing, the motion, and what all of it costs.
+
+const ENV = { SHOWTIME_APP_KEY: 'owner-code', GOOGLE_CLIENT_ID: 'gid', FAL_KEY: 'fal', ANTHROPIC_API_KEY: 'ak', GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' };
+const JPEG = `data:image/jpeg;base64,${btoa('a picture')}`;
+const PNG = btoa('a drawing');
+
+let app, db, asked, drawn, moved, stored, broken, board;
+
+const shot = (n) => ({ beat: `Beat ${n}`, frame: `The hero leaps, ${n}`, motion: `They land hard, ${n}`, camera: 'Low and wide, push in' });
+const words = (out) => Response.json({ content: [{ type: 'text', text: JSON.stringify(out) }], stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 1500 } });
+
+async function fetchFake(url, init = {}) {
+  const u = String(url);
+  if (u.startsWith('https://oauth2.googleapis.com/')) return Response.json({ aud: 'gid', iss: 'accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 600), email: new URL(u).searchParams.get('id_token'), email_verified: 'true', sub: new URL(u).searchParams.get('id_token') });
+  if (u.includes('api.anthropic.com')) {
+    asked.push(JSON.parse(init.body));
+    return words(board(JSON.parse(init.body)));
+  }
+  if (u.includes('generativelanguage')) {
+    if (broken.has('google')) return Response.json({ error: { message: 'Gemini is overloaded' } }, { status: 503 });
+    const b = JSON.parse(init.body);
+    drawn.push({ by: 'google', prompt: b.input[0].text, pictures: b.input.slice(1).map((x) => atob(x.data)), aspect: b.response_format.aspect_ratio });
+    return Response.json({ steps: [{ content: [{ type: 'image', data: PNG, mime_type: 'image/png' }] }] });
+  }
+  if (u.includes('api.openai.com/v1/images')) {
+    if (broken.has('openai')) return Response.json({ error: { message: 'no' } }, { status: 500 });
+    const f = init.body;
+    drawn.push({ by: 'openai', prompt: typeof f === 'string' ? JSON.parse(f).prompt : f.get('prompt'), pictures: typeof f === 'string' ? [] : f.getAll('image[]').length });
+    return Response.json({ data: [{ b64_json: PNG }] });
+  }
+  if (u.includes('/storage/upload/initiate')) return Response.json({ upload_url: `https://up.fal.test/${stored.length}`, file_url: `https://v3.fal.media/stills/${stored.length}.jpg` });
+  if (u.startsWith('https://up.fal.test/')) return stored.push(init.body.length), new Response('ok');
+  if (u.includes('queue.fal.run') && init.method === 'POST') {
+    const model = u.includes('kling') ? 'kling' : 'muse';
+    if (broken.has(model)) return Response.json({ detail: 'Kling 4.0 is at capacity' }, { status: 503 });
+    moved.push({ model, ...JSON.parse(init.body) });
+    const at = `https://queue.fal.run/x/requests/r${moved.length}`;
+    return Response.json({ status_url: `${at}/status`, response_url: at });
+  }
+  if (u.endsWith('/status')) return Response.json({ status: broken.has('render') ? 'FAILED' : 'COMPLETED', error: broken.has('render') ? 'Kling moderation' : undefined });
+  if (u.includes('queue.fal.run') && broken.has('flagged')) return Response.json({ detail: [{ msg: 'flagged by a content checker', type: 'content_policy_violation' }] }, { status: 422 });
+  if (u.includes('queue.fal.run')) return Response.json({ video: { url: 'https://v3.fal.media/files/shot.mp4' } });
+  return new Response('no', { status: 404 });
+}
+
+const call = (path, { method = 'POST', body, session, project = 'anime-1', owner } = {}) =>
+  app(
+    new Request(`https://x.app/api${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...(owner ? { 'x-showtime-key': 'owner-code' } : session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, 'x-showtime-anime': '1' },
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  );
+const signIn = async (email, credits = 0) => {
+  const { session } = await (await call('/v1/auth/google', { body: { credential: email } })).json();
+  if (credits) await db(`UPDATE users SET credits = $1 WHERE email = $2`, [credits, email]);
+  return session;
+};
+const me = async (session) => (await (await call('/v1/me', { method: 'GET', session })).json()).user;
+const SONG = { title: 'Broke Lil B', bpm: 140, genre: 'Drill', moods: ['dark'], themes: ['Coming up from nothing'] };
+const SLOTS = [1, 2, 3].map((n) => ({ seconds: 2.6, energy: n / 3, line: `Line ${n} of the hook` }));
+const write = (session, more = {}) => call('/v1/anime/board', { session, body: { style: 'cel', song: SONG, shots: SLOTS, ...more } });
+const drawHero = (session, more = {}) => call('/v1/anime/draw', { session, body: { what: 'hero', style: 'cel', hero: 'Tall, long locs, red coat', jobId: 'hero-1', ...more } });
+const drawShot = (session, n, more = {}) => call('/v1/anime/draw', { session, body: { what: 'shot', style: 'cel', hero: 'Tall, long locs, red coat', world: 'A city of bridges', ...shot(n), heroArt: JPEG, jobId: `shot-${n}`, aspect: '9:16', ...more } });
+const move = (session, n, more = {}) => call('/v1/anime/move', { session, body: { still: JPEG, ...shot(n), seconds: 2.8, aspect: '9:16', jobId: `move-${n}`, ...more } });
+
+beforeEach(async () => {
+  const pg = new PGlite();
+  db = async (text, params) => (await pg.query(text, params)).rows;
+  [asked, drawn, moved, stored] = [[], [], [], []];
+  broken = new Set();
+  board = (req) => (req.output_config.format.schema.properties.shots ? { title: 'Red coat', hero: 'Tall, long locs, a red coat', world: 'A city of bridges at dusk', shots: SLOTS.map((_, i) => shot(i + 1)), note: 'You run the city one bridge at a time.', photoProblem: '' } : { ...shot(9), note: 'New one.' });
+  app = createApp(ENV, { sql: db, fetch: fetchFake });
+});
+
+describe('the storyboard', () => {
+  it('writes a shot for every cut, from the words in it', async () => {
+    const session = await signIn('a@example.com');
+    const out = await (await write(session, { idea: 'Racing the police helicopter' })).json();
+    expect(out).toMatchObject({ title: 'Red coat', world: 'A city of bridges at dusk', note: 'You run the city one bridge at a time.' });
+    expect(out.shots).toHaveLength(3);
+    // Which model wrote it, and what it took, stays here.
+    expect(Object.keys(out)).not.toContain('model');
+    expect(Object.keys(out)).not.toContain('usage');
+    const text = JSON.stringify(asked[0].messages);
+    for (const bit of ['Line 1 of the hook', 'Racing the police helicopter', '2.6 seconds', 'Coming up from nothing']) expect(text).toContain(bit);
+    expect(asked[0].system[0].text).toMatch(/anime action director/);
+  });
+
+  it('is free to see: nothing is charged and the free first video is still there', async () => {
+    const session = await signIn('a@example.com');
+    expect((await write(session)).status).toBe(200);
+    expect(await me(session)).toMatchObject({ credits: 0, freeVideo: true });
+  });
+
+  it('somebody with nothing left still sees a few a day, and nothing else opens up for them', async () => {
+    const session = await signIn('a@example.com');
+    // Their free video's used and they've never paid.
+    const [{ id }] = await db(`SELECT id FROM users WHERE email = 'a@example.com'`);
+    await db(`INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free')`, [`free:${id}`, id]);
+    expect((await me(session)).freeVideo).toBe(false);
+    for (let i = 0; i < 8; i++) expect((await write(session)).status).toBe(200);
+    expect((await write(session)).status).toBe(402);
+    expect((await call('/v1/director', { session, body: { text: 'hi', project: {} } })).status).toBe(402);
+    expect((await drawHero(session)).status).toBe(402);
+    expect(drawn).toHaveLength(0);
+  });
+
+  it("asked for twice by the same name, it's the one that was written", async () => {
+    const session = await signIn('a@example.com');
+    const one = await (await write(session, { jobId: 'board:x:0' })).json();
+    const two = await (await write(session, { jobId: 'board:x:0' })).json();
+    expect(two).toEqual(one);
+    expect(asked).toHaveLength(1);
+    await write(session, { jobId: 'board:x:1' });
+    expect(asked).toHaveLength(2);
+    // One that didn't come out can be asked for again.
+    const good = board;
+    board = () => ({ title: 'T' });
+    expect((await write(session, { jobId: 'board:x:2' })).status).toBe(502);
+    board = good;
+    expect((await write(session, { jobId: 'board:x:2' })).status).toBe(200);
+  });
+
+  it('writes one shot again without touching the rest', async () => {
+    const session = await signIn('a@example.com');
+    const out = await (await write(session, { board: [1, 2, 3].map(shot), hero: 'x', world: 'y', change: { n: 2, said: 'make it rain fire' } })).json();
+    expect(out.shot).toMatchObject({ beat: 'Beat 9' });
+    const text = JSON.stringify(asked[0].messages);
+    expect(text).toContain('Write shot 2 again');
+    expect(text).toContain('make it rain fire');
+  });
+
+  it("looks at the artist's photo, and says so when it can't use it", async () => {
+    const session = await signIn('a@example.com');
+    board = () => ({ title: 'T', hero: 'Made up, short hair', world: 'w', shots: SLOTS.map((_, i) => shot(i + 1)), note: 'n', photoProblem: "I can't see your face in that one. Send me one with the light on you." });
+    const out = await (await write(session, { photo: JPEG })).json();
+    expect(asked[0].messages[0].content[0].type).toBe('image');
+    expect(out.photoProblem).toMatch(/light on you/);
+  });
+
+  it('asks again rather than hand over half a storyboard', async () => {
+    const session = await signIn('a@example.com');
+    board = () => ({ title: 'T', hero: 'Somebody with hair', world: 'w', shots: [shot(1)], note: 'n', photoProblem: '' });
+    const res = await write(session);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.message).toMatch(/Try it once more/);
+  });
+});
+
+describe('the drawings', () => {
+  it('the first one takes half a credit, and nothing after it does', async () => {
+    const session = await signIn('a@example.com', 1);
+    expect(await (await call('/v1/quote', { session, body: { anime: true } })).json()).toMatchObject({ kind: null, due: 0.5, free: false });
+    expect((await drawHero(session)).status).toBe(200);
+    expect((await me(session)).credits).toBe(0.5);
+    await Promise.all([1, 2, 3].map((n) => drawShot(session, n)));
+    await move(session, 1);
+    await call('/v1/videos/charge', { session, body: {} });
+    expect(await me(session)).toMatchObject({ credits: 0.5, freeVideo: true });
+    expect(await (await call('/v1/quote', { session, body: { anime: true } })).json()).toMatchObject({ kind: 'anime', due: 0 });
+  });
+
+  it("the free first video isn't spent on it, and nothing is drawn without a credit", async () => {
+    const session = await signIn('a@example.com');
+    const res = await drawHero(session);
+    expect(res.status).toBe(402);
+    expect(drawn).toHaveLength(0);
+    expect((await me(session)).freeVideo).toBe(true);
+    // And nothing's left set aside for it.
+    expect((await db(`SELECT coalesce(sum(usd), 0)::float AS s FROM budgets`))[0].s).toBe(0);
+  });
+
+  it('puts the same hero in every shot, and the first shot shows the rest what the world looks like', async () => {
+    await call('/v1/anime/draw', { owner: true, body: { what: 'shot', style: 'ink', hero: 'h', world: 'w', ...shot(2), heroArt: JPEG, seen: `data:image/jpeg;base64,${btoa('shot one')}`, aspect: '9:16' } });
+    expect(drawn[0]).toMatchObject({ by: 'google', pictures: ['a picture', 'shot one'], aspect: '9:16' });
+    expect(drawn[0].prompt).toMatch(/hero is the character in the first picture/);
+    expect(drawn[0].prompt).toMatch(/second picture is another shot/);
+    // No hero yet: there's nobody to put in it.
+    expect((await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', ...shot(1) } })).status).toBe(400);
+  });
+
+  it("draws the artist from their photo, in their own skin, and never anybody else's character", async () => {
+    await call('/v1/anime/draw', { owner: true, body: { what: 'hero', style: 'gloss', hero: 'Locs, beard, gold chain', photo: JPEG } });
+    expect(drawn[0].pictures).toEqual(['a picture']);
+    expect(drawn[0].prompt).toMatch(/Keep their skin tone exactly as it is/);
+    await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(1), heroArt: JPEG } });
+    for (const d of drawn) {
+      expect(d.prompt).toMatch(/Nothing from any existing anime, manga, game, film, mascot or brand/);
+      expect(d.prompt).toMatch(/grown adult and fully dressed/);
+      expect(d.prompt).toMatch(/No words, letters/);
+    }
+  });
+
+  it('when one painter is down the other draws it, and a redo starts with the other one', async () => {
+    broken.add('google');
+    expect((await drawHero(undefined, {})).status).toBe(401);
+    expect((await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h' } })).status).toBe(200);
+    expect(drawn.at(-1).by).toBe('openai');
+    broken.clear();
+    await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h', redo: true } });
+    expect(drawn.at(-1).by).toBe('openai');
+  });
+});
+
+describe('the motion', () => {
+  it('animates from the drawing, just long enough for the cut', async () => {
+    const out = await (await call('/v1/anime/move', { owner: true, body: { still: JPEG, ...shot(1), seconds: 3.4, aspect: '9:16' } })).json();
+    expect(moved[0]).toMatchObject({ model: 'kling', start_image_url: 'https://v3.fal.media/stills/0.jpg', duration: 4, resolution: '720p' });
+    expect(moved[0].prompt).toMatch(/They land hard, 1/);
+    expect(moved[0].prompt).toMatch(/The drawing never changes/);
+    expect(out).toMatchObject({ status: 'queued', seconds: 4 });
+    expect(JSON.stringify(out)).not.toMatch(/kling/i);
+    const status = await (await call(`/v1/broll/${encodeURIComponent(out.id)}`, { method: 'GET', owner: true })).json();
+    expect(status).toMatchObject({ status: 'ready', url: 'https://v3.fal.media/files/shot.mp4' });
+  });
+
+  it('goes to the backup when the first engine is full, and starts there for a shot it could not finish', async () => {
+    broken.add('kling');
+    const out = await (await call('/v1/anime/move', { owner: true, body: { still: JPEG, ...shot(1), seconds: 2 } })).json();
+    expect(moved[0]).toMatchObject({ model: 'muse', image_url: 'https://v3.fal.media/stills/0.jpg', duration: 4, aspect_ratio: '9:16' });
+    expect(out.seconds).toBe(4);
+    broken.clear();
+    await call('/v1/anime/move', { owner: true, body: { still: JPEG, ...shot(2), seconds: 2, backup: true } });
+    expect(moved[1].model).toBe('muse');
+  });
+
+  it('asked for twice, it runs once', async () => {
+    const session = await signIn('a@example.com', 1);
+    const [a, b] = [await (await move(session, 1)).json(), await (await move(session, 1)).json()];
+    expect(b.id).toBe(a.id);
+    expect(moved).toHaveLength(1);
+  });
+
+  it('a shot that fails gives its money back, in words that name nobody', async () => {
+    const session = await signIn('a@example.com', 1);
+    const out = await (await move(session, 1)).json();
+    const held = async () => Number((await db(`SELECT usd FROM budgets WHERE key LIKE 'video:%'`))[0].usd);
+    expect(await held()).toBeCloseTo(3 * 0.157, 3);
+    broken.add('render');
+    const status = await (await call(`/v1/broll/${encodeURIComponent(out.id)}`, { method: 'GET', session })).json();
+    expect(status.status).toBe('failed');
+    expect(await held()).toBe(0);
+    // One a content check stopped is the same: failed, and free again.
+    broken.delete('render');
+    broken.add('flagged');
+    const two = await (await move(session, 2)).json();
+    expect(await held()).toBeGreaterThan(0);
+    const flagged = await (await call(`/v1/broll/${encodeURIComponent(two.id)}`, { method: 'GET', session })).json();
+    expect(flagged).toMatchObject({ status: 'failed', error: 'The safety check stopped that one. Say it another way.' });
+    expect(await held()).toBe(0);
+  });
+
+  it('a whole 30-second snippet fits in what one video can spend, with room to redo half of it', async () => {
+    const session = await signIn('a@example.com', 1);
+    await drawHero(session);
+    for (let n = 1; n <= 10; n++) {
+      expect((await drawShot(session, n)).status).toBe(200);
+      expect((await move(session, n, { seconds: 3.1 })).status).toBe(200);
+    }
+    for (let n = 1; n <= 5; n++) expect((await move(session, n, { seconds: 3.1, jobId: `again-${n}` })).status).toBe(200);
+  });
+});
+
+describe('what this server can do', () => {
+  it('only offers anime when it has everything it takes', async () => {
+    const caps = async () => (await (await call('/v1/capabilities', { method: 'GET', owner: true })).json()).anime;
+    expect(await caps()).toBe(true);
+    for (const missing of ['FAL_KEY', 'ANTHROPIC_API_KEY']) {
+      app = createApp({ ...ENV, [missing]: undefined }, { sql: db, fetch: fetchFake });
+      expect(await caps()).toBe(false);
+    }
+    expect((await call('/v1/anime/board', { owner: true, body: { shots: SLOTS } })).status).toBe(501);
+  });
+});

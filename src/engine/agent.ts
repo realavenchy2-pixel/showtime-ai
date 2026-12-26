@@ -76,6 +76,8 @@ export function agentAct(p: Project): Project | null {
 
 /** Keeps taking automatic steps until the director needs the artist or starts a job. */
 export function runAgent(p: Project, maxSteps = 12): Project {
+  // Nothing to shoot, cut or switch: it's drawn, and it has a page of its own.
+  if (p.anime) return p;
   let next = p;
   for (let i = 0; i < maxSteps; i++) {
     const step = agentAct(next);
@@ -152,6 +154,7 @@ function sectionWord(p: Project, section: string): string {
 }
 
 export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
+  if (p.anime) return { project: p, ok: false, note: "That one's drawn, not shot. Change it on its own page." };
   const result = (project: Project, done: string, blocked: string): CommandResult =>
     project === p ? { project: p, ok: false, note: blocked } : { project, ok: true, note: done };
   // Touch-ups post their own line; it becomes the note, so the chat gets it once.

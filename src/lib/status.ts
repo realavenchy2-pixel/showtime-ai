@@ -1,3 +1,4 @@
+import { animeLine } from '@/engine/anime';
 import { trackerView } from '@/engine/stages';
 import type { Project, StageId } from '@/engine/types';
 
@@ -14,6 +15,7 @@ const WORKING: Record<StageId, string> = {
 
 /** One line that says where a project stands, for tiles and the slate. */
 export function statusLine(p: Project): string {
+  if (p.anime) return animeLine(p);
   const view = trackerView(p);
   if (view.wrapped) return 'Wrapped and exported';
   const stage = view.current!;
