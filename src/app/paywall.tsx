@@ -63,7 +63,8 @@ export default function PaywallScreen() {
   const opens = useSwitchOpens();
   const freeVideo = useFreeVideo();
   const owner = useOwner();
-  const plans = plansFor(opens);
+  // Premium is for new places at full size: until they open there's nothing in it for anyone who isn't on it.
+  const plans = plansFor(opens).filter((p) => p.id !== 'Premium' || !opens || plan === 'Premium');
   const packs = packsFor(opens);
   const addCredits = useApp((s) => s.addCredits);
   const setPlan = useApp((s) => s.setPlan);

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { BoardStrip } from '@/components/board/Storyboard';
 import { Check, ChevronDown, ChevronUp, UsersRound, type LucideIcon } from '@/components/icons';
@@ -149,7 +149,7 @@ export function CallWork({ project, setup }: { project: Project; setup: ReturnTy
 function PlanChips({ project, writing }: { project: Project; writing: boolean }) {
   const items = planSoFar(project).filter((x) => x.value || x.needed);
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.chips} accessibilityLabel={`The plan so far: ${items.filter((x) => x.value).map((x) => `${x.label} ${x.value}`).join(', ') || 'nothing yet'}`}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.bleed, FADE]} contentContainerStyle={styles.chips} accessibilityLabel={`The plan so far: ${items.filter((x) => x.value).map((x) => `${x.label} ${x.value}`).join(', ') || 'nothing yet'}`}>
       {items.map((x) => (
         <View key={x.id} style={[styles.chip, x.value ? styles.chipIn : styles.chipOpen, writing && styles.dim]}>
           <T v="micro" c={x.value ? 'smoke' : 'ash'}>
@@ -165,6 +165,9 @@ function PlanChips({ project, writing }: { project: Project; writing: boolean })
     </ScrollView>
   );
 }
+
+// Fading out at the edge says there's more to swipe to; cut off mid-word just looks broken.
+const FADE = (Platform.OS === 'web' ? { maskImage: 'linear-gradient(90deg, #000 calc(100% - 40px), transparent)' } : {}) as ViewStyle;
 
 const STEPS = [
   { id: 'spot', label: 'Spot' },

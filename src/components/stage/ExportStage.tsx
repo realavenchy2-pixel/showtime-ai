@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Check, Monitor, Smartphone } from '@/components/icons';
 import { formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
@@ -42,6 +42,7 @@ const FORMATS: { id: Format; title: string; detail: string }[] = [
 export function ExportStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const credits = useApp((s) => s.credits);
+  const { height } = useWindowDimensions();
   const status = stageStatus(project, 'export');
   const state = project.exportState;
   const working = project.job?.stage === 'export';
@@ -130,7 +131,7 @@ export function ExportStage({ project }: { project: Project }) {
           </>
         )
       }>
-      <PlayerView project={project} effects label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
+      <PlayerView project={project} effects maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
 
       {state.done ? (
         <>

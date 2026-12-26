@@ -22,6 +22,7 @@
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
+//   DELETE /v1/upscale/:id          stop it (one that hadn't started gives its credit back)
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos

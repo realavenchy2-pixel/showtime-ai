@@ -16,6 +16,7 @@ import { LoopVideo } from '@/components/LoopVideo';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
 import { HERO_WIPE, HERO_WIPE_WIDE, SWITCH_EXAMPLES } from '@/lib/examples';
+import { firstFace } from '@/lib/firstFace';
 import { firstName } from '@/lib/names';
 import { useAccount, useSwitchOpens } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
@@ -25,7 +26,7 @@ import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 /** From here up, the director gets half the screen instead of all of it. */
 const WIDE = 900;
 
-/** The lineup gets this long to show up before the first screen goes on without it. */
+/** The lineup gets this long to be asked for before the first screen goes on without it. */
 const LINEUP_MS = 1800;
 
 /**
@@ -34,15 +35,15 @@ const LINEUP_MS = 1800;
  */
 export default function WelcomeScreen() {
   const director = useDirector();
-  const loading = useCast((s) => s.state === 'loading');
+  const state = useCast((s) => s.state);
   const [waited, setWaited] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), LINEUP_MS);
     return () => clearTimeout(timer);
   }, []);
   if (director) return <MeetDirector director={director} />;
-  // Not a flash of one screen and then the other.
-  if (loading && !waited) return <View style={styles.page} />;
+  // Nova's here before the lineup is, so it's never an empty screen, or a flash of one and then the other.
+  if (state === 'loading' || (state === 'idle' && !waited)) return <MeetDirector director={firstFace()} arriving />;
   return <BeforeAfter />;
 }
 
@@ -56,7 +57,8 @@ function useStart() {
   };
 }
 
-function MeetDirector({ director }: { director: CastMember }) {
+/** `arriving`: the lineup's on its way. Everything's already where it's going to be, so nothing moves under a thumb. */
+function MeetDirector({ director, arriving }: { director: CastMember; arriving?: boolean }) {
   const insets = useSafeAreaInsets();
   const start = useStart();
   const preview = useApp((s) => s.preview);
@@ -99,17 +101,18 @@ function MeetDirector({ director }: { director: CastMember }) {
           <InsideApp app={stuck} />
         ) : (
           <>
-            {can ? (
+            {can || arriving ? (
               <Button
                 label={`Talk to ${name}`}
                 icon={Video}
+                busy={!can}
                 onPress={() => {
                   router.replace('/');
                   talk();
                 }}
               />
             ) : null}
-            <Button label="Start with my song" variant={can ? 'secondary' : 'primary'} onPress={start} />
+            <Button label="Start with my song" variant={can || arriving ? 'secondary' : 'primary'} onPress={start} />
             <T v="caption" c="ash" style={styles.center}>
               Your first video is free when you shoot it where you are.
             </T>

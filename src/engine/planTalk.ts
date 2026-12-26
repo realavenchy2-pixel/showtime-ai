@@ -126,7 +126,7 @@ export function planSoFar(p: Project): PlanItem[] {
     {
       id: 'where',
       label: 'Where',
-      value: switchOpens(p) || p.backgrounds === 'real' ? (p.scout?.spots.length ? short(p.scout.spots.map((s) => s.name).join(', '), 48) : 'Where you are') : p.backgrounds === 'new' ? 'Somewhere new' : undefined,
+      value: switchOpens(p) || p.backgrounds === 'real' ? (p.scout?.spots.length ? short(p.scout.spots.map((s) => s.name).join(', '), 48) : 'Right here') : p.backgrounds === 'new' ? 'Somewhere new' : undefined,
       ask: 'where it happens: the spots they really have, or somewhere new',
       needed: true,
     },
