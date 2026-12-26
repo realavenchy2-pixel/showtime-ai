@@ -244,7 +244,7 @@ export function switchStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> 
   return call(cfg, 'GET', `/v1/switch/${encodeURIComponent(id)}`);
 }
 
-export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: string; durationSec: number; aspect: string }): Promise<RemoteJob> {
+export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: string; durationSec: number; aspect: string; jobId: string }): Promise<RemoteJob> {
   // Omni straight from Google answers with the finished clip, so this call can run for minutes.
   return call(cfg, 'POST', '/v1/broll', job, 280000);
 }
@@ -259,7 +259,7 @@ export function makeSwitchPreview(cfg: ServerConfig, input: { person: string; pl
 }
 
 /** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */
-export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string }): Promise<RemoteJob> {
+export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string; seconds: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/fill', job, 60000);
 }
 
@@ -268,7 +268,7 @@ export function fillStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
 }
 
 /** Sound effects made from one finished b-roll clip (its provider link). */
-export function startSfx(cfg: ServerConfig, job: { videoUrl: string; prompt?: string; durationSec: number }): Promise<RemoteJob> {
+export function startSfx(cfg: ServerConfig, job: { videoUrl: string; prompt?: string; durationSec: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/sfx', job);
 }
 
@@ -514,7 +514,7 @@ export function upscaleUpload(cfg: ServerConfig, input: { filename: string; cont
 }
 
 /** Starts a Topaz upscale of a file already in fal storage. `factor` is how many times bigger, 1 to 4. */
-export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor: number; look: UpscaleLook; exportId?: string }): Promise<RemoteJob> {
+export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor: number; look: UpscaleLook; exportId?: string; seconds?: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/upscale', job, 60000);
 }
 

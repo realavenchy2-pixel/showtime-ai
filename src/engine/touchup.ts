@@ -45,7 +45,7 @@ export function remakeBroll(p: Project, ideaId: string): Project {
   const idea = p.broll.ideas.find((i) => i.id === ideaId);
   if (!idea || idea.status !== 'clip' || idea.clipId) return p;
   // A redo goes to the backup model: a different take, not the same model rolling again.
-  const ideas = p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, status: 'idea' as const, keep: true, model: BROLL_RETRY_MODEL, remoteId: undefined, url: undefined, mediaId: undefined } : i));
+  const ideas = p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, status: 'idea' as const, keep: true, model: BROLL_RETRY_MODEL, tries: (i.tries ?? 0) + 1, remoteId: undefined, url: undefined, mediaId: undefined } : i));
   return { ...p, broll: { ...p.broll, ideas } };
 }
 

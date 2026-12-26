@@ -1,6 +1,7 @@
 import type { UpscaleLook } from '@/engine/types';
 
 import { fetchRender, putFile, startUpscale, StudioError, upscaleStatus, upscaleUpload, type ServerConfig } from './client';
+import { jobName, startOnce } from './jobs';
 
 // Takes a video rendered on this device to 1440p or 4K with Topaz on the studio server: the file
 // goes straight to fal storage, the server starts the upscale, and the finished file comes back here.
@@ -12,6 +13,8 @@ export interface UpscaleOptions {
   /** How many times bigger: the long side picked over the long side this device rendered. */
   factor: number;
   filename: string;
+  /** How long the video is. */
+  seconds?: number;
   /** This export, so a signed-in artist pays for max detail once per export, not once per format. */
   exportId?: string;
   signal?: AbortSignal;
@@ -77,7 +80,8 @@ export async function upscaleVideo(cfg: ServerConfig, video: Blob, opts: Upscale
   checkCancel(opts.signal);
   report('upload', 1);
 
-  const job = await startUpscale(cfg, { videoUrl: slot.fileUrl, factor: opts.factor, look: opts.look, exportId: opts.exportId });
+  const ask = { videoUrl: slot.fileUrl, factor: opts.factor, look: opts.look, exportId: opts.exportId, seconds: opts.seconds };
+  const job = await startOnce(() => startUpscale(cfg, { ...ask, jobId: jobName(opts.exportId ?? opts.filename, ask) }), () => !opts.signal?.aborted, pollMs);
   const began = Date.now();
   let status = job;
   while (status.status !== 'ready') {

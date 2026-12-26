@@ -200,6 +200,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
             factor: upscaleFactor(resolution),
             filename: `${FORMAT_FILE[r.format]}.${r.extension}`,
             exportId,
+            seconds,
             signal: controller.signal,
             // A rough guess for the bar: Starlight rebuilds every frame and takes several times longer.
             expectSec: seconds * (look === 'detail' ? 4 : 1.5),

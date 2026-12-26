@@ -359,6 +359,8 @@ export interface BrollIdea {
   /** One of the artist's own uploaded clips instead of a generated one. */
   clipId?: string;
   remoteId?: string;
+  /** How often it was started over (it came back with nothing, or the artist wanted another): each one is a new job. */
+  tries?: number;
   url?: string;
   mediaId?: string;
   /** Premium sound effects for this cutaway, made from the clip itself and mixed under the song. */

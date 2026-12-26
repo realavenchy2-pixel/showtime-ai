@@ -465,13 +465,14 @@ export function createApp(env, deps = {}) {
       };
       /**
        * A paid job: money set aside first, then the video charged, then the work, once per `jobId`. The
-       * app names its jobs, so a retry or a lost answer gets the job that's already running.
+       * app names its jobs, so a retry or a lost answer gets the job that's already running. `video: false`
+       * is for the finishing of a video, which counts toward the day but never uses up the video's own share.
        */
-      const work = (kind, input, usd, start) => {
+      const work = (kind, input, usd, start, { video = true } = {}) => {
         const run = async () => (await pay(), start());
         if (!accounts) return run();
         const id = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID();
-        return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? accounts.hold(user, projectId, usd) : []), run);
+        return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? accounts.hold(user, video ? projectId : undefined, usd) : []), run);
       };
       /** The light steps count toward the artist's day and the studio's, not toward a video. */
       const light = (step) => (user ? accounts.hold(user, undefined, LIGHT_USD[step]) : undefined);
@@ -635,22 +636,20 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         if (!(Number(input.factor) >= 1 && Number(input.factor) <= 4)) throw new ProviderError('The upscale factor must be between 1 and 4.', 400);
         if (!upscale.looks().length) throw new ProviderError('1440p and 4K are not set up on this server.', 501, 'NOT_CONFIGURED');
-        await pay();
-        // The size and detail credits are taken together, and handed back if the upscale fails.
-        const held = user ? await accounts.chargeUpscale(user, projectId, input) : { refs: [] };
-        let started;
-        let set = [];
-        try {
-          // Sizes that come with the plan still cost us, so they count toward the day; paid ones are paid.
-          const seconds = Math.max(10, Math.min(600, Number(input.seconds) || 60));
-          if (user && !held.refs.length) set = await accounts.hold(user, undefined, seconds * (input.look === 'detail' ? 0.26 : 0.05));
-          started = await upscale.start(input);
-        } catch (err) {
-          if (set.length) await accounts.giveBack(set);
-          if (user && held.refs.length) await accounts.release(user.id, held.refs, 'upscale failed');
-          throw err;
-        }
-        if (user && held.refs.length) await meter({ ref: `hold:${started.id}`, provider: 'upscale-hold', meta: JSON.stringify(held.refs) });
+        // Sizes that come with the plan still cost us, so all of it counts toward the day.
+        const seconds = Math.max(10, Math.min(600, Number(input.seconds) || 60));
+        const started = await work('upscale', input, seconds * (input.look === 'detail' ? 0.26 : 0.05), async () => {
+          // The size and detail credits are taken together, and handed back if the upscale fails.
+          const held = user ? await accounts.chargeUpscale(user, projectId, input) : { refs: [] };
+          try {
+            const job = await upscale.start(input);
+            if (user && held.refs.length) await meter({ ref: `hold:${job.id}`, provider: 'upscale-hold', meta: JSON.stringify(held.refs) });
+            return job;
+          } catch (err) {
+            if (user && held.refs.length) await accounts.release(user.id, held.refs, 'upscale failed');
+            throw err;
+          }
+        }, { video: false });
         return json(request, started);
       }
       const up = path.match(/^\/v1\/upscale\/([^/]+)$/);
@@ -661,7 +660,7 @@ export function createApp(env, deps = {}) {
           const rows = await accounts.holdFor(`hold:${status.id ?? decodeURIComponent(up[1])}`, user.id);
           if (rows?.length) await accounts.release(user.id, rows, 'upscale failed');
         }
-        return json(request, status);
+        return json(request, await settled(status, decodeURIComponent(up[1])));
       }
 
       if (method === 'POST' && path === '/v1/director') {
