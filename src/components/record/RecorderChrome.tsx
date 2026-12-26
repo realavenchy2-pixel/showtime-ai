@@ -9,9 +9,11 @@ import { ChevronLeft, ChevronRight, Pause, Play, RefreshCcw, Smartphone, X } fro
 import { formatTime } from '@/engine/director';
 import { barSec } from '@/engine/samples';
 import type { StartPreset } from '@/engine/takePart';
-import type { LyricLine, PlannedTake, Section, Song, Take } from '@/engine/types';
+import { cameraLook } from '@/engine/cameraLooks';
+import type { CameraLookId, LyricLine, PlannedTake, Section, Song, Take } from '@/engine/types';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
+import { LookDial } from '../camera/LookDial';
 import { Frame } from '../Frame';
 import { Press } from '../Press';
 import { StageGlyph } from '../StageGlyph';
@@ -74,9 +76,8 @@ interface Props {
   sceneLabel?: string;
   /** Which take of the scene this one is. Without a scene, takes count across the video. */
   takeNumber?: number;
-  /** The camera look on the viewfinder. Tapping it moves to the next one. */
-  lookLabel?: string;
-  onLook?: () => void;
+  /** The camera look on the viewfinder, and what happens as they turn the dial and when they stop on one. */
+  camera?: { value?: CameraLookId; onPass: (id: CameraLookId) => void; onPick: (id: CameraLookId) => void };
   /** Pro camera: frame lines and exposure tools over the picture, under the controls. */
   viewfinder?: ReactNode;
   /** Pro camera: standby or REC with timecode, in place of the plain status line. */
@@ -108,12 +109,15 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, lookLabel, onLook, viewfinder, status, tools, readout } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
   const recording = phase === 'recording';
   const idle = phase === 'idle';
+  /** The camera dial is open. Nothing's on it once the count-in starts. */
+  const [turning, setTurning] = useState(false);
+  const dialOn = turning && idle;
   const counting = phase === 'countin';
   const t = (idle && !listening && sliding === undefined) || phase === 'opening' || phase === 'blocked' ? from : songTime;
   // Outside the video's scenes it's just bars of the song.
@@ -177,7 +181,7 @@ export function RecorderChrome(props: Props) {
             <View style={styles.iconBtn} />
           )}
         </View>
-        {sceneLabel || lookLabel || readout ? (
+        {sceneLabel || camera || readout ? (
           <View style={styles.pills} pointerEvents="box-none">
             {sceneLabel ? (
               <View style={styles.topPill}>
@@ -186,9 +190,9 @@ export function RecorderChrome(props: Props) {
                 </T>
               </View>
             ) : null}
-            {lookLabel ? (
-              <Press onPress={onLook} disabled={!onLook || recording} style={[styles.topPill, styles.lookPill]} accessibilityLabel={`Camera look: ${lookLabel}. Tap for the next camera`}>
-                <T v="micro" c="chalk">{`Camera · ${lookLabel}`}</T>
+            {camera ? (
+              <Press onPress={() => setTurning((on) => !on)} disabled={!idle} style={[styles.topPill, styles.lookPill, dialOn && styles.lookPillOn]} accessibilityState={{ expanded: dialOn }} accessibilityLabel={`Camera: ${cameraLook(camera.value).name}. ${dialOn ? 'Close the dial' : 'Change it'}`}>
+                <T v="micro" c={dialOn ? 'stage' : 'chalk'}>{`Camera · ${cameraLook(camera.value).name}`}</T>
               </Press>
             ) : null}
             {readout ? (
@@ -198,10 +202,11 @@ export function RecorderChrome(props: Props) {
             ) : null}
           </View>
         ) : null}
+        {camera && dialOn ? <LookDial value={camera.value} onPass={camera.onPass} onPick={camera.onPick} /> : null}
       </LinearGradient>
 
       {/* A friend has the phone: the move they make, right where they're looking. */}
-      {cue && (idle || recording || phase === 'countin') ? (
+      {cue && !dialOn && (idle || recording || phase === 'countin') ? (
         <View style={[styles.cue, { top: insets.top + 142 }]} pointerEvents="none">
           <View style={styles.pill}>
             <T v="callout" style={styles.turnText}>
@@ -416,6 +421,7 @@ const styles = StyleSheet.create({
   pills: { flexDirection: 'row', justifyContent: 'center', gap: space.s, marginTop: space.s, flexWrap: 'wrap' },
   topPill: { paddingHorizontal: space.m, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)' },
   lookPill: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },
+  lookPillOn: { backgroundColor: color.chalk, borderColor: color.chalk },
   page: {
     flex: 1,
     backgroundColor: color.stage,

@@ -1,9 +1,9 @@
 import { HOLD_SEC, videoRange } from '@/engine/actions';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
-import { cameraLook } from '@/engine/cameraLooks';
+import { cameraLook, lookGrade } from '@/engine/cameraLooks';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
-import type { Format, FxCue, LyricLine, Project, Shot, Take, TakeAngle } from '@/engine/types';
+import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Take, TakeAngle } from '@/engine/types';
 
 // Turns a project into what the player draws: which footage is on screen at every moment of the song,
 // what color it wears, and which effects hit when. The same description drives the preview and the export.
@@ -49,6 +49,8 @@ export interface Composition {
   segments: CompSegment[];
   sources: CompSource[];
   cues: FxCue[];
+  /** The camera look its color comes from, whole. Its grain and dark corners are in `grade`. */
+  look?: CameraLookId;
   grade: Grade;
   letterbox: boolean;
   lyrics: LyricLine[];
@@ -62,7 +64,7 @@ export function aspectOf(format: Format): number {
 }
 
 /** The format the studio previews in: the one the video is shot for. */
-export function previewFormat(p: Project): Format {
+export function previewFormat(p: Pick<Project, 'formats'>): Format {
   return p.formats[0] ?? '16:9';
 }
 
@@ -106,7 +108,18 @@ function overShots(shots: Shot[], takeId: string, start: number, end: number): {
   return out;
 }
 
-export function buildComposition(p: Project, opts: CompositionOptions = {}): Composition | null {
+const PICTURE_PARTS = ['song', 'takes', 'clips', 'cut', 'shots', 'looks', 'broll', 'fills', 'fx', 'cameraLook', 'final', 'formats', 'range', 'skipped', 'title'] as const satisfies readonly (keyof Project)[];
+
+/** The parts of a project the picture is made from, and nothing else gets read: a player only draws again when one changes. */
+export type Picture = Pick<Project, (typeof PICTURE_PARTS)[number]>;
+
+/** Whether two would draw the same. A shot's progress changes five times a second in the switch; only what's back shows. */
+export function samePicture(a: Picture, b: Picture): boolean {
+  const back = (p: Picture) => p.shots.map((s) => `${s.status[0]}${s.renderUrl ? 1 : 0}`).join('');
+  return PICTURE_PARTS.every((part) => a[part] === b[part] || (part === 'shots' && back(a) === back(b)));
+}
+
+export function buildComposition(p: Picture, opts: CompositionOptions = {}): Composition | null {
   const song = p.song;
   if (!song) return null;
   const takes = new Map<string, Take>(p.takes.map((t) => [t.id, t]));
@@ -134,7 +147,7 @@ export function buildComposition(p: Project, opts: CompositionOptions = {}): Com
         continue;
       }
       const look = p.looks[seg.sectionId];
-      for (const piece of performancePieces({ ...p, cut: { ...p.cut, segments: [seg] } }, windows)) {
+      for (const piece of performancePieces({ cut: { ...p.cut, segments: [seg] } }, windows)) {
         for (const part of overShots(p.shots, take.id, piece.start, piece.end)) {
           const shot = part.shot;
           if (shot?.renderUrl) {
@@ -177,7 +190,7 @@ export function buildComposition(p: Project, opts: CompositionOptions = {}): Com
     sources: [...sources.values()],
     cues: effects ? buildCues(song, p.fx) : [],
     // The camera look the artist picked, or the effects pack's grade on projects from before camera looks.
-    grade: effects && p.cameraLook ? cameraLook(p.cameraLook).grade : (pack?.grade ?? NEUTRAL_GRADE),
+    ...(effects && p.cameraLook ? { look: cameraLook(p.cameraLook).science ? p.cameraLook : undefined, grade: lookGrade(p.cameraLook, pack?.grade) } : { grade: pack?.grade ?? NEUTRAL_GRADE }),
     letterbox: !!pack?.letterbox && (opts.format ?? previewFormat(p)) === '16:9',
     lyrics: song.lyrics,
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
@@ -191,7 +204,7 @@ export function buildComposition(p: Project, opts: CompositionOptions = {}): Com
 }
 
 /** Puts the cutaways into the gaps the performance left for them, and over stretches no take reaches. */
-function withBroll(p: Project, windows: CutawayWindow[], segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
+function withBroll(p: Picture, windows: CutawayWindow[], segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
   if (!windows.length) return segments;
   let out = segments;
   for (const w of windows) {
@@ -221,7 +234,7 @@ function withBroll(p: Project, windows: CutawayWindow[], segments: CompSegment[]
 }
 
 /** A changed stretch replaces whatever was on screen there: the clip was made from that exact stretch. */
-function withFills(p: Project, segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
+function withFills(p: Picture, segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
   let out = segments;
   for (const f of readyFills(p)) {
     const id = `fill:${f.id}`;

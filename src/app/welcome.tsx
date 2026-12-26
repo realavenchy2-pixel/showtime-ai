@@ -11,12 +11,14 @@ import { DirectorPicker } from '@/components/director/DirectorPicker';
 import { HearVoice } from '@/components/director/HearVoice';
 import { useTalk } from '@/components/director/useTalk';
 import { Video } from '@/components/icons';
+import { InsideApp, useInsideApp } from '@/components/InsideApp';
 import { LoopVideo } from '@/components/LoopVideo';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
 import { HERO_WIPE, HERO_WIPE_WIDE, SWITCH_EXAMPLES } from '@/lib/examples';
+import { firstFace } from '@/lib/firstFace';
 import { firstName } from '@/lib/names';
-import { useAccount } from '@/live/account';
+import { useAccount, useSwitchOpens } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import type { CastMember } from '@/live/client';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -24,7 +26,7 @@ import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 /** From here up, the director gets half the screen instead of all of it. */
 const WIDE = 900;
 
-/** The lineup gets this long to show up before the first screen goes on without it. */
+/** The lineup gets this long to be asked for before the first screen goes on without it. */
 const LINEUP_MS = 1800;
 
 /**
@@ -33,15 +35,15 @@ const LINEUP_MS = 1800;
  */
 export default function WelcomeScreen() {
   const director = useDirector();
-  const loading = useCast((s) => s.state === 'loading');
+  const state = useCast((s) => s.state);
   const [waited, setWaited] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), LINEUP_MS);
     return () => clearTimeout(timer);
   }, []);
   if (director) return <MeetDirector director={director} />;
-  // Not a flash of one screen and then the other.
-  if (loading && !waited) return <View style={styles.page} />;
+  // Nova's here before the lineup is, so it's never an empty screen, or a flash of one and then the other.
+  if (state === 'loading' || (state === 'idle' && !waited)) return <MeetDirector director={firstFace()} arriving />;
   return <BeforeAfter />;
 }
 
@@ -55,12 +57,15 @@ function useStart() {
   };
 }
 
-function MeetDirector({ director }: { director: CastMember }) {
+/** `arriving`: the lineup's on its way. Everything's already where it's going to be, so nothing moves under a thumb. */
+function MeetDirector({ director, arriving }: { director: CastMember; arriving?: boolean }) {
   const insets = useSafeAreaInsets();
   const start = useStart();
   const preview = useApp((s) => s.preview);
   const signedOut = useAccount((a) => a.status === 'out') && !preview;
   const { can, talk } = useTalk();
+  // Opened from a link in TikTok or Instagram: getting out of there comes first.
+  const stuck = useInsideApp();
   const name = firstName(director.name);
   const [picking, setPicking] = useState(false);
   const { width, height } = useWindowDimensions();
@@ -92,24 +97,31 @@ function MeetDirector({ director }: { director: CastMember }) {
         <T v="body" c="smoke" style={styles.center}>
           Your music video director. They see your room, plan every shot, watch every take and cut the video with you.
         </T>
-        {can ? (
-          <Button
-            label={`Talk to ${name}`}
-            icon={Video}
-            onPress={() => {
-              router.replace('/');
-              talk();
-            }}
-          />
-        ) : null}
-        <Button label="Make my first video" variant={can ? 'secondary' : 'primary'} onPress={start} />
-        <T v="caption" c="ash" style={styles.center}>
-          Your first video is free when you shoot it where you are.
-        </T>
+        {stuck ? (
+          <InsideApp app={stuck} />
+        ) : (
+          <>
+            {can || arriving ? (
+              <Button
+                label={`Talk to ${name}`}
+                icon={Video}
+                busy={!can}
+                onPress={() => {
+                  router.replace('/');
+                  talk();
+                }}
+              />
+            ) : null}
+            <Button label="Start with my song" variant={can || arriving ? 'secondary' : 'primary'} onPress={start} />
+            <T v="caption" c="ash" style={styles.center}>
+              Your first video is free when you shoot it where you are.
+            </T>
+          </>
+        )}
         <View style={styles.links}>
           <Button label="Change director" variant="quiet" onPress={() => setPicking(true)} />
           <Button label="Examples" variant="quiet" onPress={() => router.push('/examples')} />
-          {signedOut ? <Button label="Sign in" variant="quiet" onPress={() => router.push('/signin')} /> : null}
+          {signedOut && !stuck ? <Button label="Sign in" variant="quiet" onPress={() => router.push('/signin')} /> : null}
         </View>
       </View>
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} onTalk={() => router.replace('/')} />
@@ -120,6 +132,8 @@ function MeetDirector({ director }: { director: CastMember }) {
 /** A real before and after, playing, then straight into making the first video. */
 function BeforeAfter() {
   const insets = useSafeAreaInsets();
+  const opens = useSwitchOpens();
+  const stuck = useInsideApp();
   const start = useStart();
   // The preview link is for reviewers: no sign-in offered there.
   const preview = useApp((s) => s.preview);
@@ -146,9 +160,9 @@ function BeforeAfter() {
           Shot in a bedroom.
         </T>
         <T v="body" c="smoke" style={styles.center}>
-          Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.
+          {opens ? `Your phone, your song and an AI director who plans it, shoots it with you and cuts it. New places like this one open in ${opens}.` : 'Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.'}
         </T>
-        <Button label="Make my first video" onPress={start} />
+        {stuck ? <InsideApp app={stuck} /> : <Button label="Start with my song" onPress={start} />}
         <T v="caption" c="ash" style={styles.center}>
           Your first edit is free when you keep your own background.
         </T>

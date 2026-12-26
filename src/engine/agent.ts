@@ -415,7 +415,7 @@ function smallTalk(p: Project, input: string): string {
   if (/(cost|credit|price|how much)/.test(text)) {
     // What it costs the studio to render stays behind the scenes; the artist hears their own price.
     const opens = switchOpens(p);
-    return `Shot where you are, a video is half a credit, and your first one is free. Somewhere new is 1 credit for each started minute${opens ? `, and that opens in ${opens}` : ''}. 1440p and 4K add 1. Touch-ups are free.`;
+    return `Shot where you are, a video is half a credit, and your first one is free. Somewhere new is 1 credit for each started minute${opens ? `, and that opens in ${opens}` : ''}. 1440p and 4K add 1, good for ten finished minutes. Touch-ups are free.`;
   }
   if (/\b(what'?s next|what now|next step|where are we)\b/.test(text)) {
     const next = nextActions(p).primary?.label;

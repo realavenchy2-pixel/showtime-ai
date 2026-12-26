@@ -3,14 +3,14 @@ import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Check, ChevronDown, ChevronUp, Lock, Sparkles, X } from '@/components/icons';
+import { Check, ChevronDown, ChevronUp, Download, Lock, Sparkles, X } from '@/components/icons';
 import { filmLine, friendFilms, friendName, moveLine, setCrew } from '@/engine/crew';
 import { removeTake } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { autoStills, canChangeShot, coverageTakes, isRealLook, isSceneLocked, locationRef, lockScene, sceneName, scenesOf, setSceneShot, shotList, takesFor, unlockScene, type Scene } from '@/engine/production';
 import { coverFor, FRAMING_NAME } from '@/engine/shots';
 import { useApp } from '@/engine/store';
-import type { Project } from '@/engine/types';
+import type { Project, Take } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { makeSwitchPreviews } from '@/live/session';
 import { mediaUrlNow } from '@/media/library';
@@ -25,6 +25,7 @@ import { SetGuide3D } from '../SetGuide3D';
 import { ShootTimeline } from '../ShootTimeline';
 import { ShotPicker } from '../ShotPicker';
 import { T } from '../T';
+import { SaveRaw } from './SaveRaw';
 
 /**
  * The shoot, one scene at a time and nothing else on the screen: where it is, the director's shot, the
@@ -113,9 +114,11 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
   const spot = scene.look?.spot && scene.look.spot !== name ? scene.look.spot : undefined;
   const lyrics = shotList(project)[scene.index]?.lyrics;
   const [allSteps, setAllSteps] = useState(false);
+  const [raw, setRaw] = useState<Take>();
 
   return (
     <View style={styles.scene}>
+      {raw ? <SaveRaw project={project} take={raw} onClose={() => setRaw(undefined)} /> : null}
       <View style={styles.sceneTop}>
         <View style={styles.flex}>
           <T v="title" accessibilityRole="header">
@@ -185,6 +188,11 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
                     Best
                   </T>
                 </View>
+              ) : null}
+              {t.mediaId ? (
+                <Press onPress={() => setRaw(t)} hitSlop={4} style={styles.drop} accessibilityLabel={`Save take ${i + 1}, raw`}>
+                  <Download size={18} color={color.smoke} />
+                </Press>
               ) : null}
               {!locked && !project.shootLocked ? (
                 <Press onPress={() => apply(project.id, (p) => removeTake(p, t.id))} hitSlop={8} style={styles.drop} accessibilityLabel={`Delete take ${i + 1}`}>

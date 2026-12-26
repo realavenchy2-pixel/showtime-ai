@@ -235,7 +235,7 @@ export function createAvatar(cfg) {
    * newest model, or a voice is gone, the call still happens: the next plainer setup is tried, down to
    * one with nothing on it that could be refused.
    */
-  async function openLine(pick, { minutes, tall }) {
+  async function openLine(pick, { minutes, tall, label = 'showtime-director' }) {
     const setups = [{ model: pick.avatarModel, voice: pick.voiceId }];
     if (pick.avatarModel === NEWEST) setups.push({ model: 'cara-4', voice: pick.voiceId });
     const backup = LINEUP.find((d) => d.voice !== pick.voiceId && isLow(d.voice) === isLow(pick.voiceId)) ?? LINEUP[0];
@@ -248,7 +248,7 @@ export function createAvatar(cfg) {
       const expressive = !plain && isExpressive(model);
       try {
         const out = await anam('POST', '/v1/auth/session-token', {
-          clientLabel: 'showtime-director',
+          clientLabel: label,
           // The SDK retries a failed start up to 3 times.
           maxSessions: 3,
           expiresInSeconds: 600,
@@ -332,7 +332,7 @@ export function createAvatar(cfg) {
      * A one-time token for the browser to open a live session with one director. The avatar's own
      * brain is off: the app speaks the director's answers through it. `tall` is for a screen held
      * upright, such as a phone.
-     * @param {{ castId?: string, own?: unknown, minutes?: number, tall?: boolean }} input
+     * @param {{ castId?: string, own?: unknown, minutes?: number, tall?: boolean, callId?: string }} input
      */
     async session(input = {}) {
       const made = input.castId === OWN_ID ? ownDirector(input.own) : undefined;
@@ -343,7 +343,7 @@ export function createAvatar(cfg) {
         pick = cast.find((c) => c.id === input.castId) ?? cast[0];
       }
       const minutes = Math.max(1, Math.min(60, Number(input.minutes) || 10));
-      const line = await openLine(pick, { minutes, tall: input.tall === true }).catch((err) => {
+      const line = await openLine(pick, { minutes, tall: input.tall === true, ...(input.callId ? { label: `showtime:${input.callId}` } : {}) }).catch((err) => {
         // Every line is in use, or this month's minutes are gone: say it like a person, keep the chat open.
         if (err instanceof ProviderError && (err.status === 429 || err.status === 402)) throw new ProviderError("Your director's on another set right now. Try again in a minute, or type to them here.", 429, 'DIRECTOR_BUSY');
         if (err instanceof ProviderError && err.code === 'NO_FACE') throw new ProviderError("Your director can't get on camera right now. Try again in a minute, or type to them here.", 502, 'NO_FACE');
@@ -360,6 +360,15 @@ export function createAvatar(cfg) {
       if (Number(cfg.callMinutes) > 0) return Number(cfg.callMinutes);
       if (!plan || now() - plan.at > PLAN_TTL_MS) plan = { at: now(), lines: (await anam('GET', '/v1/sessions/concurrency').catch(() => undefined))?.limit };
       return plan.lines === 1 ? ONE_LINE_MINUTES : undefined;
+    },
+
+    /** How long a call really ran, by the service's own clock: seconds, or `live` while it's going. Undefined when it doesn't know the call. */
+    async ran(callId) {
+      const label = `showtime:${callId}`;
+      const found = (await anam('GET', `/v1/sessions?search=${encodeURIComponent(label)}&perPage=10&includePersonaConfig=false`))?.data?.filter((x) => x?.clientLabel === label) ?? [];
+      if (!found.length) return undefined;
+      if (found.some((x) => !x.endTime && x.sessionLengthMs == null)) return { live: true };
+      return { seconds: found.reduce((sum, x) => sum + (Number(x.sessionLengthMs) || 0), 0) / 1000 };
     },
 
     /** For the owner's checkup: who's in, and whether a call can really be opened. A token costs nothing until someone uses it. */

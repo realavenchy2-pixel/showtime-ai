@@ -1,0 +1,577 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { addTake, createProject, setTakeReview, settle } from '@/engine/actions';
+import { lockPlan } from '@/engine/brief';
+import { setCrew } from '@/engine/crew';
+import { approvePhone, onSet } from '@/engine/onSet';
+import { writePlan } from '@/engine/planTalk';
+import { composeBrief, lockScene, scenesOf } from '@/engine/production';
+import { DEMO_TRACKS, songFromDemo } from '@/engine/samples';
+import { useApp } from '@/engine/store';
+import { markBoardSeen } from '@/engine/storyboard';
+import type { Project } from '@/engine/types';
+
+import * as callModule from '../call.web';
+import type { LiveTurnInput } from '../client';
+import { onSetCall, type SetCall } from '../setCalls';
+
+// The call itself, with the video service, the brain and the browser stood in for: who wins when two
+// people talk at once, what's kept across a take, and what the browser can hold back.
+
+const { rig, Events } = vi.hoisted(() => ({
+  // Every name the call listens for, as itself.
+  Events: new Proxy({} as Record<string, string>, { get: (_, name) => String(name) }),
+  rig: {
+    anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number; lines: number; stops: number; sent: string[] },
+    turns: [] as { kind: string; text?: string }[],
+    /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
+    taped: false,
+    kept: [] as unknown[],
+    removed: [] as string[],
+    /** What the director answers, by kind of turn. */
+    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; commands?: unknown[] },
+  },
+}));
+
+vi.mock('@anam-ai/js-sdk', () => {
+  let made = 0;
+  class Fake {
+    listeners = new Map<string, ((...a: unknown[]) => void)[]>();
+    heard: { enabled: boolean }[] = [];
+    id = ++made;
+    lines = 0;
+    addListener(event: string, fn: (...a: unknown[]) => void) {
+      this.listeners.set(event, [...(this.listeners.get(event) ?? []), fn]);
+    }
+    emit(event: string, ...args: unknown[]) {
+      for (const fn of this.listeners.get(event) ?? []) fn(...args);
+    }
+    createTalkMessageStream() {
+      const id = `line-${this.id}-${++this.lines}`;
+      let active = true;
+      return { getCorrelationId: () => id, isActive: () => active, streamMessageChunk: async () => {}, endMessage: async () => void (active = false) };
+    }
+    interruptPersona() {
+      this.stops += 1;
+    }
+    stops = 0;
+    sent: string[] = [];
+    sendDataMessage(message: string) {
+      this.sent.push(message);
+    }
+    async talk() {}
+    async stopStreaming() {}
+    async stream(input: { getAudioTracks: () => { enabled: boolean }[] }) {
+      this.heard = input.getAudioTracks().map((t) => ({ enabled: t.enabled }));
+    }
+  }
+  return { AnamEvent: Events, MessageRole: { USER: 'user', PERSONA: 'persona' }, createClient: () => (rig.anam = new Fake()) };
+});
+vi.mock('../session', async () => {
+  const { create } = await import('zustand');
+  return {
+    useServer: create(() => ({ watching: undefined, thinking: {} })),
+    sameOriginServer: () => undefined,
+    directorTone: () => undefined,
+    openCall: async () => ({ cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true } }),
+  };
+});
+vi.mock('../client', async (original) => ({
+  ...(await original<typeof import('../client')>()),
+  endDirectorCall: () => {},
+  directorLive: async function* (_cfg: unknown, input: LiveTurnInput) {
+    rig.turns.push({ kind: input.kind, text: input.text });
+    const { text, set, commands } = rig.answer(input);
+    if (text) yield { text };
+    yield { commands: commands ?? [], ...(set ? { set } : {}) };
+  },
+}));
+vi.mock('@/media/audio.web', () => ({
+  primeElement: () => {},
+  // Not running, so talking goes by the words the service says it's saying.
+  audioContext: () => ({ state: 'suspended', resume: async () => {}, createMediaStreamDestination: () => ({ stream: new MediaStream([track('audio')] as never) }), createMediaStreamSource: () => ({ connect() {}, disconnect() {} }), createAnalyser: () => ({ getFloatTimeDomainData() {} }) }),
+}));
+vi.mock('@/media/callTape.web', () => ({
+  CallTape: class {
+    seconds = 0;
+    start = async () => rig.taped;
+    keep = async (only: unknown) => (rig.kept.push(only), { seconds: 6, render: async () => ({ blob: new Blob(['x']), extension: 'mp4', seconds: 7.25 }) });
+    stop() {}
+  },
+}));
+let files = 0;
+vi.mock('@/media/library', () => ({ saveMedia: async () => `call-${++files}`, removeMedia: async (id: string) => void rig.removed.push(id) }));
+vi.mock('@/media/takeAudio.web', () => ({ readyTakePlayer: () => {} }));
+
+const { endCall, holdToTalk, pauseCall, resumeCall, setMuted, setTyping, startCall, say, stillTyping, useCall } = callModule;
+
+const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, onended: null, stop: vi.fn() });
+let blocked = false;
+let videoWidth = 0;
+let allow: () => Promise<unknown>;
+let taps: (() => void)[] = [];
+let done: [SetCall, string][] = [];
+
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const emit = (event: string, ...args: unknown[]) => rig.anam!.emit(event, ...args);
+/** The service says the director is talking, for this long, and then that they finished. */
+const voice = async (ms: number) => {
+  for (let t = 0; t < ms; t += 300) {
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(300);
+  }
+  emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: true });
+};
+let said = 0;
+const artist = (content: string) => emit('MESSAGE_HISTORY_UPDATED', [{ id: `u${++said}`, role: 'user', content }]);
+const project = (id: string) => useApp.getState().projects[id];
+
+/** A video that's planned and on its first scene, spot and phone agreed: ready to roll. */
+function onTheMark(scenes = 'snippet'): Project {
+  let p = settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai', approveEachStep: false }));
+  p = writePlan(p, { make: 'music', where: 'real', part: 'snippet', seconds: scenes === 'two' ? 45 : 20, about: 'Coming up', vision: 'By my window, then the hallway.' });
+  p = markBoardSeen(lockPlan(p, { brief: composeBrief(p), length: p.length ?? 'snippet' }));
+  p = approvePhone(p);
+  useApp.setState({ projects: { [p.id]: p }, order: [p.id] });
+  return p;
+}
+const shoot = (p: Project, scene: number) => {
+  const { start, end } = scenesOf(p)[scene].section;
+  return addTake(p, { source: 'sample', fromSec: start, durationSec: end - start, scene, sync: 'audio' });
+};
+
+/** On the line, hello said and over. */
+async function onTheLine(projectId?: string) {
+  await startCallNow({ projectId });
+  await voice(300);
+  await wait(1500);
+  rig.turns = [];
+}
+async function startCallNow(input: Parameters<typeof startCall>[0]) {
+  void startCall(input);
+  await wait(50);
+  emit('SESSION_READY');
+  await wait(400);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: 1_800_000_000_000 });
+  class Stream {
+    constructor(public tracks: { kind: string }[] = []) {}
+    getTracks = () => this.tracks;
+    getAudioTracks = () => this.tracks.filter((t) => t.kind === 'audio');
+    getVideoTracks = () => this.tracks.filter((t) => t.kind === 'video');
+  }
+  class El {
+    style = {};
+    srcObject: unknown = null;
+    get videoWidth() {
+      return videoWidth;
+    }
+    setAttribute() {}
+    play = async () => {
+      if (blocked) throw Object.assign(new Error('blocked'), { name: 'NotAllowedError' });
+    };
+  }
+  taps = [];
+  blocked = false;
+  videoWidth = 0;
+  Object.assign(rig, { taped: false, kept: [], removed: [] });
+  allow = async () => new Stream([track('audio'), track('video')]);
+  vi.stubGlobal('MediaStream', Stream);
+  vi.stubGlobal('RTCPeerConnection', class {});
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => allow() } });
+  vi.stubGlobal('window', { innerHeight: 800, innerWidth: 400, addEventListener() {}, removeEventListener() {} });
+  vi.stubGlobal('document', { visibilityState: 'visible', createElement: () => new El(), body: { appendChild() {} }, addEventListener: (e: string, fn: () => void) => e === 'pointerup' && taps.push(fn), removeEventListener() {} });
+  rig.turns = [];
+  rig.answer = () => ({ text: 'Alright.' });
+  done = [];
+  onSetCall((call, id) => done.push([call, id]));
+});
+afterEach(() => {
+  endCall();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('rolling', () => {
+  const rolls = () => done.filter(([c]) => c === 'roll').length;
+  const callTheRoll = async () => {
+    const p = onTheMark();
+    await onTheLine(p.id);
+    rig.answer = ({ kind }) => (kind === 'chat' ? { text: 'Rolling in three.', set: 'roll' } : { text: 'Say it again.' });
+    artist('roll it');
+    await wait(100);
+    return p;
+  };
+
+  it('starts when their line is over, once', async () => {
+    const p = await callTheRoll();
+    expect(rolls()).toBe(0);
+    await voice(900);
+    await wait(3000);
+    expect(done).toEqual([['roll', p.id]]);
+  });
+
+  it('"Roll it." "Wait." doesn\'t roll, however long the words take to come through', async () => {
+    await callTheRoll();
+    await voice(900);
+    // They're heard talking, then quiet, and what they said takes a while to arrive.
+    emit('USER_SPEECH_STARTED');
+    await wait(400);
+    emit('USER_SPEECH_ENDED');
+    await wait(1500);
+    expect(rolls()).toBe(0);
+    rig.answer = () => ({ text: 'Okay, holding.' });
+    artist('wait');
+    await wait(100);
+    await voice(600);
+    await wait(6000);
+    expect(rolls()).toBe(0);
+    expect(rig.turns.filter((t) => t.kind === 'chat').map((t) => t.text)).toEqual(['roll it', 'wait']);
+  });
+
+  it('a noise calls it off too, and the director asks for it again', async () => {
+    await callTheRoll();
+    await voice(900);
+    emit('USER_SPEECH_STARTED');
+    await wait(200);
+    emit('USER_SPEECH_ENDED');
+    await wait(4000);
+    expect(rolls()).toBe(0);
+    expect(rig.turns.at(-1)).toMatchObject({ kind: 'resume', text: 'roll' });
+    // Said again, it rolls.
+    await voice(600);
+    await wait(1500);
+    artist('roll it');
+    await wait(100);
+    await voice(600);
+    await wait(3000);
+    expect(rolls()).toBe(1);
+  });
+
+  it('being cut off in the middle of the line calls it off', async () => {
+    await callTheRoll();
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(300);
+    emit('TALK_STREAM_INTERRUPTED', `line-${rig.anam!.id}-2`);
+    await wait(1500);
+    expect(rolls()).toBe(0);
+  });
+
+  it('typing something holds it as well', async () => {
+    await callTheRoll();
+    stillTyping();
+    await voice(900);
+    await wait(3000);
+    expect(rolls()).toBe(0);
+  });
+
+  it('belongs to the scene it was called for', async () => {
+    const p = onTheMark('two');
+    await onTheLine(p.id);
+    rig.answer = ({ kind }) => (kind === 'chat' ? { text: 'Rolling.', set: 'roll' } : { text: 'Next one.' });
+    artist('roll it');
+    await wait(100);
+    // They tapped ahead while the director was still talking.
+    useApp.getState().apply(p.id, (x) => lockScene(shoot(x, 0), 0));
+    expect(onSet(project(p.id))?.scene).toBe(1);
+    await voice(600);
+    await wait(3000);
+    expect(rolls()).toBe(0);
+  });
+
+  it('only happens because the artist said so', async () => {
+    const p = onTheMark();
+    rig.answer = () => ({ text: 'Rolling!', set: 'roll' });
+    await onTheLine(p.id);
+    // The hello, news from the app, a nudge: none of them can start the camera.
+    useApp.getState().apply(p.id, (x) => ({ ...x, messages: [...x.messages, { id: 'n1', from: 'director', text: 'Lights are set.', at: Date.now() }] }));
+    await wait(200);
+    await voice(300);
+    await wait(40_000);
+    expect(rig.turns.map((t) => t.kind)).toEqual(expect.arrayContaining(['event', 'nudge']));
+    expect(done).toEqual([]);
+  });
+});
+
+describe('a loud room', () => {
+  let mic: ReturnType<typeof track>;
+  /** The director's talking, something makes a sound and stops them, and nobody says anything after it. */
+  const noise = async () => {
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(300);
+    emit('USER_SPEECH_STARTED');
+    emit('TALK_STREAM_INTERRUPTED', `line-${rig.anam!.id}-${rig.anam!.lines}`);
+    await wait(200);
+    emit('USER_SPEECH_ENDED');
+    await wait(4000);
+  };
+  const kinds = () => rig.turns.map((t) => `${t.kind}${t.text ? `:${t.text}` : ''}`);
+  beforeEach(async () => {
+    mic = track('audio');
+    allow = async () => new MediaStream([mic, track('video')] as never);
+    await onTheLine(onTheMark().id);
+    rig.answer = () => ({ text: 'So stand by the window for me and look out at the street.' });
+    artist('where do I stand');
+    await wait(100);
+    rig.turns = [];
+  });
+
+  it('gets the line finished once, then the mic waits for a hand on it instead of going round and round', async () => {
+    await noise();
+    expect(kinds()).toEqual(['resume']);
+    // First it tries to hear less of the room.
+    expect(JSON.parse(rig.anam!.sent[0])).toEqual({ message_type: 'persona_config', data: { voiceDetectionOptions: { speechEnhancementLevel: 1 } } });
+    expect(mic.enabled).toBe(true);
+    await noise();
+    expect(kinds()).toEqual(['resume', 'resume:loud']);
+    expect(mic.enabled).toBe(false);
+    expect(useCall.getState()).toMatchObject({ muted: true, loud: true });
+  });
+
+  it('starts counting again once they say something', async () => {
+    await noise();
+    artist('by this one?');
+    await wait(100);
+    await noise();
+    expect(kinds()).toEqual(['resume', 'chat:by this one?', 'resume']);
+    expect(useCall.getState()).toMatchObject({ muted: false, loud: false });
+  });
+
+  it('holding the button opens the mic and stops the director; letting go closes it after the last word', async () => {
+    await noise();
+    await noise();
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(100);
+    const before = rig.anam!.stops;
+    holdToTalk(true);
+    expect(mic.enabled).toBe(true);
+    expect(rig.anam!.stops).toBe(before + 1);
+    // Nothing gets said over them while they hold it, however long they think.
+    rig.turns = [];
+    await wait(9000);
+    expect(rig.turns).toEqual([]);
+    holdToTalk(false);
+    expect(mic.enabled).toBe(true);
+    await wait(600);
+    expect(mic.enabled).toBe(false);
+    artist('okay I am by the window');
+    await wait(100);
+    expect(kinds()).toEqual(['chat:okay I am by the window']);
+  });
+
+  it('held and let go with nothing said, the director picks the thought back up', async () => {
+    await noise();
+    await noise();
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(100);
+    rig.turns = [];
+    holdToTalk(true);
+    await wait(300);
+    holdToTalk(false);
+    await wait(4000);
+    expect(kinds()).toEqual(['resume']);
+    expect(useCall.getState().muted).toBe(true);
+  });
+
+  it('stays that way for the next take, until they open the mic', async () => {
+    await noise();
+    await noise();
+    pauseCall();
+    await wait(500);
+    resumeCall();
+    await wait(50);
+    emit('SESSION_READY');
+    await wait(300);
+    expect(useCall.getState()).toMatchObject({ muted: true, loud: true });
+    expect(rig.anam!.heard).toEqual([{ enabled: false }]);
+    setMuted(false);
+    expect(useCall.getState()).toMatchObject({ muted: false, loud: false });
+    expect(mic.enabled).toBe(true);
+  });
+
+  it('works for anyone who muted themselves, too', async () => {
+    setMuted(true);
+    expect(mic.enabled).toBe(false);
+    holdToTalk(true);
+    expect(mic.enabled).toBe(true);
+    holdToTalk(false);
+    await wait(600);
+    expect(mic.enabled).toBe(false);
+  });
+});
+
+describe('across a take', () => {
+  const take = async () => {
+    pauseCall();
+    await wait(1000);
+    resumeCall();
+    await wait(50);
+    emit('SESSION_READY');
+    await wait(300);
+  };
+
+  it('the last words before the roll stay with the video, one call a scene', async () => {
+    rig.taped = true;
+    const p = onTheMark();
+    /** Their face is up and there's a sound to tape. */
+    const face = async () => {
+      emit('AUDIO_STREAM_STARTED', new MediaStream());
+      emit('SESSION_READY');
+      await wait(400);
+    };
+    videoWidth = 720;
+    await startCallNow({ projectId: p.id });
+    await face();
+    await voice(900);
+    await wait(500);
+    pauseCall();
+    await wait(50);
+    expect(rig.kept).toHaveLength(1);
+    expect(rig.kept[0]).toMatchObject({ seconds: 6 });
+    // As long as the file really runs, so the cut lands after their last word.
+    expect(project(p.id).rollCalls).toMatchObject([{ scene: 0, seconds: 7.25, name: 'Nova' }]);
+    const first = project(p.id).rollCalls![0].mediaId;
+    // The same scene again: the newer one takes its place.
+    resumeCall();
+    await wait(50);
+    await face();
+    await voice(600);
+    pauseCall();
+    await wait(50);
+    expect(project(p.id).rollCalls).toHaveLength(1);
+    expect(project(p.id).rollCalls![0].mediaId).not.toBe(first);
+    expect(rig.removed).toEqual([first]);
+    // Nobody said a word before this one.
+    resumeCall();
+    await wait(50);
+    await face();
+    await wait(20_000);
+    pauseCall();
+    await wait(50);
+    expect(rig.kept).toHaveLength(2);
+  });
+
+  it('stays muted, from before a word can reach the call', async () => {
+    await onTheLine(onTheMark().id);
+    setMuted(true);
+    await take();
+    expect(useCall.getState().muted).toBe(true);
+    expect(rig.anam!.heard).toEqual([{ enabled: false }]);
+    setMuted(false);
+    await take();
+    expect(useCall.getState().muted).toBe(false);
+    expect(rig.anam!.heard).toEqual([{ enabled: true }]);
+  });
+
+  it('muting while the call is still connecting counts', async () => {
+    void startCall({ projectId: onTheMark().id });
+    setMuted(true);
+    await wait(50);
+    expect(rig.anam!.heard).toEqual([{ enabled: false }]);
+  });
+
+  it('keeps the keyboard out for someone who types', async () => {
+    await onTheLine(onTheMark().id);
+    setTyping(true);
+    await take();
+    expect(useCall.getState().typing).toBe(true);
+    say('hey');
+    await wait(100);
+    expect(rig.turns.at(-1)).toMatchObject({ kind: 'chat', text: 'hey' });
+  });
+
+  it("doesn't bring up what they thought of a take that's already decided", async () => {
+    const p = onTheMark();
+    await onTheLine(p.id);
+    useApp.getState().apply(p.id, (x) => shoot(x, 0));
+    const first = project(p.id).takes[0].id;
+    // They run it back before the verdict on the first one lands.
+    useApp.getState().apply(p.id, (x) => shoot(x, 0));
+    rig.turns = [];
+    useApp.getState().apply(p.id, (x) => setTakeReview(x, first, { verdict: 'again', note: 'Chin up on this one.' }));
+    await voice(300);
+    await wait(8000);
+    expect(rig.turns.map((t) => t.text ?? '').join(' ')).not.toContain('Chin up');
+    const second = project(p.id).takes[1].id;
+    useApp.getState().apply(p.id, (x) => setTakeReview(x, second, { verdict: 'keep', note: 'That look on the last bar.' }));
+    await voice(300);
+    await wait(8000);
+    expect(rig.turns.map((t) => t.text ?? '').join(' ')).toContain('That look on the last bar.');
+  });
+
+  it('a friend filming gets their picture back for the next scene, after the verdict', async () => {
+    const p = onTheMark('two');
+    useApp.getState().apply(p.id, (x) => approvePhone(setCrew(x, true, 'Dre')));
+    await startCallNow({ projectId: p.id, facing: 'environment' });
+    useApp.getState().apply(p.id, (x) => shoot(x, 0));
+    await take();
+    expect(onSet(project(p.id))?.step).toBe('check');
+    expect(useCall.getState().big).toBe('director');
+    useApp.getState().apply(p.id, (x) => lockScene(x, 0));
+    await wait(100);
+    expect(onSet(project(p.id))).toMatchObject({ scene: 1, step: 'spot' });
+    expect(useCall.getState()).toMatchObject({ big: 'me', facing: 'environment' });
+  });
+});
+
+describe('a call that fails', () => {
+  it('stops waiting for a face that never comes, and stays muted for the next try', async () => {
+    void startCall({ projectId: onTheMark().id, muted: true });
+    await wait(24_000);
+    expect(useCall.getState().status).toBe('connecting');
+    await wait(3000);
+    expect(useCall.getState()).toMatchObject({ status: 'error', muted: true, error: expect.stringContaining("couldn't get on") });
+    // And one that got on is never cut off by it.
+    await onTheLine(onTheMark().id);
+    await wait(26_000);
+    expect(useCall.getState().status).toBe('live');
+  });
+
+  it('dropped in the middle, calling back is still muted; hung up, it starts fresh', async () => {
+    await onTheLine(onTheMark().id);
+    setMuted(true);
+    emit('CONNECTION_CLOSED');
+    expect(useCall.getState()).toMatchObject({ status: 'ended', end: 'dropped', muted: true });
+    await onTheLine(onTheMark().id);
+    setMuted(true);
+    endCall();
+    expect(useCall.getState()).toMatchObject({ status: 'ended', end: 'hangup', muted: false });
+  });
+});
+
+describe('what the browser holds back', () => {
+  it('asks for a tap when it won’t play their voice, and any tap does it', async () => {
+    blocked = true;
+    await startCallNow({ projectId: onTheMark().id });
+    emit('AUDIO_STREAM_STARTED', new MediaStream());
+    await wait(100);
+    expect(useCall.getState().tapForSound).toBe(true);
+    blocked = false;
+    taps.forEach((tap) => tap());
+    await wait(100);
+    expect(useCall.getState().tapForSound).toBe(false);
+  });
+
+  it('says what it is waiting for when nobody answers the camera and mic question, and goes on without', async () => {
+    const late = { audio: track('audio'), video: track('video') };
+    let answer: (s: unknown) => void = () => {};
+    allow = () => new Promise((resolve) => (answer = resolve));
+    void startCall({});
+    await wait(500);
+    expect(useCall.getState().asking).toBe(false);
+    await wait(2000);
+    expect(useCall.getState()).toMatchObject({ status: 'connecting', asking: true });
+    callModule.typeInstead();
+    await wait(50);
+    emit('SESSION_READY');
+    await wait(100);
+    expect(useCall.getState()).toMatchObject({ status: 'live', asking: false, noMic: true, typing: true });
+    // Allowed too late: nothing's left on behind their back.
+    answer(new MediaStream([late.audio, late.video] as never));
+    await wait(50);
+    expect(late.audio.stop).toHaveBeenCalled();
+    expect(late.video.stop).toHaveBeenCalled();
+  });
+});

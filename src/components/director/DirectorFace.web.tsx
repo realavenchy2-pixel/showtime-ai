@@ -77,7 +77,7 @@ export function DirectorLoop({ member, style }: { member?: CastMember; style?: S
           <video key={key} src={member.video} poster={member.poster ?? member.image} muted loop autoPlay playsInline style={loop} />
         </>
       ) : member?.image ? (
-        <img key={key} src={box.h > box.w ? member.image : (member.poster ?? member.image)} alt="" style={fill} />
+        <img key={key} src={box.h > box.w ? member.image : (member.poster ?? member.image)} alt="" style={still ?? fill} />
       ) : null}
     </View>
   );

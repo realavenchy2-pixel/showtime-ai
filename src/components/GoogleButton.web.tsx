@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { View } from 'react-native';
 
 import { T } from '@/components/T';
+import { insideApp } from '@/lib/insideApp';
 
 // Google's own sign-in button (Google Identity Services). It hands back an ID token, which the
 // studio server checks with Google before it signs the artist in.
@@ -33,16 +34,6 @@ function loadGoogle(): Promise<GoogleId> {
     document.head.appendChild(s);
   });
   return loading;
-}
-
-/** The app whose built-in browser this is, if any. Google turns those away, and it's where most links get tapped. */
-function insideApp(): string | undefined {
-  const ua = navigator.userAgent;
-  if (/Instagram/i.test(ua)) return 'Instagram';
-  if (/TikTok|musical_ly|BytedanceWebview/i.test(ua)) return 'TikTok';
-  if (/Snapchat/i.test(ua)) return 'Snapchat';
-  if (/FBAN|FBAV|FB_IAB/i.test(ua)) return 'Facebook';
-  return undefined;
 }
 
 export function GoogleButton({ clientId, onCredential, width }: { clientId: string; onCredential: (credential: string) => void; width: number }) {

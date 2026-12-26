@@ -1,6 +1,7 @@
 import type { UpscaleLook } from '@/engine/types';
 
-import { fetchRender, putFile, startUpscale, StudioError, upscaleStatus, upscaleUpload, type ServerConfig } from './client';
+import { fetchRender, putFile, startUpscale, stopUpscale, StudioError, upscaleStatus, upscaleUpload, type ServerConfig } from './client';
+import { jobName, startOnce } from './jobs';
 
 // Takes a video rendered on this device to 1440p or 4K with Topaz on the studio server: the file
 // goes straight to fal storage, the server starts the upscale, and the finished file comes back here.
@@ -12,6 +13,8 @@ export interface UpscaleOptions {
   /** How many times bigger: the long side picked over the long side this device rendered. */
   factor: number;
   filename: string;
+  /** How long the video is. */
+  seconds?: number;
   /** This export, so a signed-in artist pays for max detail once per export, not once per format. */
   exportId?: string;
   signal?: AbortSignal;
@@ -77,23 +80,31 @@ export async function upscaleVideo(cfg: ServerConfig, video: Blob, opts: Upscale
   checkCancel(opts.signal);
   report('upload', 1);
 
-  const job = await startUpscale(cfg, { videoUrl: slot.fileUrl, factor: opts.factor, look: opts.look, exportId: opts.exportId });
+  const ask = { videoUrl: slot.fileUrl, factor: opts.factor, look: opts.look, exportId: opts.exportId, seconds: opts.seconds };
+  const job = await startOnce(() => startUpscale(cfg, { ...ask, jobId: jobName(opts.exportId ?? opts.filename, ask) }), () => !opts.signal?.aborted, pollMs);
   const began = Date.now();
   let status = job;
-  while (status.status !== 'ready') {
-    if (status.status === 'failed') throw new StudioError(status.error || 'the upscaler could not finish it', 502, 'UPSCALE_FAILED');
-    if (Date.now() - began > timeoutMs) throw new StudioError('the upscale took too long', 504, 'UPSCALE_TIMEOUT');
-    const elapsed = (Date.now() - began) / 1000;
-    // Eases toward the end without reaching it, since fal doesn't say how far along it is.
-    report(status.status === 'queued' ? 'waiting' : 'upscaling', Math.min(0.95, 1 - Math.exp(-elapsed / expectSec)));
-    await wait(pollMs, opts.signal);
-    try {
-      status = await upscaleStatus(cfg, job.id);
-    } catch (err) {
-      // One missed check is not a failed upscale: the job keeps running on fal.
-      if (err instanceof StudioError && (err.code === 'UNREACHABLE' || err.code === 'TIMEOUT')) continue;
-      throw err;
+  try {
+    while (status.status !== 'ready') {
+      if (status.status === 'failed') throw new StudioError(status.error || 'the upscaler could not finish it', 502, 'UPSCALE_FAILED');
+      if (Date.now() - began > timeoutMs) throw new StudioError('the upscale took too long', 504, 'UPSCALE_TIMEOUT');
+      const elapsed = (Date.now() - began) / 1000;
+      // Eases toward the end without reaching it, since fal doesn't say how far along it is.
+      report(status.status === 'queued' ? 'waiting' : 'upscaling', Math.min(0.95, 1 - Math.exp(-elapsed / expectSec)));
+      await wait(pollMs, opts.signal);
+      try {
+        status = await upscaleStatus(cfg, job.id);
+      } catch (err) {
+        // One missed check is not a failed upscale: the job keeps running on fal.
+        if (err instanceof StudioError && (err.code === 'UNREACHABLE' || err.code === 'TIMEOUT')) continue;
+        throw err;
+      }
     }
+  } catch (err) {
+    // Cancelled, or given up on: it would keep being made, and paid for, with nobody waiting for it. The
+    // balance is read right after this, so it waits to hear, but not for long.
+    if (status.status !== 'failed') await Promise.race([stopUpscale(cfg, job.id).catch(() => undefined), wait(3000)]);
+    throw err;
   }
   if (!status.url) throw new StudioError('the upscaler sent back no file', 502, 'UPSCALE_FAILED');
 

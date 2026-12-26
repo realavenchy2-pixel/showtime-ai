@@ -25,6 +25,9 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
 | `DIRECTOR_CAST` | Leave it out and the lineup is Showtime's own eight directors (`src/directors.mjs`), after any you built and named yourself on your Anam account. To change what one of ours wears, make an avatar on that account and name it after them (`Sol`, `Rafa`): the lineup picks it up within half an hour, with no deploy. To pick everyone by hand, a JSON list of persona ids (`["persona-uuid"]`) or of `{"name":"Dre","avatarId":"…","voiceId":"…"}`. Each of those can carry `personality` (`hype`, `blunt`, `funny`, `wild`, `cool`, `vision`, `coach` or `dayone`), or its own `brief` (how they talk) and `line` (the one under their face). | Optional |
 | `FACE_MINUTES`, `FACE_MINUTES_FREE` | Minutes a day an artist can be on a call: after paying (40) and before (8). The owner has no limit. | Optional |
+| `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full. 60 if you leave it out. A third of it is kept for artists who have paid. | Optional |
+| `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (25) and before (8). | Optional |
+| `SPEND_PROJECT_USD`, `SPEND_PROJECT_FREE_USD` | The same for one video: after paying (12) and before (6). Covers cutaways, their sound, changes and backgrounds. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
@@ -58,7 +61,7 @@ The server asks Beeble what the key can do. If the account has SwitchX 3.0 on th
 
 ## 1440p and 4K
 
-The app renders the video on the device at up to 1080p, then sends the file straight to fal storage (a signed upload, so big files never pass through this server). The server asks Topaz on fal to upscale it, and the app downloads the result and keeps the original audio. Two looks: Proteus (clean, true to the footage) and Starlight (rebuilds fine detail, costs more on fal). Without `FAL_KEY`, 1440p and 4K can't be picked in the app.
+The app renders the video on the device at up to 1080p, then sends the file straight to fal storage (a signed upload, so big files never pass through this server). The server asks Topaz on fal to upscale it, and the app downloads the result and keeps the original audio. Two looks: Proteus (clean, true to the footage) and Starlight (rebuilds fine detail, costs more on fal). It's billed by the second of finished video, so credits go by the minute: 1 covers ten finished minutes, and max detail takes 1 more for every three. The server reads the length from the file itself, checks it again on what comes back, and takes at most ten minutes a file. `DELETE /v1/upscale/:id` stops one: if it hadn't started, its credit comes back. Without `FAL_KEY`, 1440p and 4K can't be picked in the app.
 
 ## Check your keys
 

@@ -57,6 +57,7 @@ import {
   type ServerConfig,
 } from "./client";
 import { directorRef } from "./cast";
+import { projectForDirector } from "./prices";
 import { pickUp, runSfx, type RunnerHost } from "./runner";
 import { plainWords } from "@/engine/whitelabel";
 
@@ -471,7 +472,7 @@ export function sendToDirector(projectId: string, input: string, opts: { voice?:
   const now = useApp.getState().projects[projectId];
   askDirector(cfg, {
     tone: directorTone(),
-    project: summarize(now),
+    project: projectForDirector(now),
     history: recentChat(now).slice(0, -1),
     text,
     voice: opts.voice,
@@ -601,7 +602,7 @@ export function lockPlan(
   const now = useApp.getState().projects[projectId];
   askDirector(cfg, {
     tone: directorTone(),
-    project: summarize(now),
+    project: projectForDirector(now),
     history: [],
     text: brief,
     task: "plan",

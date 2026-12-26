@@ -2,7 +2,7 @@
 
 import type { Section } from '@/engine/types';
 
-export type MediaKind = 'song' | 'take' | 'clip' | 'ref' | 'export' | 'sound';
+export type MediaKind = 'song' | 'take' | 'clip' | 'ref' | 'export' | 'sound' | 'call';
 
 /** What the recorder hands back when a take stops. */
 export interface Recording {
@@ -47,4 +47,12 @@ export interface ImportedSong {
   peaks: number[];
   /** A first guess at the song's layout, when the audio could be read. */
   sections?: Section[];
+}
+
+/** What's heard on a raw take: the song, lined up under it, or what the mic picked up in the room. */
+export type RawSound = 'song' | 'room';
+
+export interface RawTake {
+  blob: Blob;
+  extension: 'mp4' | 'mov';
 }

@@ -29,6 +29,7 @@ import { useDirector } from '@/live/cast';
 import { sendToDirector, useServer } from '@/live/session';
 import { versionLabel } from '@/lib/preview';
 import { useQuickLock } from '@/lib/quickLock';
+import { useUnsaved } from '@/media/unsaved';
 import { useRunAction } from '@/lib/useRunAction';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
@@ -50,6 +51,8 @@ export default function StudioScreen() {
   const { can, onCall, talk } = useTalk();
   useRing(ring, id);
   useQuickLock(go, project);
+  // Something isn't safe yet: on a phone, saying so and the next step come before the player.
+  const loose = useUnsaved((s) => s.items.length > 0);
 
   if (!project) {
     return (
@@ -148,6 +151,7 @@ export default function StudioScreen() {
         <View style={styles.wide}>
           <View style={styles.left}>
             {header}
+            <SaveBanner />
             <View style={styles.pad}>{player}</View>
           </View>
           <KeyboardAvoidingView style={styles.right} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -160,7 +164,7 @@ export default function StudioScreen() {
           {header}
           <SaveBanner />
           {/* The open checklist, or the plan box, takes the video's place on a phone so it all fits. */}
-          {expanded || planning || noFootage ? null : <View style={styles.pad}>{player}</View>}
+          {expanded || planning || noFootage || loose ? null : <View style={styles.pad}>{player}</View>}
           <View style={[styles.pad, styles.slateWrap]}>{slate}</View>
           {chat}
         </KeyboardAvoidingView>

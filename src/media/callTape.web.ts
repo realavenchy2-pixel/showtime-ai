@@ -7,15 +7,43 @@ import { audioContext } from './audio.web';
 // memory on this device, rolls over as the call goes on, and is gone when the call is, unless the
 // artist saves it. Nothing here is uploaded.
 
+/** Everything is drawn on a page this big, whatever size it's written at. */
 export const TAPE_W = 720;
 export const TAPE_H = 1280;
-const FPS = 24;
 /** How far back a moment can go. */
-export const TAPE_SEC = 90;
+export const TAPE_SEC = 60;
 const KEY_EVERY_SEC = 2;
-const BITRATE = 4_000_000;
 /** Where the artist's half starts. */
 const SEAM = 720;
+
+/**
+ * Full size first. A phone that can't write it and hold a video call at once starts over at the lighter
+ * one, and if that's too much as well it stops: the call matters more than the clip of it.
+ */
+const SIZES = [
+  { scale: 1, fps: 24, bitrate: 4_000_000 },
+  { scale: 0.75, fps: 20, bitrate: 2_400_000 },
+] as const;
+/** How it's keeping up is looked at this often, and twice in a row before anything changes. */
+const WATCH_MS = 3000;
+/** Fewer than this share of the pictures made it: it's not keeping up. */
+const KEEPING_UP = 0.55;
+
+/** Collects the sound off the page's own thread, so a busy page doesn't leave holes in it. */
+const LISTENER = `registerProcessor('showtime-tape', class extends AudioWorkletProcessor {
+  constructor() { super(); this.data = new Float32Array(4096); this.n = 0; }
+  process(inputs) {
+    const heard = inputs[0][0];
+    for (let i = 0; i < 128; i++) {
+      this.data[this.n++] = heard ? heard[i] : 0;
+      if (this.n < this.data.length) continue;
+      this.port.postMessage(this.data, [this.data.buffer]);
+      this.data = new Float32Array(4096);
+      this.n = 0;
+    }
+    return true;
+  }
+});`;
 
 /** H.264 first: it opens everywhere. The others are for browsers that can't write it. */
 const CODECS = [
@@ -36,6 +64,8 @@ export interface TapeSource {
   sound: MediaStream[];
   name: string;
   caption: () => { from: 'user' | 'director'; text: string } | undefined;
+  /** It had to stop: nothing more can be clipped from this call. */
+  onStop?: () => void;
 }
 
 interface Picture {
@@ -92,7 +122,10 @@ export class CallTape {
   private readonly canvas = document.createElement('canvas');
   private readonly g: CanvasRenderingContext2D;
   private encoder?: VideoEncoder;
+  private codec = '';
   private kind: 'avc' | 'vp9' | 'vp8' = 'avc';
+  private size: (typeof SIZES)[number] = SIZES[0];
+  private watching = { from: 0, frames: 0, behind: 0 };
   private config?: VideoDecoderConfig;
   private pictures: Picture[] = [];
   private sounds: Sound[] = [];
@@ -105,9 +138,15 @@ export class CallTape {
   private rate = 48000;
 
   constructor(private readonly src: TapeSource) {
-    this.canvas.width = TAPE_W;
-    this.canvas.height = TAPE_H;
     this.g = this.canvas.getContext('2d', { alpha: false })!;
+    this.fit();
+  }
+
+  /** The page it's drawn on, at the size it's written at. */
+  private fit(): void {
+    this.canvas.width = TAPE_W * this.size.scale;
+    this.canvas.height = TAPE_H * this.size.scale;
+    this.g.setTransform(this.size.scale, 0, 0, this.size.scale, 0, 0);
   }
 
   /** Starts rolling. False when this browser can't write any video it could save. */
@@ -123,6 +162,16 @@ export class CallTape {
     }
     if (!pick || this.stopped) return false;
     this.kind = pick.kind;
+    this.codec = pick.codec;
+    this.open();
+    await this.listen();
+    // Hung up while the sound was being set up.
+    if (this.stopped) return false;
+    this.raf = requestAnimationFrame(this.roll);
+    return true;
+  }
+
+  private open(): void {
     const encoder = new VideoEncoder({
       output: (chunk, meta) => {
         if (meta?.decoderConfig) this.config = meta.decoderConfig;
@@ -132,25 +181,62 @@ export class CallTape {
         this.forget();
       },
       // The call goes on; it just can't be clipped anymore.
-      error: () => this.stop(),
+      error: () => this.encoder === encoder && this.giveUp(),
     });
-    encoder.configure(this.encoding(pick.codec));
+    encoder.configure(this.encoding(this.codec));
     this.encoder = encoder;
-    this.listen();
-    this.raf = requestAnimationFrame(this.roll);
-    return true;
   }
 
   private encoding(codec: string): VideoEncoderConfig {
-    return { codec, width: TAPE_W, height: TAPE_H, bitrate: BITRATE, framerate: FPS, latencyMode: 'realtime' };
+    return { codec, width: this.canvas.width, height: this.canvas.height, bitrate: this.size.bitrate, framerate: this.size.fps, latencyMode: 'realtime' };
+  }
+
+  private giveUp(): void {
+    this.stop();
+    this.src.onStop?.();
+  }
+
+  /** Too much for this phone: a fresh tape at the lighter size, or none. One file can only be one size. */
+  private lighten(): void {
+    const next = SIZES[SIZES.indexOf(this.size) + 1];
+    if (!next) return this.giveUp();
+    try {
+      this.encoder?.close();
+    } catch {
+      // Already closed.
+    }
+    this.size = next;
+    this.pictures = [];
+    this.config = undefined;
+    this.frames = 0;
+    this.fit();
+    try {
+      this.open();
+    } catch {
+      this.giveUp();
+    }
+  }
+
+  /** Counts the pictures that made it. The page in the background, or a phone that slept, says nothing about that. */
+  private watch(now: number): void {
+    const w = this.watching;
+    const span = now - w.from;
+    if (w.from && span < WATCH_MS) return;
+    if (w.from && span < WATCH_MS * 2) w.behind = w.frames < (span / 1000) * this.size.fps * KEEPING_UP ? w.behind + 1 : 0;
+    w.from = now;
+    w.frames = 0;
+    if (w.behind < 2) return;
+    w.behind = 0;
+    this.lighten();
   }
 
   /** Both voices, mixed to one track of samples stamped with when they were heard. */
-  private listen(): void {
+  private async listen(): Promise<void> {
     try {
       const ac = audioContext();
       this.rate = ac.sampleRate;
-      const tap = ac.createScriptProcessor(4096, 1, 1);
+      const tap = await this.ear(ac);
+      if (this.stopped) return;
       const quiet = ac.createGain();
       quiet.gain.value = 0;
       for (const stream of this.src.sound) {
@@ -159,14 +245,7 @@ export class CallTape {
         node.connect(tap);
         this.nodes.push(node);
       }
-      tap.onaudioprocess = (e) => {
-        const data = e.inputBuffer.getChannelData(0).slice();
-        const heardAt = performance.now() / 1000 - data.length / ac.sampleRate;
-        const last = this.sounds[this.sounds.length - 1];
-        const next = last ? last.at + last.data.length / ac.sampleRate : heardAt;
-        // Buffers arrive a little early or late; only a real gap moves the clock.
-        this.sounds.push({ data, at: Math.abs(heardAt - next) < 0.12 ? next : heardAt });
-      };
+      // Something only runs on its way to the speaker, so it goes there without a sound.
       tap.connect(quiet);
       quiet.connect(ac.destination);
       this.nodes.push(tap, quiet);
@@ -175,11 +254,39 @@ export class CallTape {
     }
   }
 
+  /** What catches the samples: off the page's thread where the browser can, on it where it can't. */
+  private async ear(ac: AudioContext): Promise<AudioNode> {
+    try {
+      const url = URL.createObjectURL(new Blob([LISTENER], { type: 'text/javascript' }));
+      await ac.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+      const node = new AudioWorkletNode(ac, 'showtime-tape', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
+      node.port.onmessage = (e: MessageEvent<Float32Array<ArrayBuffer>>) => this.hear(e.data);
+      return node;
+    } catch {
+      const node = ac.createScriptProcessor(4096, 1, 1);
+      node.onaudioprocess = (e) => this.hear(e.inputBuffer.getChannelData(0).slice());
+      return node;
+    }
+  }
+
+  /**
+   * One stretch of sound, one after the other. It can get here late but never early, so an early one sets
+   * the clock right, and only a real hole moves it on.
+   */
+  private hear(data: Float32Array): void {
+    if (this.stopped) return;
+    const heardAt = performance.now() / 1000 - data.length / this.rate;
+    const last = this.sounds[this.sounds.length - 1];
+    const next = last ? last.at + last.data.length / this.rate : heardAt;
+    this.sounds.push({ data, at: heardAt < next || heardAt - next > 0.8 ? heardAt : next });
+  }
+
   private roll = (): void => {
     if (this.stopped) return;
     this.raf = requestAnimationFrame(this.roll);
     const now = performance.now();
-    if (now - this.lastFrame < 1000 / FPS - 4) return;
+    if (now - this.lastFrame < 1000 / this.size.fps - 4) return;
+    this.watch(now);
     const encoder = this.encoder;
     // A phone that can't keep up drops pictures, never the call.
     if (!encoder || encoder.state !== 'configured' || encoder.encodeQueueSize > 4) return;
@@ -191,6 +298,7 @@ export class CallTape {
     encoder.encode(frame, { keyFrame: key });
     frame.close();
     this.frames += 1;
+    this.watching.frames += 1;
   };
 
   private paint(): void {
@@ -264,12 +372,20 @@ export class CallTape {
     return Math.min(TAPE_SEC, (this.pictures[this.pictures.length - 1].at - this.pictures[0].at) / 1000);
   }
 
-  /** Keeps what's on the tape right now. Picking how much of it to save comes later. */
-  async keep(): Promise<CallClip | undefined> {
+  /**
+   * Keeps what's on the tape right now. Picking how much of it to save comes later. `until` ends it
+   * earlier (milliseconds on the page's clock), and `seconds` is all that's held on to.
+   */
+  async keep(only: { until?: number; seconds?: number } = {}): Promise<CallClip | undefined> {
     await this.encoder?.flush().catch(() => undefined);
-    const pictures = [...this.pictures];
-    const sounds = [...this.sounds];
+    const { until = Infinity, seconds = TAPE_SEC } = only;
+    let pictures = this.pictures.filter((x) => x.at <= until);
+    const end = pictures[pictures.length - 1]?.at ?? 0;
+    const from = pictures.findLastIndex((x) => x.key && x.at <= end - seconds * 1000);
+    pictures = pictures.slice(Math.max(0, from));
+    const sounds = this.sounds.filter((x) => x.at > (pictures[0]?.at ?? 0) / 1000 - 1);
     const { config, kind, rate } = this;
+    const { fps } = this.size;
     if (!config || pictures.length < 2) return undefined;
     const small = document.createElement('canvas');
     small.width = 180;
@@ -278,9 +394,9 @@ export class CallTape {
     return {
       id: `clip-${Date.now().toString(36)}`,
       at: Date.now(),
-      seconds: Math.floor(this.seconds),
+      seconds: Math.floor(Math.min(seconds, (end - pictures[0].at) / 1000)),
       thumb: small.toDataURL('image/jpeg', 0.7),
-      render: (seconds) => write({ pictures, sounds, config, kind, rate }, seconds),
+      render: (seconds) => write({ pictures, sounds, config, kind, rate, fps }, seconds),
     };
   }
 
@@ -295,6 +411,7 @@ export class CallTape {
         // Already gone.
       }
       if ('onaudioprocess' in node) (node as ScriptProcessorNode).onaudioprocess = null;
+      if ('port' in node) (node as AudioWorkletNode).port.close();
     }
     this.nodes = [];
     try {
@@ -306,7 +423,7 @@ export class CallTape {
 }
 
 /** Writes the last `seconds` of a kept moment as a video file. Only the sound is encoded; the picture already is. */
-async function write(tape: { pictures: Picture[]; sounds: Sound[]; config: VideoDecoderConfig; kind: 'avc' | 'vp9' | 'vp8'; rate: number }, seconds: number): Promise<{ blob: Blob; extension: 'mp4' | 'webm' }> {
+async function write(tape: { pictures: Picture[]; sounds: Sound[]; config: VideoDecoderConfig; kind: 'avc' | 'vp9' | 'vp8'; rate: number; fps: number }, seconds: number): Promise<{ blob: Blob; extension: 'mp4' | 'webm'; seconds: number }> {
   const mb = await import('mediabunny');
   const last = tape.pictures[tape.pictures.length - 1];
   const want = last.at - Math.max(2, seconds) * 1000;
@@ -314,13 +431,13 @@ async function write(tape: { pictures: Picture[]; sounds: Sound[]; config: Video
   for (let i = 0; i < tape.pictures.length && tape.pictures[i].at <= want + 200; i++) if (tape.pictures[i].key) first = i;
   const pictures = tape.pictures.slice(first);
   const from = pictures[0].at;
-  const length = (last.at - from) / 1000 + 1 / FPS;
+  const length = (last.at - from) / 1000 + 1 / tape.fps;
 
   const extension = tape.kind === 'avc' ? 'mp4' : 'webm';
   const format = extension === 'mp4' ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat();
   const output = new mb.Output({ format, target: new mb.BufferTarget() });
   const video = new mb.EncodedVideoPacketSource(tape.kind);
-  output.addVideoTrack(video, { frameRate: FPS });
+  output.addVideoTrack(video, { frameRate: tape.fps });
   const encoding = { numberOfChannels: 1, sampleRate: tape.rate, bitrate: 128_000 };
   const codec = tape.sounds.length ? await mb.getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), encoding).catch(() => null) : null;
   const audio = codec ? new mb.AudioBufferSource({ codec, bitrate: 128_000 }) : undefined;
@@ -329,7 +446,7 @@ async function write(tape: { pictures: Picture[]; sounds: Sound[]; config: Video
 
   for (let i = 0; i < pictures.length; i++) {
     const p = pictures[i];
-    const next = pictures[i + 1]?.at ?? p.at + 1000 / FPS;
+    const next = pictures[i + 1]?.at ?? p.at + 1000 / tape.fps;
     await video.add(new mb.EncodedPacket(p.data, p.key ? 'key' : 'delta', (p.at - from) / 1000, (next - p.at) / 1000), i === 0 ? { decoderConfig: tape.config } : undefined);
   }
   video.close();
@@ -346,5 +463,5 @@ async function write(tape: { pictures: Picture[]; sounds: Sound[]; config: Video
   await output.finalize();
   const file = output.target.buffer;
   if (!file) throw new Error("That clip didn't save. Try again.");
-  return { blob: new Blob([file], { type: extension === 'mp4' ? 'video/mp4' : 'video/webm' }), extension };
+  return { blob: new Blob([file], { type: extension === 'mp4' ? 'video/mp4' : 'video/webm' }), extension, seconds: length };
 }

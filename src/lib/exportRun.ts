@@ -43,6 +43,11 @@ export function upscalesOnServer(resolution: Resolution): boolean {
   return needsUpscale(resolution) && LONG_SIDE[resolution] > Math.min(LONG_SIDE[resolution], deviceExportSize());
 }
 
+/** How much bigger the studio makes this device's render to reach the size picked. */
+export function upscaleFactor(resolution: Resolution): number {
+  return LONG_SIDE[resolution] / Math.min(LONG_SIDE[resolution], deviceExportSize());
+}
+
 export function exportDimensions(format: Format, resolution: Resolution = '1080p'): { width: number; height: number } {
   const aspect = aspectOf(format);
   // What this device renders: up to its own limit. 1440p and 4K are upscaled from it on the studio server.
@@ -65,7 +70,7 @@ export function targetDimensions(format: Format, resolution: Resolution): { widt
 }
 
 /** "keef-v2-full-song-reels.mp4": the version is in every file name, so files sort in order and never overwrite. */
-export function exportFileName(title: string, format: Format, extension: string, version?: Pick<Version, 'n' | 'part'>): string {
+export function exportFileName(title: string, format: Format, extension: string, version?: Pick<Version, 'n' | 'part' | 'title'>): string {
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'showtime';
   return `${version ? versionSlug(title, version) : slug}-${FORMAT_FILE[format]}.${extension}`;
 }
@@ -192,9 +197,10 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
           const r = rendered[i];
           const blob = await upscaleVideo(server, r.blob, {
             look,
-            factor: LONG_SIDE[resolution] / renderLong,
+            factor: upscaleFactor(resolution),
             filename: `${FORMAT_FILE[r.format]}.${r.extension}`,
             exportId,
+            seconds,
             signal: controller.signal,
             // A rough guess for the bar: Starlight rebuilds every frame and takes several times longer.
             expectSec: seconds * (look === 'detail' ? 4 : 1.5),

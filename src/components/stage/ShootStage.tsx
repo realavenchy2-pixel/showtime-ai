@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { type ComponentRef, useRef, useState } from 'react';
 import { type ScrollView, StyleSheet, View } from 'react-native';
 
-import { Upload, X } from '@/components/icons';
+import { Download, Upload, X } from '@/components/icons';
 import { addTake, coverage, finishShooting, removeClip, removeTake, videoRange } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
@@ -19,6 +19,7 @@ import { SectionTitle } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
 import { showToast } from '../Toast';
+import { SaveRaw } from './SaveRaw';
 import { SceneFooter, SceneShoot } from './SceneShoot';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
 import { allScenesLocked, nextScene, scenesOf } from '@/engine/production';
@@ -27,6 +28,7 @@ import { allScenesLocked, nextScene, scenesOf } from '@/engine/production';
 export function ShootStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const [importing, setImporting] = useState<string | null>(null);
+  const [raw, setRaw] = useState<Take>();
   const song = project.song;
   const locked = project.shootLocked;
   const covered = coverage(project);
@@ -98,12 +100,13 @@ export function ShootStage({ project }: { project: Project }) {
         )
       }
       scrollRef={page}>
+      {raw ? <SaveRaw project={project} take={raw} onClose={() => setRaw(undefined)} /> : null}
       {byScene ? <SceneShoot project={project} index={index} onGo={goTo} /> : null}
       <View style={stageStyles.block}>
         {byScene ? null : <SectionTitle detail={song ? coverageLine(project, covered) : undefined}>Takes</SectionTitle>}
         {/* Shot scene by scene, a take shows under its scene; what's left here is footage that covers none of them whole. */}
         {(byScene ? project.takes.filter((t) => t.scene === undefined) : project.takes).map((t) => (
-          <TakeRow key={t.id} take={t} locked={locked} onRemove={() => apply(project.id, (p) => removeTake(p, t.id))} />
+          <TakeRow key={t.id} take={t} locked={locked} onSave={t.mediaId ? () => setRaw(t) : undefined} onRemove={() => apply(project.id, (p) => removeTake(p, t.id))} />
         ))}
         {n === 0 && !byScene ? (
           <View style={styles.empty}>
@@ -161,7 +164,7 @@ function coverageLine(p: Project, covered: number): string {
   return `Your takes cover ${formatTime(covered * duration)} of ${formatTime(duration)}. I carry the rest with b-roll unless you record more.`;
 }
 
-function TakeRow({ take, locked, onRemove }: { take: Take; locked: boolean; onRemove: () => void }) {
+function TakeRow({ take, locked, onSave, onRemove }: { take: Take; locked: boolean; onSave?: () => void; onRemove: () => void }) {
   const how = take.sync === 'audio' ? 'lined up by ear' : 'lined up by the clock';
   return (
     <View style={styles.row}>
@@ -179,6 +182,11 @@ function TakeRow({ take, locked, onRemove }: { take: Take; locked: boolean; onRe
           </T>
         ) : null}
       </View>
+      {onSave ? (
+        <Press onPress={onSave} style={styles.remove} accessibilityLabel={`Save ${take.label}, raw`}>
+          <Download size={18} color={color.smoke} />
+        </Press>
+      ) : null}
       {!locked ? (
         <Press onPress={onRemove} style={styles.remove} accessibilityLabel={`Remove ${take.label}`}>
           <X size={18} color={color.smoke} />

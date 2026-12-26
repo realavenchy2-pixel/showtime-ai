@@ -35,7 +35,7 @@ import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
 
 import { Button } from "./Button";
-import { CameraLookPicker } from "./CameraLookPicker";
+import { CameraLookPicker } from "./camera/CameraLookPicker";
 import { FormatPick } from "./FormatPick";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
@@ -91,7 +91,8 @@ export function PlanBrief({
   const canScout = useServer((s) => s.status === "on" && !!s.caps?.director?.eyes) && directorCanSee(project);
   const song = project.song;
   const [step, setStep] = useState<Step>(
-    !project.format && !project.partPicked
+    // A part picked under the song is one answer; what they're making is still the first question.
+    !project.format && !(project.partPicked && project.backgrounds)
       ? "make"
       : !project.backgrounds
       ? "where"

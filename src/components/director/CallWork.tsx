@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { BoardStrip } from '@/components/board/Storyboard';
-import { Check, ChevronDown, ChevronUp, RotateCcw, UsersRound, type LucideIcon } from '@/components/icons';
+import { Check, ChevronDown, ChevronUp, UsersRound, type LucideIcon } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { SetGuide3D } from '@/components/SetGuide3D';
 import { T } from '@/components/T';
@@ -19,9 +19,12 @@ import { haptic } from '@/lib/haptics';
 import { lockPlanNow } from '@/lib/planLock';
 import { nextStep, rollTake } from '@/lib/runSet';
 import { runAction } from '@/lib/useRunAction';
+import { firstName } from '@/lib/names';
 import { faceMe, filmThem, flipCamera, setView, useCall } from '@/live/call';
 import { useServer } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
+
+import type { TakeChoice } from './KeepOrAgain';
 
 // What you two are working on, on the call itself: the plan filling in while you talk, the storyboard
 // when it's written, then one step at a time on set. Everything the director can call out loud is a
@@ -34,11 +37,12 @@ export interface Step {
   icon?: LucideIcon;
 }
 
-/** The one thing to do now, and the other way to go. `main` is pink; everything else is quiet. */
-export function useCallStep(project: Project | undefined): { main?: Step; other?: Step } {
+/** The one thing to do now, and the other way to go. `main` is pink; everything else is quiet. A take that's in is a choice of two (`take`). */
+export function useCallStep(project: Project | undefined): { main?: Step; other?: Step; take?: TakeChoice } {
   const facing = useCall((s) => s.facing);
   const camera = useCall((s) => s.camera);
   const writing = useServer((s) => !!project && !!s.thinking[project.id]);
+  const watching = useServer((s) => !!project && s.watching === project.id);
   const go = (path: string) => () => {
     setView('mini');
     router.push(path as never);
@@ -94,10 +98,14 @@ export function useCallStep(project: Project | undefined): { main?: Step; other?
       return { main: { label: 'Roll it', run: () => rollTake(id) } };
     case 'check': {
       const last = now.scene + 1 === now.of;
-      const again: Step = { label: 'Run it back', icon: RotateCcw, run: () => rollTake(id) };
-      const keep = (label: string): Step => ({ label, icon: Check, run: () => nextStep(id) });
-      // What the director said is the button; the other way is always there.
-      return now.verdict === 'again' ? { main: again, other: keep(last ? 'Keep it anyway' : 'Keep it, next scene') } : { main: keep(last ? 'Keep it' : 'Keep it, next scene'), other: again };
+      return {
+        take: {
+          verdict: now.verdict ?? (watching ? undefined : 'keep'),
+          onKeep: () => nextStep(id),
+          onAgain: () => rollTake(id),
+          hint: last ? 'That was the last scene' : `On to scene ${now.scene + 2}`,
+        },
+      };
     }
     case 'wrap':
       return { main: { label: "That's a wrap, cut it", run: () => nextStep(id) } };
@@ -141,7 +149,7 @@ export function CallWork({ project, setup }: { project: Project; setup: ReturnTy
 function PlanChips({ project, writing }: { project: Project; writing: boolean }) {
   const items = planSoFar(project).filter((x) => x.value || x.needed);
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.bleed} contentContainerStyle={styles.chips} accessibilityLabel={`The plan so far: ${items.filter((x) => x.value).map((x) => `${x.label} ${x.value}`).join(', ') || 'nothing yet'}`}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.bleed, FADE]} contentContainerStyle={styles.chips} accessibilityLabel={`The plan so far: ${items.filter((x) => x.value).map((x) => `${x.label} ${x.value}`).join(', ') || 'nothing yet'}`}>
       {items.map((x) => (
         <View key={x.id} style={[styles.chip, x.value ? styles.chipIn : styles.chipOpen, writing && styles.dim]}>
           <T v="micro" c={x.value ? 'smoke' : 'ash'}>
@@ -157,6 +165,9 @@ function PlanChips({ project, writing }: { project: Project; writing: boolean })
     </ScrollView>
   );
 }
+
+// Fading out at the edge says there's more to swipe to; cut off mid-word just looks broken.
+const FADE = (Platform.OS === 'web' ? { maskImage: 'linear-gradient(90deg, #000 calc(100% - 40px), transparent)' } : {}) as ViewStyle;
 
 const STEPS = [
   { id: 'spot', label: 'Spot' },
@@ -193,7 +204,9 @@ function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup:
   const at = now.step === 'check' ? STEPS.length : Math.max(0, STEPS.findIndex((x) => x.id === now.step));
   const friend = friendFilms(project);
   const them = friendName(project);
-  const line = now.step === 'spot' ? now.stand : now.step === 'phone' ? now.phone : now.step === 'check' ? now.note : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
+  const watching = useServer((s) => s.watching === project.id);
+  const director = useCall((s) => s.name);
+  const line = now.step === 'spot' ? now.stand : now.step === 'phone' ? now.phone : now.step === 'check' ? (now.note ?? `Take ${now.takes} is saved.${watching ? ` ${director ? firstName(director) : 'Your director'}'s checking it.` : ''}`) : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
   const Icon = setup.open ? ChevronUp : ChevronDown;
   return (
     <View style={styles.card}>

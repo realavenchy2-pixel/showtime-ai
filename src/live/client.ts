@@ -219,14 +219,23 @@ export interface Quote {
   free: boolean;
   paid: number;
   due: number;
+  /** Credits for the size and detail picked, when they were asked about. */
+  extras?: number;
+  /** What a bigger size, and max detail on top, would add to this export. Missing on servers from before they went by the minute. */
+  size?: number;
+  detail?: number;
   switchedSeconds: number;
   credits: number;
   /** The owner's access code: nothing is charged. */
   owner?: boolean;
 }
 
-/** `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched. */
-export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number }): Promise<Quote> {
+/**
+ * `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched.
+ * `factor` and `look`: the upscale this export would ask for, so its price comes back too. `finished`: the
+ * seconds of video it makes, every shape counted.
+ */
+export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook; finished?: number }): Promise<Quote> {
   return call(cfg, 'POST', '/v1/quote', input);
 }
 
@@ -239,7 +248,7 @@ export function switchStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> 
   return call(cfg, 'GET', `/v1/switch/${encodeURIComponent(id)}`);
 }
 
-export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: string; durationSec: number; aspect: string }): Promise<RemoteJob> {
+export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: string; durationSec: number; aspect: string; jobId: string }): Promise<RemoteJob> {
   // Omni straight from Google answers with the finished clip, so this call can run for minutes.
   return call(cfg, 'POST', '/v1/broll', job, 280000);
 }
@@ -254,7 +263,7 @@ export function makeSwitchPreview(cfg: ServerConfig, input: { person: string; pl
 }
 
 /** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */
-export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string }): Promise<RemoteJob> {
+export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string; seconds: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/fill', job, 60000);
 }
 
@@ -263,7 +272,7 @@ export function fillStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
 }
 
 /** Sound effects made from one finished b-roll clip (its provider link). */
-export function startSfx(cfg: ServerConfig, job: { videoUrl: string; prompt?: string; durationSec: number }): Promise<RemoteJob> {
+export function startSfx(cfg: ServerConfig, job: { videoUrl: string; prompt?: string; durationSec: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/sfx', job);
 }
 
@@ -509,12 +518,17 @@ export function upscaleUpload(cfg: ServerConfig, input: { filename: string; cont
 }
 
 /** Starts a Topaz upscale of a file already in fal storage. `factor` is how many times bigger, 1 to 4. */
-export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor: number; look: UpscaleLook; exportId?: string }): Promise<RemoteJob> {
+export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor: number; look: UpscaleLook; exportId?: string; seconds?: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/upscale', job, 60000);
 }
 
 export function upscaleStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/upscale/${encodeURIComponent(id)}`);
+}
+
+/** Nobody wants it anymore: stops it where it's being made, and what it took comes back if it hadn't started. */
+export function stopUpscale(cfg: ServerConfig, id: string): Promise<{ stopped: boolean }> {
+  return call(cfg, 'DELETE', `/v1/upscale/${encodeURIComponent(id)}`, undefined, 8000);
 }
 
 // ---------- Accounts and payments ----------
@@ -565,6 +579,11 @@ export function signOutServer(cfg: ServerConfig): Promise<{ ok: true }> {
 
 export function checkoutUrl(cfg: ServerConfig, item: BuyItem): Promise<{ url: string }> {
   return call(cfg, 'POST', '/v1/billing/checkout', { item });
+}
+
+/** Back from checkout: whether that payment went through, and whether its credits are here. */
+export function paymentStatus(cfg: ServerConfig, id: string): Promise<{ paid: boolean; ready: boolean; user: AccountUser }> {
+  return call(cfg, 'GET', `/v1/billing/session?id=${encodeURIComponent(id)}`, undefined, 20000);
 }
 
 export function portalUrl(cfg: ServerConfig): Promise<{ url: string }> {

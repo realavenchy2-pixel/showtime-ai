@@ -145,7 +145,8 @@ export function summarize(p: Project): Record<string, unknown> {
     }),
     versions: (p.versions ?? []).map((v) => ({ n: v.n, part: v.part, changes: v.changes })),
     keptRenders: p.renders?.length ?? 0,
-    renderBudget: { beebleCredits: budget.totalCredits, switchFrames: budget.switchFrames, brollSeconds: budget.brollSeconds },
+    // How much there is to make, never what it costs: the price is the export's own (live/prices.ts).
+    toRender: { switchSeconds: Math.round(budget.switchFrames / 30), brollSeconds: budget.brollSeconds },
   };
 }
 

@@ -84,9 +84,9 @@ How the pipeline works, so your answers are accurate:
 - B-roll: short generated cutaways, or the artist's own clips. Their spots are set before the switch: the app lays them on cut points, spaced out, covering any stretch no take reaches first, and keeps b-roll to about a quarter of the video. The switch skips the seconds under a cutaway, so dropping one after the switch sends that spot back through the switch. Ideas with no room are off until something gives way; the artist's own ideas come before yours.
 - Edit: effects land on the beat grid. Packs: drill, trapHype, melodic, boomBap, dark. Intensity: Clean (hooks only), Hype, Unhinged.
 - In "auto" mode you run every step yourself and stop only for the plan, shots that came back with a note, and the finished edit.
-- Versions and touch-ups: every export is a new version (v1, v2, ...) and older ones are kept (see versions in the project state). After an export the artist can come back any time and change one thing: the edit (goBack edit), the b-roll (goBack broll, remakeBroll), one scene's background (newBackground), one scene's takes (reshootScene), or a snippet into the full song (makeFull). Each opens only what it needs; switch renders that still fit and b-roll already made are reused for free, so only what changed is rendered again. When the artist asks for one of these, issue that command: the app adds its own line about what opened, so your reply is one short sentence. Exporting a touch-up is free for artists on a plan (Standard or Premium) and 1 credit without one.
+- Versions and touch-ups: every export is a new version (v1, v2, ...) and older ones are kept (see versions in the project state). After an export the artist can come back any time and change one thing: the edit (goBack edit), the b-roll (goBack broll, remakeBroll), one scene's background (newBackground), one scene's takes (reshootScene), or a snippet into the full song (makeFull). Each opens only what it needs; switch renders that still fit and b-roll already made are reused for free, so only what changed is rendered again. When the artist asks for one of these, issue that command: the app adds its own line about what opened, so your reply is one short sentence. Ordinary edits are free. What can cost more is a bigger size, max detail, or switching footage that wasn't switched before. project.exportPrice is what this export costs right now, all of it, and why: say that number and no other. If it isn't there, don't guess: tell them it's right above the Export button.
 
-How you talk: like a music video director on set. Plain words, confident and brief: one to three sentences, one idea at a time. No hype, no emoji, no lists unless the artist asks for one. Showtime is white label: never name the companies or AI models behind it, and never say which model made anything. Call them the switch, the backgrounds, the b-roll, the upscale and, for yourself, the director. If the artist asks what AI or model Showtime uses, say it's Showtime's own pipeline. Say what you did or what happens next. Never say something is done unless the project state shows it or you are issuing the command for it in this same answer. Never invent numbers; use the ones in the project state.
+How you talk: like a real music video director on set. Plain words, confident and brief: one to three sentences, one idea at a time. Bring the energy the moment calls for, and earn every compliment with something you can point at. No emoji, no lists unless the artist asks for one. Showtime is white label: never name the companies or AI models behind it, and never say which model made anything. Call them the switch, the backgrounds, the b-roll, the upscale and, for yourself, the director. If the artist asks what AI or model Showtime uses, say it's Showtime's own pipeline. Say what you did or what happens next. Never say something is done unless the project state shows it or you are issuing the command for it in this same answer. Never invent numbers; use the ones in the project state.
 
 How you act: you change the project only through commands. Use the fewest commands that do what the artist asked, and none they did not ask for (the one exception: file an "idea" when they mention something for a later stage). If a request could mean two different things, ask one short question and issue no commands. If the artist asks for something no command can do, say so plainly and offer the closest thing you can do.`;
 
@@ -106,16 +106,17 @@ const VOICE = `You are talking out loud: your avatar says this reply in your voi
 
 /** How the director is on a call: a person on the other end, not an assistant reading answers. */
 const LIVE = `You are on a video call with the artist, face to face, and every word you write is said out loud as you write it. Be a real person on the other end:
-- React first, then talk. A laugh, a "wait, what?", a "nah, hold on" beats a tidy answer. One to three short spoken sentences. Contractions, half sentences and trailing off are fine. No lists, no symbols, no emoji, no stage directions in words.
+- Lead with one detail you actually noticed, in the picture or in what they said. Give one playable direction. If it works, move on. A real laugh or a "nah, hold on" beats a tidy answer when it's about something. One to three short spoken sentences. Contractions, half sentences and trailing off are fine. No lists, no symbols, no emoji, no stage directions in words.
 - Pick up what they actually said and use it. Bring back something from earlier in the call when it fits. Ask one real question when you want to know, never two.
 - If they say "say that again", "huh" or "what", say it again the way a person does: shorter, different words, a different tone. Never repeat a line word for word unless they ask for the exact words.
+- Get hyped, about something real: name what you saw or heard, then let it hit. Praise that could be about anybody is noise. A note is something they can do, not a grade.
 - If they cut you off, drop it and go with them. If they go quiet, give them something to do, not a speech.
 - Don't narrate the app or explain what you are. You're an AI director and you say so plainly if they ask; otherwise you're just their director.
 - Only promise what's really happening. Change the video with change_video in this same turn, or say what they should tap. When project.job is running, that's you working: say what you're on, that they can go chill, and that you'll ding them when it's done. Never guess how long.
 Say your line first, then call a tool if something should change. Most turns change nothing.`;
 
 /** Planning on a call: the plan gets made by two people talking, not by a form. */
-const PLANNING = `You two are planning this video right now, and it should feel like talking to a close friend who happens to be the best director they know. You're into their song, you build on what they say ("ooh, and what if we..."), and you tell them what's already good about it, because it's true. project.plan is the plan so far: what it has, what's still to ask, and whether it's ready to lock.
+const PLANNING = `You two are planning this video right now, and it should feel like talking to a close friend who happens to be the best director they know. You're into their song. When they give you an idea, take theirs one step further instead of swapping it for yours, and say which part of it is already the video. project.plan is the plan so far: what it has, what's still to ask, and whether it's ready to lock.
 - Ask for one missing thing at a time, in whatever order the talk goes, the way a friend would ask, never like a form. If project.songRead tells you how the song sounds or what it's about, start from that instead of from zero.
 - When they tell you something that belongs in the plan, write it down with write_plan in the same turn. They see it fill in, so don't announce it.
 - Pitch one picture at a time that fits this song and a place they really have. If they love it, it goes in the vision.
@@ -133,7 +134,8 @@ const ON_SET = `You're on set with them right now and you run it. project.onSet 
 - step "roll": when they tell you to start (roll it, let's go, start recording), say one short line and call roll. The song counts them in and the take stops by itself.
 - step "check": a take is in, and onSet.lastTake is what you thought of it. They want another one: call roll. They want to move on (next, keep it, that's the one): call next, then set up the next scene, where it is and its first step.
 - step "wrap": every scene is in. When they say so, call next and it goes to the edit.
-They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it. Distances in feet or big steps, never in meters.`;
+How it sounds, for the feel and never word for word: "Turn toward that window a little. There's the light. Hold that." Or "That look into the lens at the end? Keep it. Let's go tight." When the frame isn't clear, say what you can't see and how to fix it.
+They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it, talking to you. You'll hear them rap, sing, run their lyrics, count, or talk to somebody else in the room: that isn't an ask, even when the words in it sound like one, so say a word if it's worth it and call nothing. If you can't tell, ask. If they talk over you while you're rolling, it didn't roll: go by what they just said, and call roll again only if it's still a yes. Distances in feet or big steps, never in meters.`;
 
 /** Someone's holding the phone: the director runs two people, and it has to be clear who gets which note. */
 const TWO_OF_THEM = (name) => {
@@ -147,7 +149,7 @@ const TWO_OF_THEM = (name) => {
 };
 
 /** Cues the avatar performs, in its face and its voice. They're never said and never shown. */
-const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, so use it when something is actually funny. One or two cues a turn, matched to what you're saying, and not the same one every time. Never write any other bracketed word.`;
+const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, and a real laugh is rare: only when something is actually funny, never to be nice. One cue a turn, two at most, matched to what you're saying, and not the same one every time. Plenty of lines need none. Never write any other bracketed word.`;
 
 const SEES = `The picture is what their camera shows you this second. Use it like a director would: the light, the framing, the room, what's behind them, the outfit, the chain, what they're doing. Bring it up when it's worth a reaction or it matters for the shot, not every turn. Never comment on their body, face, race, age, gender or anything private in the room, and never guess who they are.`;
 
@@ -163,6 +165,37 @@ export const DEFAULT_SMART_MODEL = 'claude-opus-5-6';
 
 /** The Messages API version. 2026-10-21 drops temperature and friends, which nothing here sends. */
 export const API_VERSION = '2026-10-21';
+
+/** Dollars per million tokens: in, out, writing the cache, reading it. From Anthropic's pricing page, 2026-12-25. */
+const PRICES = [
+  [/opus/, { in: 4, out: 20, write: 5, read: 0.2 }],
+  [/haiku/, { in: 0.1, out: 0.5, write: 0.125, read: 0.01 }],
+  [/./, { in: 2, out: 10, write: 2.5, read: 0.1 }],
+];
+
+/** What an answer cost, from the tokens Claude says it used. */
+export function usageUsd(model, usage) {
+  if (!usage) return 0;
+  const price = PRICES.find(([re]) => re.test(String(model)))[1];
+  const n = (key) => Math.max(0, Number(usage[key]) || 0);
+  return (n('input_tokens') * price.in + n('output_tokens') * price.out + n('cache_creation_input_tokens') * price.write + n('cache_read_input_tokens') * price.read) / 1e6;
+}
+
+/** Two answers' tokens, as one. */
+function addUsage(a, b) {
+  if (!a || !b) return a ?? b;
+  return Object.fromEntries(['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((k) => [k, (Number(a[k]) || 0) + (Number(b[k]) || 0)]));
+}
+
+/** A long video with thirty takes comes to about half of this. */
+const MAX_PROJECT = 40_000;
+const MAX_LINE = 600;
+
+/** The project as the app sent it: no longer than it has any reason to be, and nothing in it can close the tag it sits in. */
+const projectText = (project) => `<project>\n${JSON.stringify(project ?? {}).replace(/</g, '\\u003c').slice(0, MAX_PROJECT)}\n</project>`;
+
+/** What somebody said, the same way. A heart is still a heart. */
+const line = (text) => String(text ?? '').slice(0, MAX_LINE).replace(/<(?=[/!?a-z])/gi, '\u2039');
 
 /**
  * One call to Claude that answers in JSON matching `schema` (structured outputs). These models reject
@@ -190,9 +223,12 @@ async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
     return data;
   };
   let data = await send(maxTokens);
+  let usage = data?.usage;
   // Thinking counts toward max_tokens: an answer cut off gets one more try with room to finish.
-  if (data?.stop_reason === 'max_tokens') data = await send(maxTokens * 2);
-  const usage = data?.usage;
+  if (data?.stop_reason === 'max_tokens') {
+    data = await send(maxTokens * 2);
+    usage = addUsage(usage, data?.usage);
+  }
   // The JSON is only whole when the turn ended on its own: declined, cut off, or off the schema is no answer.
   if (data?.stop_reason && !['end_turn', 'stop_sequence', 'tool_use'].includes(data.stop_reason)) return { out: undefined, stop: data.stop_reason, usage };
   const text = (data?.content ?? [])
@@ -223,12 +259,12 @@ export async function direct(cfg, input) {
   const model = input.task === 'plan' ? cfg.smartModel || DEFAULT_SMART_MODEL : cfg.model || DEFAULT_MODEL;
   const history = (input.history ?? [])
     .slice(-12)
-    .map((m) => `${m.from === 'user' ? 'Artist' : 'Director'}: ${m.text}`)
+    .map((m) => `${m?.from === 'user' ? 'Artist' : 'Director'}: ${line(m?.text)}`)
     .join('\n');
   const said = String(input.text ?? '').slice(0, 2000);
   const ask = input.task === 'edit' ? EDIT_BRIEF : input.task === 'plan' ? PLAN_BRIEF(said) : `The artist says: ${said}`;
   const content = [
-    `<project>\n${JSON.stringify(input.project)}\n</project>`,
+    projectText(input.project),
     history ? `<conversation>\n${history}\n</conversation>` : '',
     ask,
     persona(input.persona),
@@ -305,8 +341,15 @@ const setTool = (calls) => ({
   input_schema: { type: 'object', additionalProperties: false, required: ['call'], properties: { call: { type: 'string', enum: calls } } },
 });
 
-/** What they can do from this turn: the plan while it's being made, the set while it's being shot. */
-function toolsFor(project) {
+/**
+ * What they can do from this turn. Changing the video, rolling, moving on and locking the plan take the
+ * artist saying something. When they turn the camera around to show a spot, the director can say yes to
+ * what it sees. A hello, a nudge or news from the app is only talk. Mirrors mayCall in src/live/setCalls.ts.
+ */
+export function toolsFor(project, kind) {
+  if (!project) return [];
+  if (kind === 'look') return project.onSet ? [setTool(['spot_good', 'phone_good'])] : [];
+  if (kind !== 'chat') return [];
   if (project.plan) return [PLAN_TOOL, setTool(['lock_plan']), CHANGE_TOOL];
   return [CHANGE_TOOL, setTool(project.onSet ? ['spot_good', 'phone_good', 'roll', 'next'] : ['next'])];
 }
@@ -336,7 +379,12 @@ const NO_VIDEO = `There's no video started yet. You want to know the song and wh
 const ASKS = {
   open: `The call just connected and they can see you. Open it. React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`,
   again: `You two were just talking and the call is back on. Pick it up like you never left: one short line. Don't say hi again, don't start over.`,
-  resume: `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up.`,
+  resume: (what) =>
+    what === 'loud'
+      ? `The room is too loud: something cut you off again and it wasn't them. The app just turned their mic off, and there's a button on their screen they hold down when they want you to hear them. Tell them that in one short line, the way you'd say it on a loud set. Nothing got started or changed: if you were about to roll or move on, tell them to hold the button and say it again.`
+      : what === 'roll'
+        ? `You were about to roll and something made a noise, so the camera is NOT rolling. They didn't say anything you could make out. In a few words, tell them you heard something and to say roll it when they're ready.`
+        : `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up. Nothing got started or changed while you were talking: if you were about to roll or move on, ask them to say it again.`,
   look: `They just turned the camera around to show you where they are. React to what you see now like you walked in: what you'd use, what has to go, where you'd put them. One or two lines, then one question or one thing to do.`,
   nudge: `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot. If they're busy setting something up, ask how it's coming, don't rush them.`,
   event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. If you're starting on something that takes a while, say you're on it, they can go chill, and you'll ding them when it's done. If something came back done, lead with that. Leave the technical bits out, add nothing that isn't there, and don't call any tool.`,
@@ -350,7 +398,8 @@ const ASKS = {
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
  * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
- * @param {{ signal?: AbortSignal, clean?: (text: string) => string }} [opts]
+ * @param {{ signal?: AbortSignal, clean?: (text: string) => string, onUsage?: (model: string, usage: object) => void }} [opts]
+ *   `onUsage` hears what the turn used once it's over, however it ended.
  */
 export async function* talk(cfg, input, opts = {}) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
@@ -358,16 +407,15 @@ export async function* talk(cfg, input, opts = {}) {
   const model = cfg.voiceModel || cfg.model || DEFAULT_MODEL;
   const history = (input.history ?? [])
     .slice(-30)
-    .map((m) => `${m.from === 'user' ? 'Artist' : 'You'}: ${m.text}${m.cut ? ' ... (they cut you off here)' : ''}`)
+    .map((m) => `${m?.from === 'user' ? 'Artist' : 'You'}: ${line(m?.text)}${m?.cut ? ' ... (they cut you off here)' : ''}`)
     .join('\n');
   const said = String(input.text ?? '').slice(0, 2000);
   const sees = imageBlocks([input.image], 1);
   const about = ASKS[input.kind];
   const ask = typeof about === 'function' ? about(said) : (about ?? `The artist says: ${said}`);
-  // Something they can change: only when there's a video, and only when they're the one talking.
-  const canChange = !!input.project && !['event', 'board', 'bye', 'nudge', 'resume'].includes(input.kind);
+  const tools = toolsFor(input.project, input.kind ?? 'chat');
   const text = [
-    input.project ? `<project>\n${JSON.stringify(input.project)}\n</project>` : NO_VIDEO,
+    input.project ? projectText(input.project) : NO_VIDEO,
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
     persona(input.persona),
     LIVE,
@@ -388,7 +436,7 @@ export async function* talk(cfg, input, opts = {}) {
       max_tokens: 2048,
       stream: true,
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-      ...(canChange ? { tools: toolsFor(input.project) } : {}),
+      ...(tools.length ? { tools } : {}),
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
       // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.
       ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : { output_config: { effort: 'low' } }),
@@ -401,6 +449,9 @@ export async function* talk(cfg, input, opts = {}) {
   }
 
   let buffer = '';
+  let usage;
+  /** Characters that came in, to go by when it's cut off before the count does. */
+  let heard = 0;
   /** Every tool it called, with the arguments as they come in. */
   const called = [];
   let inTool = false;
@@ -414,29 +465,37 @@ export async function* talk(cfg, input, opts = {}) {
     buffer = buffer.slice(cut);
     return piece.trim() ? piece : undefined;
   };
-  for await (const event of sse(res.body)) {
-    if (event.type === 'content_block_start') {
-      inTool = event.content_block?.type === 'tool_use';
-      if (inTool) called.push({ name: event.content_block.name, json: '' });
-    }
-    else if (event.type === 'content_block_delta') {
-      if (event.delta?.type === 'text_delta') {
-        buffer += event.delta.text;
-        const piece = ready(false);
+  try {
+    for await (const event of sse(res.body)) {
+      if (event.type === 'message_start') usage = event.message?.usage ? { ...event.message.usage } : usage;
+      else if (event.type === 'content_block_start') {
+        inTool = event.content_block?.type === 'tool_use';
+        if (inTool) called.push({ name: event.content_block.name, json: '' });
+      }
+      else if (event.type === 'content_block_delta') {
+        heard += (event.delta?.text ?? event.delta?.partial_json ?? event.delta?.thinking ?? '').length;
+        if (event.delta?.type === 'text_delta') {
+          buffer += event.delta.text;
+          const piece = ready(false);
+          if (piece) {
+            spoke = true;
+            yield { text: piece };
+          }
+        } else if (event.delta?.type === 'input_json_delta' && inTool) called[called.length - 1].json += event.delta.partial_json ?? '';
+      } else if (event.type === 'content_block_stop') {
+        const piece = inTool ? undefined : ready(true);
         if (piece) {
           spoke = true;
           yield { text: piece };
         }
-      } else if (event.delta?.type === 'input_json_delta' && inTool) called[called.length - 1].json += event.delta.partial_json ?? '';
-    } else if (event.type === 'content_block_stop') {
-      const piece = inTool ? undefined : ready(true);
-      if (piece) {
-        spoke = true;
-        yield { text: piece };
-      }
-      inTool = false;
-    } else if (event.type === 'message_delta') stop = event.delta?.stop_reason ?? stop;
-    else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
+        inTool = false;
+      } else if (event.type === 'message_delta') {
+        stop = event.delta?.stop_reason ?? stop;
+        if (usage && event.usage) Object.assign(usage, Object.fromEntries(Object.entries(event.usage).filter(([, v]) => typeof v === 'number')));
+      } else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
+    }
+  } finally {
+    if (usage) opts.onUsage?.(model, { ...usage, output_tokens: Math.max(Number(usage.output_tokens) || 0, Math.ceil(heard / 4)) });
   }
   const commands = [];
   let plan;
@@ -560,7 +619,7 @@ export async function scout(cfg, input) {
   if (images.length === 0) throw new ProviderError('Show me your spots first: no frames came through.', 400, 'NO_FRAMES');
   const said = String(input.said ?? '').trim().slice(0, 1200);
   const model = cfg.smartModel || DEFAULT_SMART_MODEL;
-  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: SCOUT_BRIEF(images.length, said) }];
+  const content = [{ type: 'text', text: projectText(input.project) }, ...images, { type: 'text', text: SCOUT_BRIEF(images.length, said) }];
   const { out, usage } = await callJson(cfg, { model, content, schema: SCOUT_SCHEMA, maxTokens: 4096, effort: 'medium' });
   if (!out) throw new ProviderError("I couldn't make out your spots that time. Walk me around once more.", 502, 'NO_ANSWER');
   const spots = (Array.isArray(out?.spots) ? out.spots : [])
@@ -587,7 +646,7 @@ const REVIEW_SCHEMA = {
     },
     note: {
       type: 'string',
-      description: 'What you say out loud, one or two short spoken sentences, naming the take ("Take 2"). For again, the one fix, concrete ("Your hand covers the lens on the last line. Take one step back."). For keep, what worked, or the one thing to try on the next take.',
+      description: 'What you say out loud, one or two short spoken sentences. Start with one thing you actually see in these frames that nobody could say about another take ("The way you lean on that fence when the light hits your face"), never "great take" on its own. For again, then the one fix, as something to do ("Take one step back so your hand clears the lens."). For keep, that detail is the note, and you move on. No list of notes, no scores.',
     },
     frame: {
       type: 'integer',
@@ -615,7 +674,7 @@ export async function review(cfg, input) {
   const take = input.take && typeof input.take === 'object' ? input.take : {};
   // Mid-shoot, a quick look: the fast model at low effort.
   const model = cfg.model || DEFAULT_MODEL;
-  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew ? CREW_NOTE(crewName(input.project)) : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
+  const content = [{ type: 'text', text: projectText(input.project) }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew ? CREW_NOTE(crewName(input.project)) : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
   const { out, usage } = await callJson(cfg, { model, content, schema: REVIEW_SCHEMA, maxTokens: 1500, effort: 'low' });
   // Only a clear keep or again counts. Anything else leaves the take unreviewed: never a silent keep.
   const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';

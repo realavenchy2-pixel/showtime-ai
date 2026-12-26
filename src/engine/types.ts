@@ -311,6 +311,8 @@ export interface Version {
   id: string;
   /** 1, 2, 3 in the order they were exported. */
   n: number;
+  /** What the artist calls it. Its files are named after it. */
+  title?: string;
   part: 'snippet' | 'full';
   range: { start: number; end: number };
   at: number;
@@ -318,9 +320,36 @@ export interface Version {
   changes: string[];
   formats: Format[];
   resolution: Resolution;
+  /** How a 1440p or 4K one was finished. Unset on the smaller ones. */
+  upscaler?: UpscaleLook;
   files?: { format: Format; mediaId: string; extension: string }[];
   /** What it was made from, to tell the next version what changed. */
   recipe: VersionRecipe;
+}
+
+/**
+ * A clip made out of the shoot besides the video itself, kept under a title of its own (edits.ts).
+ * `reveal`: the raw take, a flash, then the finished video of the same moment. `behind`: how it got shot.
+ */
+export interface SavedEdit {
+  id: string;
+  kind: 'reveal' | 'behind';
+  title: string;
+  mediaId: string;
+  extension: string;
+  seconds: number;
+  at: number;
+}
+
+/** The last few seconds of the call before a take rolled: the director calling it. On the device, with the video. */
+export interface RollCall {
+  mediaId: string;
+  /** The scene it was for, from 0. */
+  scene: number;
+  seconds: number;
+  at: number;
+  /** Who called it. */
+  name: string;
 }
 
 export interface VersionRecipe {
@@ -359,6 +388,8 @@ export interface BrollIdea {
   /** One of the artist's own uploaded clips instead of a generated one. */
   clipId?: string;
   remoteId?: string;
+  /** How often it was started over (it came back with nothing, or the artist wanted another): each one is a new job. */
+  tries?: number;
   url?: string;
   mediaId?: string;
   /** Premium sound effects for this cutaway, made from the clip itself and mixed under the song. */
@@ -477,6 +508,8 @@ export interface Message {
   attachment?: AttachmentKind;
   /** A frame the line is about (the director's note on a take), saved on this device. */
   frameMediaId?: string;
+  /** The take the line is about: once that take is settled, it's not said out loud anymore. */
+  takeId?: string;
   /** Said by the built-in director because the live one didn't answer. */
   basic?: boolean;
   /** Said out loud on a call with the director, so it's never read out again. */
@@ -610,7 +643,7 @@ export interface LibraryItem {
 }
 
 /** Built-in camera looks, each modeled on a camera music videos are shot on. */
-export type CameraLookId = 'alexa' | 'venice' | 'fx3' | 'red' | 'canon' | 'pocket' | 'film500t' | 'natural';
+export type CameraLookId = 'alexa' | 'venice' | 'fx3' | 'red' | 'canon' | 'pocket' | 'film500t' | 'film250d' | 'doublex' | 'natural';
 
 /** `auto`: the director runs the pipeline and stops only where it needs the artist. `ask`: it stops at every step. */
 export type Autonomy = 'auto' | 'ask';
@@ -656,6 +689,8 @@ export interface Project {
   length?: VideoLength;
   takePlan: PlannedTake[];
   takes: Take[];
+  /** What the director said right before each scene rolled, for "How we shot it" (behind.ts). */
+  rollCalls?: RollCall[];
   clips: Clip[];
   shootLocked: boolean;
   cut: { segments: CutSegment[]; locked: boolean; seed: number };
@@ -743,6 +778,8 @@ export interface Project {
   library?: LibraryItem[];
   /** Every export, oldest first. */
   versions?: Version[];
+  /** Clips made out of the shoot, each with its own title. Newest last. */
+  edits?: SavedEdit[];
   /** Switch renders kept from earlier versions. */
   renders?: SavedRender[];
   job?: Job;

@@ -8,17 +8,20 @@ import { DirectorCard } from '@/components/director/DirectorCard';
 import { useTalk } from '@/components/director/useTalk';
 import { FormatPick } from '@/components/FormatPick';
 import { ChevronRight, Video } from '@/components/icons';
+import { InsideApp, useInsideApp } from '@/components/InsideApp';
 import { Press } from '@/components/Press';
 import { Header, Screen } from '@/components/Screen';
 import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongForm';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { pickPart } from '@/engine/actions';
 import { priceLine } from '@/engine/pricing';
-import { quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
+import { quickPart, quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
 import { lockQuickPlan } from '@/lib/quickLock';
 import { firstName } from '@/lib/names';
+import { openPaywall } from '@/lib/paying';
 import { shortOfCredits, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
 import { moveCallTo } from '@/live/call';
 import { useDirector } from '@/live/cast';
@@ -42,14 +45,18 @@ export default function NewVideoScreen() {
   const opens = useSwitchOpens();
   const director = useDirector();
   const { can, onCall, talk } = useTalk();
+  const stuck = useInsideApp();
   const song = choice.song;
-  const pitch = song ? quickPitch(song) : undefined;
+  const pitch = song ? quickPitch(song, choice.from) : undefined;
   // The free first video is shot where you are; otherwise the switch is what people come for.
   const recommended: QuickWhere = freeVideo || opens ? 'real' : 'new';
 
   const create = (path: 'ai' | 'vision') => {
     if (!songChoiceReady(choice)) return undefined;
     const id = createProject({ song: choice.song, formats: choice.formats, path, approveEachStep: false });
+    // The part they picked under the song is the part, whichever way they go from here.
+    const { from } = choice;
+    if (from !== undefined) apply(id, (p) => (p.song ? pickPart(p, 'snippet', quickPart(p.song, from)) : p));
     goLive(id);
     // They were already talking: the director keeps going, about this video now.
     moveCallTo(id);
@@ -62,7 +69,7 @@ export default function NewVideoScreen() {
     const id = create('ai');
     if (!id) return;
     haptic.confirm();
-    apply(id, (p) => quickSetup(p, where));
+    apply(id, (p) => quickSetup(p, where, choice.from));
     if (needsAccount) return signIn(`/project/${id}?go=1`);
     const latest = useApp.getState().projects[id];
     router.replace(`/project/${id}`);
@@ -70,7 +77,7 @@ export default function NewVideoScreen() {
     if (shortOfCredits(latest)) {
       // The plan is filled in and waits: after buying, one tap locks it.
       showToast(`${priceLine(latest)}. Get credits and your plan is ready.`);
-      router.push('/paywall');
+      openPaywall({ back: `/project/${id}`, doing: 'plan' });
       return;
     }
     lockQuickPlan(id);
@@ -127,6 +134,7 @@ export default function NewVideoScreen() {
 
   return (
     <Screen header={<Header title="New video" close />}>
+      {stuck ? <InsideApp app={stuck} card /> : null}
       {pitch ? null : <DirectorCard line="Bring me the song. I listen to it first, then we plan the whole video together." />}
       <SongForm value={choice} onChange={setChoice} />
       {pitch ? (

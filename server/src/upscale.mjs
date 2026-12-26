@@ -13,6 +13,7 @@
 // two-step initiate-then-PUT that fal's own clients use.
 
 import { ProviderError } from './beeble.mjs';
+import { videoSeconds } from './duration.mjs';
 
 const FAL_QUEUE = 'https://queue.fal.run/';
 
@@ -47,6 +48,19 @@ export function createUpscale(cfg) {
     const data = await res.json().catch(() => undefined);
     if (!res.ok) throw new ProviderError(data?.detail?.[0]?.msg ?? data?.detail ?? data?.error ?? `fal answered ${res.status}`, res.status);
     return data;
+  }
+
+  /** Where a job is asked about, out of its id. */
+  function urls(id) {
+    let pair;
+    try {
+      pair = String(id).startsWith('u:') ? JSON.parse(unb64url(String(id).slice(2))) : undefined;
+    } catch {
+      pair = undefined;
+    }
+    if (!Array.isArray(pair)) throw new ProviderError('Unknown upscale job.', 404);
+    if (!pair.every((u) => String(u).startsWith(FAL_QUEUE))) throw new ProviderError('Unexpected upscale job address.', 400);
+    return { statusUrl: String(pair[0]), responseUrl: String(pair[1]) };
   }
 
   function need() {
@@ -102,17 +116,27 @@ export function createUpscale(cfg) {
       return { id: `u:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued', look };
     },
 
+    /** How long the video at `url` really runs, in seconds, or undefined when the file won't say. */
+    async seconds(url) {
+      if (!FAL_FILE.test(String(url))) throw new ProviderError('Upload the video to fal storage first.', 400);
+      return videoSeconds(doFetch, String(url));
+    },
+
+    /**
+     * Stops a job. `started` says whether it was already being made: still in line, it costs nobody anything.
+     */
+    async cancel(id) {
+      need();
+      const { statusUrl, responseUrl } = urls(id);
+      const word = String((await fal('GET', statusUrl).catch(() => undefined))?.status ?? '').toUpperCase();
+      if (word === 'COMPLETED') return { started: true };
+      await fal('PUT', `${responseUrl}/cancel`).catch(() => undefined);
+      return { started: word !== 'IN_QUEUE' };
+    },
+
     async status(id) {
       need();
-      if (!String(id).startsWith('u:')) throw new ProviderError('Unknown upscale job.', 404);
-      let statusUrl;
-      let responseUrl;
-      try {
-        [statusUrl, responseUrl] = JSON.parse(unb64url(String(id).slice(2)));
-      } catch {
-        throw new ProviderError('Unknown upscale job.', 404);
-      }
-      if (!String(statusUrl).startsWith(FAL_QUEUE) || !String(responseUrl).startsWith(FAL_QUEUE)) throw new ProviderError('Unexpected upscale job address.', 400);
+      const { statusUrl, responseUrl } = urls(id);
       const s = await fal('GET', statusUrl);
       const word = String(s?.status ?? '').toUpperCase();
       if (word === 'COMPLETED') {

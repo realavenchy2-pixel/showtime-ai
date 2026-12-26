@@ -11,7 +11,8 @@ import {
   withScenes,
 } from './samples';
 import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
-import { videoCredits } from './pricing';
+import { DEFAULT_CAMERA_LOOK } from './cameraLooks';
+import { needsUpscale, sizeCredits, videoCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -53,6 +54,8 @@ import type {
   VideoLength,
 } from './types';
 
+export { formatCredits, needsUpscale } from './pricing';
+
 export { buildShots } from './broll';
 
 // Pure project transitions. Every function returns a new project and never mutates its input.
@@ -86,7 +89,7 @@ function withIntro(before: Project, after: Project): Project {
 }
 
 /** The stretch of song time the video covers: the snippet the artist picked, or the whole song. */
-export function videoRange(p: Project): { start: number; end: number } {
+export function videoRange(p: Pick<Project, 'song' | 'range'>): { start: number; end: number } {
   const duration = p.song?.durationSec ?? 0;
   if (!p.range) return { start: 0, end: duration };
   const start = clamp(p.range.start, 0, duration);
@@ -180,10 +183,10 @@ export function setFormat(p: Project, pick: FormatPick): Project {
   const format = cleanFormat(pick);
   if (JSON.stringify(format) === JSON.stringify(p.format ?? { mode: 'music' })) return p;
   let next: Project = { ...p, format };
-  // A snippet setup has a length: the strongest stretch of that length, unless the part is picked.
+  // A snippet setup has a length: the strongest stretch of that length, or from where the artist said.
   const seconds = presetOf(next)?.seconds;
-  if (seconds && !p.partPicked) {
-    next = setRange({ ...next, length: 'snippet' }, snippetRange(p.song, smartSnippetStart(p.song, seconds), seconds));
+  if (seconds) {
+    next = setRange({ ...next, length: 'snippet' }, snippetRange(p.song, p.partPicked && p.range ? p.range.start : smartSnippetStart(p.song, seconds), seconds));
   }
   // One take or scenes: lay the video out again when that changed.
   if (next.song && isOneTake(next) !== isOneTake(p) && (isOneTake(next) || next.song.sections.some((s) => s.scene))) {
@@ -381,7 +384,8 @@ export function formatName(f: Format): string {
 /** Stage 1: the track, vibe and formats. An imported track arrives already mapped. */
 export function createProject(input: NewProjectInput): Project {
   let p = blankProject(input.song.title);
-  p = { ...p, pipeline: input.pipeline ?? 'demo' };
+  // The camera that's picked until they pick another one: what the viewfinder shows is what the video gets.
+  p = { ...p, pipeline: input.pipeline ?? 'demo', cameraLook: DEFAULT_CAMERA_LOOK };
   if (input.path) p = setPath(p, input.path, input.approveEachStep);
   p = post(p, 'system', p.pipeline === 'live' ? LIVE_NOTE : DEMO_NOTE);
   return pitchIdeas(setSong(p, input, true));
@@ -950,7 +954,7 @@ export function setTakeReview(p: Project, takeId: string, review: { verdict: 'ke
   const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
   const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) } } : t)) };
-  return note ? post(next, 'director', note, { stage: 'shoot', ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
+  return note ? post(next, 'director', note, { stage: 'shoot', takeId, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
 }
 
 /**
@@ -1149,7 +1153,7 @@ export function generateBroll(p: Project, opts: { external?: boolean } = {}): Pr
   return startJob(p, 'broll', `Generating ${count} b-roll ${count === 1 ? 'clip' : 'clips'}`, 4200, opts.external ?? liveStage(p, 'broll'));
 }
 
-export function updateBroll(p: Project, ideaId: string, patch: Partial<Pick<BrollIdea, 'status' | 'keep' | 'remoteId' | 'url' | 'mediaId'>>): Project {
+export function updateBroll(p: Project, ideaId: string, patch: Partial<Pick<BrollIdea, 'status' | 'keep' | 'remoteId' | 'tries' | 'url' | 'mediaId'>>): Project {
   return { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, ...patch } : i)) } };
 }
 
@@ -1270,11 +1274,6 @@ export function setUpscaler(p: Project, upscaler: UpscaleLook): Project {
   return { ...p, exportState: { ...p.exportState, upscaler } };
 }
 
-/** True when the picked size is bigger than any device renders, so the studio server upscales it. */
-export function needsUpscale(resolution: Resolution): boolean {
-  return resolution === '1440p' || resolution === '4K';
-}
-
 /** The export comes out at `resolution` (a phone renders 1080p as 720p), so its version says what it really is. */
 export function deliverAt(p: Project, resolution: Resolution): Project {
   if (!p.job || p.job.stage !== 'export' || p.exportState.resolution === resolution) return p;
@@ -1301,40 +1300,25 @@ export function isSubscribed(plan: PlanId): boolean {
   return plan === 'Standard' || plan === 'Premium';
 }
 
-const RES_RANK: Record<Resolution, number> = { '720p': 0, '1080p': 1, '1440p': 2, '4K': 3 };
-
 /**
  * A video shot where you are costs half: no switch, so it's much cheaper to make. At $79 a credit
  * that's about $40 a video, low enough to make one for every song, and the switch is the step up.
  */
 export const REAL_VIDEO_CREDITS = 0.5;
 
-/** "½ credit", "1 credit", "1½ credits". */
-export function formatCredits(n: number): string {
-  const whole = Math.floor(n);
-  const half = n - whole >= 0.5;
-  const shown = half ? (whole ? `${whole}½` : '½') : String(whole);
-  return `${shown} ${n > 0 && n <= 1 ? 'credit' : 'credits'}`;
-}
-
 /**
  * What this export costs, by the rules in pricing.ts (the server charges the same way). The video
  * itself is paid once: half a credit shot where you are, or 1 credit a started minute of switched
- * footage. Touch-ups are free, except switched minutes the video didn't have before. 1440p and 4K
- * cost 1 credit the first time the video goes to each size (free on Premium); max detail, 1 credit
- * every time.
+ * footage. Touch-ups are free, except switched minutes the video didn't have before. 1440p, 4K and max
+ * detail go by the finished minutes they make (`sizeCredits`).
  */
 export function exportCost(p: Project, plan: PlanId = 'Free trial'): number {
-  const res = p.exportState.resolution;
-  const versions = p.versions ?? [];
   // Before credits were counted per video, an exported video had paid for what it was then.
-  const paid = p.creditsPaid ?? (versions.length ? videoCredits(p) : 0);
+  const paid = p.creditsPaid ?? (p.versions?.length ? videoCredits(p) : 0);
   const video = Math.max(0, videoCredits(p) - paid);
-  const beenThisBig = versions.some((v) => RES_RANK[v.resolution] >= RES_RANK[res]);
-  const upscale = needsUpscale(res) && plan !== 'Premium' && !beenThisBig ? 1 : 0;
-  // Starlight rebuilds detail frame by frame and costs about three times Proteus, on every export and every plan.
-  const detail = needsUpscale(res) && p.exportState.upscaler === 'detail' ? 1 : 0;
-  return video + upscale + detail;
+  if (!needsUpscale(p.exportState.resolution)) return video;
+  const { size, detail } = sizeCredits(p, plan);
+  return video + size + (p.exportState.upscaler === 'detail' ? detail : 0);
 }
 
 export function exportVideo(p: Project, cost = exportCost(p), opts: { external?: boolean } = {}): Project {

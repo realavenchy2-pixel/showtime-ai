@@ -53,6 +53,11 @@ export function demoAudioUrl(trackId: string): string | undefined {
   return mod ? Asset.fromModule(mod).uri : undefined;
 }
 
-export async function saveToDevice(_blob: Blob, _filename: string): Promise<'shared' | 'downloaded'> {
+/** The phone's own storage either works or says so, so nothing is ever only in memory. */
+export async function storeAgain(): Promise<number> {
+  return 0;
+}
+
+export async function saveToDevice(_blob: Blob, _filename: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
   throw new Error('Saving the finished video on this device arrives with the studio server. Export from the web app for now.');
 }

@@ -1,10 +1,11 @@
-import { failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
+import { addDirectorMessage, failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
 import { brollPrompt } from '@/engine/broll';
 import type { Project } from '@/engine/types';
 import { HANDLE_SEC } from '@/engine/switchx';
 import { mediaBlob, saveMedia } from '@/media/library';
 
-import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, startBroll, startSfx, startSwitch, switchStatus, type RemoteJob, type ServerConfig } from './client';
+import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, startBroll, startSfx, startSwitch, StudioError, switchStatus, type RemoteJob, type ServerConfig } from './client';
+import { JobFailed, jobName, startOnce } from './jobs';
 import { trimShot } from './trim';
 
 // Runs a project's live jobs against the studio server and reports back through the engine.
@@ -50,7 +51,7 @@ async function waitFor(read: () => Promise<RemoteJob>, alive: () => boolean, onP
       if (misses >= 5) throw err;
       continue;
     }
-    if (status.status === 'failed') throw new Error(status.error ?? 'The render failed.');
+    if (status.status === 'failed') throw new JobFailed(status.error ?? 'The render failed.');
     if (status.status === 'ready') return status;
     // Providers that don't report progress still get a bar that creeps forward.
     guess = Math.min(0.9, guess + 0.04);
@@ -159,12 +160,15 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   const aspect = p0.formats[0] ?? '16:9';
   let finished = 0;
   const failures: string[] = [];
+  /** The studio's limit, in its own words, once something ran into it. */
+  let spent: string | undefined;
 
   await pool(ideas, 2, async (idea) => {
     if (!alive()) return;
     try {
       // A clip already started (the tab reloaded mid-render) is picked back up, never paid for twice.
-      let job: RemoteJob = idea.remoteId ? { id: idea.remoteId, status: 'rendering' } : await startBroll(cfg, { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect });
+      const ask = { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect };
+      let job: RemoteJob = idea.remoteId ? { id: idea.remoteId, status: 'rendering' } : await startOnce(() => startBroll(cfg, { ...ask, jobId: jobName(idea.id, ask, idea.tries) }), alive, pollMs);
       if (!idea.remoteId && job.status !== 'ready') host.apply(projectId, (p) => updateBroll(p, idea.id, { remoteId: job.id }));
       if (job.status !== 'ready') {
         const id = job.id;
@@ -178,15 +182,17 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
       host.apply(projectId, (p) => updateBroll(p, idea.id, { mediaId, url: job.url, remoteId: job.id }));
     } catch (err) {
       failures.push(words(err));
-      host.apply(projectId, (p) => updateBroll(p, idea.id, { keep: false }));
+      if (err instanceof StudioError && err.code === 'SPEND_LIMIT') spent = err.message;
+      // It came back with nothing: turned on again, it's made from scratch instead of waited on forever.
+      host.apply(projectId, (p) => updateBroll(p, idea.id, { keep: false, ...(err instanceof JobFailed ? { remoteId: undefined, tries: (idea.tries ?? 0) + 1 } : {}) }));
     }
     finished += 1;
     if (alive()) host.apply(projectId, (p) => setJobProgress(p, finished / ideas.length, `Generating b-roll, ${finished} of ${ideas.length} back`));
   });
 
   if (!alive()) return;
-  if (ideas.length > 0 && failures.length === ideas.length) host.apply(projectId, (p) => failJob(p, `the b-roll did not render (${failures[0]}). Cutting without it.`));
-  else host.apply(projectId, (p) => finishJob(p));
+  if (ideas.length > 0 && failures.length === ideas.length) host.apply(projectId, (p) => failJob(p, spent ?? `the b-roll did not render (${failures[0]}). Cutting without it.`));
+  else host.apply(projectId, (p) => finishJob(spent ? addDirectorMessage(p, spent, { stage: 'broll' }) : p));
   if (host.project(projectId)?.fx.sfx) void runSfx(host, cfg, projectId, pollMs).catch(() => undefined);
 }
 
@@ -208,7 +214,8 @@ export async function runSfx(host: RunnerHost, cfg: ServerConfig, projectId: str
     sounding.add(key);
     host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxState: 'making' }));
     try {
-      let job = await startSfx(cfg, { videoUrl: idea.url!, prompt: idea.shot, durationSec: idea.durationSec });
+      const ask = { videoUrl: idea.url!, prompt: idea.shot, durationSec: idea.durationSec };
+      let job = await startOnce(() => startSfx(cfg, { ...ask, jobId: jobName(`${idea.id}:sound`, ask, idea.tries) }), still, pollMs);
       if (job.status !== 'ready') {
         const id = job.id;
         const done = await waitFor(() => sfxStatus(cfg, id), still, () => undefined, pollMs);
@@ -221,8 +228,8 @@ export async function runSfx(host: RunnerHost, cfg: ServerConfig, projectId: str
       if (!job.url) throw new Error('The sound came back empty.');
       const sfxMediaId = await saveMedia(await fetchRender(cfg, job.url), 'sound');
       host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxMediaId }));
-    } catch {
-      host.apply(projectId, (p) => setBrollSfx(p, idea.id, { sfxState: 'failed' }));
+    } catch (err) {
+      host.apply(projectId, (p) => setBrollSfx(err instanceof JobFailed ? updateBroll(p, idea.id, { tries: (idea.tries ?? 0) + 1 }) : p, idea.id, { sfxState: 'failed' }));
     } finally {
       sounding.delete(key);
     }

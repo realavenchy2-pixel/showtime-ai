@@ -90,7 +90,7 @@ describe('planning by talking', () => {
 
   it('never asks where while there is nowhere new to go, and never touches a locked plan', () => {
     const live = connectLive(fresh(), { model: 'x', maxFrames: 240, maxRefs: 1, resolutions: [1080], broll: [], references: false, director: true, switch: false, switchSoon: 'early January' });
-    expect(value(live, 'where')).toBe('Where you are');
+    expect(value(live, 'where')).toBe('Right here');
     const p = writePlan(live, { where: 'new', about: 'x' });
     expect(p.backgrounds).toBe('real');
     const seen = setScout(live, { spots: [{ name: 'Basement', what: 'Concrete' }, { name: 'Porch', what: 'Steps' }], pitch: '' });

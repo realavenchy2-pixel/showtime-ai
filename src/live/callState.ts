@@ -20,8 +20,8 @@ export interface CallClip {
   seconds: number;
   /** A frame from it. */
   thumb?: string;
-  /** Writes the last `seconds` as a video file. */
-  render: (seconds: number) => Promise<{ blob: Blob; extension: 'mp4' | 'webm' }>;
+  /** Writes the last `seconds` as a video file. It opens on a whole picture, so it can run a little longer than asked. */
+  render: (seconds: number) => Promise<{ blob: Blob; extension: 'mp4' | 'webm'; seconds: number }>;
 }
 
 export interface CallState {
@@ -38,8 +38,12 @@ export interface CallState {
   hearing: boolean;
   /** The director heard them and hasn't answered yet. */
   thinking: boolean;
-  /** The artist's mic is off. */
+  /** The artist's mic is off, until they turn it on or hold the button to talk. */
   muted: boolean;
+  /** It was turned off for them: the room kept cutting the director off. */
+  loud: boolean;
+  /** They're holding the button: the mic's on for as long as they do. */
+  holding: boolean;
   /** What's being said right now, a few words at a time. */
   caption?: { from: 'user' | 'director'; text: string };
   /** The artist's own camera, for the corner of the call. */
@@ -54,6 +58,10 @@ export interface CallState {
   typing: boolean;
   /** No microphone, or it's not allowed: the call runs on typing. */
   noMic: boolean;
+  /** The browser is asking if it can use the camera and mic, and nobody has answered it yet. */
+  asking: boolean;
+  /** The browser won't play the director's voice until the artist taps something. */
+  tapForSound: boolean;
   /** The director's face. Web only. */
   video?: MediaStream;
   /** When the call went live, and when its time is up. */
@@ -81,6 +89,8 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   hearing: false,
   thinking: false,
   muted: false,
+  loud: false,
+  holding: false,
   caption: undefined,
   me: undefined,
   camera: false,
@@ -88,6 +98,8 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   big: 'director',
   typing: false,
   noMic: false,
+  asking: false,
+  tapForSound: false,
   video: undefined,
   since: undefined,
   until: undefined,

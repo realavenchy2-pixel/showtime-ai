@@ -1,10 +1,14 @@
+import { cameraLook, LUT_SIZE, lutTable } from '@/engine/cameraLooks';
 import type { Grade } from '@/engine/fx';
-import type { FxCue, FxEffectId, LyricLine, TakeAngle } from '@/engine/types';
+import type { CameraLookId, FxCue, FxEffectId, LyricLine, TakeAngle } from '@/engine/types';
 
 import { nextSource, segmentAt, type CompSegment, type Composition } from './composition';
 
-// Draws the video: the right footage for the moment, the look's color, and every effect on the beat.
+// Draws the video: the right footage for the moment, the camera look's own LUT, and every effect on the beat.
 // One WebGL pass per frame, so the preview and the export are the same pixels.
+
+/** The LUT's slices are laid out in a square this many wide: every graphics chip can read that. */
+const LUT_GRID = 6;
 
 const VERT = `
 attribute vec2 aPos;
@@ -15,7 +19,11 @@ void main() {
 }`;
 
 const FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying vec2 vUv;
 uniform sampler2D uSrc;
 uniform sampler2D uOverlay;
@@ -37,15 +45,59 @@ uniform float uCrush;
 uniform float uGrain;
 uniform float uVignette;
 uniform float uLetterbox;
+uniform sampler2D uLut;
+uniform float uLutOn;
+uniform float uHalation;
+uniform vec2 uSize;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// One slice of the look's table: red across, green down, blue picks the slice.
+vec3 slice(vec3 c, float b) {
+  vec2 cell = vec2(mod(b, ${LUT_GRID}.0), floor(b / ${LUT_GRID}.0));
+  return texture2D(uLut, (cell * ${LUT_SIZE}.0 + 0.5 + c.rg * ${LUT_SIZE - 1}.0) / ${LUT_GRID * LUT_SIZE}.0).rgb;
+}
+
+vec3 look(vec3 c) {
+  c = clamp(c, 0.0, 1.0);
+  float b = c.b * ${LUT_SIZE - 1}.0;
+  float lo = min(floor(b), ${LUT_SIZE - 2}.0);
+  return mix(slice(c, lo), slice(c, lo + 1.0), b - lo);
+}
+
+// Film grain is made of clumps, not pixels, and shows most in the middle grays.
+float clump(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
 vec3 src(vec2 uv) {
   vec2 c = (uv - 0.5) / uZoom + uShake;
   c = c * uCover + 0.5;
   return texture2D(uSrc, clamp(c, 0.001, 0.999)).rgb;
+}
+
+// The part of a color that's bright enough to go through the film and bounce back.
+vec3 hot(vec3 c) {
+  return c * smoothstep(0.8, 1.0, max(c.r, max(c.g, c.b)));
+}
+
+// Halation: a soft warm ring on the dark side of lamps, signs and headlights. What the light spreads over
+// counts only past what's there already, so a white wall stays white.
+vec3 halo(vec2 uv, float seed) {
+  vec3 sum = vec3(0.0);
+  float spin = hash(uv * 311.0 + seed) * 6.2832;
+  for (int i = 0; i < 14; i++) {
+    float n = float(i);
+    float r = sqrt((n + 0.5) / 14.0) * 0.024;
+    float a = n * 2.39996 + spin;
+    sum += hot(src(uv + vec2(cos(a) * uSize.y / uSize.x, sin(a)) * r));
+  }
+  return max(vec3(0.0), sum / 14.0 - hot(src(uv)));
 }
 
 void main() {
@@ -77,9 +129,22 @@ void main() {
   col = (col - 0.5) * (0.6 + uContrast * 0.8) + 0.5;
   col = (col - uCrush * 0.09) / (1.0 - uCrush * 0.09);
 
+  // The camera look: the light spreads first, the way it does in film, then the color.
+  if (uHalation > 0.0 && uHasSrc > 0.5) col += halo(uv, frame) * vec3(1.0, 0.36, 0.12) * uHalation;
+  if (uLutOn > 0.5) col = look(col);
+
   if (uVhs > 0.0) col *= 1.0 - 0.1 * uVhs * step(0.5, fract(vUv.y * 160.0));
   col *= 1.0 - uVignette * smoothstep(0.3, 0.9, distance(vUv, vec2(0.5)));
-  col += (hash(vUv * vec2(913.0, 677.0) + frame) - 0.5) * 0.18 * (uGrain + uVhs * 0.5);
+  if (uGrain > 0.0) {
+    // As fine as film scanned for a phone or a TV, whatever size this is drawn at.
+    vec2 p = vUv * uSize / max(1.0, min(uSize.x, uSize.y) / 720.0) + frame * vec2(17.0, 31.0);
+    float mid = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+    float g = (clump(p * 0.9) + clump(p * 1.7 + 5.0) - 1.0) * (0.28 + 2.8 * mid * (1.0 - mid));
+    col += g * 0.16 * uGrain;
+  }
+  if (uVhs > 0.0) col += (hash(vUv * vec2(913.0, 677.0) + frame) - 0.5) * 0.09 * uVhs;
+  // Under a step of brightness: it keeps skies and dark walls from showing bands.
+  col += (hash(vUv * 719.0 + frame) - 0.5) / 255.0;
 
   if (uOverlayOn > 0.5) {
     vec4 o = texture2D(uOverlay, vUv);
@@ -93,6 +158,7 @@ void main() {
 const UNIFORMS = [
   'uSrc', 'uOverlay', 'uCover', 'uHasSrc', 'uOverlayOn', 'uTime', 'uZoom', 'uShake', 'uRgb', 'uGlitch', 'uVhs', 'uFlash',
   'uTemp', 'uTint', 'uContrast', 'uSat', 'uCrush', 'uGrain', 'uVignette', 'uLetterbox',
+  'uLut', 'uLutOn', 'uHalation', 'uSize',
 ] as const;
 
 type Uniform = (typeof UNIFORMS)[number];
@@ -129,6 +195,9 @@ export class Compositor {
   private loc = {} as Record<Uniform, WebGLUniformLocation | null>;
   private srcTex: WebGLTexture;
   private overlayTex: WebGLTexture;
+  private lutTex: WebGLTexture;
+  /** The look that's in the LUT texture right now. */
+  private lutOf?: CameraLookId;
   private comp?: Composition;
   private videos = new Map<string, HTMLVideoElement>();
   private urls = new Map<string, string>();
@@ -163,8 +232,10 @@ export class Compositor {
     for (const name of UNIFORMS) this.loc[name] = gl.getUniformLocation(program, name);
     this.srcTex = this.texture(0);
     this.overlayTex = this.texture(1);
+    this.lutTex = this.texture(2);
     gl.uniform1i(this.loc.uSrc, 0);
     gl.uniform1i(this.loc.uOverlay, 1);
+    gl.uniform1i(this.loc.uLut, 2);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
     this.standIn.width = 640;
     this.standIn.height = 360;
@@ -181,6 +252,30 @@ export class Compositor {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
     return tex;
+  }
+
+  /** Puts a look's table in the texture, one slice next to the other. */
+  private loadLut(id: CameraLookId): void {
+    if (this.lutOf === id) return;
+    this.lutOf = id;
+    const n = LUT_SIZE;
+    const side = LUT_GRID * n;
+    const table = lutTable(id);
+    const pixels = new Uint8Array(side * side * 4);
+    for (let b = 0; b < n; b++)
+      for (let g = 0; g < n; g++)
+        for (let r = 0; r < n; r++) {
+          const from = (b * n * n + g * n + r) * 3;
+          const to = ((Math.floor(b / LUT_GRID) * n + g) * side + (b % LUT_GRID) * n + r) * 4;
+          pixels.set([table[from], table[from + 1], table[from + 2], 255], to);
+        }
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+    // The first row is the first row here: a picture is the one that comes in upside down.
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
   }
 
   /** `urls` maps a source id to something a <video> can play. Sources without one are drawn as stand-ins. */
@@ -211,6 +306,7 @@ export class Compositor {
       this.videos.set(src.id, video);
     }
     this.overlayKey = '';
+    if (comp.look) this.loadLut(comp.look);
   }
 
   resize(width: number, height: number): void {
@@ -344,6 +440,9 @@ export class Compositor {
     gl.uniform1f(this.loc.uCrush, grade.crush);
     gl.uniform1f(this.loc.uGrain, grade.grain);
     gl.uniform1f(this.loc.uVignette, grade.vignette);
+    gl.uniform1f(this.loc.uLutOn, comp.look ? 1 : 0);
+    gl.uniform1f(this.loc.uHalation, comp.look ? cameraLook(comp.look).halation : 0);
+    gl.uniform2f(this.loc.uSize, this.canvas.width, this.canvas.height);
     gl.uniform1f(this.loc.uLetterbox, comp.letterbox ? (1 - (16 / 9) / 2.39) / 2 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

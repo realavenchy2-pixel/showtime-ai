@@ -5,7 +5,7 @@ import { Pause, Play } from '@/components/icons';
 import { videoRange } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { songPeaks, songUrl } from '@/media/audio.web';
-import { aspectOf, buildComposition, previewFormat } from '@/media/composition';
+import { aspectOf, buildComposition, previewFormat, samePicture, type Picture } from '@/media/composition';
 import { Player, type PlayerState } from '@/media/player.web';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -24,13 +24,10 @@ export function PlayerView({ project, effects, soloTakeId, format, label, cue, m
   const [peaks, setPeaks] = useState<number[] | undefined>(project.song?.peaks);
   const [failed, setFailed] = useState(false);
 
-  // Shot progress changes five times a second while the switch runs; only what's back matters here.
-  const shotsKey = project.shots.map((s) => `${s.status[0]}${s.renderUrl ? 1 : 0}`).join('');
-  const composition = useMemo(
-    () => buildComposition(project, { effects, soloTakeId, format }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [project.song, project.takes, project.clips, project.cut.segments, shotsKey, project.looks, project.broll.ideas, project.fx, project.final.builds, project.formats, effects, soloTakeId, format],
-  );
+  // Drawn again when something in it changes, not every time the project does.
+  const [picture, setPicture] = useState<Picture>(project);
+  if (picture !== project && !samePicture(picture, project)) setPicture(project);
+  const composition = useMemo(() => buildComposition(picture, { effects, soloTakeId, format }), [picture, effects, soloTakeId, format]);
   const song = project.song;
 
   useEffect(() => {

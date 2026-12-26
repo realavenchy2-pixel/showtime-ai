@@ -524,9 +524,12 @@ describe('Switch preview', () => {
 
   it('puts the artist into the background with the image model, both images sent', async () => {
     const fetch = fakeFetch({ 'POST generativelanguage.googleapis.com/v1beta/interactions': { steps: [{ content: [{ type: 'image', data: 'QUJD', mime_type: 'image/png' }] }] } });
-    const app = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door' }, { fetch });
-    const caps = await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json();
-    expect(caps.preview).toBe(true);
+    const closed = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door' }, { fetch });
+    const can = async (app) => (await (await app(new Request('https://studio.test/v1/capabilities', { headers: { 'x-showtime-key': 'door' } }))).json()).preview;
+    // Nothing to preview until there's a switch.
+    expect(await can(closed)).toBe(false);
+    const app = createApp({ GEMINI_API_KEY: 'g', SHOWTIME_APP_KEY: 'door', SWITCH: 'on', BEEBLE_API_KEY: 'bk' }, { fetch });
+    expect(await can(app)).toBe(true);
     const res = await app(new Request('https://studio.test/v1/preview', { method: 'POST', headers: { 'x-showtime-key': 'door', 'content-type': 'application/json' }, body: JSON.stringify({ person, place, aspect: '16:9' }) }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ dataUrl: 'data:image/png;base64,QUJD' });

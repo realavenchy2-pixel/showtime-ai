@@ -1,9 +1,11 @@
 import { Asset } from 'expo-asset';
 
 import type { MediaKind } from './types';
+import { markUnsaved, settleUnsaved, useUnsaved } from './unsaved';
 
-// Where footage and songs live in the browser: IndexedDB, so takes survive a reload.
-// If the browser refuses storage (private windows), media stays in memory for the session.
+// Where footage and songs live in the browser: IndexedDB, so takes survive a reload. If the browser
+// won't store something (it's full, or a private window), it stays in memory and the artist is told it's
+// only in this tab (unsaved.ts). "Saved" always means it's really on the device.
 
 const DB_NAME = 'showtime-media';
 const STORE = 'blobs';
@@ -13,48 +15,100 @@ const urls = new Map<string, string>();
 let dbPromise: Promise<IDBDatabase | null> | undefined;
 
 function db(): Promise<IDBDatabase | null> {
-  dbPromise ??= new Promise((resolve) => {
+  dbPromise ??= new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        // Phones close it when the page has been in the back for a while: the next use opens it again.
+        req.result.onclose = () => (dbPromise = undefined);
+        resolve(req.result);
+      };
       req.onerror = () => resolve(null);
       req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
+  }).then((d) => {
+    if (!d) dbPromise = undefined;
+    return d;
   });
   return dbPromise;
 }
 
-function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T | undefined> {
-  return db().then(
-    (d) =>
-      new Promise<T | undefined>((resolve) => {
-        if (!d) return resolve(undefined);
-        try {
-          const req = run(d.transaction(STORE, mode).objectStore(STORE));
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(undefined);
-        } catch {
-          resolve(undefined);
-        }
-      }),
-  );
+/** Runs one transaction, opening the storage again if the connection turned out to be dead. */
+async function tx<T>(run: (d: IDBDatabase, done: (value: T) => void) => void, otherwise: T): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const d = await db();
+    if (!d) return otherwise;
+    try {
+      return await new Promise<T>((resolve) => run(d, resolve));
+    } catch {
+      dbPromise = undefined;
+    }
+  }
+  return otherwise;
 }
+
+const read = <T>(id: string): Promise<T | undefined> =>
+  tx<T | undefined>((d, done) => {
+    const req = d.transaction(STORE, 'readonly').objectStore(STORE).get(id) as IDBRequest<T | undefined>;
+    req.onsuccess = () => done(req.result);
+    req.onerror = () => done(undefined);
+  }, undefined);
+
+/**
+ * Writes, and says whether it's on disk. A request can succeed and the whole transaction still be thrown
+ * out when the storage is full, so only the transaction finishing counts.
+ */
+const write = (run: (store: IDBObjectStore) => void): Promise<boolean> =>
+  tx<boolean>((d, done) => {
+    const t = d.transaction(STORE, 'readwrite', { durability: 'strict' });
+    t.oncomplete = () => done(true);
+    t.onabort = () => done(false);
+    run(t.objectStore(STORE));
+  }, false);
+
+let asked = false;
+/** Asks the browser not to clear this out by itself when space runs low. Firefox would stop and ask the artist, so not there. */
+function askToKeep(): void {
+  if (asked || typeof navigator === 'undefined' || /Firefox/i.test(navigator.userAgent ?? '')) return;
+  asked = true;
+  void navigator.storage?.persist?.().catch(() => false);
+}
+
+/** Leaving would lose it, so the browser checks with them first. Only while something's at stake. */
+const holdOn = (e: Event) => e.preventDefault();
+useUnsaved.subscribe((s) => {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  window.removeEventListener('beforeunload', holdOn);
+  if (s.items.length) window.addEventListener('beforeunload', holdOn);
+});
 
 export async function saveMedia(source: Blob | string, kind: MediaKind): Promise<string> {
   const blob = typeof source === 'string' ? await (await fetch(source)).blob() : source;
   const id = `${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   memory.set(id, blob);
-  const stored = await tx('readwrite', (s) => s.put(blob, id));
+  askToKeep();
   // Once it is safely on disk, the in-memory copy only costs RAM.
-  if (stored !== undefined) memory.delete(id);
+  if (await write((s) => s.put(blob, id))) memory.delete(id);
+  else markUnsaved(id, kind);
   return id;
 }
 
+/** Another go at storing everything that's only in this tab. Returns how many still are. */
+export async function storeAgain(): Promise<number> {
+  for (const { id } of useUnsaved.getState().items) {
+    const blob = memory.get(id);
+    if (blob && !(await write((s) => s.put(blob, id)))) continue;
+    memory.delete(id);
+    settleUnsaved(id);
+  }
+  return useUnsaved.getState().items.length;
+}
+
 export async function mediaBlob(id: string): Promise<Blob | undefined> {
-  return memory.get(id) ?? (await tx<Blob>('readonly', (s) => s.get(id)));
+  return memory.get(id) ?? (await read<Blob>(id));
 }
 
 /** A URL a <video> or <audio> element can play. Cached, so the same id always gives the same URL. */
@@ -78,7 +132,8 @@ export async function removeMedia(id: string): Promise<void> {
   const url = urls.get(id);
   if (url) URL.revokeObjectURL(url);
   urls.delete(id);
-  await tx('readwrite', (s) => s.delete(id));
+  settleUnsaved(id);
+  await write((s) => s.delete(id));
 }
 
 const DEMO_AUDIO: Record<string, number> = {
@@ -92,16 +147,20 @@ export function demoAudioUrl(trackId: string): string | undefined {
   return mod ? Asset.fromModule(mod).uri : undefined;
 }
 
-/** Hands a finished file to the artist: the share sheet on phones, a download everywhere else. */
-export async function saveToDevice(blob: Blob, filename: string): Promise<'shared' | 'downloaded'> {
+/**
+ * Hands a finished file to the artist: the share sheet on phones, a download everywhere else. Closing the
+ * sheet is a no, so nothing downloads behind their back.
+ */
+export async function saveToDevice(blob: Blob, filename: string): Promise<'shared' | 'downloaded' | 'cancelled'> {
   const file = new File([blob], filename, { type: blob.type });
   const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
   if (nav.canShare?.({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
     try {
       await nav.share({ files: [file], title: filename });
       return 'shared';
-    } catch {
-      // Closed the sheet, or sharing files is blocked: fall through to a download.
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return 'cancelled';
+      // Sharing files is blocked here: it downloads instead.
     }
   }
   const url = URL.createObjectURL(blob);

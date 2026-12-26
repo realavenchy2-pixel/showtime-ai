@@ -50,7 +50,7 @@ export function CallWrap() {
   const [chosen, setChosen] = useState<string>();
   const clip = s.clips.find((c) => c.id === chosen) ?? s.clips[0];
   const next = nextFromCall(project);
-  const callBack = (variant: 'primary' | 'quiet') => <Button label={`Call ${name} back`} variant={variant} onPress={() => void startCall({ projectId: s.projectId, castId: s.castId })} />;
+  const callBack = (variant: 'primary' | 'quiet') => <Button label={`Call ${name} back`} variant={variant} onPress={() => void startCall({ projectId: s.projectId, castId: s.castId, muted: s.muted, loud: s.loud, typing: s.typing })} />;
   const note = s.projectId || s.end !== 'hangup' ? why(s.end, name) : 'Bring your song and they plan the whole video with you.';
 
   return (
@@ -108,7 +108,7 @@ export function CallWrap() {
   );
 }
 
-const LENGTHS = [15, 30, 60, 90];
+const LENGTHS = [15, 30, 60];
 
 /** One kept moment: how much of it, a look at it, and out to wherever it's posted. */
 function Clip({ clip, name }: { clip: CallClip; name: string }) {
@@ -125,7 +125,7 @@ function Clip({ clip, name }: { clip: CallClip; name: string }) {
         if (!live) return;
         url = URL.createObjectURL(out.blob);
         setFailed(false);
-        setMade({ seconds, url, ...out });
+        setMade({ ...out, seconds, url });
       },
       () => live && setFailed(true),
     );
@@ -138,8 +138,9 @@ function Clip({ clip, name }: { clip: CallClip; name: string }) {
   const ready = made?.seconds === seconds ? made : undefined;
   const save = async () => {
     if (!ready) return;
-    haptic.success();
     const how = await saveToDevice(ready.blob, `me-and-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'my-director'}.${ready.extension}`);
+    if (how === 'cancelled') return;
+    haptic.success();
     showToast(how === 'shared' ? 'Sent' : 'Clip saved');
   };
 

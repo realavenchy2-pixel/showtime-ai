@@ -1,5 +1,3 @@
-import { router } from 'expo-router';
-
 import { showToast } from '@/components/Toast';
 import { suggestedLength } from '@/engine/actions';
 import { priceLine } from '@/engine/pricing';
@@ -9,6 +7,7 @@ import { shortOfCredits } from '@/live/account';
 import { lockPlan, useServer } from '@/live/session';
 
 import { haptic } from './haptics';
+import { openPaywall } from './paying';
 
 /**
  * Locks the plan from everything the artist said, typed or out loud: the vision or idea, what the song
@@ -22,7 +21,7 @@ export function lockPlanNow(projectId: string, opts: { spoken?: boolean } = {}):
   // A live video takes its credit when its paid work starts: check there's one before locking.
   if (shortOfCredits(p)) {
     showToast(`${priceLine(p)}. Get credits to lock the plan.`);
-    router.push('/paywall');
+    openPaywall({ back: `/project/${projectId}`, doing: 'plan' });
     return false;
   }
   haptic.confirm();

@@ -1,18 +1,22 @@
 import { router } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { useEffect } from 'react';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Check, Monitor, Smartphone } from '@/components/icons';
-import { exportCost, formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
+import { formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
-import { videoCredits } from '@/engine/pricing';
+import { renameVersion } from '@/engine/edits';
+import { exportTotal, exportWords } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
-import { latestVersion } from '@/engine/versions';
-import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscalesOnServer } from '@/lib/exportRun';
-import { useOwner, useVideoQuote } from '@/live/account';
+import { latestVersion, versionTitle } from '@/engine/versions';
+import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
+import { useExportPrice, useOwner } from '@/live/account';
+import { showPrice } from '@/live/prices';
 import { useUpscaleLooks } from '@/live/session';
 import { haptic } from '@/lib/haptics';
+import { openPaywall } from '@/lib/paying';
 import { canExport, prepareExportAudio } from '@/media/exporter';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -22,8 +26,10 @@ import { PlayerView } from '../player/PlayerView';
 import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
+import { TitleField } from '../TitleField';
+import { ShootEdits } from './ShootEdits';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
-import { latestTitle, TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
+import { TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
 
 const FORMATS: { id: Format; title: string; detail: string }[] = [
   { id: '16:9', title: 'YouTube', detail: 'Wide, 16:9' },
@@ -36,7 +42,7 @@ const FORMATS: { id: Format; title: string; detail: string }[] = [
 export function ExportStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const credits = useApp((s) => s.credits);
-  const plan = useApp((s) => s.plan);
+  const { height } = useWindowDimensions();
   const status = stageStatus(project, 'export');
   const state = project.exportState;
   const working = project.job?.stage === 'export';
@@ -47,21 +53,18 @@ export function ExportStage({ project }: { project: Project }) {
   const blocked = (resolution: Resolution) => onDevice && upscalesOnServer(resolution) && !canUpscale;
   const upscaling = onDevice && upscalesOnServer(state.resolution) && canUpscale;
   const phoneSize = deviceExportSize() < 1920;
-  // The studio's ledger prices a signed-in artist's video; the demo counts on this device. Sizes
-  // and max detail are priced the same way in both.
-  const quote = useVideoQuote(project);
   const owner = useOwner();
-  const extras = owner ? 0 : exportCost({ ...project, creditsPaid: videoCredits(project) }, plan);
-  const cost = quote ? quote.due + extras : exportCost(project, plan);
-  // What each size adds on top of the base price, for this video on this plan.
-  // Max detail is priced on its own chip, so sizes are priced with the clean upscale.
-  const extraAt = (resolution: Resolution) =>
-    owner ? 0 : exportCost({ ...project, exportState: { ...state, resolution, upscaler: 'clean' } }, plan) - exportCost({ ...project, exportState: { ...state, resolution: '1080p' } }, plan);
+  const latest = latestVersion(project);
+  // One price, all of it, for the button, the line above it and what the director says.
+  const price = useExportPrice(project, upscaling ? { factor: upscaleFactor(state.resolution), look: state.upscaler ?? 'clean' } : undefined);
+  const words = price.price && exportWords(price.price, { version: latest ? latest.n + 1 : 1, picked: `${state.resolution}${state.upscaler === 'detail' ? ' with max detail' : ''}` });
+  const due = price.price ? exportTotal(price.price) : undefined;
+  const note = words?.note;
+  useEffect(() => showPrice(project.id, price.price, note));
+  // What a bigger size, and max detail on top of it, add for this video on this plan.
+  const { size: sizeExtra, detail: detailExtra } = price.sizes;
   const plusCredits = (n: number) => `+${formatCredits(n)}`;
-  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Needs the studio server' : extraAt(resolution) > 0 ? plusCredits(extraAt(resolution)) : 'Included');
-  // What max detail adds over the clean upscale, at the size picked.
-  const detailExtra =
-    owner ? 0 : exportCost({ ...project, exportState: { ...state, upscaler: 'detail' } }, plan) - exportCost({ ...project, exportState: { ...state, upscaler: 'clean' } }, plan);
+  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Needs the studio server' : sizeExtra > 0 ? plusCredits(sizeExtra) : 'Included');
   const editable = !state.done && !project.job && project.final.locked;
 
   const shotFor = project.formats[0];
@@ -74,26 +77,28 @@ export function ExportStage({ project }: { project: Project }) {
   };
 
   const start = async () => {
+    // Short for the size they picked: say so now, not after minutes of rendering.
+    if (due && due > credits) return openPaywall({ back: `/project/${project.id}/export`, doing: 'export' });
     // Before anything waits: wake the song's player while this is still the tap.
     const audio = onDevice ? prepareExportAudio(project.song) : undefined;
     const outcome = await runExport(project.id, audio);
-    if (outcome === 'needCredits') router.push('/paywall');
+    if (outcome === 'needCredits') openPaywall({ back: `/project/${project.id}/export`, doing: 'export' });
     if (outcome === 'needServer') router.push('/account');
     if (outcome === 'done') haptic.success();
   };
 
-  const latest = latestVersion(project);
-  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : cost === 0 ? 'Export' : `Export, ${formatCredits(cost)}`;
+  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : (words?.button ?? (price.state === 'failed' ? 'Check the price again' : 'Checking the price'));
   // Crop, exact size, length and price together, right above the button.
   const main = state.formats[0];
   const dims = main ? deliveredDimensions(main, state.resolution) : undefined;
   const range = project.range ?? { start: 0, end: project.song?.durationSec ?? 0 };
-  const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)} · ${cost === 0 ? 'nothing due' : `${formatCredits(cost)} due`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
-  const paidLine = quote?.free ? 'Your first video is on us.' : quote && quote.paid > 0 && quote.due === 0 ? 'This video is paid for.' : '';
+  const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)}${owner || !words ? '' : ` · ${words.due}`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
   // The balance only matters when something's due.
   const priceNote = owner
     ? 'Your studio: nothing is charged.'
-    : [paidLine, cost > 0 ? `You have ${formatCredits(credits)}.` : '', latest && cost === 0 ? 'Touch-ups are free.' : ''].filter(Boolean).join(' ');
+    : price.state === 'failed'
+      ? "The studio didn't answer, so the price isn't in yet. Nothing was charged."
+      : [note, due ? `You have ${formatCredits(credits)}.` : ''].filter(Boolean).join(' ');
 
   return (
     <StageScreen
@@ -112,7 +117,12 @@ export function ExportStage({ project }: { project: Project }) {
             <T v="caption" c="chalk" style={styles.center}>
               {summaryLine}
             </T>
-            <Button label={exportLabel} disabled={state.formats.length === 0 || blocked(state.resolution)} onPress={() => void start()} />
+            <Button
+              label={exportLabel}
+              busy={price.state === 'checking'}
+              disabled={state.formats.length === 0 || blocked(state.resolution)}
+              onPress={price.state === 'failed' ? price.again : () => void start()}
+            />
             <T v="caption" c="ash" style={styles.center}>
               {blocked(state.resolution)
                 ? `${state.resolution} is upscaled on the studio server. Connect it under Account, or pick 1080p.`
@@ -121,16 +131,18 @@ export function ExportStage({ project }: { project: Project }) {
           </>
         )
       }>
-      <PlayerView project={project} effects label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
+      <PlayerView project={project} effects maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
 
       {state.done ? (
         <>
           {latest ? (
             <View style={stageStyles.block}>
-              <SectionTitle detail={latest.changes.length ? latest.changes.join('. ') : 'Tap one to save it or send it straight to an app.'}>{latestTitle(latest)}</SectionTitle>
+              <SectionTitle detail={latest.changes.length ? latest.changes.join('. ') : 'Tap one to save it or send it straight to an app.'}>Your video</SectionTitle>
+              <TitleField value={versionTitle(latest)} onChange={(title) => apply(project.id, (p) => renameVersion(p, latest.id, title))} label="Title of this video" />
               <VersionFiles project={project} version={latest} />
             </View>
           ) : null}
+          <ShootEdits project={project} />
           {project.isSample ? null : <TouchUpCard project={project} />}
           <VersionsList project={project} skipLatest={!!latest} />
         </>
@@ -166,7 +178,7 @@ export function ExportStage({ project }: { project: Project }) {
 
           <View style={stageStyles.block}>
             <SectionTitle
-              detail={`${phoneSize ? 'This phone renders up to 720p.' : '720p and 1080p render here.'} ${canUpscale ? '1440p and 4K get upscaled after the render.' : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
+              detail={`${phoneSize ? 'This phone renders up to 720p.' : '720p and 1080p render here.'} ${canUpscale ? `1440p and 4K get upscaled after the render${owner ? '' : ': 1 credit covers 10 finished minutes, every shape and touch-up'}.` : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
               How sharp
             </SectionTitle>
             <Chips<Resolution>
@@ -185,7 +197,7 @@ export function ExportStage({ project }: { project: Project }) {
 
           {upscaling ? (
             <View style={stageStyles.block}>
-              <SectionTitle detail="The upscale runs after the render here. Both keep your timing and sound.">Upscaler</SectionTitle>
+              <SectionTitle detail={`The upscale runs after the render here. Both keep your timing and sound.${owner ? '' : ' Max detail takes its own credit, good for 3 finished minutes.'}`}>Upscaler</SectionTitle>
               <Chips<UpscaleLook>
                 label="Upscaler"
                 value={state.upscaler ?? 'clean'}

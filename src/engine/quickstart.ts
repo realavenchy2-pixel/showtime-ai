@@ -14,31 +14,34 @@ export const QUICK_SECONDS = 30;
 
 export type QuickWhere = 'real' | 'new';
 
-/** The part of the song a quick start uses: the strongest 30 seconds, or all of a shorter song. */
-export function quickPart(song: Song): { start: number; end: number } {
+/**
+ * The part of the song a quick start uses: 30 seconds from where the artist said (`from`), or the
+ * strongest 30, or all of a shorter song. What plays under the song is this same part, to the bar.
+ */
+export function quickPart(song: Song, from?: number): { start: number; end: number } {
   if (song.durationSec <= QUICK_SECONDS + 1) return { start: 0, end: song.durationSec };
-  return snippetRange(song, smartSnippetStart(song, QUICK_SECONDS), QUICK_SECONDS);
+  return snippetRange(song, from ?? smartSnippetStart(song, QUICK_SECONDS), QUICK_SECONDS);
 }
 
 /** What the director proposes before anything is made, for the card under the song. */
-export function quickPitch(song: Song): { start: number; end: number; scenes: number; line: string } {
-  const part = quickPart(song);
+export function quickPitch(song: Song, from?: number): { start: number; end: number; scenes: number; line: string } {
+  const part = quickPart(song, from);
   const scenes = scenesFor(song, part).filter((s) => s.scene).length;
   const seconds = Math.round(part.end - part.start);
   const whole = part.start < 0.05 && part.end > song.durationSec - 0.05;
-  const where = whole ? 'the whole song' : `${formatTime(part.start)} to ${formatTime(part.end)}, the strongest part`;
+  const where = whole ? 'the whole song' : `${formatTime(part.start)} to ${formatTime(part.end)}, ${from === undefined ? 'the strongest part' : 'the part you picked'}`;
   const line = `A ${seconds}-second video from ${where}, in ${scenes} ${scenes === 1 ? 'scene' : 'scenes'}. I plan every shot and guide you through each one.`;
   return { ...part, scenes, line };
 }
 
 /** Everything the plan asks, answered the way the director would. Open until the plan locks. */
-export function quickSetup(p: Project, where: QuickWhere): Project {
+export function quickSetup(p: Project, where: QuickWhere, from?: number): Project {
   if (p.planApproved || p.job || !p.song) return p;
   let next = setFormat(p, { mode: 'music' });
   // Pro music video is the default, so say it out loud: the plan's first question is answered.
   next = { ...next, format: next.format ?? { mode: 'music' } };
   next = setBackgrounds(next, where);
-  next = pickPart(next, 'snippet', quickPart(p.song));
+  next = pickPart(next, 'snippet', quickPart(p.song, from));
   return { ...next, quickStart: where };
 }
 
@@ -52,5 +55,7 @@ export function quickBrief(p: Project): string {
     p.backgrounds === 'real'
       ? 'Shot where I am: pick real, everyday spots that look good on camera and give each scene a different one.'
       : 'Put me somewhere new: give each scene its own world.';
-  return [`Plan it for me from the song: a ${QUICK_SECONDS}-second music video from the strongest part.`, where, said].filter(Boolean).join(' ').slice(0, 3000);
+  const theirs = !!p.song && !!p.range && Math.abs(p.range.start - quickPart(p.song).start) > 0.05;
+  const part = theirs ? `the part I picked, ${formatTime(p.range!.start)} to ${formatTime(p.range!.end)}` : 'the strongest part';
+  return [`Plan it for me from the song: a ${QUICK_SECONDS}-second music video from ${part}.`, where, said].filter(Boolean).join(' ').slice(0, 3000);
 }

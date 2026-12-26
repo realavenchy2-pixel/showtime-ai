@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { buildEdit, lockEdit, setCopiedFx, setFxIntensity, setFxPack, setSfx, toggleEffect } from '@/engine/actions';
 import { cutawayWindows } from '@/engine/broll';
-import { switchOpens } from '@/engine/production';
+import { setCameraLook, switchOpens } from '@/engine/production';
 import { canMakeSfx, makeSoundEffects } from '@/live/session';
 import { copyFxFromVideo } from '@/media/copyFx';
 import { Upload } from '@/components/icons';
@@ -15,6 +15,7 @@ import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
 import { Button } from '../Button';
+import { CameraLookPicker } from '../camera/CameraLookPicker';
 import { Chips } from '../Chips';
 import { PlayerView } from '../player/PlayerView';
 import { Press } from '../Press';
@@ -77,6 +78,14 @@ export function EditStage({ project }: { project: Project }) {
           Every change below shows up in the player right away. Hits land on the beat grid of your song.
         </T>
       ) : null}
+
+      {/* Every camera on their own footage: it was saved untouched, so this is as open as before the shoot. */}
+      {locked ? null : (
+        <View style={stageStyles.block}>
+          <SectionTitle detail="Turn the dial and watch your own footage change. It was saved untouched, so any of them still works.">Your camera</SectionTitle>
+          <CameraLookPicker value={project.cameraLook} frame={project.takes.find((t) => t.thumb)?.thumb} onChange={(id) => apply(project.id, (p) => setCameraLook(p, id))} />
+        </View>
+      )}
 
       <View style={stageStyles.block}>
         <SectionTitle>Effects pack</SectionTitle>

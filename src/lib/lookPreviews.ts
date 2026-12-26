@@ -9,5 +9,7 @@ export const LOOK_PREVIEW: Record<CameraLookId, number> = {
   canon: require('../../assets/looks/canon.jpg'),
   pocket: require('../../assets/looks/pocket.jpg'),
   film500t: require('../../assets/looks/film500t.jpg'),
+  film250d: require('../../assets/looks/film250d.jpg'),
+  doublex: require('../../assets/looks/doublex.jpg'),
   natural: require('../../assets/looks/natural.jpg'),
 };

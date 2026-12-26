@@ -121,6 +121,18 @@ export function createStripe(cfg) {
     if (session.customer && !user.billing_ref) await accounts.setBillingRef(user.id, String(session.customer));
   }
 
+  /**
+   * A plan's first month, once per invoice. The plan's name goes on only with its credits: opening an old
+   * receipt after cancelling doesn't bring the plan back.
+   */
+  async function startPlan(user, item, invoice, customer) {
+    const it = ITEMS[item];
+    if (!it?.renews) return;
+    if ((await accounts.grant(user.id, `stripe:${invoice}`, it.credits, 'plan')) === undefined) return;
+    await accounts.setPlan(user.id, it.plan);
+    if (customer) await accounts.setBillingRef(user.id, String(typeof customer === 'string' ? customer : customer.id));
+  }
+
   return {
     /** A Stripe Checkout page for a plan or a pack. The app opens its URL. */
     async checkout(user, input, appUrl) {
@@ -148,11 +160,30 @@ export function createStripe(cfg) {
           },
         ],
         allow_promotion_codes: 'true',
-        success_url: `${appUrl}/paid?item=${encodeURIComponent(key)}`,
+        success_url: `${appUrl}/paid?item=${encodeURIComponent(key)}&session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${appUrl}/paywall`,
       });
       if (!made?.url) throw new ProviderError('Checkout didn’t open. Try again.', 502);
       return { url: made.url };
+    },
+
+    /**
+     * Back from Checkout: asks Stripe about that payment instead of trusting the address bar. `paid` is
+     * Stripe's word, `ready` is the credits being there. What they bought is granted here too if the
+     * webhook is slow; the ledger's ref is the same either way, so it's only ever granted once.
+     */
+    async returned(user, id) {
+      if (!/^cs_[A-Za-z0-9_]{4,200}$/.test(String(id ?? ''))) throw new ProviderError('That payment link is not right.', 400, 'BAD_SESSION');
+      const res = await doFetch(`${API}/checkout/sessions/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${cfg.secretKey}` } });
+      if (!res.ok && res.status !== 404) throw new ProviderError('Payments are not answering right now. Try again in a minute.', 502);
+      const made = res.ok ? await res.json() : undefined;
+      if (!made || made.metadata?.user_id !== user.id) throw new ProviderError('That payment isn’t on this account.', 404, 'NOT_YOURS');
+      const paid = made.payment_status === 'paid' || made.payment_status === 'no_payment_required';
+      const invoice = typeof made.invoice === 'string' ? made.invoice : made.invoice?.id;
+      if (paid) await grantPack(made);
+      if (paid && made.mode === 'subscription' && invoice) await startPlan(user, made.metadata.item, invoice, made.customer);
+      const ref = made.mode === 'payment' ? `stripe:${made.payment_intent ?? made.id}` : invoice ? `stripe:${invoice}` : undefined;
+      return { paid, ready: paid && !!ref && (await accounts.granted(ref)), user: await accounts.describe(await accounts.userBy('id', user.id)) };
     },
 
     /** The Stripe customer portal: cancel, change the card, see receipts. */

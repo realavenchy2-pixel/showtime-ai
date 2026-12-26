@@ -41,7 +41,7 @@ function round(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
-function span(p: Project): { start: number; end: number } {
+function span(p: Pick<Project, 'song' | 'range'>): { start: number; end: number } {
   const duration = p.song?.durationSec ?? 0;
   return p.range ?? { start: 0, end: duration };
 }
@@ -62,7 +62,7 @@ export interface CutawayWindow {
  * Where cutaways cover the performance. `planned`: every kept cutaway with a place, used to decide
  * what goes to the switch. `shown`: only cutaways with a clip to show, used by the edit.
  */
-export function cutawayWindows(p: Project, which: 'planned' | 'shown' = 'planned'): CutawayWindow[] {
+export function cutawayWindows(p: Pick<Project, 'song' | 'range' | 'skipped' | 'broll'>, which: 'planned' | 'shown' = 'planned'): CutawayWindow[] {
   if (p.skipped.includes('broll')) return [];
   const r = span(p);
   return p.broll.ideas
@@ -80,7 +80,7 @@ export interface PerformancePiece {
 }
 
 /** The performance on screen: every cut segment with a take, minus the cutaways. */
-export function performancePieces(p: Project, windows: CutawayWindow[]): PerformancePiece[] {
+export function performancePieces(p: Pick<Project, 'cut'>, windows: CutawayWindow[]): PerformancePiece[] {
   const out: PerformancePiece[] = [];
   for (const seg of p.cut.segments) {
     if (!seg.takeId) continue;

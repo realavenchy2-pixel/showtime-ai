@@ -8,6 +8,7 @@ import { frameOf } from '@/media/frames.web';
 import { mediaBlob, saveMedia } from '@/media/library';
 
 import { fetchRender, fillStatus, putFile, startFill, StudioError, upscaleUpload } from './client';
+import { jobName, startOnce } from './jobs';
 import { studioFor, useServer } from './session';
 import { uploadType } from './upscale';
 
@@ -93,13 +94,14 @@ export async function makeFill(projectId: string, fillId: string, audio?: Export
     const slot = await upscaleUpload(cfg, { filename: `change-${fill.id}.${rendered.extension}`, contentType });
     await putFile(cfg, slot.uploadUrl, rendered.blob, contentType);
     const mask = maskFor(fill.box, Math.max(64, Math.round(rendered.width / 2)), Math.max(64, Math.round(rendered.height / 2)));
-    let job = await startFill(cfg, { videoUrl: slot.fileUrl, mask, prompt: fill.prompt });
+    const making = () => !!get()?.fills?.some((f) => f.id === fillId && f.state === 'making');
+    let job = await startOnce(() => startFill(cfg, { videoUrl: slot.fileUrl, mask, prompt: fill.prompt, seconds: fill.end - fill.start, jobId: jobName(fill.id, slot.fileUrl) }), making);
     const began = Date.now();
     let misses = 0;
     while (job.status !== 'ready') {
       if (job.status === 'failed') return fail(job.error || 'the change failed');
       if (Date.now() - began > 20 * 60 * 1000) return fail('it took too long');
-      if (!get()?.fills?.some((f) => f.id === fillId && f.state === 'making')) return;
+      if (!making()) return;
       await wait(5000);
       try {
         job = await fillStatus(cfg, job.id);

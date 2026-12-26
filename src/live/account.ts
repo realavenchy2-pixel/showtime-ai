@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import { create } from 'zustand';
 
+import { exportCost } from '@/engine/actions';
 import { useApp } from '@/engine/store';
-import { isAsShot, switchedSeconds, videoCredits } from '@/engine/pricing';
-import type { Project } from '@/engine/types';
+import { finishedSeconds, isAsShot, sizeCredits, switchedSeconds, videoCredits, type ExportPrice, type SizePrice } from '@/engine/pricing';
+import type { Project, UpscaleLook } from '@/engine/types';
+
+import { keepWayBack, type WayBack } from '@/lib/paying';
 
 import {
   accountOptions,
@@ -12,6 +15,7 @@ import {
   emailSignIn,
   getMe,
   googleSignIn,
+  paymentStatus,
   quoteVideo,
   portalUrl,
   sameOriginServer,
@@ -33,6 +37,8 @@ import { connectServer, forProject, paidOnServer, useServer } from './session';
 interface AccountState {
   /** `unknown` until the server has answered once. */
   status: 'unknown' | 'none' | 'out' | 'in';
+  /** There's no studio behind this copy of the app, so buying is pretend. Not the same as a studio that didn't answer. */
+  demo?: boolean;
   options?: AccountOptions;
   user?: AccountUser;
 }
@@ -52,7 +58,7 @@ function mirror(user: AccountUser): void {
 export async function refreshAccount(): Promise<AccountUser | undefined> {
   const url = server();
   if (!url) {
-    useAccount.setState({ status: 'none' });
+    useAccount.setState({ status: 'none', demo: true });
     return undefined;
   }
   try {
@@ -60,7 +66,7 @@ export async function refreshAccount(): Promise<AccountUser | undefined> {
     // Kept before anything else can fail: a session that ran out has to land on signed out, not on the demo.
     useAccount.setState({ options });
     if (!options.accounts) {
-      useAccount.setState({ status: 'none', options });
+      useAccount.setState({ status: 'none', demo: true, options });
       return undefined;
     }
     const session = savedSession();
@@ -126,30 +132,23 @@ function open(url: string): void {
   else void Linking.openURL(url);
 }
 
-const BEFORE = 'showtime:before-pay';
-
-/** Opens Stripe Checkout for a plan or a credit pack. */
-export async function buy(item: BuyItem): Promise<void> {
+/** Opens Stripe Checkout for a plan or a credit pack. `way`: where they were, to land back on it after. */
+export async function buy(item: BuyItem, way: WayBack = {}): Promise<void> {
   const session = savedSession();
   if (!session) throw new StudioError('Sign in first.', 401, 'SIGN_IN');
   const { url } = await checkoutUrl({ url: need(), session }, item);
-  try {
-    // Checkout leaves the app: the page they come back to needs to know what "more" is.
-    sessionStorage.setItem(BEFORE, String(useAccount.getState().user?.credits ?? 0));
-  } catch {
-    // Without it the page they come back to goes by the first balance it reads.
-  }
+  keepWayBack(way);
   open(url);
 }
 
-/** The balance when they went to pay, on this tab. */
-export function balanceBeforePaying(): number | undefined {
-  try {
-    const raw = sessionStorage.getItem(BEFORE);
-    return raw === null ? undefined : Number(raw);
-  } catch {
-    return undefined;
-  }
+/** Asks the studio about a payment they just came back from. `ready`: its credits are on the account, and on every screen. */
+export async function checkPayment(id: string): Promise<{ paid: boolean; ready: boolean }> {
+  const session = savedSession();
+  if (!session) throw new StudioError('Sign in to see your payment.', 401, 'SIGN_IN');
+  const { paid, ready, user } = await paymentStatus({ url: need(), session }, id);
+  useAccount.setState((s) => ({ status: 'in', options: s.options, user }));
+  mirror(user);
+  return { paid, ready };
 }
 
 /** Opens the artist's Stripe billing page for their plan: cancel, change the card, see receipts. */
@@ -160,11 +159,14 @@ export async function manageBilling(): Promise<void> {
   open(url);
 }
 
-/** Payments are real here: the server takes them, so the paywall opens Stripe Checkout instead of the demo purchase. */
-export function paymentsLive(): boolean {
-  const s = useAccount.getState();
-  // The preview link keeps the demo's simulated purchases.
-  return !useApp.getState().preview && s.status !== 'none' && s.status !== 'unknown' && !!s.options?.payments;
+/**
+ * How buying works here. `live`: Stripe Checkout. `demo`: pretend, only in the preview link or a copy of
+ * the app with no studio. `closed`: the studio doesn't take payments yet. `asking`: it hasn't answered, so
+ * nothing can be bought, for real or pretend.
+ */
+export function useBuying(): 'live' | 'demo' | 'closed' | 'asking' {
+  const preview = useApp((s) => s.preview);
+  return useAccount((a) => (preview || a.demo ? 'demo' : a.options?.payments ? 'live' : a.options ? 'closed' : 'asking'));
 }
 
 /**
@@ -177,37 +179,65 @@ export function shortOfCredits(p: Project | undefined): boolean {
   if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return false;
   // The same price the server charges (pricing.ts): half shot where you are, or a credit a started
   // minute of switched footage. The first video shot where you are is free.
+  // Not told yet whether it's still there: the studio decides when the work starts, and says so if it isn't.
   const real = isAsShot(p);
-  if (real && a.user.freeVideo) return false;
+  if (real && a.user.freeVideo !== false) return false;
   return a.user.credits < videoCredits(p);
 }
 
+/** An export's price, once it's known. `checking` while the studio works it out; `failed` when it couldn't say. */
+export interface PriceNow {
+  price?: ExportPrice;
+  /** What a bigger size, and max detail on top, add to this export, whichever is picked. */
+  sizes: SizePrice;
+  state: 'ready' | 'checking' | 'failed';
+  /** Asks again. */
+  again: () => void;
+}
+
 /**
- * The studio's price for a signed-in artist's live video as it stands: what it has cost so far and
- * what's still due. Undefined for the demo and the owner's code, and until the server answers.
+ * What exporting this video costs right now. For a signed-in artist it's the studio's own number, from
+ * the ledger it charges by, and there's no number at all until it answers: a guess that turns out wrong
+ * is worse than a second's wait. The demo counts on this device, and the owner never pays.
  */
-export function useVideoQuote(p: Project | undefined): Quote | undefined {
-  const [quote, setQuote] = useState<Quote>();
-  const status = useServer((s) => s.status);
+export function useExportPrice(p: Project, upscale?: { factor: number; look: UpscaleLook }): PriceNow {
+  const owner = useOwner();
+  const plan = useApp((s) => s.plan);
   const credits = useApp((s) => s.credits);
-  const live = status === 'on' && paidOnServer(p);
-  const real = p ? isAsShot(p) : false;
-  const seconds = p ? Math.round(switchedSeconds(p)) : 0;
-  const id = p?.id;
+  const status = useServer((s) => s.status);
+  const live = !owner && status === 'on' && paidOnServer(p);
+  const real = isAsShot(p);
+  const seconds = Math.round(switchedSeconds(p));
+  const [tries, setTries] = useState(0);
+  const [answer, setAnswer] = useState<{ key: string; quote?: Quote }>();
+  const { factor, look } = upscale ?? {};
+  const finished = finishedSeconds(p);
+  // The price follows the video's shapes and length, the size picked and the balance, not every change to the project.
+  const key = `${p.id}:${real}:${seconds}:${finished}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
   useEffect(() => {
-    const cfg = live && p ? forProject(useServer.getState().config, p) : undefined;
+    const cfg = live ? forProject(useServer.getState().config, p) : undefined;
     if (!cfg) return;
     let on = true;
-    quoteVideo(cfg, { real, seconds })
-      .then((q) => on && setQuote(q))
-      .catch(() => on && setQuote(undefined));
+    quoteVideo(cfg, { real, seconds, factor, look, finished })
+      .then((quote) => on && setAnswer({ key, quote }))
+      .catch(() => on && setAnswer({ key }));
     return () => {
       on = false;
     };
-    // The quote follows the video's shape and the balance, not every change to the project.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, id, real, seconds, credits]);
-  return live ? quote : undefined;
+  }, [live, key]);
+  const again = () => setTries((n) => n + 1);
+  const sizes = owner ? { size: 0, detail: 0 } : sizeCredits(p, plan);
+  if (owner) return { state: 'ready', price: { video: 0, extras: 0, free: false, paid: true }, sizes, again };
+  if (!live) {
+    const extras = exportCost({ ...p, creditsPaid: videoCredits(p) }, plan);
+    const video = exportCost(p, plan) - extras;
+    return { state: 'ready', price: { video, extras, free: false, paid: !!p.creditsPaid }, sizes, again };
+  }
+  if (answer?.key !== key) return { state: 'checking', sizes, again };
+  const q = answer.quote;
+  if (!q) return { state: 'failed', sizes, again };
+  return { state: 'ready', price: { video: q.due, extras: q.extras ?? 0, free: q.free, paid: q.paid > 0 }, sizes: { size: q.size ?? sizes.size, detail: q.detail ?? sizes.detail }, again };
 }
 
 /**
