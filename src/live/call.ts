@@ -14,6 +14,7 @@ export interface CallOptions {
   facing?: 'user' | 'environment';
   resume?: boolean;
   muted?: boolean;
+  loud?: boolean;
   typing?: boolean;
 }
 
@@ -30,6 +31,8 @@ export function dismissCall(): void {}
 export function setView(_view: 'full' | 'mini'): void {}
 
 export function setMuted(_muted: boolean): void {}
+
+export function holdToTalk(_down: boolean): void {}
 
 export async function setCamera(_on: boolean): Promise<void> {}
 

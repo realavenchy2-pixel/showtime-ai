@@ -22,7 +22,7 @@ const { rig, Events } = vi.hoisted(() => ({
   // Every name the call listens for, as itself.
   Events: new Proxy({} as Record<string, string>, { get: (_, name) => String(name) }),
   rig: {
-    anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number },
+    anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number; lines: number; stops: number; sent: string[] },
     turns: [] as { kind: string; text?: string }[],
     /** What the director answers, by kind of turn. */
     answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; commands?: unknown[] },
@@ -47,7 +47,14 @@ vi.mock('@anam-ai/js-sdk', () => {
       let active = true;
       return { getCorrelationId: () => id, isActive: () => active, streamMessageChunk: async () => {}, endMessage: async () => void (active = false) };
     }
-    interruptPersona() {}
+    interruptPersona() {
+      this.stops += 1;
+    }
+    stops = 0;
+    sent: string[] = [];
+    sendDataMessage(message: string) {
+      this.sent.push(message);
+    }
     async talk() {}
     async stopStreaming() {}
     async stream(input: { getAudioTracks: () => { enabled: boolean }[] }) {
@@ -83,7 +90,7 @@ vi.mock('@/media/audio.web', () => ({
 vi.mock('@/media/callTape.web', () => ({ CallTape: class { seconds = 0; start = async () => false; stop() {} } }));
 vi.mock('@/media/takeAudio.web', () => ({ readyTakePlayer: () => {} }));
 
-const { endCall, pauseCall, resumeCall, setMuted, setTyping, startCall, say, stillTyping, useCall } = callModule;
+const { endCall, holdToTalk, pauseCall, resumeCall, setMuted, setTyping, startCall, say, stillTyping, useCall } = callModule;
 
 const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, onended: null, stop: vi.fn() });
 let blocked = false;
@@ -267,6 +274,113 @@ describe('rolling', () => {
     await wait(40_000);
     expect(rig.turns.map((t) => t.kind)).toEqual(expect.arrayContaining(['event', 'nudge']));
     expect(done).toEqual([]);
+  });
+});
+
+describe('a loud room', () => {
+  let mic: ReturnType<typeof track>;
+  /** The director's talking, something makes a sound and stops them, and nobody says anything after it. */
+  const noise = async () => {
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(300);
+    emit('USER_SPEECH_STARTED');
+    emit('TALK_STREAM_INTERRUPTED', `line-${rig.anam!.id}-${rig.anam!.lines}`);
+    await wait(200);
+    emit('USER_SPEECH_ENDED');
+    await wait(4000);
+  };
+  const kinds = () => rig.turns.map((t) => `${t.kind}${t.text ? `:${t.text}` : ''}`);
+  beforeEach(async () => {
+    mic = track('audio');
+    allow = async () => new MediaStream([mic, track('video')] as never);
+    await onTheLine(onTheMark().id);
+    rig.answer = () => ({ text: 'So stand by the window for me and look out at the street.' });
+    artist('where do I stand');
+    await wait(100);
+    rig.turns = [];
+  });
+
+  it('gets the line finished once, then the mic waits for a hand on it instead of going round and round', async () => {
+    await noise();
+    expect(kinds()).toEqual(['resume']);
+    // First it tries to hear less of the room.
+    expect(JSON.parse(rig.anam!.sent[0])).toEqual({ message_type: 'persona_config', data: { voiceDetectionOptions: { speechEnhancementLevel: 1 } } });
+    expect(mic.enabled).toBe(true);
+    await noise();
+    expect(kinds()).toEqual(['resume', 'resume:loud']);
+    expect(mic.enabled).toBe(false);
+    expect(useCall.getState()).toMatchObject({ muted: true, loud: true });
+  });
+
+  it('starts counting again once they say something', async () => {
+    await noise();
+    artist('by this one?');
+    await wait(100);
+    await noise();
+    expect(kinds()).toEqual(['resume', 'chat:by this one?', 'resume']);
+    expect(useCall.getState()).toMatchObject({ muted: false, loud: false });
+  });
+
+  it('holding the button opens the mic and stops the director; letting go closes it after the last word', async () => {
+    await noise();
+    await noise();
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(100);
+    const before = rig.anam!.stops;
+    holdToTalk(true);
+    expect(mic.enabled).toBe(true);
+    expect(rig.anam!.stops).toBe(before + 1);
+    // Nothing gets said over them while they hold it, however long they think.
+    rig.turns = [];
+    await wait(9000);
+    expect(rig.turns).toEqual([]);
+    holdToTalk(false);
+    expect(mic.enabled).toBe(true);
+    await wait(600);
+    expect(mic.enabled).toBe(false);
+    artist('okay I am by the window');
+    await wait(100);
+    expect(kinds()).toEqual(['chat:okay I am by the window']);
+  });
+
+  it('held and let go with nothing said, the director picks the thought back up', async () => {
+    await noise();
+    await noise();
+    emit('MESSAGE_STREAM_EVENT_RECEIVED', { role: 'persona', endOfSpeech: false });
+    await wait(100);
+    rig.turns = [];
+    holdToTalk(true);
+    await wait(300);
+    holdToTalk(false);
+    await wait(4000);
+    expect(kinds()).toEqual(['resume']);
+    expect(useCall.getState().muted).toBe(true);
+  });
+
+  it('stays that way for the next take, until they open the mic', async () => {
+    await noise();
+    await noise();
+    pauseCall();
+    await wait(500);
+    resumeCall();
+    await wait(50);
+    emit('SESSION_READY');
+    await wait(300);
+    expect(useCall.getState()).toMatchObject({ muted: true, loud: true });
+    expect(rig.anam!.heard).toEqual([{ enabled: false }]);
+    setMuted(false);
+    expect(useCall.getState()).toMatchObject({ muted: false, loud: false });
+    expect(mic.enabled).toBe(true);
+  });
+
+  it('works for anyone who muted themselves, too', async () => {
+    setMuted(true);
+    expect(mic.enabled).toBe(false);
+    holdToTalk(true);
+    expect(mic.enabled).toBe(true);
+    holdToTalk(false);
+    await wait(600);
+    expect(mic.enabled).toBe(false);
   });
 });
 

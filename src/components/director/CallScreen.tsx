@@ -26,6 +26,7 @@ import { CALL_NOTE } from './callNote';
 import { CallWork, useCallStep, useSetup } from './CallWork';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
 import { DirectorPicker } from './DirectorPicker';
+import { HoldToTalk } from './HoldToTalk';
 import { KeepOrAgain } from './KeepOrAgain';
 
 /** The one next step for the video, as something to do from the call. */
@@ -142,7 +143,7 @@ export function CallScreen() {
                   </T>
                 ) : (
                   <T v="body" c="smoke" style={styles.caption}>
-                    {s.thinking ? '' : s.noMic ? 'Your mic is off for this site. Type, or allow it and call back.' : s.muted ? 'Your mic is off' : s.hearing || s.typing ? '' : `Go ahead, ${firstName(name)}'s listening`}
+                    {s.holding ? `${firstName(name)}'s listening` : s.thinking ? '' : s.noMic ? 'Your mic is off for this site. Type, or allow it and call back.' : s.muted ? (s.typing ? '' : s.loud ? "It's loud in there, so your mic's off" : 'Your mic is off') : s.hearing || s.typing ? '' : `Go ahead, ${firstName(name)}'s listening`}
                   </T>
                 )}
               </View>
@@ -172,6 +173,7 @@ export function CallScreen() {
                 {step.other && !s.typing ? <Button label={step.other.label} icon={step.other.icon} variant="quiet" onPress={step.other.run} /> : null}
               </View>
             ) : null}
+            {live && s.muted && !s.noMic && !s.typing ? <HoldToTalk /> : null}
             <View style={styles.controls}>
               {s.noMic ? null : <Control icon={s.muted ? MicOff : Mic} label={s.muted ? 'Unmute' : 'Mute'} off={s.muted} onPress={() => setMuted(!s.muted)} />}
               <Control icon={Keyboard} label="Type" off={s.typing} disabled={!live} onPress={() => setTyping(!s.typing)} hint="Type to your director instead of talking. They still answer out loud, with captions." />
@@ -223,7 +225,7 @@ function TypeBox({ name }: { name: string }) {
 
 function CallError({ name }: { name: string }) {
   const s = useCall();
-  const again = () => void startCall({ projectId: s.projectId, castId: s.castId, muted: s.muted, typing: s.typing });
+  const again = () => void startCall({ projectId: s.projectId, castId: s.castId, muted: s.muted, loud: s.loud, typing: s.typing });
   const leave = (to: string) => {
     dismissCall();
     router.push(to as never);

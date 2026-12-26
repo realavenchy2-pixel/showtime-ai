@@ -10,10 +10,13 @@ import { setView, useCall } from '@/live/call';
 import { color, radius, space } from '@/theme/tokens';
 
 import { DirectorFace } from './DirectorFace';
+import { HoldToTalk } from './HoldToTalk';
 
 const W = 88;
 const H = 118;
 const GAP = 12;
+/** Room for the button under it, with the mic off. */
+const HOLD = 52;
 /** Starts under the header and the slate: the one thing to do next is always at the bottom. */
 const TOP = 176;
 const HEADER = 60;
@@ -33,9 +36,10 @@ export function CallBubble() {
   const [spot, setSpot] = useState({ x: 0, y: 0 });
   const [held, setHeld] = useState<{ x: number; y: number }>();
   const minX = -(width - W - GAP * 2);
+  const holds = s.status === 'live' && s.muted && !s.noMic;
   const at = {
     x: Math.min(0, Math.max(minX, spot.x + (held?.x ?? 0))),
-    y: Math.min(height - insets.top - insets.bottom - TOP - H - GAP, Math.max(HEADER - TOP, spot.y + (held?.y ?? 0))),
+    y: Math.min(height - insets.top - insets.bottom - TOP - H - (holds ? HOLD : 0) - GAP, Math.max(HEADER - TOP, spot.y + (held?.y ?? 0))),
   };
   const pan = PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) + Math.abs(g.dy) > 6,
@@ -69,6 +73,12 @@ export function CallBubble() {
           </View>
         ) : null}
       </View>
+      {/* Its own thing, not part of what's dragged: a thumb that moves while it holds is still holding. */}
+      {holds ? (
+        <View style={[styles.hold, { right: GAP - at.x, top: insets.top + TOP + at.y + H + space.s }]}>
+          <HoldToTalk small />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -76,6 +86,7 @@ export function CallBubble() {
 const styles = StyleSheet.create({
   layer: { ...StyleSheet.absoluteFill, zIndex: 50 },
   spot: { position: 'absolute', width: W, height: H },
+  hold: { position: 'absolute', width: W },
   face: { width: W, height: H, borderRadius: radius.m, overflow: 'hidden', borderWidth: 2, borderColor: color.hairlineStrong, backgroundColor: color.flat },
   talking: { borderColor: color.chalk },
   name: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, paddingVertical: 4, backgroundColor: color.scrim },

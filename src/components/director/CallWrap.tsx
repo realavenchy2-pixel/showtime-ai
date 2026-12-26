@@ -50,7 +50,7 @@ export function CallWrap() {
   const [chosen, setChosen] = useState<string>();
   const clip = s.clips.find((c) => c.id === chosen) ?? s.clips[0];
   const next = nextFromCall(project);
-  const callBack = (variant: 'primary' | 'quiet') => <Button label={`Call ${name} back`} variant={variant} onPress={() => void startCall({ projectId: s.projectId, castId: s.castId, muted: s.muted, typing: s.typing })} />;
+  const callBack = (variant: 'primary' | 'quiet') => <Button label={`Call ${name} back`} variant={variant} onPress={() => void startCall({ projectId: s.projectId, castId: s.castId, muted: s.muted, loud: s.loud, typing: s.typing })} />;
   const note = s.projectId || s.end !== 'hangup' ? why(s.end, name) : 'Bring your song and they plan the whole video with you.';
 
   return (
