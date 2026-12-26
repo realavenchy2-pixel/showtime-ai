@@ -192,7 +192,20 @@ describe('an answer that got lost', () => {
     failed = true;
     for (let i = 0; i < 2; i++) await call(`/v1/upscale/${encodeURIComponent(one.id)}`, { session, project: 'proj-1' });
     expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(3);
-    expect((await db(`SELECT usd FROM budgets`)).map((r) => Number(r.usd))).toEqual([0, 0]);
+  });
+
+  it('what they paid credits for is never stopped by the day, and what comes free is', async () => {
+    start({ SPEND_DAY_USD: '3', SPEND_STUDIO_DAY_USD: '3' });
+    const { session } = await google('a@example.com');
+    await db(`UPDATE users SET credits = 5`);
+    const ask = (jobId, more) => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', factor: 2, look: 'clean', seconds: 30, jobId, ...more } });
+    // Three minutes at the most detail costs us more than a whole day here. They paid for it, so it runs.
+    expect((await ask('one', { look: 'detail', seconds: 180, exportId: 'e1' })).status).toBe(200);
+    // The same size again is free to them ($2.40 of ours each): one fits the day, two don't.
+    expect((await ask('two', { exportId: 'e2' })).status).toBe(200);
+    const more = await ask('three', { exportId: 'e3' });
+    expect(more.status).toBe(429);
+    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(3);
   });
 });
 

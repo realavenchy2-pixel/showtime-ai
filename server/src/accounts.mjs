@@ -286,15 +286,16 @@ export function createAccounts(cfg) {
     /**
      * Sets money aside before work starts: for this video, for this artist today and for the whole
      * studio today. Any of the three that's used up stops it there, with nothing spent. Returns what was
-     * set aside, to give back if the work never happens.
+     * set aside, to give back if the work never happens. It's for work that costs us and not the artist;
+     * what they pay for with credits (a bigger size, new switched footage) is never held up by it.
      */
     async hold(user, projectId, usd) {
       const cost = Math.max(0, Number(usd) || 0);
       const paid = await paidBefore(user);
       const limits = [
         ...(projectId ? [[`video:${user.id}:${cleanProject(projectId)}`, paid ? dollars('SPEND_PROJECT_USD', 12) : dollars('SPEND_PROJECT_FREE_USD', 6), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."]] : []),
-        [`day:${user.id}:${today()}`, paid ? dollars('SPEND_DAY_USD', 40) : dollars('SPEND_DAY_FREE_USD', 8), "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
-        [`studio:${today()}`, Math.round(dollars('SPEND_STUDIO_DAY_USD', 150) * (paid ? 1 : FREE_SHARE) * 100) / 100, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
+        [`day:${user.id}:${today()}`, paid ? dollars('SPEND_DAY_USD', 25) : dollars('SPEND_DAY_FREE_USD', 8), "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
+        [`studio:${today()}`, Math.round(dollars('SPEND_STUDIO_DAY_USD', 60) * (paid ? 1 : FREE_SHARE) * 100) / 100, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
       ];
       const holds = [];
       for (const [key, limit, message] of limits) {
@@ -313,6 +314,11 @@ export function createAccounts(cfg) {
     },
 
     giveBack,
+
+    /** Whether an export's size or detail takes credits, or comes with what they have. */
+    async takesCredits(user, projectId, input) {
+      return (await extrasDue(user, cleanProject(projectId), input)).length > 0;
+    },
 
     /**
      * Runs a paid job once per `ref`. Asked for again (a retry, a lost answer, two taps), it hands back

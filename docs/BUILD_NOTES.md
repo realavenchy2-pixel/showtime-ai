@@ -141,6 +141,18 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - [x] The tutorial tab had no videos behind it. It's How it works now: each step in the director's words, with them a tap away
 - [x] The paywall sells what works today, says when new places open, and points anyone with a free video left at that first. Touch-ups are free everywhere they're mentioned
 - [x] Terms and privacy pages (`/terms`, `/privacy`), needed before Google sign-in opens to everyone
+- [x] An outside review of the beta (Dec 25, 2026), every point checked against the code first and most proven with a failing test (`server/__tests__/review.test.mjs`, `src/live/__tests__/call.test.ts`, `src/media/__tests__/library.test.ts`, `src/live/__tests__/jobs.test.ts`):
+  - One description of an artist (`accounts.describe`) from every door, so the free first video survives signing in
+  - On a call, "wait" beats "roll it": a queued roll is called off by any voice, noise or typing, belongs to its scene, and only something the artist said can roll, move on or lock the plan (`toolsFor` on the server, `mayCall` in the app)
+  - Mute, typing and the friend's camera carry over a take. A verdict on a take that's already decided isn't said (`verdictStands`). Keep it and Run it back never trade places (`KeepOrAgain`)
+  - The song preview is the part the video uses (`quickPart`), with Start here
+  - "Saved" means the browser's storage finished writing. Anything only in the tab says so, with Save original and Store it again (`media/unsaved.ts`, `SaveBanner`)
+  - One export price (`useExportPrice`, `exportWords`), from the ledger the studio charges by, on the button, in the summary and in the director's `project.exportPrice`. A size an artist has been past is free, on screen and in the ledger
+  - Back from Stripe, the studio checks that exact payment (`GET /v1/billing/session`) and the artist lands on what they were doing (`lib/paying.ts`). Pretend purchases only where there's no studio, or on the preview link
+  - Spending limits per video, artist and day, and for the whole studio a day (`accounts.hold`, `SPEND_*`). What an artist pays credits for is never held up by them. Each paid job has a name (`live/jobs.ts`, `accounts.once`), so a lost answer never pays twice. A call's length comes from Anam (`avatar.ran`), not the browser
+  - A link opened inside TikTok or Instagram gets the way to Safari or Chrome first, before a song is picked (`InsideApp`)
+- [ ] From the same review, waiting on a real shoot: the 12-second "how we shot it" cut (raw room, the director's call, the fixed take, the finished edit)
+- [ ] Before the switch opens: `SPEND_PROJECT_USD` doesn't count switched footage (credits do). Look at the real cost of redos in the first week
 - [ ] Payments are in Stripe's test mode. Live: swap `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for the live ones and add the live webhook at `https://www.showtimeai.app/api/v1/stripe/webhook` (with `www`: the bare domain redirects and Stripe doesn't follow it)
 - [ ] Google sign-in is in Testing, for listed accounts only. Publish it in Google Cloud once the terms and privacy pages are live
 - [ ] Anam is on the free plan: 30 minutes a month, 3-minute calls, one at a time, with a watermark. Explorer is the smallest that fits a beta

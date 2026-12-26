@@ -465,14 +465,14 @@ export function createApp(env, deps = {}) {
       };
       /**
        * A paid job: money set aside first, then the video charged, then the work, once per `jobId`. The
-       * app names its jobs, so a retry or a lost answer gets the job that's already running. `video: false`
-       * is for the finishing of a video, which counts toward the day but never uses up the video's own share.
+       * app names its jobs, so a retry or a lost answer gets the job that's already running. `hold` says what
+       * to set aside when it isn't the usual (the video's share, the artist's day and the studio's).
        */
-      const work = (kind, input, usd, start, { video = true } = {}) => {
+      const work = (kind, input, usd, start, hold = () => accounts.hold(user, projectId, usd)) => {
         const run = async () => (await pay(), start());
         if (!accounts) return run();
         const id = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID();
-        return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? accounts.hold(user, video ? projectId : undefined, usd) : []), run);
+        return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? hold() : []), run);
       };
       /** The light steps count toward the artist's day and the studio's, not toward a video. */
       const light = (step) => (user ? accounts.hold(user, undefined, LIGHT_USD[step]) : undefined);
@@ -540,12 +540,12 @@ export function createApp(env, deps = {}) {
         const seconds = Math.max(0, Math.min(60, Number(input.seconds) || 0));
         const frames = Math.round(Math.max(seconds, 1) * 30);
         const usd = Math.ceil(frames / 30) * (resolution >= 1080 ? 0.3 : 0.1);
-        // A redo costs the artist nothing but it costs us, so every one counts toward the day.
-        const set = user ? await accounts.hold(user, undefined, usd) : [];
+        await pay();
+        const took = user ? await accounts.chargeSwitch(user.id, projectId, seconds, input.meterKey ?? idempotencyKey, usd) : undefined;
+        if (!user) await meter({ ref: `switchsec:owner:${projectId}:${input.meterKey ?? idempotencyKey}`, provider: 'switch', units: seconds, usd });
+        // New footage is paid for with credits. A redo is free to the artist and not to us, so it counts toward the day.
+        const set = user && !took?.counted ? await accounts.hold(user, undefined, usd) : [];
         try {
-          await pay();
-          if (user) await accounts.chargeSwitch(user.id, projectId, seconds, input.meterKey ?? idempotencyKey, usd);
-          else await meter({ ref: `switchsec:owner:${projectId}:${input.meterKey ?? idempotencyKey}`, provider: 'switch', units: seconds, usd });
           const started = await b.startSwitch({
             sourceUri: input.sourceUri,
             prompt: typeof input.prompt === 'string' ? input.prompt : undefined,
@@ -636,9 +636,8 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         if (!(Number(input.factor) >= 1 && Number(input.factor) <= 4)) throw new ProviderError('The upscale factor must be between 1 and 4.', 400);
         if (!upscale.looks().length) throw new ProviderError('1440p and 4K are not set up on this server.', 501, 'NOT_CONFIGURED');
-        // Sizes that come with the plan still cost us, so all of it counts toward the day.
-        const seconds = Math.max(10, Math.min(600, Number(input.seconds) || 60));
-        const started = await work('upscale', input, seconds * (input.look === 'detail' ? 0.26 : 0.05), async () => {
+        const usd = Math.max(10, Math.min(600, Number(input.seconds) || 60)) * (input.look === 'detail' ? 0.26 : 0.08);
+        const run = async () => {
           // The size and detail credits are taken together, and handed back if the upscale fails.
           const held = user ? await accounts.chargeUpscale(user, projectId, input) : { refs: [] };
           try {
@@ -649,7 +648,10 @@ export function createApp(env, deps = {}) {
             if (user && held.refs.length) await accounts.release(user.id, held.refs, 'upscale failed');
             throw err;
           }
-        }, { video: false });
+        };
+        // Paid for with credits, it goes. A size that comes with the plan, or one it's been to before, is free to
+        // them and not to us, so it counts toward the day (never toward the video's own share).
+        const started = await work('upscale', input, usd, run, async () => ((await accounts.takesCredits(user, projectId, input)) ? [] : accounts.hold(user, undefined, usd)));
         return json(request, started);
       }
       const up = path.match(/^\/v1\/upscale\/([^/]+)$/);
