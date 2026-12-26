@@ -2,8 +2,6 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button } from '@/components/Button';
-import { RotateCcw } from '@/components/icons';
 import { MediaImage } from '@/components/MediaImage';
 import { T } from '@/components/T';
 import type { Take } from '@/engine/types';
@@ -12,6 +10,7 @@ import { useDirector } from '@/live/cast';
 import { color, maxWidth, radius, space } from '@/theme/tokens';
 
 import { DirectorAvatar } from './DirectorAvatar';
+import { KeepOrAgain } from './KeepOrAgain';
 
 /**
  * Right after a take: the director watches it back and says it straight, keep it or run it back, with
@@ -33,17 +32,16 @@ export function TakeVerdict({ take, n, watching, onUse, onAgain }: { take: Take;
             {`Take ${n}`}
           </T>
           <T v="title" accessibilityRole="header">
-            {review ? (again ? 'Run it back' : "That's a keeper") : watching ? `${name}'s watching it back` : 'Take saved'}
+            {review ? (again ? 'Run it back' : "That's a keeper") : 'Take saved'}
           </T>
         </View>
         {frame ? <MediaImage mediaId={frame} style={styles.frame} label="The moment they mean" /> : null}
       </View>
       <T v="body" c={review ? 'chalk' : 'smoke'}>
-        {review?.note || (watching ? 'Give them a second. You can keep going whenever you want.' : "They didn't get a look at this one. If it felt right, keep it.")}
+        {review?.note || (watching ? `${name}'s checking it. You don't have to wait.` : "They didn't get a look at this one. If it felt right, keep it.")}
       </T>
-      {/* What they said is the button to press; the other way is always there too. */}
-      <Button label={again ? 'Run it back' : 'Use this take'} icon={again ? RotateCcw : undefined} onPress={again ? onAgain : onUse} />
-      <Button label={again ? 'Keep it anyway' : 'Run it again'} variant="quiet" onPress={again ? onUse : onAgain} />
+      {/* Nobody looked at it: keeping it is as good as any call. */}
+      <KeepOrAgain verdict={review?.verdict ?? (watching ? undefined : 'keep')} onKeep={onUse} onAgain={onAgain} />
     </Animated.View>
   );
 }

@@ -4,11 +4,11 @@ import { applyCallTurn, replyLocally } from '@/engine/agent';
 import { addUserMessage } from '@/engine/actions';
 import { callOpener } from '@/engine/director';
 import { friendFilms } from '@/engine/crew';
-import { onSet, quietLimits } from '@/engine/onSet';
+import { onSet, quietLimits, verdictStands } from '@/engine/onSet';
 import { writePlan } from '@/engine/planTalk';
 import { useApp } from '@/engine/store';
 import { boardIsNext } from '@/engine/storyboard';
-import { recentChat, summarize } from '@/engine/summary';
+import { recentChat } from '@/engine/summary';
 import { plainWords } from '@/engine/whitelabel';
 import { audioContext, primeElement } from '@/media/audio.web';
 import { CallTape } from '@/media/callTape.web';
@@ -18,8 +18,9 @@ import { CaptionClock, stripCues } from './captions';
 import { IDLE, spoken, useCall, type CallEnd } from './callState';
 import { directorRef, pickDirector } from './cast';
 import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
+import { projectForDirector } from './prices';
 import { directorTone, openCall, useServer } from './session';
-import { runSetCall, type SetCall } from './setCalls';
+import { mayCall, runSetCall, type SetCall } from './setCalls';
 
 // The director, face to face, on the web app. A live, lip-synced face streams over WebRTC; its own
 // brain is off, so every word it says is the director's (Claude's), streamed from the studio server
@@ -35,7 +36,8 @@ import { runSetCall, type SetCall } from './setCalls';
 // - When nobody talks, the director gives one nudge, then says goodbye: face time is billed. Hands
 //   busy on set, or typing, they get longer (quietLimits).
 // - The director can call things on set (setCalls.ts): the plan gets locked, the spot approved, the
-//   camera rolled. Rolling waits for the end of their line, since the recorder takes the mic.
+//   camera rolled, when the artist said so. Rolling waits for the end of their line, since the recorder
+//   takes the mic, and any voice or noise before it calls it off: "wait" always beats "roll it".
 // - Someone who can't talk types, and gets the same director answering out loud, with captions.
 
 export { ring, useCall } from './callState';
@@ -105,7 +107,7 @@ let line: Line | undefined;
 /** What the artist said that hasn't been answered yet. */
 let waiting: string[] = [];
 /** What happened in the app, for the next quiet moment. */
-let news: string[] = [];
+let news: { text: string; takeId?: string }[] = [];
 const clock = new CaptionClock();
 let heardCaption: { text: string; until: number } | undefined;
 const handled = new Set<string>();
@@ -124,14 +126,20 @@ let lastTick = 0;
 /** Director lines posted in the chat after this moment are news. */
 let newsSince = 0;
 const told = new Set<string>();
-/** What to do once the director finishes this line: roll the camera. */
-let after: (() => void) | undefined;
+/** What to do once the director finishes this line: roll the camera (`roll`), or turn it around. */
+let after: { roll?: boolean; go: () => void } | undefined;
+/** The roll was called off by a sound, and nobody has said anything since. */
+let rollOff = false;
+/** The scene the friend's camera was put on the whole screen for. */
+let framedFor: string | undefined;
 /** The plan was locked already, so a lock from here on is this call's: the storyboard gets walked through. */
 let planned = false;
 let showBoard = false;
 
 /** What to come back to after the recorder closes. */
-let resumeTo: { projectId?: string; castId?: string; view: 'full' | 'mini'; camera: boolean; facing: 'user' | 'environment' } | undefined;
+let resumeTo: Omit<CallOptions, 'resume'> | undefined;
+/** Goes ahead without the camera and mic, when the browser's question sits there unanswered. */
+let withoutInputs: (() => void) | undefined;
 let walkaround: string[] = [];
 let cameraBefore = false;
 
@@ -168,6 +176,18 @@ function picture(which: 'face' | 'lens'): HTMLVideoElement {
   return which === 'face' ? (face ??= make()) : (lens ??= make());
 }
 
+/** Plays their voice. A browser can hold it back until there's a tap, so then the screen asks for one. */
+export function hearThem(): void {
+  if (!voice?.srcObject) return;
+  void audioContext().resume?.().catch(() => {});
+  void voice.play().then(
+    () => useCall.setState({ tapForSound: false }),
+    (err: unknown) => {
+      if ((err as Error)?.name === 'NotAllowedError') useCall.setState({ tapForSound: true });
+    },
+  );
+}
+
 function show(el: HTMLVideoElement, stream: MediaStream | null): void {
   el.srcObject = stream;
   if (stream) void el.play().catch(() => {});
@@ -186,6 +206,37 @@ async function openInputs(camera: boolean, facing: 'user' | 'environment'): Prom
   const ask = (audio: boolean, video: boolean) => navigator.mediaDevices.getUserMedia({ audio: audio && VOICE_IN, video: video && lensFor(facing) }).catch(() => undefined);
   const stream = (await ask(true, camera)) ?? (camera ? ((await ask(true, false)) ?? (await ask(false, true))) : undefined);
   return { audio: stream?.getAudioTracks()[0], video: stream?.getVideoTracks()[0] };
+}
+
+/** The same, with the artist told what the browser is waiting for, and a way to go on without it. */
+async function askForInputs(camera: boolean, facing: 'user' | 'environment', mine: number): Promise<{ audio?: MediaStreamTrack; video?: MediaStreamTrack }> {
+  const slow = setTimeout(() => mine === run && useCall.setState({ asking: true }), 1800);
+  const opened = openInputs(camera, facing);
+  let skipped = false;
+  const skip = new Promise<{ audio?: undefined; video?: undefined }>((resolve) => {
+    withoutInputs = () => {
+      skipped = true;
+      resolve({});
+    };
+  });
+  // Allowed after they went ahead without it: nothing here is listening, so nothing stays on.
+  void opened.then((x) => {
+    if (!skipped) return;
+    x.audio?.stop();
+    x.video?.stop();
+  });
+  const got = await Promise.race([opened, skip]);
+  clearTimeout(slow);
+  if (mine === run) {
+    withoutInputs = undefined;
+    useCall.setState({ asking: false });
+  }
+  return got;
+}
+
+/** They'd rather type than let the browser use the mic, or can't find the question it's asking. */
+export function typeInstead(): void {
+  withoutInputs?.();
 }
 
 /** Nothing, as sound: the line needs a microphone even when nobody's talking into one. */
@@ -325,6 +376,31 @@ function settle(from: Line, reply: string, commands: Parameters<typeof applyCall
   useApp.getState().apply(id, (p) => applyCallTurn(p, { said: from.kind === 'chat' ? from.said : undefined, reply, commands }));
 }
 
+/**
+ * Somebody's talking, or something made a noise, right as the camera was about to roll. It doesn't roll on
+ * that: what they say next decides, and if it was only a noise the director asks for it again.
+ */
+function holdTheRoll(): void {
+  if (!after?.roll) return;
+  after = undefined;
+  rollOff = true;
+  cutAt ||= Date.now();
+}
+
+/**
+ * With a friend on the camera, setting up a shot means seeing what they see: each scene's spot and frame
+ * open on their picture. Back from a take it's the director's face first, for the verdict.
+ */
+function frameUp(): void {
+  if (useCall.getState().status !== 'live') return;
+  const p = project();
+  const now = p && onSet(p);
+  const at = p && now && (now.step === 'spot' || now.step === 'phone') ? `${p.id}:${now.scene}` : undefined;
+  if (at === framedFor) return;
+  framedFor = at;
+  if (at && friendFilms(p)) void filmThem();
+}
+
 /** Waits until the artist isn't in the middle of saying something. */
 async function theirTurnOver(mine: Line): Promise<void> {
   const from = Date.now();
@@ -356,6 +432,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
   if (!cfg) return;
   drop();
   cutAt = 0;
+  rollOff = false;
   const mine: Line = { kind, said, abort: new AbortController(), text: '' };
   line = mine;
   const session = run;
@@ -367,7 +444,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
     const pieces = directorLive(
       cfg,
       {
-        project: p ? summarize(p) : undefined,
+        project: p ? projectForDirector(p) : undefined,
         // What the two of them said before this call, then the call itself.
         history: [...(p ? recentChat({ ...p, messages: p.messages.filter((m) => !m.call) }, 6) : []), ...log],
         text: said || undefined,
@@ -409,11 +486,11 @@ async function speak(kind: Kind, said = ''): Promise<void> {
     const alone = !!p && !friendFilms(useApp.getState().projects[p.id]);
     if (kind === 'chat') settle(mine, reply, commands);
     else if ((reply && kind === 'open') || commands?.length) settle(mine, kind === 'open' ? reply : '', commands);
-    if (set && p) callIt(set, p.id);
+    if (set && p && mayCall(kind, set)) callIt(set, p.id);
     const here = p && useApp.getState().projects[p.id];
     const step = here && onSet(here)?.step;
     // A friend just took the phone: the picture turns to what they're filming.
-    if (alone && friendFilms(here) && !after && (step === 'spot' || step === 'phone')) after = () => void filmThem();
+    if (alone && friendFilms(here) && !after && (step === 'spot' || step === 'phone')) after = { go: () => void filmThem() };
   } catch (err) {
     if (line !== mine || session !== run) return;
     await stumble(mine, err);
@@ -425,13 +502,22 @@ async function speak(kind: Kind, said = ''): Promise<void> {
  * the mic, so that waits for the end of the line.
  */
 function callIt(set: SetCall, projectId: string): void {
+  const sceneUp = () => {
+    const p = useApp.getState().projects[projectId];
+    return p && onSet(p)?.scene;
+  };
   if (set === 'roll') {
-    after = () => runSetCall('roll', projectId);
+    const scene = sceneUp();
+    after = {
+      roll: true,
+      // Only the scene it was called for, on the video they're still talking about.
+      go: () => useCall.getState().projectId === projectId && sceneUp() === scene && runSetCall('roll', projectId),
+    };
     return;
   }
   runSetCall(set, projectId);
   // A friend keeps the phone on the artist; alone, it gets set down facing them.
-  if (set === 'spot_good' && !friendFilms(useApp.getState().projects[projectId])) after = () => void faceMe();
+  if (set === 'spot_good' && !friendFilms(useApp.getState().projects[projectId])) after = { go: () => void faceMe() };
 }
 
 /** The director's brain didn't answer. The call goes on with the built-in lines, or says why it can't. */
@@ -492,6 +578,8 @@ export function say(text: string): void {
 /** They're in the middle of typing something: that's not a quiet spell. */
 export function stillTyping(): void {
   touched();
+  // They have something to say, so the camera waits for it.
+  if (after?.roll) after = undefined;
 }
 
 export function setTyping(typing: boolean): void {
@@ -506,6 +594,7 @@ function took(text: string): void {
   leaving = undefined;
   // They had something to say first: nothing rolls until that's answered.
   after = undefined;
+  rollOff = false;
   heardCaption = { text, until: Date.now() + 2600 };
   // During the walkaround, what they say describes the spots; it goes with the frames.
   if (useCall.getState().scouting) {
@@ -526,8 +615,10 @@ function next(): void {
     void speak('board');
     return;
   }
-  if (!news.length) return;
-  const lines = news.splice(0).slice(-3);
+  // What they thought of a take is only worth saying while that take is still the question.
+  const p = project();
+  const lines = news.splice(0).filter((x) => !x.takeId || (!!p && verdictStands(p, x.takeId))).map((x) => x.text).slice(-3);
+  if (!lines.length) return;
   // The take's in but they haven't seen it yet: say so, and let the verdict be the next line.
   const watching = !!s.projectId && useServer.getState().watching === s.projectId;
   void speak('event', `${lines.join('\n')}${watching ? "\n(You're watching that take back right now. Your verdict is your next line, so don't judge it yet.)" : ''}`);
@@ -547,9 +638,10 @@ function collectNews(): void {
   for (const m of p.messages) {
     if (m.from !== 'director' || m.call || m.at < newsSince || told.has(m.id)) continue;
     told.add(m.id);
-    news.push(m.text.slice(0, 500));
+    news.push({ text: m.text.slice(0, 500), takeId: m.takeId });
   }
   if (news.length || showBoard) next();
+  frameUp();
 }
 
 // ---------- The clock: voices, captions, quiet spells, time left ----------
@@ -598,14 +690,14 @@ function tick(): void {
       return;
     }
     if (after && !s.hearing) {
-      const go = after;
+      const { go } = after;
       after = undefined;
       go();
       return;
     }
     // Something made a noise and the director stopped, but nobody said anything: it finishes the thought.
     if (cutAt && !s.hearing && !s.scouting && now - Math.max(cutAt, hearingSince) > PICK_UP_MS) {
-      void speak('resume');
+      void speak('resume', rollOff ? 'roll' : '');
       return;
     }
     next();
@@ -706,6 +798,9 @@ function teardown(): number {
   heardCaption = undefined;
   leaving = undefined;
   after = undefined;
+  rollOff = false;
+  framedFor = undefined;
+  withoutInputs = undefined;
   showBoard = false;
   cutAt = 0;
   return ran;
@@ -720,6 +815,9 @@ export interface CallOptions {
   facing?: 'user' | 'environment';
   /** Coming back after a take: no hello. */
   resume?: boolean;
+  /** Their mic was off, or they were typing: it stays that way. */
+  muted?: boolean;
+  typing?: boolean;
 }
 
 /**
@@ -748,10 +846,10 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   if (!input.resume) news = [];
   planned = input.projectId ? !!useApp.getState().projects[input.projectId]?.planApproved : false;
   ready = new Promise((resolve) => (markReady = resolve));
-  useCall.setState({ ...IDLE, status: 'connecting', view: input.view ?? 'full', projectId: input.projectId, castId: input.castId, facing: input.facing ?? 'user', clips: input.resume ? useCall.getState().clips : [] });
+  useCall.setState({ ...IDLE, status: 'connecting', view: input.view ?? 'full', projectId: input.projectId, castId: input.castId, facing: input.facing ?? 'user', muted: input.muted ?? false, typing: input.typing ?? false, clips: input.resume ? useCall.getState().clips : [] });
 
   const camera = input.camera ?? true;
-  const [got, inputs] = await Promise.allSettled([openCall(input.projectId, who, window.innerHeight > window.innerWidth), openInputs(camera, input.facing ?? 'user')]);
+  const [got, inputs] = await Promise.allSettled([openCall(input.projectId, who, window.innerHeight > window.innerWidth), askForInputs(camera, input.facing ?? 'user', mine)]);
   const letGo = () => {
     if (inputs.status === 'fulfilled') {
       inputs.value.audio?.stop();
@@ -773,6 +871,8 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   mic = own.audio ?? silence();
   // Nothing to hear them with: the keyboard is out from the start.
   if (!own.audio) useCall.setState({ noMic: true, typing: true, muted: true });
+  // Off stays off, before a word of it can reach the call or the clip.
+  mic.enabled = !useCall.getState().muted;
   setLens(own.video);
   pickDirector(token.castId);
   // The server may have put someone else on, if who they asked for isn't around anymore.
@@ -795,7 +895,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   });
   on(AnamEvent.AUDIO_STREAM_STARTED, (stream) => {
     el.srcObject = stream;
-    void el.play().catch(() => {});
+    hearThem();
     measure(stream);
     sound = stream;
   });
@@ -809,6 +909,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     off.push(() => clearInterval(timer));
     markReady();
     collectNews();
+    frameUp();
     if (sound) void roll(mine, sound);
   });
   on(AnamEvent.MESSAGE_HISTORY_UPDATED, heard);
@@ -821,6 +922,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     if (!line?.stream || line.stream.getCorrelationId() !== id) return;
     drop(true);
     cutAt = Date.now();
+    holdTheRoll();
   });
   on(AnamEvent.MESSAGE_DELIVERY_FAILED, (failure) => {
     if (!line?.stream || line.stream.getCorrelationId() !== failure.correlationId) return;
@@ -829,6 +931,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   });
   on(AnamEvent.USER_SPEECH_STARTED, () => {
     hearingSince = Date.now();
+    holdTheRoll();
     useCall.setState({ hearing: true });
   });
   on(AnamEvent.USER_SPEECH_ENDED, () => {
@@ -852,12 +955,16 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
       hiddenAt = 0;
       touched();
       // Phones pause the players when the page goes to the back.
-      void voice?.play().catch(() => {});
+      hearThem();
       void face?.play().catch(() => {});
       void lens?.play().catch(() => {});
     }
   };
   document.addEventListener('visibilitychange', away);
+  // Any tap at all is enough for a browser that was holding the sound back.
+  const tapped = () => useCall.getState().tapForSound && hearThem();
+  document.addEventListener('pointerup', tapped);
+  off.push(() => document.removeEventListener('pointerup', tapped));
   const bye = () => token && cfg && endDirectorCall(cfg, { callId: token.callId, seconds: useCall.getState().since ? Math.round((Date.now() - useCall.getState().since!) / 1000) : 0 });
   window.addEventListener('pagehide', bye);
   off.push(() => document.removeEventListener('visibilitychange', away), () => window.removeEventListener('pagehide', bye));
@@ -959,7 +1066,8 @@ export function setMuted(muted: boolean): void {
 export function pauseCall(): void {
   const s = useCall.getState();
   if (s.status !== 'live' && s.status !== 'connecting') return;
-  const back = { projectId: s.projectId, castId: s.castId, view: s.view, camera: s.camera, facing: s.facing };
+  // No mic at all is worked out again; everything else comes back the way it was.
+  const back = { projectId: s.projectId, castId: s.castId, view: s.view, camera: s.camera, facing: s.facing, muted: s.muted && !s.noMic, typing: s.typing && !s.noMic };
   const since = newsSince;
   teardown();
   newsSince = since;

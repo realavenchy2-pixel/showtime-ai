@@ -54,6 +54,10 @@ export interface CallState {
   typing: boolean;
   /** No microphone, or it's not allowed: the call runs on typing. */
   noMic: boolean;
+  /** The browser is asking if it can use the camera and mic, and nobody has answered it yet. */
+  asking: boolean;
+  /** The browser won't play the director's voice until the artist taps something. */
+  tapForSound: boolean;
   /** The director's face. Web only. */
   video?: MediaStream;
   /** When the call went live, and when its time is up. */
@@ -88,6 +92,8 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   big: 'director',
   typing: false,
   noMic: false,
+  asking: false,
+  tapForSound: false,
   video: undefined,
   since: undefined,
   until: undefined,

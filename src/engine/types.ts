@@ -477,6 +477,8 @@ export interface Message {
   attachment?: AttachmentKind;
   /** A frame the line is about (the director's note on a take), saved on this device. */
   frameMediaId?: string;
+  /** The take the line is about: once that take is settled, it's not said out loud anymore. */
+  takeId?: string;
   /** Said by the built-in director because the live one didn't answer. */
   basic?: boolean;
   /** Said out loud on a call with the director, so it's never read out again. */

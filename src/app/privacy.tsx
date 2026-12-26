@@ -29,7 +29,7 @@ const SECTIONS: LegalSection[] = [
     title: 'Calls with your director',
     body: [
       'Your director is an AI. On a call, your voice is turned into words and still frames from your camera are looked at so it can answer you. We do not record calls. You can turn your camera or mic off any time, type instead of talking, or turn talking off for good in Account. If you make your own director, their name, what they call you and anything else you wrote about them are kept in your browser and sent along when you talk, so they know who to be.',
-      'A clip of a call is made on your device and stays there unless you save it or share it yourself.',
+      "While you are on a call, your browser keeps the last 90 seconds of it in this device's memory, so you can save a moment right after it happens. We never get it, and it is gone once you close the call, unless you save a clip or share one yourself.",
     ],
   },
   {

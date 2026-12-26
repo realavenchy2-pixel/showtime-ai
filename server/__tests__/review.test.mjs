@@ -119,11 +119,15 @@ describe('what one video can spend', () => {
     expect((await call('/v1/broll', { method: 'POST', key: 'owner-code', project: 'proj-9', body: { prompt: 'x', durationSec: 5, jobId: 'o:0' } })).status).toBe(200);
   });
 
-  it('has a limit for the whole studio in a day', async () => {
-    start({ SPEND_STUDIO_DAY_USD: '1' });
+  it('has a limit for the whole studio in a day, and keeps a third of it for artists who have paid', async () => {
+    start({ SPEND_STUDIO_DAY_USD: '1.2' });
     const codes = [];
     for (const who of ['a', 'b', 'c', 'd']) codes.push((await broll((await google(`${who}@example.com`)).session, `proj-${who}`, 'i:0')).status);
     expect(codes).toEqual([200, 200, 429, 429]);
+    const { session } = await google('paid@example.com');
+    await db(`UPDATE users SET credits = 3 WHERE email = 'paid@example.com'`);
+    expect((await broll(session, 'proj-p', 'i:0')).status).toBe(200);
+    expect((await broll(session, 'proj-p', 'j:0')).status).toBe(429);
   });
 
   it('gives back what a job that never worked had set aside, once', async () => {
@@ -152,6 +156,29 @@ describe('what one video can spend', () => {
   });
 });
 
+describe('the price of an export', () => {
+  const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, project: 'proj-1', body: { real: true, ...body } })).json();
+  const upscale = (session, body) => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', ...body } });
+  it('is one number, and it is the number taken', async () => {
+    const { session } = await google('a@example.com');
+    await db(`UPDATE users SET credits = 5`);
+    // The free video, at 4K: the video is free, the size isn't.
+    expect(await quote(session, {})).toMatchObject({ free: true, due: 0, extras: 0 });
+    expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: true, due: 0, extras: 1 });
+    expect(await quote(session, { factor: 2, look: 'detail' })).toMatchObject({ extras: 2 });
+    expect((await upscale(session, { factor: 2, look: 'detail', exportId: 'e1' })).status).toBe(200);
+    expect((await quote(session, {})).credits).toBe(3);
+    // Been to 4K: 4K again is paid for, and so is anything smaller. Max detail is per export.
+    expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: false, due: 0, extras: 0 });
+    expect(await quote(session, { factor: 1.33, look: 'clean' })).toMatchObject({ extras: 0 });
+    expect(await quote(session, { factor: 1.33, look: 'detail' })).toMatchObject({ extras: 1 });
+    expect((await upscale(session, { factor: 1.33, look: 'clean', exportId: 'e2' })).status).toBe(200);
+    expect((await quote(session, {})).credits).toBe(3);
+    // Bigger than it's been is new.
+    expect(await quote(session, { factor: 3 })).toMatchObject({ extras: 1 });
+  });
+});
+
 describe('how long a call ran', () => {
   const ring = (session) => call('/v1/director/call', { method: 'POST', session, body: {} });
   it('comes from the service, not from the browser', async () => {
@@ -172,6 +199,19 @@ describe('how long a call ran', () => {
     expect((await ring(session)).status).toBe(429);
     sessions = [{ clientLabel: `showtime:${first.callId}`, sessionLengthMs: 60_000, endTime: 'x' }];
     expect((await (await ring(session)).json()).seconds).toBe(420);
+  });
+  it('counts toward the day, and only for the minutes it really ran', async () => {
+    const { session } = await google('a@example.com');
+    const spent = async () => (await db(`SELECT key, usd FROM budgets ORDER BY key`)).map((r) => [r.key.split(':')[0], Number(r.usd)]);
+    const first = await (await ring(session)).json();
+    // Eight minutes at 14 cents, set aside before it starts.
+    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12]]);
+    await call('/v1/director/call/end', { method: 'POST', session, body: { callId: first.callId, seconds: 60 } });
+    expect(await spent()).toEqual([['day', 0.14], ['studio', 0.14]]);
+    // The service says it was two: both days square up, once, as the next call starts (six more minutes).
+    sessions = [{ clientLabel: `showtime:${first.callId}`, sessionLengthMs: 120_000, endTime: 'x' }];
+    await ring(session);
+    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12]]);
   });
 });
 

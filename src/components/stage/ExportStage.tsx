@@ -1,16 +1,18 @@
 import { router } from 'expo-router';
+import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Check, Monitor, Smartphone } from '@/components/icons';
 import { exportCost, formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
-import { videoCredits } from '@/engine/pricing';
+import { exportTotal, exportWords } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
 import { latestVersion } from '@/engine/versions';
-import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscalesOnServer } from '@/lib/exportRun';
-import { useOwner, useVideoQuote } from '@/live/account';
+import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
+import { useExportPrice, useOwner } from '@/live/account';
+import { showPrice } from '@/live/prices';
 import { useUpscaleLooks } from '@/live/session';
 import { haptic } from '@/lib/haptics';
 import { canExport, prepareExportAudio } from '@/media/exporter';
@@ -47,12 +49,14 @@ export function ExportStage({ project }: { project: Project }) {
   const blocked = (resolution: Resolution) => onDevice && upscalesOnServer(resolution) && !canUpscale;
   const upscaling = onDevice && upscalesOnServer(state.resolution) && canUpscale;
   const phoneSize = deviceExportSize() < 1920;
-  // The studio's ledger prices a signed-in artist's video; the demo counts on this device. Sizes
-  // and max detail are priced the same way in both.
-  const quote = useVideoQuote(project);
   const owner = useOwner();
-  const extras = owner ? 0 : exportCost({ ...project, creditsPaid: videoCredits(project) }, plan);
-  const cost = quote ? quote.due + extras : exportCost(project, plan);
+  const latest = latestVersion(project);
+  // One price, all of it, for the button, the line above it and what the director says.
+  const price = useExportPrice(project, upscaling ? { factor: upscaleFactor(state.resolution), look: state.upscaler ?? 'clean' } : undefined);
+  const words = price.price && exportWords(price.price, { version: latest ? latest.n + 1 : 1, picked: `${state.resolution}${state.upscaler === 'detail' ? ' with max detail' : ''}` });
+  const due = price.price ? exportTotal(price.price) : undefined;
+  const note = words?.note;
+  useEffect(() => showPrice(project.id, price.price, note));
   // What each size adds on top of the base price, for this video on this plan.
   // Max detail is priced on its own chip, so sizes are priced with the clean upscale.
   const extraAt = (resolution: Resolution) =>
@@ -82,18 +86,18 @@ export function ExportStage({ project }: { project: Project }) {
     if (outcome === 'done') haptic.success();
   };
 
-  const latest = latestVersion(project);
-  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : latest ? `Export v${latest.n + 1}, ${cost === 0 ? 'free' : formatCredits(cost)}` : quote?.free ? 'Export, free' : cost === 0 ? 'Export' : `Export, ${formatCredits(cost)}`;
+  const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : (words?.button ?? (price.state === 'failed' ? 'Check the price again' : 'Checking the price'));
   // Crop, exact size, length and price together, right above the button.
   const main = state.formats[0];
   const dims = main ? deliveredDimensions(main, state.resolution) : undefined;
   const range = project.range ?? { start: 0, end: project.song?.durationSec ?? 0 };
-  const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)} · ${cost === 0 ? 'nothing due' : `${formatCredits(cost)} due`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
-  const paidLine = quote?.free ? 'Your first video is on us.' : quote && quote.paid > 0 && quote.due === 0 ? 'This video is paid for.' : '';
+  const summaryLine = main && dims ? `${FORMATS.find((f) => f.id === main)?.title ?? main} · ${dims.width} × ${dims.height}${upscaling ? ' (upscaled)' : ''} · ${formatTime(range.end - range.start)}${owner || !words ? '' : ` · ${words.due}`}${state.formats.length > 1 ? ` · +${state.formats.length - 1} more ${state.formats.length === 2 ? 'format' : 'formats'}` : ''}` : '';
   // The balance only matters when something's due.
   const priceNote = owner
     ? 'Your studio: nothing is charged.'
-    : [paidLine, cost > 0 ? `You have ${formatCredits(credits)}.` : '', latest && cost === 0 ? 'Touch-ups are free.' : ''].filter(Boolean).join(' ');
+    : price.state === 'failed'
+      ? "The studio didn't answer, so the price isn't in yet. Nothing was charged."
+      : [note, due ? `You have ${formatCredits(credits)}.` : ''].filter(Boolean).join(' ');
 
   return (
     <StageScreen
@@ -112,7 +116,12 @@ export function ExportStage({ project }: { project: Project }) {
             <T v="caption" c="chalk" style={styles.center}>
               {summaryLine}
             </T>
-            <Button label={exportLabel} disabled={state.formats.length === 0 || blocked(state.resolution)} onPress={() => void start()} />
+            <Button
+              label={exportLabel}
+              busy={price.state === 'checking'}
+              disabled={state.formats.length === 0 || blocked(state.resolution)}
+              onPress={price.state === 'failed' ? price.again : () => void start()}
+            />
             <T v="caption" c="ash" style={styles.center}>
               {blocked(state.resolution)
                 ? `${state.resolution} is upscaled on the studio server. Connect it under Account, or pick 1080p.`

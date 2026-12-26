@@ -110,6 +110,17 @@ export function onSet(p: Project): OnSet | undefined {
   };
 }
 
+/**
+ * Whether what the director thought of a take is still worth hearing: nothing newer was shot of that
+ * scene, and the artist hasn't kept it and moved on. A verdict on a take that's already decided is noise.
+ */
+export function verdictStands(p: Project, takeId: string): boolean {
+  const take = p.takes.find((t) => t.id === takeId);
+  if (!take || p.shootLocked) return false;
+  const same = p.takes.filter((t) => t.scene === take.scene);
+  return same[same.length - 1].id === takeId && !(take.scene !== undefined && isSceneLocked(p, take.scene));
+}
+
 /** The director looked and said yes: that's where they stand. */
 export function approveSpot(p: Project): Project {
   const now = onSet(p);

@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { createApp, plainWords } from '../src/app.mjs';
 import { createAvatar, PERSONALITIES } from '../src/avatar.mjs';
 import { FACES, LINEUP, ownDirector, VOICES } from '../src/directors.mjs';
-import { cleanCommands, cleanPlan, direct, imageBlocks, review, scout, SET_CALLS, SETUPS, talk } from '../src/claude.mjs';
+import { cleanCommands, cleanPlan, direct, imageBlocks, review, scout, SET_CALLS, SETUPS, talk, toolsFor } from '../src/claude.mjs';
 import { PRESETS } from '../../src/engine/formats.ts';
-import { SET_CALLS as SET_CALLS_APP } from '../../src/live/setCalls.ts';
+import { mayCall, SET_CALLS as SET_CALLS_APP } from '../../src/live/setCalls.ts';
 
 /** A fake provider: answers from a route table and remembers every call. */
 function fakeFetch(routes) {
@@ -216,8 +216,10 @@ describe('the director on a call', () => {
     expect(plain).not.toContain('The picture is what');
     expect(plain).toContain('Never write words in square brackets.');
     expect(plain).toContain('Keep the language clean.');
-    expect((await ask({ kind: 'open' })).at(-1).text).toContain('The call just connected');
     expect(fetch.calls.at(-1).body.tools.map((t) => t.name)).toEqual(['change_video', 'run_the_set']);
+    // Saying hello changes nothing.
+    expect((await ask({ kind: 'open' })).at(-1).text).toContain('The call just connected');
+    expect(fetch.calls.at(-1).body.tools).toBeUndefined();
     expect((await ask({ kind: 'nudge' })).at(-1).text).toContain('quiet for a while');
   });
 
@@ -302,6 +304,26 @@ describe('the director on a call', () => {
   it('knows the same setups and set calls as the app', () => {
     expect([...SETUPS].sort()).toEqual(PRESETS.map((x) => x.id).sort());
     expect([...SET_CALLS].sort()).toEqual([...SET_CALLS_APP].sort());
+  });
+
+  it('only rolls, moves on or locks the plan when the artist said something', async () => {
+    const kinds = ['chat', 'open', 'again', 'resume', 'look', 'nudge', 'event', 'board', 'bye'];
+    for (const kind of kinds)
+      for (const project of [{ onSet: {} }, { plan: {} }, {}]) {
+        const calls = toolsFor(project, kind).find((t) => t.name === 'run_the_set')?.input_schema.properties.call.enum ?? [];
+        // The app turns down the same ones, whatever the brain sends.
+        expect(calls.filter((c) => !mayCall(kind, c))).toEqual([]);
+        if (kind !== 'chat') expect(calls.filter((c) => ['roll', 'next', 'lock_plan'].includes(c))).toEqual([]);
+        if (kind !== 'chat') expect(toolsFor(project, kind).some((t) => t.name !== 'run_the_set')).toBe(false);
+      }
+    expect(toolsFor({ onSet: {} }, 'look')[0].input_schema.properties.call.enum).toEqual(['spot_good', 'phone_good']);
+    expect(toolsFor(undefined, 'chat')).toEqual([]);
+    // Lyrics in the room aren't an ask, and a noise over the roll means asking again.
+    const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Heard something. Say roll it when you are ready.']) });
+    await listen(talk({ apiKey: 'ak', fetch }, { project: { onSet: {} }, kind: 'resume', text: 'roll' }));
+    const text = fetch.calls[0].body.messages[0].content.at(-1).text;
+    expect(text).toContain('the camera is NOT rolling');
+    expect(text).toContain('run their lyrics');
   });
 
   it('can run on a faster voice with no thinking, says so when it had nothing to say, and passes real errors up', async () => {

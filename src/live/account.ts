@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Linking, Platform } from 'react-native';
 import { create } from 'zustand';
 
+import { exportCost } from '@/engine/actions';
 import { useApp } from '@/engine/store';
-import { isAsShot, switchedSeconds, videoCredits } from '@/engine/pricing';
-import type { Project } from '@/engine/types';
+import { isAsShot, switchedSeconds, videoCredits, type ExportPrice } from '@/engine/pricing';
+import type { Project, UpscaleLook } from '@/engine/types';
 
 import {
   accountOptions,
@@ -177,37 +178,60 @@ export function shortOfCredits(p: Project | undefined): boolean {
   if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return false;
   // The same price the server charges (pricing.ts): half shot where you are, or a credit a started
   // minute of switched footage. The first video shot where you are is free.
+  // Not told yet whether it's still there: the studio decides when the work starts, and says so if it isn't.
   const real = isAsShot(p);
-  if (real && a.user.freeVideo) return false;
+  if (real && a.user.freeVideo !== false) return false;
   return a.user.credits < videoCredits(p);
 }
 
+/** An export's price, once it's known. `checking` while the studio works it out; `failed` when it couldn't say. */
+export interface PriceNow {
+  price?: ExportPrice;
+  state: 'ready' | 'checking' | 'failed';
+  /** Asks again. */
+  again: () => void;
+}
+
 /**
- * The studio's price for a signed-in artist's live video as it stands: what it has cost so far and
- * what's still due. Undefined for the demo and the owner's code, and until the server answers.
+ * What exporting this video costs right now. For a signed-in artist it's the studio's own number, from
+ * the ledger it charges by, and there's no number at all until it answers: a guess that turns out wrong
+ * is worse than a second's wait. The demo counts on this device, and the owner never pays.
  */
-export function useVideoQuote(p: Project | undefined): Quote | undefined {
-  const [quote, setQuote] = useState<Quote>();
-  const status = useServer((s) => s.status);
+export function useExportPrice(p: Project, upscale?: { factor: number; look: UpscaleLook }): PriceNow {
+  const owner = useOwner();
+  const plan = useApp((s) => s.plan);
   const credits = useApp((s) => s.credits);
-  const live = status === 'on' && paidOnServer(p);
-  const real = p ? isAsShot(p) : false;
-  const seconds = p ? Math.round(switchedSeconds(p)) : 0;
-  const id = p?.id;
+  const status = useServer((s) => s.status);
+  const live = !owner && status === 'on' && paidOnServer(p);
+  const real = isAsShot(p);
+  const seconds = Math.round(switchedSeconds(p));
+  const [tries, setTries] = useState(0);
+  const [answer, setAnswer] = useState<{ key: string; quote?: Quote }>();
+  const { factor, look } = upscale ?? {};
+  // The price follows the video's shape, the size picked and the balance, not every change to the project.
+  const key = `${p.id}:${real}:${seconds}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
   useEffect(() => {
-    const cfg = live && p ? forProject(useServer.getState().config, p) : undefined;
+    const cfg = live ? forProject(useServer.getState().config, p) : undefined;
     if (!cfg) return;
     let on = true;
-    quoteVideo(cfg, { real, seconds })
-      .then((q) => on && setQuote(q))
-      .catch(() => on && setQuote(undefined));
+    quoteVideo(cfg, { real, seconds, factor, look })
+      .then((quote) => on && setAnswer({ key, quote }))
+      .catch(() => on && setAnswer({ key }));
     return () => {
       on = false;
     };
-    // The quote follows the video's shape and the balance, not every change to the project.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, id, real, seconds, credits]);
-  return live ? quote : undefined;
+  }, [live, key]);
+  const again = () => setTries((n) => n + 1);
+  if (owner) return { state: 'ready', price: { video: 0, extras: 0, free: false, paid: true }, again };
+  if (!live) {
+    const extras = exportCost({ ...p, creditsPaid: videoCredits(p) }, plan);
+    const video = exportCost(p, plan) - extras;
+    return { state: 'ready', price: { video, extras, free: false, paid: !!p.creditsPaid }, again };
+  }
+  if (answer?.key !== key) return { state: 'checking', again };
+  const q = answer.quote;
+  return q ? { state: 'ready', price: { video: q.due, extras: q.extras ?? 0, free: q.free, paid: q.paid > 0 }, again } : { state: 'failed', again };
 }
 
 /**

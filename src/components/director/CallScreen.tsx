@@ -5,7 +5,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, TextInpu
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
-import { ArrowUp, ChevronDown, Keyboard, Mic, MicOff, Minimize2, PhoneOff, Scissors, SwitchCamera, Video, VideoOff, X, type LucideIcon } from '@/components/icons';
+import { ArrowUp, ChevronDown, Keyboard, Mic, MicOff, Minimize2, PhoneOff, Scissors, SwitchCamera, Video, VideoOff, Volume2, X, type LucideIcon } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
@@ -16,13 +16,17 @@ import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
-import { clipThat, dismissCall, endCall, flipCamera, say, setBig, setCamera, setMuted, setTyping, setView, startCall, stillTyping, useCall } from '@/live/call';
+import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setCamera, setMuted, setTyping, setView, startCall, stillTyping, typeInstead, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
 
 import { CallWork, useCallStep, useSetup } from './CallWork';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
 import { DirectorPicker } from './DirectorPicker';
+import { KeepOrAgain } from './KeepOrAgain';
+
+/** How far back a clip can go: callTape.web.ts keeps this much, in memory. */
+const TAPE_WORDS = '90 seconds';
 
 /** The one next step for the video, as something to do from the call. */
 export function nextFromCall(p: Project | undefined): (NextAction & { go?: string }) | null {
@@ -142,25 +146,33 @@ export function CallScreen() {
                 )}
               </View>
             ) : (
-              <View style={styles.getting}>
+              <View style={styles.getting} accessibilityLiveRegion="polite">
                 <ActivityIndicator color={color.chalk} />
-                <T v="heading">{back ? `${firstName(name)}'s coming back on` : `Getting ${firstName(name)} on`}</T>
-                {back ? null : (
+                <T v="heading">{s.asking ? `Let ${firstName(name)} see and hear you` : back ? `${firstName(name)}'s coming back on` : `Getting ${firstName(name)} on`}</T>
+                {s.asking ? (
+                  <T v="body" c="smoke" style={styles.center}>
+                    Your browser is asking for your camera and mic. Tap Allow.
+                  </T>
+                ) : back ? null : (
                   <T v="caption" c="smoke" style={styles.center}>
-                    They see and hear you live. The call isn&apos;t recorded: a clip only leaves this device if you share it.
+                    They see and hear you live. The last {TAPE_WORDS} are kept on this device in case you want a clip. Nothing is saved unless you save it.
                   </T>
                 )}
+                {s.asking ? <Button label="Type instead" icon={Keyboard} variant="quiet" onPress={typeInstead} /> : null}
               </View>
             )}
             {live && s.typing ? <TypeBox name={firstName(name)} /> : null}
-            {live || back ? (
+            {live && s.tapForSound ? (
+              <Button label="Tap for sound" icon={Volume2} onPress={hearThem} />
+            ) : live || back ? (
               <View>
+                {step.take ? <KeepOrAgain {...step.take} /> : null}
                 {step.main ? <Button label={step.main.label} icon={step.main.icon} busy={step.main.busy} onPress={step.main.run} /> : null}
                 {step.other && !s.typing ? <Button label={step.other.label} icon={step.other.icon} variant="quiet" onPress={step.other.run} /> : null}
               </View>
             ) : null}
             <View style={styles.controls}>
-              {s.noMic ? null : <Control icon={s.muted ? MicOff : Mic} label={s.muted ? 'Unmute' : 'Mute'} off={s.muted} disabled={!live} onPress={() => setMuted(!s.muted)} />}
+              {s.noMic ? null : <Control icon={s.muted ? MicOff : Mic} label={s.muted ? 'Unmute' : 'Mute'} off={s.muted} onPress={() => setMuted(!s.muted)} />}
               <Control icon={Keyboard} label="Type" off={s.typing} disabled={!live} onPress={() => setTyping(!s.typing)} hint="Type to your director instead of talking. They still answer out loud, with captions." />
               <Control icon={s.camera ? Video : VideoOff} label="Camera" off={!s.camera} disabled={!live} onPress={() => void setCamera(!s.camera)} />
               {s.canClip ? <Control icon={Scissors} label={s.clips.length ? `Clip it (${s.clips.length})` : 'Clip it'} disabled={!live} onPress={() => void clip()} hint="Keeps what just happened as a video you can post" /> : null}

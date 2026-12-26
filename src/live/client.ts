@@ -219,14 +219,19 @@ export interface Quote {
   free: boolean;
   paid: number;
   due: number;
+  /** Credits for the size and detail picked, when they were asked about. */
+  extras?: number;
   switchedSeconds: number;
   credits: number;
   /** The owner's access code: nothing is charged. */
   owner?: boolean;
 }
 
-/** `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched. */
-export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number }): Promise<Quote> {
+/**
+ * `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched.
+ * `factor` and `look`: the upscale this export would ask for, so its price comes back too.
+ */
+export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook }): Promise<Quote> {
   return call(cfg, 'POST', '/v1/quote', input);
 }
 

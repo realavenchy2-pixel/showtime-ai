@@ -117,6 +117,8 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 const MAX_CALL_MINUTES = 10;
 /** Roughly what the light AI steps cost each time, so a day of them has a limit too. */
 const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03 };
+/** What a minute face to face costs us, their voice and face together. */
+const FACE_USD = 0.14;
 /** Errors that really are about who's asking, so they keep their 401. */
 const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGLE_FAILED']);
 
@@ -495,7 +497,7 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/quote') {
         if (!user) return json(request, { owner: true, due: 0 });
         const input = await body(request);
-        return json(request, await accounts.quote(user, projectId, { real: input.real === true, seconds: input.seconds, adding: input.adding }));
+        return json(request, await accounts.quote(user, projectId, { real: input.real === true, seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look }));
       }
       if (method === 'POST' && path === '/v1/videos/charge') {
         // A video with no paid step yet (shot where you are, all on the device) is charged as it
@@ -537,20 +539,27 @@ export function createApp(env, deps = {}) {
         const seconds = Math.max(0, Math.min(60, Number(input.seconds) || 0));
         const frames = Math.round(Math.max(seconds, 1) * 30);
         const usd = Math.ceil(frames / 30) * (resolution >= 1080 ? 0.3 : 0.1);
-        await pay();
-        if (user) await accounts.chargeSwitch(user.id, projectId, seconds, input.meterKey ?? idempotencyKey, usd);
-        else await meter({ ref: `switchsec:owner:${projectId}:${input.meterKey ?? idempotencyKey}`, provider: 'switch', units: seconds, usd });
-        const started = await b.startSwitch({
-          sourceUri: input.sourceUri,
-          prompt: typeof input.prompt === 'string' ? input.prompt : undefined,
-          referenceUris: Array.isArray(input.referenceUris) ? input.referenceUris.filter((x) => typeof x === 'string') : [],
-          alphaMode: ['auto', 'fill', 'select', 'custom'].includes(input.alphaMode) ? input.alphaMode : 'auto',
-          alphaUri: typeof input.alphaUri === 'string' ? input.alphaUri : undefined,
-          resolution,
-          seed: Number.isInteger(input.seed) ? input.seed : undefined,
-          idempotencyKey,
-        });
-        return json(request, started);
+        // A redo costs the artist nothing but it costs us, so every one counts toward the day.
+        const set = user ? await accounts.hold(user, undefined, usd) : [];
+        try {
+          await pay();
+          if (user) await accounts.chargeSwitch(user.id, projectId, seconds, input.meterKey ?? idempotencyKey, usd);
+          else await meter({ ref: `switchsec:owner:${projectId}:${input.meterKey ?? idempotencyKey}`, provider: 'switch', units: seconds, usd });
+          const started = await b.startSwitch({
+            sourceUri: input.sourceUri,
+            prompt: typeof input.prompt === 'string' ? input.prompt : undefined,
+            referenceUris: Array.isArray(input.referenceUris) ? input.referenceUris.filter((x) => typeof x === 'string') : [],
+            alphaMode: ['auto', 'fill', 'select', 'custom'].includes(input.alphaMode) ? input.alphaMode : 'auto',
+            alphaUri: typeof input.alphaUri === 'string' ? input.alphaUri : undefined,
+            resolution,
+            seed: Number.isInteger(input.seed) ? input.seed : undefined,
+            idempotencyKey,
+          });
+          return json(request, started);
+        } catch (err) {
+          if (set.length) await accounts.giveBack(set);
+          throw err;
+        }
       }
 
       const sw = path.match(/^\/v1\/switch\/([^/]+)$/);
@@ -741,9 +750,17 @@ export function createApp(env, deps = {}) {
         if (left < 1) throw new ProviderError("That's all your face time for today. Your director's still in the chat, and back on camera tomorrow.", 429, 'FACE_LIMIT');
         const minutes = Math.min(MAX_CALL_MINUTES, longest, left);
         const callId = crypto.randomUUID();
-        const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, own: input.own, tall: input.tall === true, minutes, callId });
+        const usd = minutes * FACE_USD;
+        const set = user ? await accounts.hold(user, undefined, usd) : [];
+        let call;
+        try {
+          call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, own: input.own, tall: input.tall === true, minutes, callId });
+        } catch (err) {
+          if (set.length) await accounts.giveBack(set);
+          throw err;
+        }
         // Counted in full now, and brought down to what it really was when the app says the call ended.
-        if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd: minutes * 0.14 });
+        if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd });
         // `more`: this call has an end, but the day's share doesn't run out with it, so they can call right back.
         return json(request, { ...call, callId, more: !user || left - minutes >= 1 });
       }

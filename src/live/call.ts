@@ -13,6 +13,8 @@ export interface CallOptions {
   camera?: boolean;
   facing?: 'user' | 'environment';
   resume?: boolean;
+  muted?: boolean;
+  typing?: boolean;
 }
 
 export function callSupported(): boolean {
@@ -40,6 +42,10 @@ export async function filmThem(): Promise<void> {}
 export function setBig(_big: 'director' | 'me'): void {}
 
 export function setTyping(_typing: boolean): void {}
+
+export function hearThem(): void {}
+
+export function typeInstead(): void {}
 
 export function stillTyping(): void {}
 

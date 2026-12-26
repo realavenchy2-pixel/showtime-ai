@@ -12,6 +12,8 @@ import {
 } from './samples';
 import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
 import { videoCredits } from './pricing';
+
+export { formatCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -950,7 +952,7 @@ export function setTakeReview(p: Project, takeId: string, review: { verdict: 'ke
   const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
   const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) } } : t)) };
-  return note ? post(next, 'director', note, { stage: 'shoot', ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
+  return note ? post(next, 'director', note, { stage: 'shoot', takeId, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
 }
 
 /**
@@ -1308,14 +1310,6 @@ const RES_RANK: Record<Resolution, number> = { '720p': 0, '1080p': 1, '1440p': 2
  * that's about $40 a video, low enough to make one for every song, and the switch is the step up.
  */
 export const REAL_VIDEO_CREDITS = 0.5;
-
-/** "½ credit", "1 credit", "1½ credits". */
-export function formatCredits(n: number): string {
-  const whole = Math.floor(n);
-  const half = n - whole >= 0.5;
-  const shown = half ? (whole ? `${whole}½` : '½') : String(whole);
-  return `${shown} ${n > 0 && n <= 1 ? 'credit' : 'credits'}`;
-}
 
 /**
  * What this export costs, by the rules in pricing.ts (the server charges the same way). The video

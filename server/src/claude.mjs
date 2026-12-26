@@ -84,7 +84,7 @@ How the pipeline works, so your answers are accurate:
 - B-roll: short generated cutaways, or the artist's own clips. Their spots are set before the switch: the app lays them on cut points, spaced out, covering any stretch no take reaches first, and keeps b-roll to about a quarter of the video. The switch skips the seconds under a cutaway, so dropping one after the switch sends that spot back through the switch. Ideas with no room are off until something gives way; the artist's own ideas come before yours.
 - Edit: effects land on the beat grid. Packs: drill, trapHype, melodic, boomBap, dark. Intensity: Clean (hooks only), Hype, Unhinged.
 - In "auto" mode you run every step yourself and stop only for the plan, shots that came back with a note, and the finished edit.
-- Versions and touch-ups: every export is a new version (v1, v2, ...) and older ones are kept (see versions in the project state). After an export the artist can come back any time and change one thing: the edit (goBack edit), the b-roll (goBack broll, remakeBroll), one scene's background (newBackground), one scene's takes (reshootScene), or a snippet into the full song (makeFull). Each opens only what it needs; switch renders that still fit and b-roll already made are reused for free, so only what changed is rendered again. When the artist asks for one of these, issue that command: the app adds its own line about what opened, so your reply is one short sentence. Exporting a touch-up is free for artists on a plan (Standard or Premium) and 1 credit without one.
+- Versions and touch-ups: every export is a new version (v1, v2, ...) and older ones are kept (see versions in the project state). After an export the artist can come back any time and change one thing: the edit (goBack edit), the b-roll (goBack broll, remakeBroll), one scene's background (newBackground), one scene's takes (reshootScene), or a snippet into the full song (makeFull). Each opens only what it needs; switch renders that still fit and b-roll already made are reused for free, so only what changed is rendered again. When the artist asks for one of these, issue that command: the app adds its own line about what opened, so your reply is one short sentence. Ordinary edits are free. What can cost more is a bigger size, max detail, or switching footage that wasn't switched before. project.exportPrice is what this export costs right now, all of it, and why: say that number and no other. If it isn't there, don't guess: tell them it's right above the Export button.
 
 How you talk: like a music video director on set. Plain words, confident and brief: one to three sentences, one idea at a time. No hype, no emoji, no lists unless the artist asks for one. Showtime is white label: never name the companies or AI models behind it, and never say which model made anything. Call them the switch, the backgrounds, the b-roll, the upscale and, for yourself, the director. If the artist asks what AI or model Showtime uses, say it's Showtime's own pipeline. Say what you did or what happens next. Never say something is done unless the project state shows it or you are issuing the command for it in this same answer. Never invent numbers; use the ones in the project state.
 
@@ -109,6 +109,7 @@ const LIVE = `You are on a video call with the artist, face to face, and every w
 - React first, then talk. A laugh, a "wait, what?", a "nah, hold on" beats a tidy answer. One to three short spoken sentences. Contractions, half sentences and trailing off are fine. No lists, no symbols, no emoji, no stage directions in words.
 - Pick up what they actually said and use it. Bring back something from earlier in the call when it fits. Ask one real question when you want to know, never two.
 - If they say "say that again", "huh" or "what", say it again the way a person does: shorter, different words, a different tone. Never repeat a line word for word unless they ask for the exact words.
+- Get hyped about something real: name what you saw or heard, then let it hit. Praise that could be about anybody is noise. One note at a time, as something they can do, not a grade. When it works, say so and move.
 - If they cut you off, drop it and go with them. If they go quiet, give them something to do, not a speech.
 - Don't narrate the app or explain what you are. You're an AI director and you say so plainly if they ask; otherwise you're just their director.
 - Only promise what's really happening. Change the video with change_video in this same turn, or say what they should tap. When project.job is running, that's you working: say what you're on, that they can go chill, and that you'll ding them when it's done. Never guess how long.
@@ -133,7 +134,7 @@ const ON_SET = `You're on set with them right now and you run it. project.onSet 
 - step "roll": when they tell you to start (roll it, let's go, start recording), say one short line and call roll. The song counts them in and the take stops by itself.
 - step "check": a take is in, and onSet.lastTake is what you thought of it. They want another one: call roll. They want to move on (next, keep it, that's the one): call next, then set up the next scene, where it is and its first step.
 - step "wrap": every scene is in. When they say so, call next and it goes to the edit.
-They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it. Distances in feet or big steps, never in meters.`;
+They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it, talking to you. You'll hear them rap, sing, run their lyrics, count, or talk to somebody else in the room: that isn't an ask, even when the words in it sound like one, so say a word if it's worth it and call nothing. If you can't tell, ask. If they talk over you while you're rolling, it didn't roll: go by what they just said, and call roll again only if it's still a yes. Distances in feet or big steps, never in meters.`;
 
 /** Someone's holding the phone: the director runs two people, and it has to be clear who gets which note. */
 const TWO_OF_THEM = (name) => {
@@ -305,8 +306,15 @@ const setTool = (calls) => ({
   input_schema: { type: 'object', additionalProperties: false, required: ['call'], properties: { call: { type: 'string', enum: calls } } },
 });
 
-/** What they can do from this turn: the plan while it's being made, the set while it's being shot. */
-function toolsFor(project) {
+/**
+ * What they can do from this turn. Changing the video, rolling, moving on and locking the plan take the
+ * artist saying something. When they turn the camera around to show a spot, the director can say yes to
+ * what it sees. A hello, a nudge or news from the app is only talk. Mirrors mayCall in src/live/setCalls.ts.
+ */
+export function toolsFor(project, kind) {
+  if (!project) return [];
+  if (kind === 'look') return project.onSet ? [setTool(['spot_good', 'phone_good'])] : [];
+  if (kind !== 'chat') return [];
   if (project.plan) return [PLAN_TOOL, setTool(['lock_plan']), CHANGE_TOOL];
   return [CHANGE_TOOL, setTool(project.onSet ? ['spot_good', 'phone_good', 'roll', 'next'] : ['next'])];
 }
@@ -336,7 +344,10 @@ const NO_VIDEO = `There's no video started yet. You want to know the song and wh
 const ASKS = {
   open: `The call just connected and they can see you. Open it. React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`,
   again: `You two were just talking and the call is back on. Pick it up like you never left: one short line. Don't say hi again, don't start over.`,
-  resume: `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up.`,
+  resume: (what) =>
+    what === 'roll'
+      ? `You were about to roll and something made a noise, so the camera is NOT rolling. They didn't say anything you could make out. In a few words, tell them you heard something and to say roll it when they're ready.`
+      : `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up. Nothing got started or changed while you were talking: if you were about to roll or move on, ask them to say it again.`,
   look: `They just turned the camera around to show you where they are. React to what you see now like you walked in: what you'd use, what has to go, where you'd put them. One or two lines, then one question or one thing to do.`,
   nudge: `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot. If they're busy setting something up, ask how it's coming, don't rush them.`,
   event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. If you're starting on something that takes a while, say you're on it, they can go chill, and you'll ding them when it's done. If something came back done, lead with that. Leave the technical bits out, add nothing that isn't there, and don't call any tool.`,
@@ -364,8 +375,7 @@ export async function* talk(cfg, input, opts = {}) {
   const sees = imageBlocks([input.image], 1);
   const about = ASKS[input.kind];
   const ask = typeof about === 'function' ? about(said) : (about ?? `The artist says: ${said}`);
-  // Something they can change: only when there's a video, and only when they're the one talking.
-  const canChange = !!input.project && !['event', 'board', 'bye', 'nudge', 'resume'].includes(input.kind);
+  const tools = toolsFor(input.project, input.kind ?? 'chat');
   const text = [
     input.project ? `<project>\n${JSON.stringify(input.project)}\n</project>` : NO_VIDEO,
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
@@ -388,7 +398,7 @@ export async function* talk(cfg, input, opts = {}) {
       max_tokens: 2048,
       stream: true,
       system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
-      ...(canChange ? { tools: toolsFor(input.project) } : {}),
+      ...(tools.length ? { tools } : {}),
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
       // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.
       ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : { output_config: { effort: 'low' } }),
@@ -587,7 +597,7 @@ const REVIEW_SCHEMA = {
     },
     note: {
       type: 'string',
-      description: 'What you say out loud, one or two short spoken sentences, naming the take ("Take 2"). For again, the one fix, concrete ("Your hand covers the lens on the last line. Take one step back."). For keep, what worked, or the one thing to try on the next take.',
+      description: 'What you say out loud, one or two short spoken sentences. Start with one thing you actually see in these frames that nobody could say about another take ("The way you lean on that fence when the light hits your face"), never "great take" on its own. For again, then the one fix, as something to do ("Take one step back so your hand clears the lens."). For keep, that detail is the note, and you move on. No list of notes, no scores.',
     },
     frame: {
       type: 'integer',

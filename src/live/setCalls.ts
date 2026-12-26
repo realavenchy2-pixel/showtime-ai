@@ -7,6 +7,15 @@ export const SET_CALLS = ['lock_plan', 'spot_good', 'phone_good', 'roll', 'next'
 
 export type SetCall = (typeof SET_CALLS)[number];
 
+/**
+ * What each kind of turn can call. Rolling, moving on and locking the plan take the artist saying so; when
+ * they turn the camera around to show something, the director can say yes to what it sees. Everything else
+ * (a hello, a nudge, news from the app) is only talk. The server's toolsFor() has the same rule.
+ */
+export function mayCall(kind: string, call: SetCall): boolean {
+  return kind === 'chat' || (kind === 'look' && (call === 'spot_good' || call === 'phone_good'));
+}
+
 type Handler = (call: SetCall, projectId: string) => void;
 
 let handler: Handler | undefined;

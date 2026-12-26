@@ -53,11 +53,11 @@ export function CallBubble() {
   return (
     <View pointerEvents="box-none" style={styles.layer}>
       <View {...pan.panHandlers} style={[styles.spot, grab, { right: GAP - at.x, top: insets.top + TOP + at.y }]}>
-        <Press onPress={() => setView('full')} accessibilityLabel={`${name} is on the line. Open the call`} style={[styles.face, s.talking && styles.talking]}>
+        <Press onPress={() => setView('full')} accessibilityLabel={s.tapForSound ? `Turn on ${name}'s sound` : `${name} is on the line. Open the call`} style={[styles.face, s.talking && styles.talking]}>
           <DirectorFace style={StyleSheet.absoluteFill} />
           <View style={styles.name}>
             <T v="micro" numberOfLines={1}>
-              {s.status === 'connecting' ? 'Calling' : name}
+              {s.status === 'connecting' ? 'Calling' : s.tapForSound ? 'Tap for sound' : name}
             </T>
             {s.muted ? <MicOff size={12} color={color.chalk} /> : null}
           </View>

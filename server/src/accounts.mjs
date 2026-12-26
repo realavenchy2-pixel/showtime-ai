@@ -87,7 +87,9 @@ const SCHEMA = [
 ];
 
 /** A job that was asked for and never answered (the server stopped in the middle) can be asked for again after this. */
-const JOB_STALE_MS = 2 * 60 * 1000;
+const JOB_STALE_MS = 5 * 60 * 1000;
+/** Of the studio's day, what artists who haven't paid yet can use up, so there's always room for the ones who have. */
+const FREE_SHARE = 2 / 3;
 
 function b64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -191,15 +193,44 @@ export function createAccounts(cfg) {
     return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}) };
   }
 
-  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
+  const today = () => dayOf(now());
   const dollars = (name, fallback) => (Number(env[name]) > 0 ? Number(env[name]) : fallback);
 
   async function paidBefore(user) {
     return num(user.credits) > 0 || !!(await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]))[0];
   }
 
+  /**
+   * The refs an export still owes for its extras: a bigger size this video hasn't been to yet (a bigger
+   * one covers the smaller ones, none on Premium), and max detail on every export that asks for it. The
+   * price and the charge both go by this, so what's shown is what's taken.
+   */
+  async function extrasDue(user, project, input) {
+    const factor = Math.max(1, Math.min(4, Math.round(Number(input?.factor) || 1)));
+    const exportId = String(input?.exportId ?? '').replace(/[^\w-]/g, '').slice(0, 60) || crypto.randomUUID();
+    const wants = [];
+    if (user.plan !== 'Premium') {
+      const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref LIKE $2 OR ref LIKE $3)`, [user.id, `upscale:${user.id}:${project}:%`, `refund:upscale:${user.id}:${project}:%`]);
+      // A size credit given back can be charged again on the next try.
+      const back = new Set(rows.filter((r) => r.ref.startsWith('refund:')).map((r) => r.ref.slice(7)));
+      const been = rows.filter((r) => !r.ref.startsWith('refund:') && !back.has(r.ref)).map((r) => Number(r.ref.split(':')[3]));
+      const n = [...back].filter((ref) => Number(ref.split(':')[3]) === factor).length;
+      if (!been.some((f) => f >= factor)) wants.push(`upscale:${user.id}:${project}:${factor}${n ? `:${n}` : ''}`);
+    }
+    if (input?.look === 'detail') wants.push(`detail:${user.id}:${project}:${exportId}`);
+    const owned = wants.length ? await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [wants]) : [];
+    return wants.filter((r) => !owned.some((o) => o.ref === r));
+  }
+
   async function giveBack(holds) {
-    for (const [key, usd] of holds) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
+    for (const [key, usd] of holds) if (usd) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
+  }
+
+  /** A call turned out shorter (or longer) than what was set aside for it. */
+  async function squareUp(userId, row) {
+    const back = Number(row?.back ?? 0);
+    if (userId && back) await giveBack([[`day:${userId}:${dayOf(row.created_at)}`, back], [`studio:${dayOf(row.created_at)}`, back]]);
   }
 
   async function sendEmail(to, link) {
@@ -263,7 +294,7 @@ export function createAccounts(cfg) {
       const limits = [
         ...(projectId ? [[`video:${user.id}:${cleanProject(projectId)}`, paid ? dollars('SPEND_PROJECT_USD', 12) : dollars('SPEND_PROJECT_FREE_USD', 6), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."]] : []),
         [`day:${user.id}:${today()}`, paid ? dollars('SPEND_DAY_USD', 40) : dollars('SPEND_DAY_FREE_USD', 8), "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
-        [`studio:${today()}`, dollars('SPEND_STUDIO_DAY_USD', 150), "The studio's full for today. Everything you have is saved. Try again tomorrow."],
+        [`studio:${today()}`, Math.round(dollars('SPEND_STUDIO_DAY_USD', 150) * (paid ? 1 : FREE_SHARE) * 100) / 100, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
       ];
       const holds = [];
       for (const [key, limit, message] of limits) {
@@ -514,7 +545,13 @@ export function createAccounts(cfg) {
      */
     async endFace(ref, userId, seconds) {
       const minutes = Math.max(0.1, Math.min(120, seconds / 60));
-      await q(`UPDATE usage SET meta = coalesce(meta, units::text), usd = usd * LEAST(units, $2) / GREATEST(units, 0.01), units = LEAST(units, $2) WHERE ref = $1 AND provider = 'face' AND user_id IS NOT DISTINCT FROM $3 AND meta IS DISTINCT FROM 'settled'`, [ref, minutes, userId ?? null]);
+      const rows = await q(
+        `WITH was AS (SELECT ref, units, usd FROM usage WHERE ref = $1 AND provider = 'face' AND user_id IS NOT DISTINCT FROM $3 AND meta IS DISTINCT FROM 'settled' FOR UPDATE)
+         UPDATE usage u SET meta = coalesce(u.meta, u.units::text), usd = was.usd * LEAST(was.units, $2) / GREATEST(was.units, 0.01), units = LEAST(was.units, $2)
+         FROM was WHERE u.ref = was.ref RETURNING was.usd - u.usd AS back, u.created_at`,
+        [ref, minutes, userId ?? null],
+      );
+      await squareUp(userId, rows[0]);
     },
 
     /**
@@ -530,7 +567,12 @@ export function createAccounts(cfg) {
           if (!took) return;
           const minutes = took.live ? held : Math.max(0.1, took.seconds / 60);
           const rate = Number(r.units) > 0 ? Number(r.usd) / Number(r.units) : 0;
-          await q(`UPDATE usage SET units = $2, usd = $3, meta = $4 WHERE ref = $1`, [r.ref, minutes, minutes * rate, took.live ? String(held) : 'settled']);
+          const done = await q(
+            `WITH was AS (SELECT ref, usd FROM usage WHERE ref = $1 AND meta IS DISTINCT FROM 'settled' FOR UPDATE)
+             UPDATE usage u SET units = $2, usd = $3, meta = $4 FROM was WHERE u.ref = was.ref RETURNING was.usd - u.usd AS back, u.created_at`,
+            [r.ref, minutes, minutes * rate, took.live ? String(held) : 'settled'],
+          );
+          await squareUp(user.id, done[0]);
         }),
       );
     },
@@ -590,7 +632,9 @@ export function createAccounts(cfg) {
       else if (!kind) due = switchCredits(planned);
       else if (kind === 'real') due = Math.max(0, VIDEO_CREDITS - paid) + Math.max(0, switchCredits(planned) - 1);
       else due = Math.max(0, switchCredits(planned) - 1 - minutesPaid);
-      return { kind, free: real && !kind && freeLeft, paid, due, switchedSeconds: used, credits: num(user.credits) };
+      // What the size and detail picked add, by the same list the charge goes by.
+      const extras = Number(input.factor) >= 1 ? (await extrasDue(user, project, input)).length : 0;
+      return { kind, free: real && !kind && freeLeft, paid, due, extras, switchedSeconds: used, credits: num(user.credits) };
     },
 
     /**
@@ -601,16 +645,7 @@ export function createAccounts(cfg) {
      */
     async chargeUpscale(user, projectId, input) {
       const project = cleanProject(projectId);
-      const factor = Math.max(1, Math.min(4, Math.round(Number(input?.factor) || 1)));
-      const exportId = String(input?.exportId ?? '').replace(/[^\w-]/g, '').slice(0, 60) || crypto.randomUUID();
-      // A size credit given back can be charged again on the next try.
-      const back = await q(`SELECT count(*)::int AS n FROM ledger WHERE ref LIKE $1`, [`refund:upscale:${user.id}:${project}:${factor}%`]);
-      const n = back[0]?.n ?? 0;
-      const wants = [];
-      if (user.plan !== 'Premium') wants.push(`upscale:${user.id}:${project}:${factor}${n ? `:${n}` : ''}`);
-      if (input?.look === 'detail') wants.push(`detail:${user.id}:${project}:${exportId}`);
-      const owned = wants.length ? await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [wants]) : [];
-      const missing = wants.filter((r) => !owned.some((o) => o.ref === r));
+      const missing = await extrasDue(user, project, input);
       const me = missing.length ? await userBy('id', user.id) : user;
       if (missing.length && num(me?.credits) < missing.length) throw new ProviderError('You’re out of credits. Get more to finish this.', 402, 'NO_CREDITS');
       for (const r of missing) await spend(user.id, r, 1, r.split(':')[0]);
