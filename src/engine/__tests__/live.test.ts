@@ -50,7 +50,7 @@ describe('a live studio before the switch opens', () => {
 
   it('answers what it costs with the date the new places open', () => {
     const said = respond(connectLive(fresh(), SOON), 'how much does it cost').messages.at(-1)!.text;
-    expect(said).toMatch(/half a credit/);
+    expect(said).toMatch(/\$9 for a hook and \$19 for a whole video/);
     expect(said).toContain('early January');
     expect(said).toMatch(/touch-ups are free/i);
   });
@@ -143,11 +143,11 @@ describe('an export that fails', () => {
     p = addTake(p, { source: 'record', fromSec: range.start, durationSec: range.end - range.start, fps: 24, mediaId: 'm' });
     p = lockEdit(settleAuto(finishShooting(p)));
     const cost = exportCost(p);
-    expect(cost).toBe(0.5);
+    expect(cost).toBe(19);
     const running = exportVideo(p, cost, { external: true });
     expect(exportCost({ ...running, job: undefined })).toBe(0);
     const failed = failJob(running, 'the render stopped');
-    expect(failed.creditsPaid).toBeUndefined();
+    expect(failed.paid).toBeUndefined();
     expect(exportCost(failed)).toBe(cost);
   });
 });

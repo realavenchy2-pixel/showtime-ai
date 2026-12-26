@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import { deliverAt, exportCost, exportNotSettled, exportVideo, failJob, finishJob, needsUpscale, setExportFiles, setJobProgress, upscaleFailed } from '@/engine/actions';
+import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
@@ -10,11 +11,12 @@ import { forProject, paidOnServer, upscaleServer, useServer } from '@/live/sessi
 import { upscaleVideo, type UpscalePhase } from '@/live/upscale';
 import { songUrl } from '@/media/audio';
 import { aspectOf, buildComposition } from '@/media/composition';
-import { canExport, exportComposition, type ExportAudio } from '@/media/exporter';
+import { canExport, canWriteAt, exportComposition, type ExportAudio } from '@/media/exporter';
 import { keepAudio } from '@/media/keepAudio';
 import { saveMedia } from '@/media/library';
 
 import { stayAwake } from './awake';
+import { directorCredit } from './credit';
 
 // Renders the finished video on this device, one format at a time, then for 1440p and 4K has Topaz
 // upscale each one on the studio server. It lives outside any screen, so the render keeps going if
@@ -24,11 +26,22 @@ const running = new Map<string, AbortController>();
 
 const FORMAT_FILE: Record<Format, string> = { '16:9': 'youtube', '9:16': 'reels', '1:1': 'square', '4:5': 'feed' };
 
-/** Longest side this device renders at. Phones render 720p so the picture stays smooth while it records. */
-export function deviceExportSize(): number {
+/** A phone that writes the file frame by frame can do it at 1080p, as long as it isn't too much for its memory. */
+let phoneWritesFrames = false;
+const PHONE_FULL_SEC = 90;
+if (Platform.OS === 'web' && typeof window !== 'undefined') void canWriteAt(1080, 1920).then((yes) => (phoneWritesFrames = yes), () => undefined);
+
+/**
+ * Longest side this device renders at. Phones do 1080p up to a minute and a half where they can write every
+ * frame. Longer than that, or recording it as it plays, it's 720p, so it gets through and stays smooth.
+ */
+export function deviceExportSize(seconds = 0): number {
   const phone = Platform.OS !== 'web' || (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent));
-  return phone ? 1280 : 1920;
+  return phone && !(phoneWritesFrames && seconds <= PHONE_FULL_SEC) ? 1280 : 1920;
 }
+
+/** How long a video runs, for what a phone can render. */
+export const runs = (p: Pick<Project, 'range' | 'song'>): number => (p.range ? p.range.end - p.range.start : (p.song?.durationSec ?? 0));
 
 /** Longest side for each resolution (its short side is the name: 1080p is 1080 on the short side). */
 const LONG_SIDE: Record<Resolution, number> = { '720p': 1280, '1080p': 1920, '1440p': 2560, '4K': 3840 };
@@ -40,25 +53,25 @@ function renderedResolution(longSide: number): Resolution {
 
 /** True when the picked size is bigger than this device renders, so Topaz finishes it on the studio server. */
 export function upscalesOnServer(resolution: Resolution): boolean {
-  return needsUpscale(resolution) && LONG_SIDE[resolution] > Math.min(LONG_SIDE[resolution], deviceExportSize());
+  return needsUpscale(resolution);
 }
 
 /** How much bigger the studio makes this device's render to reach the size picked. */
-export function upscaleFactor(resolution: Resolution): number {
-  return LONG_SIDE[resolution] / Math.min(LONG_SIDE[resolution], deviceExportSize());
+export function upscaleFactor(resolution: Resolution, seconds = 0): number {
+  return LONG_SIDE[resolution] / Math.min(LONG_SIDE[resolution], deviceExportSize(seconds));
 }
 
-export function exportDimensions(format: Format, resolution: Resolution = '1080p'): { width: number; height: number } {
+export function exportDimensions(format: Format, resolution: Resolution = '1080p', seconds = 0): { width: number; height: number } {
   const aspect = aspectOf(format);
   // What this device renders: up to its own limit. 1440p and 4K are upscaled from it on the studio server.
-  const longest = Math.min(LONG_SIDE[resolution], deviceExportSize());
+  const longest = Math.min(LONG_SIDE[resolution], deviceExportSize(seconds));
   const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
   return aspect >= 1 ? { width: even(longest), height: even(longest / aspect) } : { width: even(longest * aspect), height: even(longest) };
 }
 
 /** The size the file comes out at: the size picked when Topaz upscales it, otherwise what this device renders. */
-export function deliveredDimensions(format: Format, resolution: Resolution): { width: number; height: number } {
-  return upscalesOnServer(resolution) ? targetDimensions(format, resolution) : exportDimensions(format, resolution);
+export function deliveredDimensions(format: Format, resolution: Resolution, seconds = 0): { width: number; height: number } {
+  return upscalesOnServer(resolution) ? targetDimensions(format, resolution) : exportDimensions(format, resolution, seconds);
 }
 
 /** The size the artist picked, before any device limit. */
@@ -79,14 +92,14 @@ export function cancelExport(projectId: string): void {
   running.get(projectId)?.abort();
 }
 
-export type ExportOutcome = 'done' | 'needCredits' | 'needServer' | 'failed' | 'cancelled' | 'busy';
+export type ExportOutcome = 'done' | 'unpaid' | 'needServer' | 'failed' | 'cancelled' | 'busy';
 
 /**
- * A signed-in artist's video is settled on the studio server before it renders: the free first one,
- * half a credit shot where you are, or what's left of its switched minutes. Charged once per video,
- * so an export again, or a touch-up, settles nothing new. A second try covers a dropped connection.
+ * A signed-in artist's video is settled on the studio server before it renders: the free first one, its own
+ * price, or the difference for one that grew. Charged once per video, so an export again, or a touch-up,
+ * settles nothing new. A second try covers a dropped connection.
  */
-async function settleOnServer(project: Project): Promise<'ok' | 'needCredits' | 'unreachable'> {
+async function settleOnServer(project: Project): Promise<'ok' | 'unpaid' | 'unreachable'> {
   const cfg = forProject(useServer.getState().config, project);
   if (!cfg) return 'unreachable';
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -94,7 +107,7 @@ async function settleOnServer(project: Project): Promise<'ok' | 'needCredits' | 
       await chargeVideoNow(cfg);
       return 'ok';
     } catch (err) {
-      if (err instanceof StudioError && err.status === 402) return 'needCredits';
+      if (err instanceof StudioError && err.status === 402) return 'unpaid';
       if (err instanceof StudioError && err.status < 500) return 'unreachable';
     }
   }
@@ -113,32 +126,31 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
       app.apply(projectId, (p) => exportVideo(p, 0));
       return 'done';
     }
-    return app.exportVideo(projectId) === 'started' ? 'done' : 'needCredits';
+    return app.exportVideo(projectId) === 'started' ? 'done' : 'unpaid';
   }
 
   const resolution = project.exportState.resolution;
   const look = project.exportState.upscaler ?? 'clean';
-  const renderLong = Math.min(LONG_SIDE[resolution] ?? LONG_SIDE['1080p'], deviceExportSize());
+  const renderLong = Math.min(LONG_SIDE[resolution] ?? LONG_SIDE['1080p'], deviceExportSize(runs(project)));
   const upscale = upscalesOnServer(resolution);
   const server = upscale ? upscaleServer(look, project) : undefined;
   // 1440p and 4K are only promised when a server can upscale them; nothing is charged without one.
   if (upscale && !server) return 'needServer';
 
-  const plan = app.plan;
   // A signed-in artist's video is paid on the server (when its live work started, or here before it
   // renders); the server charges any bigger size or max detail as the upscale starts.
   const onServer = paidOnServer(project);
   if (onServer) {
     running.set(projectId, new AbortController());
     const settled = await settleOnServer(project).finally(() => running.delete(projectId));
-    if (settled === 'needCredits') return 'needCredits';
+    if (settled === 'unpaid') return 'unpaid';
     if (settled === 'unreachable') {
       app.apply(projectId, exportNotSettled);
       return 'failed';
     }
   }
   const cost = onServer ? 0 : app.chargeExport(projectId);
-  if (cost === null) return 'needCredits';
+  if (cost === null) return 'unpaid';
   const exportId = `${projectId}-${Date.now()}`;
   const formats = project.exportState.formats;
   const controller = new AbortController();
@@ -165,7 +177,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     const rendered: { format: Format; blob: Blob; extension: string }[] = [];
     for (let i = 0; i < formats.length; i++) {
       const format = formats[i];
-      const comp = buildComposition(project, { format, effects: true });
+      const comp = buildComposition(project, { format, effects: true, credit: project.exportState.noCredit ? undefined : directorCredit() });
       if (!comp) throw new Error('There is nothing to render yet.');
       const label = formats.length === 1 ? 'Rendering your video. Keep this tab open.' : `Rendering format ${i + 1} of ${formats.length}. Keep this tab open.`;
       const result = await exportComposition(comp, url, {
@@ -197,7 +209,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
           const r = rendered[i];
           const blob = await upscaleVideo(server, r.blob, {
             look,
-            factor: upscaleFactor(resolution),
+            factor: upscaleFactor(resolution, runs(project)),
             filename: `${FORMAT_FILE[r.format]}.${r.extension}`,
             exportId,
             seconds,
@@ -224,8 +236,8 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     if (!upscale) state.apply(projectId, (p) => deliverAt(p, LONG_SIDE[resolution] > renderLong ? renderedResolution(renderLong) : resolution));
     if (upscaleError) {
       const smaller = renderedResolution(renderLong);
-      const refund = Math.max(0, cost - exportCost({ ...project, exportState: { ...project.exportState, resolution: smaller } }, plan));
-      if (refund > 0) state.addCredits(refund);
+      const refund = Math.max(0, cost - exportCost({ ...project, exportState: { ...project.exportState, resolution: smaller } }));
+      if (refund > 0) state.addToBalance(refund);
       state.apply(projectId, (p) => upscaleFailed(p, smaller, upscaleError!, refund));
     }
     state.apply(projectId, (p) => setExportFiles(p, files));
@@ -234,8 +246,8 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
   } catch (err) {
     const cancelled = controller.signal.aborted;
     const state = useApp.getState();
-    state.addCredits(cost);
-    const back = cost > 0 ? ' Your credit is back.' : '';
+    state.addToBalance(cost);
+    const back = cost > 0 ? ` Your ${usd(cost)} is back.` : '';
     state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`, { stopped: cancelled }));
     return cancelled ? 'cancelled' : 'failed';
   } finally {

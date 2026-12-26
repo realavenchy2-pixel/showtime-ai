@@ -18,7 +18,6 @@ import {
   isRealLook,
   locationAspect,
   locationsToMake,
-  nothingToSwitch,
   previewDue,
   scenesOf,
   setLiveSongRead,
@@ -28,6 +27,7 @@ import {
   songReadFailed,
   startSongRead,
 } from "@/engine/production";
+import { kindOf } from "@/engine/pricing";
 import { frameAt, framesFromVideo } from "@/media/frames";
 import { mediaBlob, saveMedia } from "@/media/library";
 import { useApp } from "@/engine/store";
@@ -96,8 +96,8 @@ function liveConfig(): ServerConfig | undefined {
 }
 
 /**
- * True when a signed-in artist's credits on the server pay for this video, so the app charges
- * nothing itself. The owner's access code and the demo keep the app's own credits.
+ * True when a signed-in artist's balance on the server pays for this video, so the app charges
+ * nothing itself. The owner's access code and the demo keep the app's own count.
  */
 export function paidOnServer(p: Pick<Project, "pipeline"> | undefined): boolean {
   const s = useServer.getState();
@@ -105,16 +105,15 @@ export function paidOnServer(p: Pick<Project, "pipeline"> | undefined): boolean 
 }
 
 /**
- * The server config for one video's live calls: a signed-in artist's first paid step charges it.
- * A video with nothing to switch (shot where you are, or every scene kept as shot) is priced as one.
+ * The server config for one video's live calls: a signed-in artist's first paid step charges it, for
+ * what it is (engine/pricing.ts). Before there's a plan, a video is priced as one shot where they are.
  */
 export function forProject(
   cfg: ServerConfig | undefined,
   p: (Pick<Project, "id" | "backgrounds"> & Partial<Project>) | undefined,
 ): ServerConfig | undefined {
   if (!cfg || !p) return cfg;
-  const real = !p.anime && (p.backgrounds === "real" || (!!p.song && !!p.looks && nothingToSwitch(p as Project)));
-  return { ...cfg, project: p.id, real, anime: !!p.anime };
+  return { ...cfg, project: p.id, kind: p.song && p.looks ? kindOf(p as Project) : p.anime ? "anime" : p.backgrounds === "new" ? "switched" : "video" };
 }
 
 /** Brings projects in line with the server: new work goes live, interrupted switches resume, live jobs get picked up. */
@@ -127,7 +126,7 @@ function reconcile(): void {
   for (const id of app.order) {
     const p = app.projects[id];
     if (!p || p.isSample) continue;
-    if (caps && !p.job && p.shots.length === 0)
+    if (caps && !p.job)
       app.apply(id, (x) => connectLive(x, caps));
     if (cfg && p.pipeline === "live" && !p.job)
       app.apply(id, (x) => resumeSwitch(x));
@@ -342,7 +341,7 @@ export function makeSwitchPreviews(projectId: string): void {
   }
 }
 
-/** Premium sound effects can be made for this video's cutaways. */
+/** Sound effects can be made for this video's cutaways. */
 export function canMakeSfx(projectId: string): boolean {
   return !!studioFor(projectId) && !!useServer.getState().caps?.sfx;
 }
@@ -423,7 +422,7 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
     // The exact frame a correction is about goes with the note.
     const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
     const frameMediaId = pickedFrame ? await saveMedia(pickedFrame, "ref").catch(() => undefined) : undefined;
-    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, frameMediaId }));
+    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, frameMediaId, face: out.face }));
     return !!out.verdict;
   } catch {
     // The take stays; the director just didn't get a look at it.

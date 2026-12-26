@@ -4,7 +4,7 @@ import { advance, createProject, exportCost, exportVideo, type NewProjectInput }
 import { respond, runAgent } from './agent';
 import { settleAnime } from './anime';
 import { buildSampleProjects } from './sampleProjects';
-import type { PlanId, Project } from './types';
+import type { Project } from './types';
 import { upgradeGuide } from './shots';
 import { readSong } from './songread';
 import { recordVersion } from './versions';
@@ -12,33 +12,31 @@ import { recordVersion } from './versions';
 // App state. Projects change only through the engine's pure transitions; after each one the
 // director takes whatever steps it can on its own. Real projects are saved on the device.
 
-export type { PlanId } from './types';
-
 interface Saved {
   v: 2;
   projects: Project[];
-  credits: number;
-  plan: PlanId;
+  /** Dollars. Saves from before 2026-12-26 have `credits` instead, which aren't dollars and aren't read. */
+  balance?: number;
   /** The welcome and the examples have been seen once. */
   seenWelcome?: boolean;
   /** Opened from the preview link: a reviewer walking through the demo, no paywall. */
   preview?: boolean;
 }
 
-/** Credits a preview starts with: enough to make a few demo videos. Demo only, nothing paid runs. */
-export const PREVIEW_CREDITS = 25;
+/** Pretend dollars for the demo and the preview link: enough to make a few videos. Nothing paid runs there. */
+export const DEMO_BALANCE = 200;
 
 const KEY = 'showtime:v2';
 
 interface AppState {
   projects: Record<string, Project>;
   order: string[];
-  credits: number;
-  plan: PlanId;
+  /** What a signed-in artist has to spend, in dollars, as the studio last said. Pretend in the demo. */
+  balance: number;
   seenWelcome: boolean;
   preview: boolean;
   markWelcomed: () => void;
-  /** The preview link: start at the welcome, skip the paywall, with demo credits to make videos. */
+  /** The preview link: start at the welcome, with pretend money to make videos. */
   startPreview: () => void;
   createProject: (input: NewProjectInput) => string;
   removeProject: (id: string) => void;
@@ -46,12 +44,11 @@ interface AppState {
   apply: (id: string, fn: (p: Project) => Project) => void;
   /** The artist said something in the chat. */
   send: (id: string, text: string) => void;
-  /** Starts the simulated export. Returns `needCredits` when the balance is short. */
-  exportVideo: (id: string) => 'started' | 'needCredits';
-  /** Takes the credits for an export that renders on this device. */
+  /** Starts the simulated export. Returns `unpaid` when the balance is short. */
+  exportVideo: (id: string) => 'started' | 'unpaid';
+  /** Takes what an export that renders on this device costs. */
   chargeExport: (id: string) => number | null;
-  addCredits: (n: number) => void;
-  setPlan: (plan: PlanId) => void;
+  addToBalance: (n: number) => void;
   /** Advances every running simulated job by `dtMs`. */
   tick: (dtMs: number) => void;
 }
@@ -75,7 +72,7 @@ function load(): Saved | undefined {
   }
 }
 
-function seed(): Pick<AppState, 'projects' | 'order' | 'credits' | 'plan' | 'seenWelcome' | 'preview'> {
+function seed(): Pick<AppState, 'projects' | 'order' | 'balance' | 'seenWelcome' | 'preview'> {
   const samples = buildSampleProjects();
   const saved = load();
   // A job that was rendering on this device when the app closed can't be resumed; simulated ones can.
@@ -92,8 +89,7 @@ function seed(): Pick<AppState, 'projects' | 'order' | 'credits' | 'plan' | 'see
   return {
     projects: Object.fromEntries(all.map((p) => [p.id, p])),
     order: all.map((p) => p.id),
-    credits: saved?.credits ?? 3,
-    plan: saved?.plan ?? 'Free trial',
+    balance: saved?.balance ?? DEMO_BALANCE,
     seenWelcome: !!saved?.seenWelcome,
     preview: !!saved?.preview,
   };
@@ -132,10 +128,10 @@ export const useApp = create<AppState>((set, get) => ({
 
   exportVideo: (id) => {
     const p = get().projects[id];
-    if (!p) return 'needCredits';
-    const cost = exportCost(p, get().plan);
-    if (get().credits < cost) return 'needCredits';
-    set((s) => ({ credits: s.credits - cost }));
+    if (!p) return 'unpaid';
+    const cost = exportCost(p);
+    if (get().balance < cost) return 'unpaid';
+    set((s) => ({ balance: s.balance - cost }));
     get().apply(id, (x) => exportVideo(x, cost));
     return 'started';
   },
@@ -143,17 +139,16 @@ export const useApp = create<AppState>((set, get) => ({
   chargeExport: (id) => {
     const p = get().projects[id];
     if (!p) return null;
-    const cost = exportCost(p, get().plan);
-    if (get().credits < cost) return null;
-    set((s) => ({ credits: s.credits - cost }));
+    const cost = exportCost(p);
+    if (get().balance < cost) return null;
+    set((s) => ({ balance: s.balance - cost }));
     return cost;
   },
 
   markWelcomed: () => set({ seenWelcome: true }),
-  startPreview: () => set((s) => ({ preview: true, seenWelcome: false, credits: Math.max(s.credits, PREVIEW_CREDITS) })),
+  startPreview: () => set((s) => ({ preview: true, seenWelcome: false, balance: Math.max(s.balance, DEMO_BALANCE) })),
 
-  addCredits: (n) => set((s) => ({ credits: s.credits + n })),
-  setPlan: (plan) => set({ plan }),
+  addToBalance: (n) => set((s) => ({ balance: s.balance + n })),
 
   tick: (dtMs) => {
     const { projects } = get();
@@ -177,8 +172,7 @@ function saveNow(state: AppState): void {
   const saved: Saved = {
     v: 2,
     projects: state.order.map((id) => state.projects[id]).filter((p) => p && !p.isSample),
-    credits: state.credits,
-    plan: state.plan,
+    balance: state.balance,
     seenWelcome: state.seenWelcome,
     preview: state.preview || undefined,
   };

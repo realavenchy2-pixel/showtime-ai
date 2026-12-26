@@ -16,7 +16,7 @@ import { Timeline } from './Timeline';
 import type { PlayerProps } from './types';
 
 /** The video, playing for real: footage cut to the song with every effect drawn live. */
-export function PlayerView({ project, effects, soloTakeId, format, label, cue, maxHeight, style }: PlayerProps) {
+export function PlayerView({ project, effects, soloTakeId, format, label, cue, maxHeight, credit, style }: PlayerProps) {
   const { height } = useWindowDimensions();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerRef = useRef<Player | null>(null);
@@ -27,7 +27,8 @@ export function PlayerView({ project, effects, soloTakeId, format, label, cue, m
   // Drawn again when something in it changes, not every time the project does.
   const [picture, setPicture] = useState<Picture>(project);
   if (picture !== project && !samePicture(picture, project)) setPicture(project);
-  const composition = useMemo(() => buildComposition(picture, { effects, soloTakeId, format }), [picture, effects, soloTakeId, format]);
+  const [by, where] = [credit?.by, credit?.where];
+  const composition = useMemo(() => buildComposition(picture, { effects, soloTakeId, format, ...(by && where ? { credit: { by, where } } : {}) }), [picture, effects, soloTakeId, format, by, where]);
   const song = project.song;
 
   useEffect(() => {

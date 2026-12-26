@@ -40,7 +40,7 @@ const MOVING = 5;
 const SENT = 1280;
 
 /** `spent`: the video's used what it comes with, or the studio's done for today. */
-export type AnimeOutcome = 'done' | 'failed' | 'busy' | 'needCredits' | 'signIn' | 'spent';
+export type AnimeOutcome = 'done' | 'failed' | 'busy' | 'unpaid' | 'signIn' | 'spent';
 
 /** What's being made right now, by project and shot: two taps, or two screens, never make it twice. */
 const busy = new Set<string>();
@@ -68,7 +68,7 @@ async function during<T>(host: RunnerHost, id: string, goal: 'board' | 'art' | '
 /** Nothing else would get through either: the rest waits instead of failing one by one. */
 function stopsAll(err: unknown): AnimeOutcome | undefined {
   if (!(err instanceof StudioError)) return undefined;
-  if (err.status === 402) return 'needCredits';
+  if (err.status === 402) return 'unpaid';
   if (err.status === 401) return 'signIn';
   return err.code === 'SPEND_LIMIT' ? 'spent' : undefined;
 }
@@ -118,7 +118,7 @@ async function storyboard(host: RunnerHost, cfg: ServerConfig, p: Project, pollM
     return 'done';
   } catch (err) {
     const stop = stopsAll(err);
-    change(host, id, (x) => (stop === 'needCredits' || stop === 'signIn' ? animeStopped(x) : animeWriteFailed(x, why(err))));
+    change(host, id, (x) => (stop === 'unpaid' || stop === 'signIn' ? animeStopped(x) : animeWriteFailed(x, why(err))));
     return stop ?? 'failed';
   }
 }

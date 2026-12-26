@@ -1,8 +1,8 @@
 import { cameraLook, LUT_SIZE, lutTable } from '@/engine/cameraLooks';
-import type { Grade } from '@/engine/fx';
+import { NEUTRAL_GRADE, type Grade } from '@/engine/fx';
 import type { CameraLookId, FxCue, FxEffectId, LyricLine, TakeAngle } from '@/engine/types';
 
-import { nextSource, segmentAt, type CompSegment, type Composition } from './composition';
+import { nextSource, segmentAt, type CompSegment, type Composition, type Credit } from './composition';
 
 // Draws the video: the right footage for the moment, the camera look's own LUT, and every effect on the beat.
 // One WebGL pass per frame, so the preview and the export are the same pixels.
@@ -28,6 +28,7 @@ varying vec2 vUv;
 uniform sampler2D uSrc;
 uniform sampler2D uOverlay;
 uniform vec2 uCover;
+uniform vec2 uPan;
 uniform float uHasSrc;
 uniform float uOverlayOn;
 uniform float uTime;
@@ -77,7 +78,7 @@ float clump(vec2 p) {
 
 vec3 src(vec2 uv) {
   vec2 c = (uv - 0.5) / uZoom + uShake;
-  c = c * uCover + 0.5;
+  c = c * uCover + 0.5 + uPan;
   return texture2D(uSrc, clamp(c, 0.001, 0.999)).rgb;
 }
 
@@ -156,7 +157,7 @@ void main() {
 }`;
 
 const UNIFORMS = [
-  'uSrc', 'uOverlay', 'uCover', 'uHasSrc', 'uOverlayOn', 'uTime', 'uZoom', 'uShake', 'uRgb', 'uGlitch', 'uVhs', 'uFlash',
+  'uSrc', 'uOverlay', 'uCover', 'uPan', 'uHasSrc', 'uOverlayOn', 'uTime', 'uZoom', 'uShake', 'uRgb', 'uGlitch', 'uVhs', 'uFlash',
   'uTemp', 'uTint', 'uContrast', 'uSat', 'uCrush', 'uGrain', 'uVignette', 'uLetterbox',
   'uLut', 'uLutOn', 'uHalation', 'uSize',
 ] as const;
@@ -182,6 +183,9 @@ function mixGrade(a: Grade, b: Grade | undefined): Grade {
     vignette: Math.max(a.vignette, b.vignette),
   };
 }
+
+/** How long the white takes to clear when a raw clip turns into the finished one. */
+const BURST_SEC = 0.34;
 
 /** One frame of footage, already decoded. */
 export interface Picture {
@@ -370,11 +374,15 @@ export class Compositor {
     const gl = this.gl;
     if (!comp) return;
     const seg = segmentAt(comp.segments, t);
+    // Before the flash it's what the camera saw: no look, no effects, no words, the whole frame.
+    const raw = comp.rawUntil !== undefined && t < comp.rawUntil - 1e-6;
+    const since = comp.rawUntil === undefined ? BURST_SEC : t - comp.rawUntil;
+    const burst = since >= 0 && since < BURST_SEC ? (1 - since / BURST_SEC) ** 2 : 0;
 
     // Effects active right now.
     const fx: Record<FxEffectId, number> = { punchIn: 0, shake: 0, flash: 0, rgbSplit: 0, glitch: 0, vhs: 0, stutter: 0, kineticLyrics: 0, textBehind: 0, glowOutline: 0 };
     let stutter: FxCue | undefined;
-    for (const cue of comp.cues) {
+    for (const cue of raw ? [] : comp.cues) {
       if (cue.t > t) break;
       const u = (t - cue.t) / cue.dur;
       if (u > 1) continue;
@@ -451,21 +459,26 @@ export class Compositor {
     const out = this.canvas.width / this.canvas.height;
     const cover: [number, number] = this.srcAspect > out ? [out / this.srcAspect, 1] : [1, this.srcAspect / out];
 
-    const grade = mixGrade(comp.grade, seg?.grade);
+    const grade = raw ? NEUTRAL_GRADE : mixGrade(comp.grade, seg?.grade);
+    const look = raw ? undefined : comp.look;
     const shakeAmt = fx.shake * 0.014;
-    const overlayOn = this.drawOverlay(comp, t);
+    const overlayOn = !raw && this.drawOverlay(comp, t);
+    // A closer angle: it centers on their face, and stops at the edge of what was shot.
+    const crop = raw ? undefined : seg?.crop;
+    const reach = (at: number, of: number) => Math.max(-0.5 + of / 2, Math.min(0.5 - of / 2, at - 0.5));
+    gl.uniform2f(this.loc.uPan, crop ? reach(crop.x, cover[0] / crop.zoom) : 0, crop ? reach(1 - crop.y, cover[1] / crop.zoom) : 0);
 
     gl.uniform2f(this.loc.uCover, cover[0], cover[1]);
     gl.uniform1f(this.loc.uHasSrc, hasSrc ? 1 : 0);
     gl.uniform1f(this.loc.uOverlayOn, overlayOn ? 1 : 0);
     gl.uniform1f(this.loc.uTime, t);
     const pushed = seg?.push ? (seg.push * (t - seg.start)) / Math.max(0.1, seg.end - seg.start) : 0;
-    gl.uniform1f(this.loc.uZoom, 1 + pushed + fx.punchIn * 0.12 + fx.stutter * 0.04 * (step + 1));
+    gl.uniform1f(this.loc.uZoom, (crop?.zoom ?? 1) * (1 + pushed + fx.punchIn * 0.12 + fx.stutter * 0.04 * (step + 1)));
     gl.uniform2f(this.loc.uShake, Math.sin(t * 91.7) * shakeAmt, Math.cos(t * 73.3) * shakeAmt);
     gl.uniform1f(this.loc.uRgb, fx.rgbSplit);
     gl.uniform1f(this.loc.uGlitch, fx.glitch);
     gl.uniform1f(this.loc.uVhs, fx.vhs);
-    gl.uniform1f(this.loc.uFlash, fx.flash * 0.6);
+    gl.uniform1f(this.loc.uFlash, Math.max(fx.flash * 0.6, burst));
     gl.uniform1f(this.loc.uTemp, grade.temp);
     gl.uniform1f(this.loc.uTint, grade.tint);
     gl.uniform1f(this.loc.uContrast, grade.contrast);
@@ -473,15 +486,65 @@ export class Compositor {
     gl.uniform1f(this.loc.uCrush, grade.crush);
     gl.uniform1f(this.loc.uGrain, grade.grain);
     gl.uniform1f(this.loc.uVignette, grade.vignette);
-    gl.uniform1f(this.loc.uLutOn, comp.look ? 1 : 0);
-    gl.uniform1f(this.loc.uHalation, comp.look ? cameraLook(comp.look).halation : 0);
+    gl.uniform1f(this.loc.uLutOn, look ? 1 : 0);
+    gl.uniform1f(this.loc.uHalation, look ? cameraLook(look).halation : 0);
     gl.uniform2f(this.loc.uSize, this.canvas.width, this.canvas.height);
-    gl.uniform1f(this.loc.uLetterbox, comp.letterbox ? (1 - (16 / 9) / 2.39) / 2 : 0);
+    gl.uniform1f(this.loc.uLetterbox, comp.letterbox && !raw ? (1 - (16 / 9) / 2.39) / 2 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  /** Lyrics that land word by word. Returns false when there is nothing to draw. */
+  /** Puts what's on the overlay page in its texture. */
+  private loadOverlay(): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.overlayTex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.overlay);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+  }
+
+  /** The end of a music video: its name, and who directed it, over the last shot. */
+  private drawCredit(credit: Credit, t: number): void {
+    const up = Math.min(1, (t - credit.at) / 0.28);
+    const key = `credit:${Math.round(up * 10)}:${this.canvas.width}`;
+    if (key === this.overlayKey) return;
+    this.overlayKey = key;
+    const c = this.overlay;
+    c.width = this.canvas.width;
+    c.height = this.canvas.height;
+    const g = c.getContext('2d')!;
+    g.globalAlpha = up;
+    g.fillStyle = 'rgba(0,0,0,0.62)';
+    g.fillRect(0, 0, c.width, c.height);
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    const s = Math.min(c.width, c.height);
+    const wide = c.width * 0.84;
+    // Upright, everything sits above the middle: the apps put their own words over the bottom.
+    let y = c.height * (c.height > c.width ? 0.42 : 0.46);
+    let size = s * 0.098;
+    const font = (px: number) => `800 ${Math.round(px)}px Sora_800ExtraBold, Sora, sans-serif`;
+    g.font = font(size);
+    const longest = g.measureText(credit.title).width;
+    if (longest > wide) g.font = font((size *= Math.max(0.5, wide / longest)));
+    g.fillStyle = '#F2F0EC';
+    g.fillText(credit.title, c.width / 2, y, wide);
+    y += s * 0.09;
+    g.font = `600 ${Math.round(s * 0.05)}px Sora_600SemiBold, Sora, sans-serif`;
+    g.fillText(`Directed by ${credit.by}`, c.width / 2, y, wide);
+    y += s * 0.058;
+    g.font = `500 ${Math.round(s * 0.034)}px Inter_500Medium, Inter, system-ui, sans-serif`;
+    g.fillStyle = 'rgba(242,240,236,0.78)';
+    g.fillText(credit.where, c.width / 2, y, wide);
+    this.loadOverlay();
+  }
+
+  /** Lyrics that land word by word, and the credit at the end. Returns false when there is nothing to draw. */
   private drawOverlay(comp: Composition, t: number): boolean {
+    if (comp.credit && t >= comp.credit.at) {
+      this.drawCredit(comp.credit, t);
+      return true;
+    }
     if (!comp.kineticLyrics) return false;
     const line = currentLine(comp.lyrics, t);
     const shown = line ? line.words.filter((w) => w.t <= t) : [];
@@ -534,12 +597,7 @@ export class Compositor {
           g.fillText(row[row.length - 1], wx, y);
         }
       });
-      const gl = this.gl;
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.overlayTex);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+      this.loadOverlay();
     }
     return true;
   }

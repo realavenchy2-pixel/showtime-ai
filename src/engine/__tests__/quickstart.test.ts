@@ -4,7 +4,7 @@ import { createProject, pickPart, sendToSwitch, setFormat, settle, videoRange } 
 import { lockPlan } from '../brief';
 import { allLocationsLocked, isRealScene, lockAllLocations, locationsToLock, nothingToSwitch, sceneName, scenesOf } from '../production';
 import { quickBrief, quickPart, quickPitch, quickSetup, QUICK_SECONDS } from '../quickstart';
-import { DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
+import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import { currentStage } from '../stages';
 import type { Project } from '../types';
 
@@ -31,7 +31,9 @@ describe('one tap from the song to the shoot', () => {
     const song = p.song!;
     const at = quickPart(song).start + 12;
     const mine = quickPart(song, at);
-    expect(mine.start).toBeCloseTo(at, 1);
+    // From the downbeat nearest to where they said.
+    expect(Math.abs(mine.start - at)).toBeLessThanOrEqual(barSec(song.bpm) / 2 + 0.01);
+    expect(((mine.start - song.downbeatSec) / barSec(song.bpm)) % 1).toBeCloseTo(0, 2);
     expect(quickPitch(song, at)).toMatchObject({ start: mine.start, end: mine.end });
     expect(quickPitch(song, at).line).toMatch(/the part you picked/);
     const set = quickSetup(p, 'real', at);

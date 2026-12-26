@@ -35,7 +35,7 @@ export function EditStage({ project }: { project: Project }) {
   // Effects that sit behind or around the artist need the matte that comes back with a real switched shot.
   const hasMatte = project.shots.some((s) => !!s.alphaUrl);
   const opens = switchOpens(project);
-  // Premium sound effects: made from each cutaway's clip, mixed under the song.
+  // Sound effects: made from each cutaway's clip, mixed under the song.
   const shown = cutawayWindows(project, 'shown').map((w) => project.broll.ideas.find((i) => i.id === w.ideaId)).filter((i) => !!i);
   const sfxReady = shown.filter((i) => !!i.sfxMediaId).length;
   const sfxMaking = shown.some((i) => i.sfxState === 'making');

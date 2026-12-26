@@ -188,7 +188,7 @@ describe('when something goes wrong', () => {
   it('out of credits, it stops at the first one with nothing marked as broken', async () => {
     await writeStoryboard(host, cfg, 'p');
     answer['/v1/anime/draw'] = () => ({ status: 402, body: { error: { message: 'Get credits', code: 'NO_CREDITS' } } });
-    expect(await bringAnime(host, cfg, 'p', 'art', { pollMs: 1 })).toBe('needCredits');
+    expect(await bringAnime(host, cfg, 'p', 'art', { pollMs: 1 })).toBe('unpaid');
     expect(of('/v1/anime/draw')).toHaveLength(1);
     expect(step()).toBe('board');
     expect(project.anime!.hero).toMatchObject({ making: undefined, error: undefined });

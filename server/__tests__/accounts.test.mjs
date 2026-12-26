@@ -4,16 +4,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createAccounts } from '../src/accounts.mjs';
 import { createApp } from '../src/app.mjs';
 import { FACES, LINEUP } from '../src/directors.mjs';
+import { PRICES } from '../src/prices.mjs';
 import { formEncode, signStripe, verifyStripeSignature } from '../src/stripe.mjs';
 
-// Accounts, credits and payments against a real Postgres (in memory) and Stripe's signatures.
+// Accounts, balances and payments against a real Postgres (in memory) and Stripe's signatures.
 
 const WEBHOOK_SECRET = 'whsec_test_showtime';
 
 /** Stripe's REST API as far as the server uses it, recording each call with its form body. */
 function fakeStripe() {
   const calls = [];
-  const subscriptions = {};
   const paymentIntents = {};
   let n = 0;
   const handle = async (url, init) => {
@@ -24,14 +24,11 @@ function fakeStripe() {
       n += 1;
       return Response.json({ id: `cs_test_${n}`, url: `https://checkout.stripe.com/c/pay/cs_test_${n}` });
     }
-    if (u.pathname === '/v1/billing_portal/sessions') return Response.json({ id: 'bps_1', url: `https://billing.stripe.com/p/session/${body.customer}` });
-    let m = u.pathname.match(/^\/v1\/subscriptions\/(.+)$/);
-    if (m && subscriptions[m[1]]) return Response.json(subscriptions[m[1]]);
-    m = u.pathname.match(/^\/v1\/payment_intents\/(.+)$/);
+    const m = u.pathname.match(/^\/v1\/payment_intents\/(.+)$/);
     if (m && paymentIntents[m[1]]) return Response.json(paymentIntents[m[1]]);
     return Response.json({ error: { message: 'not found' } }, { status: 404 });
   };
-  return { calls, subscriptions, paymentIntents, handle };
+  return { calls, paymentIntents, handle };
 }
 
 function mailbox(stripe) {
@@ -82,7 +79,7 @@ beforeEach(async () => {
   app = createApp(ENV, { sql: db, fetch: mail.fn });
 });
 
-function call(path, { method = 'GET', body, session, key, project, real, headers = {} } = {}) {
+function call(path, { method = 'GET', body, session, key, project, kind = 'switched', headers = {} } = {}) {
   return app(
     new Request(`https://www.showtimeai.app/api${path}`, {
       method,
@@ -92,7 +89,7 @@ function call(path, { method = 'GET', body, session, key, project, real, headers
         ...(session ? { authorization: `Bearer ${session}` } : {}),
         ...(key ? { 'x-showtime-key': key } : {}),
         ...(project ? { 'x-showtime-project': project } : {}),
-        ...(real ? { 'x-showtime-real': '1' } : {}),
+        'x-showtime-kind': kind,
         ...headers,
       },
       body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
@@ -118,7 +115,7 @@ async function webhook(type, object) {
 
 /** The metadata the server put on its newest Checkout Session. */
 const lastCheckout = () => stripe.calls.filter((c) => c[1] === '/v1/checkout/sessions').at(-1)[2];
-const metaOf = (body) => ({ user_id: body['metadata[user_id]'], item: body['metadata[item]'] });
+const metaOf = (body) => ({ user_id: body['metadata[user_id]'], item: body['metadata[item]'], amount: body['metadata[amount]'] });
 
 const me = async (session) => (await (await call('/v1/me', { session })).json()).user;
 
@@ -129,7 +126,7 @@ describe('signing in', () => {
     const session = await signIn('Artist@Example.com ');
     expect(mail.sent[0]).toMatchObject({ to: ['artist@example.com'], from: 'Showtime AI <hello@showtimeai.app>', subject: 'Your Showtime AI sign-in link' });
     expect(mail.sent[0].text).toContain('https://www.showtimeai.app/signin?token=');
-    expect(await me(session)).toEqual({ email: 'artist@example.com', plan: undefined, credits: 0, freeVideo: false });
+    expect(await me(session)).toEqual({ email: 'artist@example.com', balance: 0, freeVideo: false });
     // The link works once.
     const token = new URL(mail.sent[0].text.match(/https:\S+/)[0]).searchParams.get('token');
     const again = await call('/v1/auth/verify', { method: 'POST', body: { token } });
@@ -167,91 +164,90 @@ describe('signing in', () => {
 });
 
 describe('payments', () => {
-  it('opens a Stripe Checkout for a pack and adds credits only when Stripe says it was paid, once', async () => {
+  it('opens a Stripe Checkout for the exact amount and adds it only when Stripe says it was paid, once', async () => {
     const session = await signIn();
-    const res = await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack3' } });
+    const res = await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add', amount: 9 } });
     expect(await res.json()).toEqual({ url: 'https://checkout.stripe.com/c/pay/cs_test_1' });
     const body = lastCheckout();
     expect(body).toMatchObject({
       mode: 'payment',
-      'metadata[item]': 'pack3',
-      'payment_intent_data[metadata][item]': 'pack3',
-      'line_items[0][price_data][unit_amount]': '19900',
+      'metadata[item]': 'add',
+      'metadata[amount]': '9',
+      'payment_intent_data[metadata][amount]': '9',
+      'line_items[0][price_data][unit_amount]': '900',
       'line_items[0][price_data][currency]': 'usd',
-      'line_items[0][price_data][product_data][name]': '3 Showtime credits',
-      success_url: 'https://www.showtimeai.app/paid?item=pack3&session_id={CHECKOUT_SESSION_ID}',
+      'line_items[0][price_data][product_data][name]': '$9 to spend on Showtime AI',
+      success_url: 'https://www.showtimeai.app/paid?session_id={CHECKOUT_SESSION_ID}',
       customer_email: 'artist@example.com',
     });
+    // Nothing that renews, ever.
+    expect(JSON.stringify(body)).not.toMatch(/recurring|subscription/);
     expect(stripe.calls.at(-1)[3]).toMatchObject({ authorization: 'Bearer sk_test_showtime' });
-    expect((await me(session)).credits).toBe(0);
+    expect((await me(session)).balance).toBe(0);
 
     const paid = { id: 'cs_test_1', object: 'checkout.session', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_1', customer: 'cus_1', metadata: metaOf(body) };
     expect((await webhook('checkout.session.completed', paid)).status).toBe(200);
-    expect((await me(session)).credits).toBe(3);
-    // Stripe delivers at least once: the same payment again is still 3.
+    expect((await me(session)).balance).toBe(9);
+    // Stripe delivers at least once: the same payment again is still $9.
     await webhook('checkout.session.completed', paid);
     await webhook('checkout.session.async_payment_succeeded', paid);
-    expect((await me(session)).credits).toBe(3);
+    expect((await me(session)).balance).toBe(9);
     // Not paid yet (a bank transfer still clearing) adds nothing.
     await webhook('checkout.session.completed', { ...paid, id: 'cs_2', payment_intent: 'pi_2', payment_status: 'unpaid' });
-    expect((await me(session)).credits).toBe(3);
+    expect((await me(session)).balance).toBe(9);
     // The next checkout reuses the Stripe customer.
-    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack1' } });
+    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add50' } });
     expect(lastCheckout()).toMatchObject({ customer: 'cus_1' });
   });
 
-  it('takes a refunded pack’s credits back once, never below zero', async () => {
+  it('puts more on the balance than a bigger load costs, and takes whole dollars from $5 up', async () => {
     const session = await signIn();
-    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack3' } });
+    const add = async (body) => {
+      await call('/v1/billing/checkout', { method: 'POST', session, body });
+      const made = lastCheckout();
+      await webhook('checkout.session.completed', { id: `cs_${n}`, mode: 'payment', payment_status: 'paid', payment_intent: `pi_x${n}`, metadata: metaOf(made) });
+      return [Number(made['line_items[0][price_data][unit_amount]']) / 100, (await me(session)).balance];
+    };
+    expect(await add({ item: 'add50' })).toEqual([50, 60]);
+    expect(await add({ item: 'add100' })).toEqual([100, 190]);
+    // What they're short of, rounded up to a whole dollar and never under $5.
+    expect(await add({ item: 'add', amount: 2 })).toEqual([5, 195]);
+    expect(await add({ item: 'add', amount: 18.5 })).toEqual([19, 214]);
+    expect(await add({ item: 'add', amount: 1e9 })).toEqual([500, 714]);
+    for (const item of ['pack1', 'standard', 'constructor', undefined]) expect((await call('/v1/billing/checkout', { method: 'POST', session, body: { item } })).status).toBe(400);
+  });
+
+  it('a code that takes the whole price off still puts it on the balance', async () => {
+    const session = await signIn();
+    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add50' } });
+    const free = { id: 'cs_gift', mode: 'payment', payment_status: 'no_payment_required', payment_intent: null, metadata: metaOf(lastCheckout()) };
+    await webhook('checkout.session.completed', free);
+    await webhook('checkout.session.completed', free);
+    expect((await me(session)).balance).toBe(60);
+  });
+
+  it('takes a refund back off the balance once, never below zero', async () => {
+    const session = await signIn();
+    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add50' } });
     const meta = metaOf(lastCheckout());
     await webhook('checkout.session.completed', { id: 'cs_r', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_r', metadata: meta });
-    expect((await me(session)).credits).toBe(3);
+    expect((await call('/v1/videos/charge', { method: 'POST', session, project: 'proj-r', kind: 'hook', body: {} })).status).toBe(200);
+    expect((await me(session)).balance).toBe(51);
     stripe.paymentIntents.pi_r = { id: 'pi_r', metadata: meta };
-    // A partial refund changes nothing; a full one takes the 3 back, once.
+    // A partial refund changes nothing; a full one takes back what's left of it, once.
     await webhook('charge.refunded', { id: 'ch_r', refunded: false, payment_intent: 'pi_r', metadata: {} });
-    expect((await me(session)).credits).toBe(3);
+    expect((await me(session)).balance).toBe(51);
     await webhook('charge.refunded', { id: 'ch_r', refunded: true, payment_intent: 'pi_r', metadata: {} });
     await webhook('charge.refunded', { id: 'ch_r', refunded: true, payment_intent: 'pi_r', metadata: {} });
-    expect((await me(session)).credits).toBe(0);
+    expect((await me(session)).balance).toBe(0);
   });
 
   it('rejects a webhook without Stripe’s signature, or an old one', async () => {
-    const payload = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_x', mode: 'payment', payment_status: 'paid', metadata: { user_id: 'x', item: 'pack3' } } } });
+    const payload = JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_x', mode: 'payment', payment_status: 'paid', metadata: { user_id: 'x', item: 'add50' } } } });
     expect((await call('/v1/stripe/webhook', { method: 'POST', body: payload, headers: { 'stripe-signature': 't=1,v1=forged' } })).status).toBe(400);
     const old = await signStripe(payload, WEBHOOK_SECRET, Date.now() - 10 * 60 * 1000);
     expect((await call('/v1/stripe/webhook', { method: 'POST', body: payload, headers: { 'stripe-signature': old } })).status).toBe(400);
     await expect(verifyStripeSignature(payload, await signStripe(payload, 'whsec_other'), WEBHOOK_SECRET)).rejects.toThrow();
-  });
-
-  it('grants a plan’s credits when it starts and renews, not on a plan change, and follows cancellation', async () => {
-    const session = await signIn();
-    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'standard' } });
-    const body = lastCheckout();
-    expect(body).toMatchObject({ mode: 'subscription', 'subscription_data[metadata][item]': 'standard', 'line_items[0][price_data][recurring][interval]': 'month', 'line_items[0][price_data][unit_amount]': '14900' });
-    const meta = metaOf(body);
-    stripe.subscriptions.sub_1 = { id: 'sub_1', status: 'active', metadata: meta };
-    await webhook('checkout.session.completed', { id: 'cs_s', mode: 'subscription', customer: 'cus_9', subscription: 'sub_1', metadata: meta });
-    // The current invoice shape carries the subscription's metadata.
-    await webhook('invoice.paid', { id: 'in_1', billing_reason: 'subscription_create', customer: 'cus_9', parent: { subscription_details: { subscription: 'sub_1', metadata: meta } } });
-    expect(await me(session)).toMatchObject({ plan: 'Standard', credits: 2 });
-    // A mid-cycle change grants nothing.
-    await webhook('invoice.paid', { id: 'in_2', billing_reason: 'subscription_update', customer: 'cus_9', subscription: 'sub_1' });
-    expect((await me(session)).credits).toBe(2);
-    // A renewal with no metadata on the invoice: read from the subscription.
-    await webhook('invoice.paid', { id: 'in_3', billing_reason: 'subscription_cycle', customer: 'cus_9', subscription: 'sub_1' });
-    await webhook('invoice.paid', { id: 'in_3', billing_reason: 'subscription_cycle', customer: 'cus_9', subscription: 'sub_1' });
-    expect((await me(session)).credits).toBe(4);
-    // One plan at a time: changes go through Stripe's billing page.
-    expect((await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'premium' } })).status).toBe(409);
-    const portal = await call('/v1/billing/portal', { method: 'POST', session });
-    expect(await portal.json()).toEqual({ url: 'https://billing.stripe.com/p/session/cus_9' });
-    // Cancelling at period end keeps the plan; when it ends, it's gone. Credits stay.
-    await webhook('customer.subscription.updated', { id: 'sub_1', status: 'active', cancel_at_period_end: true, metadata: meta });
-    expect((await me(session)).plan).toBe('Standard');
-    await webhook('customer.subscription.deleted', { id: 'sub_1', status: 'canceled', metadata: meta });
-    const after = await me(session);
-    expect(after.plan).toBeUndefined();
-    expect(after.credits).toBe(4);
   });
 
   it('encodes nested fields the way Stripe reads them', () => {
@@ -264,94 +260,109 @@ describe('paying for a video', () => {
     app = createApp(OPEN, { sql: db, fetch: mail.fn });
   });
 
-  async function withCredits(n, email) {
+  /** Somebody who paid this much. */
+  async function withBalance(amount, email) {
     const session = await signIn(email);
-    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack1' } });
-    const metadata = metaOf(lastCheckout());
-    for (let i = 0; i < n; i++) await webhook('checkout.session.completed', { id: `cs_c${i}`, mode: 'payment', payment_status: 'paid', payment_intent: `pi_c${i}_${session.slice(-6)}`, metadata });
+    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add', amount } });
+    await webhook('checkout.session.completed', { id: `cs_c${n}`, mode: 'payment', payment_status: 'paid', payment_intent: `pi_c${n}`, metadata: metaOf(lastCheckout()) });
     return session;
   }
-  const charge = (session, project, real) => call('/v1/videos/charge', { method: 'POST', session, project, real, body: {} });
+  const charge = (session, project, kind) => call('/v1/videos/charge', { method: 'POST', session, project, kind, body: {} });
+  const quote = async (session, project, body) => (await call('/v1/quote', { method: 'POST', session, project, body })).json();
 
-  it('needs credits before the light steps, and charges a video once on its first paid step', async () => {
-    const broke = await signIn('broke@example.com');
-    expect((await call('/v1/song/read', { method: 'POST', session: broke, body: {} })).status).toBe(402);
-    expect((await charge(broke, 'proj-1')).status).toBe(402);
-
-    const session = await withCredits(2);
-    expect((await me(session)).credits).toBe(2);
-    expect((await charge(session, 'proj-1')).status).toBe(200);
-    expect((await me(session)).credits).toBe(1);
+  it('takes each video’s own price, once', async () => {
+    const session = await withBalance(9 + 19 + 39);
+    expect((await charge(session, 'proj-1', 'hook')).status).toBe(200);
+    expect((await me(session)).balance).toBe(58);
     // The same video again, and checking on its jobs, cost nothing.
-    await charge(session, 'proj-1');
-    await call('/v1/switch/abc', { session, project: 'proj-1' });
-    await call('/v1/broll/abc', { session, project: 'proj-1' });
-    expect((await me(session)).credits).toBe(1);
+    await charge(session, 'proj-1', 'hook');
+    await call('/v1/broll/abc', { session, project: 'proj-1', kind: 'hook' });
+    expect((await me(session)).balance).toBe(58);
     // Two requests for a new video at the same moment charge it once.
-    await Promise.all([charge(session, 'proj-2'), charge(session, 'proj-2')]);
-    expect((await me(session)).credits).toBe(0);
-    const out = await charge(session, 'proj-3');
+    await Promise.all([charge(session, 'proj-2', 'video'), charge(session, 'proj-2', 'video')]);
+    expect((await me(session)).balance).toBe(39);
+    await charge(session, 'proj-3', 'switched');
+    expect((await me(session)).balance).toBe(0);
+    const out = await charge(session, 'proj-4', 'hook');
     expect(out.status).toBe(402);
-    expect((await out.json()).error.code).toBe('NO_CREDITS');
+    expect((await out.json()).error.code).toBe('NO_BALANCE');
     // A paid step must say which video it's for.
     expect((await charge(session)).status).toBe(400);
   });
 
-  it('never charges a request that fails its own checks or has no provider', async () => {
-    const session = await withCredits(1);
-    // Bad input, or nothing set up to do it: the credit stays.
-    expect((await call('/v1/broll', { method: 'POST', session, project: 'p-x', body: { prompt: ' ' } })).status).toBe(400);
-    expect((await call('/v1/broll', { method: 'POST', session, project: 'p-x', body: { prompt: 'Rain on a window' } })).status).toBe(501);
-    expect((await call('/v1/uploads', { method: 'POST', session, project: 'p-x', body: { filename: 'x.exe' } })).status).toBe(400);
-    expect((await me(session)).credits).toBe(1);
+  it('a video that grows pays the difference, and one that shrinks owes nothing', async () => {
+    const session = await withBalance(60);
+    await charge(session, 'grow-1', 'hook');
+    // The hook turns into the whole song.
+    expect(await quote(session, 'grow-1', { kind: 'video' })).toMatchObject({ kind: 'real', paid: 9, due: 10 });
+    await charge(session, 'grow-1', 'video');
+    expect((await me(session)).balance).toBe(41);
+    expect(await quote(session, 'grow-1', { kind: 'hook' })).toMatchObject({ due: 0 });
+    // Then one scene goes somewhere new.
+    expect(await quote(session, 'grow-1', { kind: 'switched', seconds: 30 })).toMatchObject({ paid: 19, due: 20 });
+    await charge(session, 'grow-1', 'switched');
+    await charge(session, 'grow-1', 'switched');
+    expect((await me(session)).balance).toBe(21);
+    expect(await quote(session, 'grow-1', { kind: 'video' })).toMatchObject({ kind: 'video', paid: 39, due: 0 });
   });
 
-  it('charges half for a video shot where the artist is, keeps the switch off it, and charges the difference to switch a scene', async () => {
-    const session = await withCredits(2);
-    expect((await charge(session, 'real-1', true)).status).toBe(200);
-    expect((await me(session)).credits).toBe(1.5);
-    // Still asking as a video shot where you are: the switch stays off.
-    const beebleApp = createApp({ ...ENV, BEEBLE_API_KEY: 'bk', SWITCH: 'on' }, { sql: db, fetch: mail.fn });
-    const sw = await beebleApp(
-      new Request('https://www.showtimeai.app/api/v1/switch', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${session}`, 'x-showtime-project': 'real-1', 'x-showtime-real': '1' },
-        body: JSON.stringify({ sourceUri: 'beeble://uploads/1/a.mp4' }),
-      }),
-    );
+  it('never charges a request that fails its own checks or has no provider', async () => {
+    const session = await withBalance(40);
+    // Bad input, or nothing set up to do it: the money stays.
+    expect((await call('/v1/broll', { method: 'POST', session, project: 'p-x-1', body: { prompt: ' ' } })).status).toBe(400);
+    expect((await call('/v1/broll', { method: 'POST', session, project: 'p-x-1', body: { prompt: 'Rain on a window' } })).status).toBe(501);
+    expect((await call('/v1/uploads', { method: 'POST', session, project: 'p-x-1', body: { filename: 'x.exe' } })).status).toBe(400);
+    expect((await me(session)).balance).toBe(40);
+  });
+
+  it('keeps the switch off a video shot where the artist is', async () => {
+    const session = await withBalance(40);
+    expect((await charge(session, 'real-1', 'video')).status).toBe(200);
+    const sw = await call('/v1/switch', { method: 'POST', session, project: 'real-1', kind: 'video', body: { sourceUri: 'beeble://uploads/1/a.mp4' } });
     expect(sw.status).toBe(409);
     expect((await sw.json()).error.code).toBe('REAL_VIDEO');
-    // A scene goes to the switch: it becomes a switched video and pays the other half, once.
-    await charge(session, 'real-1', false);
-    await charge(session, 'real-1', false);
-    expect((await me(session)).credits).toBe(1);
+    expect((await me(session)).balance).toBe(21);
   });
 
-  it('prices switched footage by the started minute, counts a shot once, and quotes the same price', async () => {
-    const session = await withCredits(3, 'minutes@example.com');
+  it('prices footage in new places by the minute, counts a shot once, and quotes the same price', async () => {
+    const session = await withBalance(39 * 3, 'minutes@example.com');
     const user = await accountsFor().userBy('email', 'minutes@example.com');
     const acc = accountsFor();
-    expect(await (await call('/v1/quote', { method: 'POST', session, project: 'song-1', body: { seconds: 150 } })).json()).toMatchObject({ kind: null, due: 3, paid: 0 });
-    await charge(session, 'song-1');
-    expect((await me(session)).credits).toBe(2);
-    // The first minute is the video's own credit.
+    expect(await quote(session, 'song-1', { kind: 'switched', seconds: 150 })).toMatchObject({ kind: null, due: 39 * 3, paid: 0 });
+    // Half a minute of a song is whole bars, so a minute that runs a couple of seconds over is still a minute.
+    expect(await quote(session, 'song-1', { kind: 'switched', seconds: 63 })).toMatchObject({ due: 39 });
+    await charge(session, 'song-1', 'switched');
+    expect((await me(session)).balance).toBe(78);
+    // The first minute is the video's own price.
     await acc.chargeSwitch(user.id, 'song-1', 50, 'shot-1');
-    expect((await me(session)).credits).toBe(2);
+    expect((await me(session)).balance).toBe(78);
     // A redo of the same shot counts nothing more.
     await acc.chargeSwitch(user.id, 'song-1', 50, 'shot-1');
     expect(await acc.switchedSeconds(user.id, 'song-1')).toBe(50);
-    // Into the second minute: one more credit, once.
+    // Into the second minute: one more, once.
     await acc.chargeSwitch(user.id, 'song-1', 20, 'shot-2');
-    expect((await me(session)).credits).toBe(1);
+    expect((await me(session)).balance).toBe(39);
     await acc.chargeSwitch(user.id, 'song-1', 20, 'shot-3');
-    expect((await me(session)).credits).toBe(1);
-    const quote = await (await call('/v1/quote', { method: 'POST', session, project: 'song-1', body: { seconds: 150 } })).json();
-    expect(quote).toMatchObject({ kind: 'video', paid: 2, switchedSeconds: 90, due: 1 });
-    // Into a third minute with 1 credit left: fine. A fourth with none: nothing starts.
-    await acc.chargeSwitch(user.id, 'song-1', 40, 'shot-4');
-    expect((await me(session)).credits).toBe(0);
-    await expect(acc.chargeSwitch(user.id, 'song-1', 60, 'shot-5')).rejects.toThrow('needs 1 more credit');
-    expect(await acc.switchedSeconds(user.id, 'song-1')).toBe(130);
+    expect((await me(session)).balance).toBe(39);
+    expect(await quote(session, 'song-1', { kind: 'switched', seconds: 150 })).toMatchObject({ kind: 'video', paid: 78, switchedSeconds: 90, due: 39 });
+    // Into a third minute with one left on the balance: fine. A fourth with none: nothing starts.
+    await acc.chargeSwitch(user.id, 'song-1', 50, 'shot-4');
+    expect((await me(session)).balance).toBe(0);
+    await expect(acc.chargeSwitch(user.id, 'song-1', 60, 'shot-5')).rejects.toThrow("runs past 3 minutes: that's $39 more");
+    expect(await acc.switchedSeconds(user.id, 'song-1')).toBe(140);
+  });
+
+  it('turns what somebody had in credits into dollars that buy the same, once', async () => {
+    const session = await signIn('early@example.com');
+    const [{ id }] = await db(`SELECT id FROM users WHERE email = 'early@example.com'`);
+    // From before: two and a half credits, one video shot at home for half a credit.
+    await db(`UPDATE users SET credits = 2.5, in_dollars = false`);
+    await db(`INSERT INTO ledger (ref, user_id, delta, reason, in_dollars) VALUES ($1, $2, -0.5, 'real', false)`, [`real:${id}:old-1`, id]);
+    app = createApp(OPEN, { sql: db, fetch: mail.fn });
+    expect((await me(session)).balance).toBe(97.5);
+    expect(await quote(session, 'old-1', { kind: 'video' })).toMatchObject({ kind: 'real', paid: 19.5, due: 0 });
+    app = createApp(OPEN, { sql: db, fetch: mail.fn });
+    expect((await me(session)).balance).toBe(97.5);
   });
 
   it('never charges the owner’s access code', async () => {
@@ -368,10 +379,10 @@ describe('the owner', () => {
     expect(await me(boss)).toMatchObject({ email: 'boss@example.com', owner: true });
     const caps = await (await call('/v1/capabilities', { session: boss })).json();
     expect(caps).toMatchObject({ admin: true, account: { owner: true } });
-    // Paid steps run with no credits on the account, and nothing is taken.
+    // Paid steps run with nothing on the account, and nothing is taken.
     expect(await (await call('/v1/videos/charge', { method: 'POST', session: boss, project: 'boss-1', body: {} })).json()).toEqual({ owner: true });
-    expect(await (await call('/v1/quote', { method: 'POST', session: boss, project: 'boss-1', body: { seconds: 200 } })).json()).toEqual({ owner: true, due: 0 });
-    expect((await me(boss)).credits).toBe(0);
+    expect(await (await call('/v1/quote', { method: 'POST', session: boss, project: 'boss-1', body: { kind: 'switched', seconds: 200 } })).json()).toEqual({ owner: true, due: 0 });
+    expect((await me(boss)).balance).toBe(0);
     // Everyone else is an artist, however close the email.
     const fan = await signIn('boss@example.co');
     expect((await me(fan)).owner).toBeUndefined();
@@ -473,33 +484,75 @@ describe('the free first video (shot where you are, no switch)', () => {
   beforeEach(() => {
     app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined }, { sql: db, fetch: mail.fn });
   });
-  const charge = (session, project, real) => call('/v1/videos/charge', { method: 'POST', session, project, real, body: {} });
+  const charge = (session, project, kind) => call('/v1/videos/charge', { method: 'POST', session, project, kind, body: {} });
+  const quote = async (session, project, kind) => (await call('/v1/quote', { method: 'POST', session, project, body: { kind } })).json();
 
-  it('is free once, keeps the studio open while it is made, and asks for credits after', async () => {
+  it('is free once, whichever kind it is and however long it gets', async () => {
     const session = await signIn('new@example.com');
     expect((await me(session)).freeVideo).toBe(true);
-    // Before paying anything, the light steps answer (the provider isn't set up here, so not 402).
-    expect((await call('/v1/song/read', { method: 'POST', session, body: {} })).status).not.toBe(402);
     // A video made all on the device records the free one as it exports.
-    expect(await (await charge(session, 'free-1', true)).json()).toMatchObject({ free: true, kind: 'real' });
-    expect(await me(session)).toMatchObject({ credits: 0, freeVideo: false });
-    // Working on it, the studio still answers; the same video again costs nothing.
-    expect((await call('/v1/song/read', { method: 'POST', session, project: 'free-1', body: {} })).status).not.toBe(402);
-    expect((await charge(session, 'free-1', true)).status).toBe(200);
-    // A second video, and the studio for it, need credits.
-    expect((await charge(session, 'free-2', true)).status).toBe(402);
-    expect((await call('/v1/song/read', { method: 'POST', session, project: 'free-2', body: {} })).status).toBe(402);
-    // The quote says so before anything is made.
-    expect(await (await call('/v1/quote', { method: 'POST', session, project: 'free-3', body: { real: true } })).json()).toMatchObject({ free: false, due: 0.5 });
+    expect(await (await charge(session, 'free-1', 'hook')).json()).toMatchObject({ free: true, kind: 'real', balance: 0 });
+    expect(await me(session)).toMatchObject({ balance: 0, freeVideo: false });
+    // The hook turns into the whole song: still the free one.
+    expect(await quote(session, 'free-1', 'video')).toMatchObject({ free: true, due: 0 });
+    expect((await charge(session, 'free-1', 'video')).status).toBe(200);
+    expect(await me(session)).toMatchObject({ balance: 0 });
+    // The next one says its price before anything is made.
+    expect(await quote(session, 'free-2', 'hook')).toMatchObject({ free: false, due: PRICES.hook });
+    expect((await charge(session, 'free-2', 'hook')).status).toBe(402);
   });
 
-  it('never covers a switched video, and two at once get one free', async () => {
+  it('never covers a video in new places, and two at once get one free', async () => {
     app = createApp({ ...OPEN, FREE_FIRST_VIDEO: '' }, { sql: db, fetch: mail.fn });
     const session = await signIn('switch@example.com');
-    expect(await (await call('/v1/quote', { method: 'POST', session, project: 'quote-1', body: { real: true } })).json()).toMatchObject({ free: true, due: 0 });
-    expect((await charge(session, 'sw-1', false)).status).toBe(402);
+    expect(await quote(session, 'quote-1', 'video')).toMatchObject({ free: true, due: 0 });
+    expect(await quote(session, 'quote-1', 'switched')).toMatchObject({ free: false, due: PRICES.minute });
+    expect((await charge(session, 'swap-1', 'switched')).status).toBe(402);
     expect((await me(session)).freeVideo).toBe(true);
-    const both = await Promise.all([charge(session, 'real-a', true), charge(session, 'real-b', true)]);
+    const both = await Promise.all([charge(session, 'real-a', 'video'), charge(session, 'real-b', 'hook')]);
     expect(both.filter((r) => r.status === 402)).toHaveLength(1);
+  });
+});
+
+describe('the director’s time', () => {
+  it('comes with the account, brings more with every dollar, and says so when it runs out', async () => {
+    const answer = (init) => (JSON.parse(init.body).stream ? undefined : Response.json({ content: [{ type: 'text', text: '{"reply":"Yeah.","commands":[]}' }], stop_reason: 'end_turn', usage: { input_tokens: 100_000, output_tokens: 10_000 } }));
+    const fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('api.anthropic.com')) return answer(init);
+      if (u.includes('/v1/sessions/concurrency')) return Response.json({ limit: 3 });
+      if (u.includes('/v1/personas')) return Response.json({ data: [{ id: 'p1', name: 'Dre', avatar: { id: 'a1', renderStyle: 'realistic' }, voice: { id: 'v1' } }] });
+      if (u.includes('/v1/auth/session-token')) return Response.json({ sessionToken: 'jwt' });
+      return mail.fn(url, init);
+    };
+    const env = { ...ENV, FREE_FIRST_VIDEO: undefined, ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an', SPEND_DAY_FREE_USD: '100', SPEND_DAY_USD: '100', SPEND_STUDIO_DAY_USD: '1000', FACE_MINUTES_FREE: '40' };
+    app = createApp(env, { sql: db, fetch });
+    const session = await signIn('talker@example.com');
+    const ring = async () => {
+      const res = await call('/v1/director/call', { method: 'POST', session, body: {} });
+      const out = await res.json();
+      return res.status === 200 ? out.seconds / 60 : out.error;
+    };
+    // Twenty minutes come with the account, ten a call.
+    expect([await ring(), await ring()]).toEqual([10, 10]);
+    expect(await ring()).toMatchObject({ code: 'FACE_SPENT', message: expect.stringContaining('next video brings more') });
+    // $9 paid in: eleven more.
+    await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add', amount: 9 } });
+    await webhook('checkout.session.completed', { id: 'cs_t', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_t', metadata: metaOf(lastCheckout()) });
+    expect(await ring()).toBe(10);
+    expect(await ring()).toBe(1.2);
+    expect(await ring()).toMatchObject({ code: 'FACE_SPENT' });
+
+    // Chat comes out of the same time: each of these cost 30 cents, out of $5.
+    const typing = await signIn('typer@example.com');
+    const say = () => call('/v1/director', { method: 'POST', session: typing, body: { text: 'yo', project: { title: 'x' } } });
+    let said = 0;
+    let last;
+    while (said < 40 && (last = await say()).status === 200) said++;
+    expect(said).toBe(17);
+    expect(last.status).toBe(402);
+    expect((await last.json()).error.code).toBe('NO_BALANCE');
+    // Never the video they already have: that's paid for by itself.
+    expect((await call('/v1/videos/charge', { method: 'POST', session: typing, project: 'mine-1', kind: 'hook', body: {} })).status).toBe(200);
   });
 });

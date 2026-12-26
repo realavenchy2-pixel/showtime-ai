@@ -110,6 +110,8 @@ export class CameraSession {
   facing: Facing;
   /** Called with the new stream after the camera flips. */
   onStream?: (stream: MediaStream) => void;
+  /** Every second of the take as it's written. */
+  onPart?: (blob: Blob, n: number) => void;
   private recorder?: MediaRecorder;
   private chunks: Blob[] = [];
   private startedAt = 0;
@@ -176,10 +178,14 @@ export class CameraSession {
     const videoBitsPerSecond = width * height > 1280 * 720 ? 8_000_000 : 5_000_000;
     this.chunks = [];
     this.listener?.reset();
-    const rec = new MediaRecorder(this.stream, { mimeType, videoBitsPerSecond, audioBitsPerSecond: 128_000 });
+    // A whole picture every couple of seconds: what's on disk is never more than that behind, and cuts land faster.
+    const options: MediaRecorderOptions & { videoKeyFrameIntervalDuration?: number } = { mimeType, videoBitsPerSecond, audioBitsPerSecond: 128_000, videoKeyFrameIntervalDuration: 2000 };
+    const rec = new MediaRecorder(this.stream, options);
     this.recorder = rec;
     rec.ondataavailable = (e) => {
-      if (e.data.size) this.chunks.push(e.data);
+      if (!e.data.size) return;
+      this.chunks.push(e.data);
+      this.onPart?.(e.data, this.chunks.length - 1);
     };
     return new Promise((resolve, reject) => {
       rec.onstart = () => {

@@ -4,7 +4,7 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { videoRange } from '@/engine/actions';
 import { rethinkAnime } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
-import { formatCredits } from '@/engine/pricing';
+import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimeShot, Project } from '@/engine/types';
 import { drawAnime, rewriteAnimeShot, toSignIn } from '@/lib/animeRun';
@@ -29,7 +29,7 @@ export function AnimeBoard({ project }: { project: Project }) {
   const price = useExportPrice(project);
   const due = price.price?.video;
   const changing = a.shots.some((s) => s.making === 'words');
-  const label = needsAccount ? 'Sign in to draw it' : due ? `Draw it, ${formatCredits(due)}` : 'Draw it';
+  const label = needsAccount ? 'Sign in to draw it' : due ? `Draw it, ${usd(due)}` : 'Draw it';
 
   return (
     <Screen

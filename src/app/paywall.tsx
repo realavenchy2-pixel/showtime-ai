@@ -2,134 +2,124 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-
-import { Check } from '@/components/icons';
-import { LoopVideo } from '@/components/LoopVideo';
-import { ANIME_PICTURE } from '@/lib/animeStyles';
-import { HERO_WIPE_WIDE } from '@/lib/examples';
 import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Dialog } from '@/components/Dialog';
-import { SaveBanner, saveOriginals } from '@/components/SaveBanner';
-import { Press } from '@/components/Press';
 import { goBack, Header, Screen, SectionTitle } from '@/components/Screen';
+import { SaveBanner, saveOriginals } from '@/components/SaveBanner';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
-import { useApp, type PlanId } from '@/engine/store';
-import { buy, manageBilling, refreshAccount, useAccount, useAnimeOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
-import type { BuyItem } from '@/live/client';
+import { buys, LOADS, PRICE, usd } from '@/engine/pricing';
+import { useApp } from '@/engine/store';
+import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
-import { keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
+import { amountToPay, keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
+import { pay, refreshAccount, useAccount, useAnimeOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import type { Payment } from '@/live/client';
 import { unsavedLine, useUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
 
-// The same items and prices the server sells (server/src/stripe.mjs). A credit covers a started minute
-// of switched video, or two videos shot where you are (src/engine/pricing.ts).
+// Paying: no plan, nothing that renews. When they're in the middle of something it's that thing's exact price,
+// one tap, and loading more at once gets extra on top. The studio sells the same (server/src/stripe.mjs).
 
-type Plan = { id: Exclude<PlanId, 'Free trial'>; item: BuyItem; price: string; credits: number; perks: string[] };
-
-/** What each plan gets you today. Until the switch opens, that's videos shot where you are, and anime. */
-function plansFor(opens: string | undefined, anime: boolean): Plan[] {
-  const four = anime ? '4 videos, shot where you are or anime' : '4 videos shot where you are';
-  const now = opens ? `2 credits a month: ${four}` : `2 credits a month: 2 minutes in new places, or ${four}`;
-  const later = opens ? `From ${opens}, new places: ` : 'New places ';
-  return [
-    {
-      id: 'Standard',
-      item: 'standard',
-      price: '$149 a month',
-      credits: 2,
-      perks: [now, opens ? `${later}2 minutes a month at 720p` : 'New places at 720p', 'Free touch-ups on every video', 'Exports at 1080p from a computer, 720p from a phone', 'Every effects pack'],
-    },
-    {
-      id: 'Premium',
-      item: 'premium',
-      price: '$299 a month',
-      credits: 2,
-      perks: [now, opens ? `${later}2 minutes a month at full 1080p` : 'New places at full 1080p', 'Free touch-ups on every video', '10 finished minutes of 1440p or 4K a month', 'Every effects pack'],
-    },
-  ];
+interface Offer {
+  payment: Payment;
+  title: string;
+  note: string;
+  button: string;
 }
 
-function packsFor(opens: string | undefined, anime: boolean): { credits: number; item: BuyItem; price: string; note: string }[] {
-  const videos = (n: string) => (anime ? `${n} videos, shot where you are or anime` : `${n} videos shot where you are`);
-  return [
-    { credits: 1, item: 'pack1', price: '$79', note: opens ? `${videos('Two')}. Or a minute in new places from ${opens}` : `Up to a minute in new places, or ${videos('two')}` },
-    { credits: 3, item: 'pack3', price: '$199', note: opens ? `${videos('Six')}. Or 3 minutes in new places from ${opens}. Save $38` : `A full song in new places (up to 3 minutes), or ${videos('six')}. Save $38` },
-  ];
-}
+const LOAD_OFFERS: Offer[] = LOADS.map((l) => ({
+  payment: { item: l.item },
+  title: `${usd(l.gives)} to spend`,
+  note: `${buys(l.gives)}. ${usd(l.gives - l.pay)} extra on us`,
+  button: `Pay ${usd(l.pay)}`,
+}));
+
+/** With nothing on the go: one of something, or more at once. */
+const SINGLES: Offer[] = [
+  { payment: { item: 'add', amount: PRICE.hook }, title: 'One hook', note: 'One take of the part that hits, up to 30 seconds', button: `Pay ${usd(PRICE.hook)}` },
+  { payment: { item: 'add', amount: PRICE.video }, title: 'One full video', note: 'Shot where you are, any length', button: `Pay ${usd(PRICE.video)}` },
+];
+
+const same = (a: Payment, b: Payment) => a.item === b.item && (a.item !== 'add' || (b.item === 'add' && a.amount === b.amount));
 
 export default function PaywallScreen() {
   // What they were in the middle of: it's where they land after, whether they paid or backed out of it.
-  const asked = readWayBack(useLocalSearchParams<{ back?: string; doing?: string }>());
+  const asked = readWayBack(useLocalSearchParams<{ back?: string; doing?: string; due?: string }>());
   const [way] = useState(() => (asked.back ? asked : keptWayBack()));
-  const plan = useApp((s) => s.plan);
+  const balance = useApp((s) => s.balance);
+  const addToBalance = useApp((s) => s.addToBalance);
   const opens = useSwitchOpens();
   const freeVideo = useFreeVideo();
   const owner = useOwner();
-  // Premium is for new places at full size: until they open there's nothing in it for anyone who isn't on it.
   const anime = useAnimeOn();
-  // Their storyboard's waiting on half a credit: say that, not that something else is free.
-  const drawing = way.doing === 'anime' && !owner;
-  const plans = plansFor(opens, anime).filter((p) => p.id !== 'Premium' || !opens || plan === 'Premium');
-  const packs = packsFor(opens, anime);
-  const addCredits = useApp((s) => s.addCredits);
-  const setPlan = useApp((s) => s.setPlan);
 
   // Real payments when the studio takes them: sign in, then Stripe Checkout. Only the demo pretends.
   const buying = useBuying();
   const live = buying === 'live';
   const shut = buying === 'closed' || buying === 'asking';
   const signedIn = useAccount((a) => a.status === 'in');
-  const [busy, setBusy] = useState<BuyItem | 'manage' | null>(null);
+  const [busy, setBusy] = useState<Payment | null>(null);
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (buying === 'asking') void refreshAccount().finally(() => setTries((n) => n + 1));
   }, [buying]);
   // Checkout leaves this page, and a take that's only in this tab wouldn't be here when they get back.
   const loose = useUnsaved((s) => s.items);
-  const [leaving, setLeaving] = useState<BuyItem>();
+  const [leaving, setLeaving] = useState<Payment>();
 
-  const checkout = async (item: BuyItem, sure = false) => {
+  const due = owner ? 0 : (way.due ?? 0);
+  const short = due > balance;
+  const exact: Payment = { item: 'add', amount: amountToPay(due, balance) };
+
+  const checkout = async (payment: Payment, sure = false) => {
+    if (!live) {
+      addToBalance(payment.item === 'add' ? payment.amount : LOADS.find((l) => l.item === payment.item)!.gives);
+      haptic.success();
+      showToast('Added to your balance');
+      goBack(way.back);
+      return;
+    }
     if (!signedIn) {
       router.push(`/signin?next=${encodeURIComponent(paywallPath(way))}` as never);
       return;
     }
-    if (loose.length && !sure) return setLeaving(item);
+    if (loose.length && !sure) return setLeaving(payment);
     setLeaving(undefined);
-    setBusy(item);
+    setBusy(payment);
     try {
-      await buy(item, way);
+      await pay(payment, way);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Checkout didn’t open. Try again.');
       setBusy(null);
     }
   };
+  const working = (payment: Payment) => !!busy && same(busy, payment);
 
-  const manage = async () => {
-    setBusy('manage');
-    try {
-      await manageBilling();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'That didn’t open. Try again.');
-      setBusy(null);
-    }
-  };
-
-  const buyPack = (pack: (typeof packs)[number]) => {
-    if (live) {
-      void checkout(pack.item);
-      return;
-    }
-    addCredits(pack.credits);
-    haptic.success();
-    showToast(`${pack.credits} ${pack.credits === 1 ? 'credit' : 'credits'} added`);
-    goBack(way.back);
-  };
+  const drawing = way.doing === 'anime' && !owner;
+  const offers = short ? LOAD_OFFERS : [...SINGLES, ...LOAD_OFFERS];
+  const spare = short ? exact.amount - (due - balance) : 0;
+  const under = [
+    balance > 0 ? `You have ${usd(balance)} already.` : '',
+    spare >= 0.5 ? `${usd(spare)} of it stays on your balance.` : '',
+    way.doing === 'export' ? 'Touch-ups are free after.' : way.doing === 'anime' ? 'Redos are included.' : '',
+  ];
 
   return (
-    <Screen header={<Header title="Credits and plans" close fallback={way.back} />}>
+    <Screen
+      header={<Header title="Pay as you go" close fallback={way.back} />}
+      footer={
+        short ? (
+          <>
+            <Button label={working(exact) ? 'Opening…' : `Pay ${usd(exact.amount)}`} onPress={() => void checkout(exact)} disabled={!!busy || shut} />
+            <T v="caption" c="ash" style={styles.center}>
+              {under.filter(Boolean).join(' ')}
+            </T>
+          </>
+        ) : undefined
+      }>
       <SaveBanner inset />
       {drawing ? (
         <View style={styles.waiting}>
@@ -137,115 +127,79 @@ export default function PaywallScreen() {
           <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
           <View style={styles.waitingText}>
             <T v="title">Your storyboard is saved</T>
-            <T v="body">Half a credit draws it, brings it to life and covers redos. One credit makes two of them.</T>
-            <Button label={busy === 'pack1' ? 'Opening…' : `Get 1 credit, ${packs[0].price}`} onPress={() => buyPack(packs[0])} disabled={!!busy || shut} />
+            <T v="body">{`${usd(PRICE.anime)} draws it and brings it to life, redos included.`}</T>
           </View>
         </View>
-      ) : (
-        <Press onPress={() => router.push('/examples')} style={styles.preview} accessibilityLabel="Watch a real before and after, then see more examples">
-          <LoopVideo source={HERO_WIPE_WIDE} style={StyleSheet.absoluteFill} />
-          <View style={styles.previewCaption}>
-            <T v="micro">{opens ? `New places open in ${opens}` : 'Real before → after · see more examples'}</T>
-          </View>
-        </Press>
-      )}
-      {owner ? (
-        <View style={styles.free}>
-          <T v="label">You own this studio</T>
-          <T v="caption" c="smoke">
-            Nothing you make is charged. This is what your artists see.
+      ) : short ? (
+        <View style={styles.head}>
+          <T v="display">{`This one's ${usd(due)}`}</T>
+          <T v="body" c="smoke">
+            {way.doing === 'export'
+              ? "It's cut and ready. Pay for it and save it in every shape you picked."
+              : way.doing === 'cutaways'
+                ? "That's the whole video, cutaways included. Saving it after costs nothing more."
+                : "That's the whole video. You only pay for it once."}
           </T>
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.head}>
+          <T v="display">{owner ? 'What it costs' : balance > 0 ? `You have ${usd(balance)}` : 'No subscription'}</T>
+          <T v="body" c="smoke">
+            {owner ? 'Your studio: nothing you make is charged. This is what your artists see.' : `${balance > 0 ? 'No subscription. ' : ''}Pay for what you make, when you save it.`}
+          </T>
+        </View>
+      )}
       {/* Nobody should pay before they've had the free one. */}
-      {freeVideo && !owner && !drawing ? (
+      {freeVideo && !owner && !due ? (
         <View style={styles.free}>
           <T v="label">Your first video is free</T>
           <T v="caption" c="smoke">
             Shoot it where you are and you don&apos;t need any of this yet.
           </T>
-          <Button label="Start your free video" onPress={() => router.replace('/new')} />
+          <Button label="Shoot my free video" onPress={() => router.replace('/new')} />
         </View>
       ) : null}
-      <T v="body" c="smoke">
-        {opens
-          ? `A video shot where you are is half a credit${anime ? ', and so is an anime snippet' : ''}. Putting you in new places opens in ${opens}, at 1 credit for each started minute. Credits don't expire, so what you get now is there when it does.`
-          : `A video shot where you are is half a credit${anime ? ', and so is an anime snippet' : ''}. In new places it's 1 credit for each started minute, so a 30-second snippet is 1 credit and a 3-minute song is 3. You always see the full price first.`}
-      </T>
-      <T v="caption" c="ash">
-        {live
-          ? signedIn
-            ? 'Checkout is secure with Stripe. Plans renew monthly; cancel any time from your account.'
-            : 'Sign in first, so your credits follow you to any device.'
-          : buying === 'demo'
-            ? 'Demo prices. Purchases here are simulated, nothing is charged.'
-            : buying === 'closed'
-              ? "Buying credits isn't open yet."
-              : tries
-                ? "The studio didn't answer, so nothing can be bought right now. Check your connection."
-                : 'Getting the prices ready.'}
-      </T>
-      {buying === 'asking' && tries ? <Button label="Try again" variant="secondary" onPress={() => void refreshAccount()} /> : null}
-      {live && signedIn && plan !== 'Free trial' ? (
-        <Button label={busy === 'manage' ? 'Opening…' : 'Manage subscription'} variant="secondary" onPress={() => void manage()} disabled={!!busy} />
-      ) : null}
 
       <View style={styles.block}>
-        <SectionTitle detail={opens ? 'Pay once, no plan. Touch-ups are free.' : "Pay once, no plan. Touch-ups are free; only new minutes in new places use credits."}>One-off credits</SectionTitle>
-        {packs.map((pack) => (
-          <View key={pack.credits} style={styles.pack}>
-            <View style={styles.packText}>
-              <T v="callout">{`${pack.credits} ${pack.credits === 1 ? 'credit' : 'credits'}`}</T>
+        <SectionTitle detail={short ? 'Load up and the next ones are already covered.' : 'What you load is yours until you use it.'}>{short ? 'Making more than one?' : 'Add to your balance'}</SectionTitle>
+        {offers.map((offer) => (
+          <View key={offer.title} style={styles.row}>
+            <View style={styles.rowText}>
+              <T v="callout">{offer.title}</T>
               <T v="caption" c="smoke">
-                {pack.note}
+                {offer.note}
               </T>
             </View>
-            <Button label={busy === pack.item ? 'Opening…' : `Buy for ${pack.price}`} variant="secondary" onPress={() => buyPack(pack)} disabled={!!busy || shut} />
+            <Button label={working(offer.payment) ? 'Opening…' : offer.button} variant="secondary" onPress={() => void checkout(offer.payment)} disabled={!!busy || shut} />
           </View>
         ))}
+        <T v="caption" c="ash">
+          {live
+            ? signedIn
+              ? 'Checkout is secure with Stripe. Nothing renews.'
+              : 'Sign in first, so what you add follows you to any device.'
+            : buying === 'demo'
+              ? 'Demo: paying here is pretend, nothing is charged.'
+              : buying === 'closed'
+                ? "Paying isn't open yet."
+                : tries
+                  ? "The studio didn't answer, so nothing can be paid right now. Check your connection."
+                  : 'Getting this ready.'}
+        </T>
+        {buying === 'asking' && tries ? <Button label="Try again" variant="secondary" onPress={() => void refreshAccount()} /> : null}
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail="New credits every month, and unused ones stay yours. Cancel any time before it renews.">Plans</SectionTitle>
-        {plans.map((p) => {
-          const active = plan === p.id;
-          return (
-            <Press
-              key={p.id}
-              onPress={() => {
-                if (live) {
-                  // One plan at a time: a change goes through the subscription page.
-                  void (plan !== 'Free trial' && signedIn ? manage() : checkout(p.item));
-                  return;
-                }
-                setPlan(p.id);
-                addCredits(p.credits);
-                haptic.success();
-                showToast(`${p.id} plan started, ${p.credits} credits added`);
-                goBack(way.back);
-              }}
-              disabled={active || !!busy || shut}
-              scaleTo={0.99}
-              style={[styles.card, active && styles.cardActive]}
-              accessibilityLabel={`${p.id} plan, ${p.price}${active ? ', current plan' : ''}`}>
-              <View style={styles.cardHead}>
-                <T v="label">{p.id}</T>
-                <T v="callout" c="smoke">
-                  {active ? 'Your plan' : busy === p.item ? 'Opening checkout…' : p.price}
-                </T>
-              </View>
-              {p.perks.map((perk) => (
-                <View key={perk} style={styles.perk}>
-                  <Check size={16} color={color.chalk} />
-                  <T v="caption" c="smoke">
-                    {perk}
-                  </T>
-                </View>
-              ))}
-            </Press>
-          );
-        })}
+        <SectionTitle>What things cost</SectionTitle>
+        <Price what="Hook" note="One take of the part that hits, up to 30 seconds" price={usd(PRICE.hook)} />
+        <Price what="Full video" note="Shot where you are, any length. Comes with up to 6 reels chopped out of it" price={usd(PRICE.video)} />
+        {anime ? <Price what="Anime snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
+        <Price what="New places" note={opens ? `Puts you anywhere. Opens in ${opens}` : 'Puts you anywhere, the video included'} price={`${usd(PRICE.minute)} a minute`} />
+        <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} />
+        <Price what="Your director" note="On camera with you: 20 minutes to start, then more than a minute for every dollar you add" price="Included" />
+        <Price what="Touch-ups" note="New edits, new cuts, shooting a scene again" price="Free" last />
       </View>
+
       <Dialog
         visible={!!leaving}
         title="Save it before you go"
@@ -260,55 +214,28 @@ export default function PaywallScreen() {
   );
 }
 
+function Price({ what, note, price, last }: { what: string; note: string; price: string; last?: boolean }) {
+  return (
+    <View style={[styles.row, last && styles.rowLast]} accessible accessibilityLabel={`${what}, ${price}. ${note}`}>
+      <View style={styles.rowText}>
+        <T v="callout">{what}</T>
+        <T v="caption" c="smoke">
+          {note}
+        </T>
+      </View>
+      <T v="callout">{price}</T>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  waiting: { minHeight: 380, borderRadius: radius.l, overflow: 'hidden', justifyContent: 'flex-end', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
-  waitingText: { padding: space.l, gap: space.m },
-  preview: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
-  previewCaption: { position: 'absolute', left: space.m, bottom: space.m, paddingHorizontal: space.s, paddingVertical: 4, borderRadius: radius.s, backgroundColor: color.scrim },
-  free: {
-    gap: space.s,
-    padding: space.l,
-    borderRadius: radius.m,
-    backgroundColor: color.curtain,
-    borderWidth: 1,
-    borderColor: color.hairlineStrong,
-  },
-  block: {
-    gap: space.m,
-  },
-  card: {
-    backgroundColor: color.curtain,
-    borderRadius: radius.m,
-    borderWidth: 1,
-    borderColor: color.hairline,
-    padding: space.l,
-    gap: space.s,
-  },
-  cardActive: {
-    borderColor: color.chalk,
-  },
-  cardHead: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    marginBottom: space.xs,
-  },
-  perk: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.s,
-  },
-  pack: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.m,
-    minHeight: 64,
-    paddingVertical: space.m,
-    borderBottomWidth: 1,
-    borderBottomColor: color.hairline,
-  },
-  packText: {
-    flex: 1,
-    gap: 2,
-  },
+  center: { textAlign: 'center' },
+  head: { gap: space.s },
+  waiting: { minHeight: 300, borderRadius: radius.l, overflow: 'hidden', justifyContent: 'flex-end', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  waitingText: { padding: space.l, gap: space.s },
+  free: { gap: space.s, padding: space.l, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairlineStrong },
+  block: { gap: space.m },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 60, paddingVertical: space.m, borderBottomWidth: 1, borderBottomColor: color.hairline },
+  rowLast: { borderBottomWidth: 0 },
+  rowText: { flex: 1, gap: 2 },
 });

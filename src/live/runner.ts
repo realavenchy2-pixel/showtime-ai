@@ -1,4 +1,4 @@
-import { addDirectorMessage, failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
+import { addDirectorMessage, brollOwes, failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
 import { brollPrompt } from '@/engine/broll';
 import type { Project } from '@/engine/types';
 import { HANDLE_SEC } from '@/engine/switchx';
@@ -162,9 +162,11 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   const failures: string[] = [];
   /** The studio's limit, in its own words, once something ran into it. */
   let spent: string | undefined;
+  /** It isn't paid for yet: nothing's dropped, it all waits. */
+  let owes = false;
 
   await pool(ideas, 2, async (idea) => {
-    if (!alive()) return;
+    if (!alive() || owes) return;
     try {
       // A clip already started (the tab reloaded mid-render) is picked back up, never paid for twice.
       const ask = { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect };
@@ -181,6 +183,10 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
       const mediaId = await saveMedia(await fetchRender(cfg, address), 'clip');
       host.apply(projectId, (p) => updateBroll(p, idea.id, { mediaId, url: job.url, remoteId: job.id }));
     } catch (err) {
+      if (err instanceof StudioError && err.status === 402) {
+        owes = true;
+        return;
+      }
       failures.push(words(err));
       if (err instanceof StudioError && err.code === 'SPEND_LIMIT') spent = err.message;
       // It came back with nothing: turned on again, it's made from scratch instead of waited on forever.
@@ -191,6 +197,7 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   });
 
   if (!alive()) return;
+  if (owes) return host.apply(projectId, brollOwes);
   if (ideas.length > 0 && failures.length === ideas.length) host.apply(projectId, (p) => failJob(p, spent ?? `the b-roll did not render (${failures[0]}). Cutting without it.`));
   else host.apply(projectId, (p) => finishJob(spent ? addDirectorMessage(p, spent, { stage: 'broll' }) : p));
   if (host.project(projectId)?.fx.sfx) void runSfx(host, cfg, projectId, pollMs).catch(() => undefined);

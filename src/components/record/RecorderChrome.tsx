@@ -86,6 +86,10 @@ interface Props {
   tools?: ReactNode;
   /** Pro camera: recording time left, shown beside the camera look. */
   readout?: string;
+  /** Just the picture, the words and the button: a hook, where the part of the song is picked already. */
+  simple?: boolean;
+  /** What the director says while they get set, over the picture. */
+  says?: ReactNode;
 }
 
 const RING = 2 * Math.PI * 42;
@@ -109,7 +113,7 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout, simple, says } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
@@ -168,7 +172,7 @@ export function RecorderChrome(props: Props) {
               </View>
             ) : (
               <T v="micro" c="smoke">
-                {phase === 'saving' ? 'Saving' : sceneLabel ? 'Ready when you are' : planned ? `${planned.angle}, a shot that cuts well` : 'Any angle you like'}
+                {phase === 'saving' ? 'Saving' : sceneLabel || simple ? 'Ready when you are' : planned ? `${planned.angle}, a shot that cuts well` : 'Any angle you like'}
               </T>
             )}
             <T v="label" numberOfLines={1}>{`Take ${takeNumber ?? n + 1}`}</T>
@@ -204,6 +208,8 @@ export function RecorderChrome(props: Props) {
         ) : null}
         {camera && dialOn ? <LookDial value={camera.value} onPass={camera.onPass} onPick={camera.onPick} /> : null}
       </LinearGradient>
+
+      {says && idle && !dialOn && !turn ? <View style={[styles.says, { top: insets.top + 118 }]} pointerEvents="box-none">{says}</View> : null}
 
       {/* A friend has the phone: the move they make, right where they're looking. */}
       {cue && !dialOn && (idle || recording || phase === 'countin') ? (
@@ -287,7 +293,7 @@ export function RecorderChrome(props: Props) {
           )}
 
           <View style={styles.song}>
-            {idle ? (
+            {idle && !simple ? (
               <View style={styles.ask}>
                 <View style={styles.askText}>
                   <T v="label" style={styles.tabular}>{`${formatTime(start)} to ${formatTime(end)}`}</T>
@@ -318,7 +324,7 @@ export function RecorderChrome(props: Props) {
               at={t}
               rolling={recording || !!listening}
               recording={recording}
-              enabled={idle}
+              enabled={idle && !simple}
               scenes={scenes}
               onSlide={(x) => {
                 setSliding(x);
@@ -334,7 +340,7 @@ export function RecorderChrome(props: Props) {
             {recording || counting ? <T v="micro" c="smoke" style={[styles.tabular, styles.center]}>{`${formatTime(t)} / ${formatTime(to)}`}</T> : null}
           </View>
 
-          {idle ? (
+          {idle && !simple ? (
             <View style={styles.pickRow}>
               {onListen ? (
                 <Press onPress={onListen} style={[styles.listen, listening && styles.scopeOn]} accessibilityLabel={listening ? 'Stop listening' : `Hear it from ${formatTime(from)}`}>
@@ -418,6 +424,7 @@ export function RecorderChrome(props: Props) {
 }
 
 const styles = StyleSheet.create({
+  says: { position: 'absolute', left: 0, right: 0, alignItems: 'center', paddingHorizontal: gutter },
   pills: { flexDirection: 'row', justifyContent: 'center', gap: space.s, marginTop: space.s, flexWrap: 'wrap' },
   topPill: { paddingHorizontal: space.m, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: 'rgba(0,0,0,0.55)' },
   lookPill: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' },

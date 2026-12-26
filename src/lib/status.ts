@@ -36,6 +36,7 @@ function nextLine(p: Project, stage: StageId): string {
       return 'Pick your track';
     case 'shoot': {
       const n = p.takes.length;
+      if (p.hook) return n ? 'Keep it, or run it back' : 'One take away';
       return n === 0 ? 'Record or upload your takes' : `${n} ${n === 1 ? 'take' : 'takes'} in`;
     }
     case 'cut':
@@ -45,7 +46,7 @@ function nextLine(p: Project, stage: StageId): string {
     case 'switch':
       return 'Ready to switch';
     case 'broll':
-      return 'B-roll is next';
+      return p.owes ? 'Cut. The cutaways wait on you' : 'B-roll is next';
     case 'edit':
       return 'The edit is next';
     case 'export':

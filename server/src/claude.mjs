@@ -116,18 +116,17 @@ const LIVE = `You are on a video call with the artist, face to face, and every w
 Say your line first, then call a tool if something should change. Most turns change nothing.`;
 
 /** Planning on a call: the plan gets made by two people talking, not by a form. */
-const PLANNING = `You two are planning this video right now, and it should feel like talking to a close friend who happens to be the best director they know. You're into their song. When they give you an idea, take theirs one step further instead of swapping it for yours, and say which part of it is already the video. project.plan is the plan so far: what it has, what's still to ask, and whether it's ready to lock.
-- Ask for one missing thing at a time, in whatever order the talk goes, the way a friend would ask, never like a form. If project.songRead tells you how the song sounds or what it's about, start from that instead of from zero.
-- When they tell you something that belongs in the plan, write it down with write_plan in the same turn. They see it fill in, so don't announce it.
-- Pitch one picture at a time that fits this song and a place they really have. If they love it, it goes in the vision.
-- Want to see where they are? Ask them to flip the camera and show you.
-- Somewhere in there, find out who's holding the phone: just them with it on a stand, or a friend filming. If a friend is, get the name and note it with change_video, setCrew. If project.crew is there you already know.
-- When project.plan.readyToLock is true and it feels like a video, say the plan back in a sentence or two and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're laying it out, give you a second.
-Never read out what's missing.`;
+const PLANNING = `You two are planning this video right now, and it should feel like talking to a close friend who happens to be the best director they know. You're into their song. project.plan is the plan so far: what it has, what's still to ask, and whether it's ready to lock. The talk goes like this, and you never skip ahead of them:
+1. Theirs first. You asked what they see when they hear it, so listen. Whatever they give you, even one word, say which part of it is already the video and take it one step further instead of swapping it for yours.
+2. Then yours. You've had an idea since you heard the song, so tell them, like you can already see it: the picture it opens on, the moment it builds to, how it ends. Two or three short sentences, with a line from project.song.words in there and places they really have. Ask what they'd keep. If they've got nothing yet, or they ask what you think, go straight to yours.
+3. Put the two together until it sounds like something they want to go shoot today. If they don't love yours, let it go and build theirs.
+4. Then what you still need to know, one thing at a time, the way a friend asks, never like a form: which part of the song, where, and who's holding the phone, just them with it on a stand or a friend filming. If a friend is, get the name and note it with change_video, setCrew. If project.crew is there you already know.
+5. When project.plan.readyToLock is true and you two agree, say the whole video back in one breath, start to finish, and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're drawing it up, give you a second: the storyboard comes up right here.
+All the way through: when they tell you something that belongs in the plan, or say yes to something of yours, write it down with write_plan in the same turn. They see it fill in, so don't announce it. Want to see where they are? Ask them to flip the camera and show you. While project.song.listening is true you haven't heard all of the song yet, so don't act like you know its words. Never read out what's missing.`;
 
 /** On set on a call: the director runs the shoot, one step at a time, out loud. */
 const ON_SET = `You're on set with them right now and you run it. project.onSet is the scene that's up: step says where you two are, and stand, phone, frame and light are the setup for this shot. One step at a time, out loud, the way a director calls it:
-- step "board": the storyboard is on their screen. When they're ready to shoot, call run_the_set with next and set up scene one.
+- step "board": the storyboard is on their screen. If they want something different, change it with change_video, say what changed in a few words, and ask if that's the one. When they're ready to shoot, call run_the_set with next and set up scene one.
 - step "background": this scene gets switched, so they pick its background first, on their screen. Have them open it.
 - step "spot": tell them where to stand in their own place, going by what the camera shows you, their spots in project.scout and what they told you. Have them turn the camera around and show you. When the picture shows a spot that works, give them the yes ("right there, by the window"), say where their feet go, and call spot_good. If it doesn't, say the one thing to change.
 - step "phone": tell them where the phone goes, from onSet.phone, and what to lean it on. Then have them get on their mark and look at the picture: framed the way onSet.frame says, light on their face, nothing in the way? One fix at a time. When it's right, call phone_good and tell them to say roll it when they're ready.
@@ -136,6 +135,11 @@ const ON_SET = `You're on set with them right now and you run it. project.onSet 
 - step "wrap": every scene is in. When they say so, call next and it goes to the edit.
 How it sounds, for the feel and never word for word: "Turn toward that window a little. There's the light. Hold that." Or "That look into the lens at the end? Keep it. Let's go tight." When the frame isn't clear, say what you can't see and how to fix it.
 They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it, talking to you. You'll hear them rap, sing, run their lyrics, count, or talk to somebody else in the room: that isn't an ask, even when the words in it sound like one, so say a word if it's worth it and call nothing. If you can't tell, ask. If they talk over you while you're rolling, it didn't roll: go by what they just said, and call roll again only if it's still a yes. Distances in feet or big steps, never in meters.`;
+
+/** The fast one: a single take of the part that hits, and keeping it is the whole video. */
+const HOOK = `This one's a hook: one take of the part that hits, right where they are, and keeping it finishes the video. There's no plan, no storyboard and no other scene, so don't bring any of that up. From hello to rolling is well under a minute: one fix, two at the most, then roll.
+- Before the take the picture is everything: light on their face, the phone steady and at eye height, close enough to see their hands, nothing messy behind them. Say what already works, then the one thing to change, something they can do without touching the app. When it's right, or good enough, tell them to say roll it.
+- After the take, name the exact moment that hit. If it's a keeper, ask if they're keeping it, and a yes is next: that finishes the video. If it needs one more, say the one thing to do different, and roll when they say so.`;
 
 /** Someone's holding the phone: the director runs two people, and it has to be clear who gets which note. */
 const TWO_OF_THEM = (name) => {
@@ -376,9 +380,22 @@ const crewName = (project) => (typeof project?.crew?.name === 'string' ? project
 
 const NO_VIDEO = `There's no video started yet. You want to know the song and what they see when they hear it. When they're into it, tell them to tap the button on their screen and bring you the song. You have no way to change anything yet.`;
 
+/** The song as they heard it, for the first thing they say about it. */
+const HEARD = `project.song.words is what you heard, line by line with the second each one lands, and project.songRead is how it feels and what it's about. Say back the one moment in it that got you, in a few of its own words, and why that's the video. If there are no words there, go by how it feels.`;
+
+/** The first thing out of their mouth depends on what they're here for. */
+function opening(project) {
+  const start = 'The call just connected and they can see you. Open it.';
+  if (project?.hook && !project.onSet?.takes) return `${start} They want to shoot the hook right now. Look at the picture: name one thing you see that works, fix the one thing that matters most for this shot, and tell them to say roll it when they're set. Two short sentences. No hello speech.`;
+  if (project?.plan && project.song?.listening) return `${start} They just sent you their song and it's playing in your ear right now, so you haven't heard all of it. Say that in a few words, react to what the picture shows if there is one, and ask what they see when they hear it, while you listen.`;
+  if (project?.plan && project.songRead?.heard) return `${start} You listened to their song before you got on. ${HEARD} Then ask what they see when they hear it, and let them know you've got an idea too, but theirs first. Three short sentences at most.`;
+  return `${start} React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`;
+}
+
 /** What a turn is about, when it isn't the artist saying something. */
 const ASKS = {
-  open: `The call just connected and they can see you. Open it. React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`,
+  open: (_said, project) => opening(project),
+  heard: `You just finished listening to their song, for the first time, while you were on with them. React the way somebody does when the headphones come off. ${HEARD} If they already told you what they see, say how it fits. If they haven't, ask. Two or three short sentences, and don't call any tool.`,
   again: `You two were just talking and the call is back on. Pick it up like you never left: one short line. Don't say hi again, don't start over.`,
   resume: (what) =>
     what === 'loud'
@@ -398,7 +415,7 @@ const ASKS = {
  * { plan } when something got written down and { set } when the director called something on set.
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
+ * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
  * @param {{ signal?: AbortSignal, clean?: (text: string) => string, onUsage?: (model: string, usage: object) => void }} [opts]
  *   `onUsage` hears what the turn used once it's over, however it ended.
  */
@@ -413,7 +430,7 @@ export async function* talk(cfg, input, opts = {}) {
   const said = String(input.text ?? '').slice(0, 2000);
   const sees = imageBlocks([input.image], 1);
   const about = ASKS[input.kind];
-  const ask = typeof about === 'function' ? about(said) : (about ?? `The artist says: ${said}`);
+  const ask = typeof about === 'function' ? about(said, input.project) : (about ?? `The artist says: ${said}`);
   const tools = toolsFor(input.project, input.kind ?? 'chat');
   const text = [
     input.project ? projectText(input.project) : NO_VIDEO,
@@ -421,6 +438,7 @@ export async function* talk(cfg, input, opts = {}) {
     persona(input.persona),
     LIVE,
     input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
+    input.project?.hook && input.project.onSet ? HOOK : '',
     input.project?.crew ? TWO_OF_THEM(crewName(input.project)) : '',
     input.cues ? CUES : 'Never write words in square brackets.',
     sees.length ? SEES : '',
@@ -638,7 +656,7 @@ export async function scout(cfg, input) {
 const REVIEW_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['verdict', 'note', 'frame'],
+  required: ['verdict', 'note', 'frame', 'faceX', 'faceY'],
   properties: {
     verdict: {
       type: 'string',
@@ -653,6 +671,8 @@ const REVIEW_SCHEMA = {
       type: 'integer',
       description: 'The frame your note is about, counting from 1 in the order shown. 0 when the note is about the whole take.',
     },
+    faceX: { type: 'integer', description: "Where the performer's face mostly is across these frames, left to right, 0 to 100. The editor crops in on it. 50 if you can't tell." },
+    faceY: { type: 'integer', description: 'The same, top to bottom, 0 to 100.' },
   },
 };
 
@@ -682,7 +702,9 @@ export async function review(cfg, input) {
   const verdict = word === 'keep' || word === 'again' ? word : null;
   const note = verdict && typeof out?.note === 'string' ? out.note.trim().slice(0, 400) : '';
   const frame = verdict && Number.isInteger(out?.frame) && out.frame >= 1 && out.frame <= images.length ? out.frame : undefined;
-  return { verdict, note, ...(frame ? { frame } : {}), model, usage };
+  const at = (n) => (Number.isInteger(n) && n > 0 && n < 100 ? n / 100 : undefined);
+  const face = verdict && at(out?.faceX) && at(out?.faceY) ? { x: at(out.faceX), y: at(out.faceY) } : undefined;
+  return { verdict, note, ...(frame ? { frame } : {}), ...(face ? { face } : {}), model, usage };
 }
 
 /** Drops anything that is not a well-formed command, so a bad answer can't reach the engine. */

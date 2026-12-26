@@ -1,5 +1,6 @@
 import type { AgentCommand } from '@/engine/agent';
 import type { PlanNotes } from '@/engine/planTalk';
+import type { VideoKind } from '@/engine/pricing';
 import { SWITCHX } from '@/engine/switchx';
 import type { BrollModel, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
 
@@ -12,14 +13,12 @@ export interface ServerConfig {
   url: string;
   /** Access code, when the server asks for one: the owner and testers. */
   key?: string;
-  /** A signed-in artist's session. Their credits pay for live work. */
+  /** A signed-in artist's session. Their balance pays for live work. */
   session?: string;
   /** The video a live call is for: its first paid step charges it. */
   project?: string;
-  /** That video is shot where the artist is: half a credit, no switch. */
-  real?: boolean;
-  /** It's an anime snippet: half a credit, nothing shot. */
-  anime?: boolean;
+  /** What that video is charged as (engine/pricing.ts). */
+  kind?: VideoKind;
 }
 
 /** Who's asking, and for which video. */
@@ -27,8 +26,7 @@ export function authHeaders(cfg: ServerConfig): Record<string, string> {
   return {
     ...(cfg.key ? { 'x-showtime-key': cfg.key } : cfg.session ? { authorization: `Bearer ${cfg.session}` } : {}),
     ...(cfg.project ? { 'x-showtime-project': cfg.project } : {}),
-    ...(cfg.real ? { 'x-showtime-real': '1' } : {}),
-    ...(cfg.anime ? { 'x-showtime-anime': '1' } : {}),
+    ...(cfg.kind ? { 'x-showtime-kind': cfg.kind } : {}),
   };
 }
 
@@ -218,20 +216,21 @@ export function startSwitch(
   return call(cfg, 'POST', '/v1/switch', job, 60000);
 }
 
-/** What this video costs and what's paid, from the server's ledger: the one price to show. */
+/** What this video costs and what's paid, in dollars, from the server's ledger: the one price to show. */
 export interface Quote {
+  /** What it's been charged as so far: `real` is shot where they are, `video` in new places. */
   kind: 'real' | 'video' | 'anime' | null;
   free: boolean;
   paid: number;
   due: number;
-  /** Credits for the size and detail picked, when they were asked about. */
-  extras?: number;
-  /** What a bigger size, and max detail on top, would add to this export. Missing on servers from before they went by the minute. */
-  size?: number;
-  detail?: number;
+  /** The size and detail picked, when they were asked about. */
+  extras: number;
+  /** What a bigger size, and max detail on top, would add to this export. */
+  size: number;
+  detail: number;
   switchedSeconds: number;
-  credits: number;
-  /** The owner's access code: nothing is charged. */
+  balance: number;
+  /** The owner: nothing is charged. */
   owner?: boolean;
 }
 
@@ -240,12 +239,12 @@ export interface Quote {
  * `factor` and `look`: the upscale this export would ask for, so its price comes back too. `finished`: the
  * seconds of video it makes, every shape counted.
  */
-export function quoteVideo(cfg: ServerConfig, input: { real: boolean; anime?: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook; finished?: number }): Promise<Quote> {
+export function quoteVideo(cfg: ServerConfig, input: { kind: VideoKind; seconds: number; adding?: number; factor?: number; look?: UpscaleLook; finished?: number }): Promise<Quote> {
   return call(cfg, 'POST', '/v1/quote', input);
 }
 
-/** Charges a video made on the device as it exports, once: the free first one, or half a credit. */
-export function chargeVideoNow(cfg: ServerConfig): Promise<{ charged?: boolean; kind?: 'real' | 'video' | 'anime'; free?: boolean; owner?: boolean }> {
+/** Charges a video made on the device as it exports, once. The first one is free. */
+export function chargeVideoNow(cfg: ServerConfig): Promise<{ charged?: boolean; kind?: 'real' | 'video' | 'anime'; free?: boolean; balance?: number; owner?: boolean }> {
   return call(cfg, 'POST', '/v1/videos/charge', {});
 }
 
@@ -346,7 +345,7 @@ export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, u
 export function reviewTakeLive(
   cfg: ServerConfig,
   input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] } & DirectorRef,
-): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number }> {
+): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number; face?: { x: number; y: number } }> {
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
@@ -439,7 +438,7 @@ export interface LiveTurnInput extends DirectorRef {
   project?: Record<string, unknown>;
   history: { from: 'user' | 'director'; text: string; cut?: boolean }[];
   text?: string;
-  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'board' | 'bye';
+  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'board' | 'bye';
   tone?: 'unfiltered';
   cues?: boolean;
   /** What the artist's camera shows right now, as a JPEG data URL. */
@@ -586,15 +585,16 @@ export interface AccountOptions {
 
 export interface AccountUser {
   email?: string;
-  plan?: 'Standard' | 'Premium';
-  credits: number;
+  /** What they have to spend, in dollars. */
+  balance: number;
   /** The free first video (shot where you are, no switch) is still there to make. */
   freeVideo?: boolean;
   /** This is the owner's own account: everything is open and nothing is charged. */
   owner?: boolean;
 }
 
-export type BuyItem = 'standard' | 'premium' | 'pack1' | 'pack3';
+/** What one payment is: the exact amount in whole dollars, or one of the bigger loads (engine/pricing.ts). */
+export type Payment = { item: 'add'; amount: number } | { item: 'add50' | 'add100' };
 
 export function accountOptions(url: string): Promise<AccountOptions> {
   return call({ url }, 'GET', '/v1/account/options', undefined, 12000);
@@ -620,15 +620,11 @@ export function signOutServer(cfg: ServerConfig): Promise<{ ok: true }> {
   return call(cfg, 'POST', '/v1/auth/signout', {});
 }
 
-export function checkoutUrl(cfg: ServerConfig, item: BuyItem): Promise<{ url: string }> {
-  return call(cfg, 'POST', '/v1/billing/checkout', { item });
+export function checkoutUrl(cfg: ServerConfig, payment: Payment): Promise<{ url: string }> {
+  return call(cfg, 'POST', '/v1/billing/checkout', payment);
 }
 
-/** Back from checkout: whether that payment went through, and whether its credits are here. */
+/** Back from checkout: whether that payment went through, and whether it's on the balance. */
 export function paymentStatus(cfg: ServerConfig, id: string): Promise<{ paid: boolean; ready: boolean; user: AccountUser }> {
   return call(cfg, 'GET', `/v1/billing/session?id=${encodeURIComponent(id)}`, undefined, 20000);
-}
-
-export function portalUrl(cfg: ServerConfig): Promise<{ url: string }> {
-  return call(cfg, 'POST', '/v1/billing/portal', {});
 }

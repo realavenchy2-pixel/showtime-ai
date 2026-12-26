@@ -1,7 +1,7 @@
-import { pickPart, setFormat, snippetRange } from './actions';
+import { pickPart, setFormat } from './actions';
 import { formatTime } from './director';
 import { composeBrief, setBackgrounds, smartSnippetStart } from './production';
-import { scenesFor } from './samples';
+import { barSec, scenesFor } from './samples';
 import type { Project, Song } from './types';
 
 // One tap from the song to the shoot. A first-time artist shouldn't answer six questions before
@@ -14,13 +14,21 @@ export const QUICK_SECONDS = 30;
 
 export type QuickWhere = 'real' | 'new';
 
+const round = (n: number) => Math.round(n * 1000) / 1000;
+
 /**
  * The part of the song a quick start uses: 30 seconds from where the artist said (`from`), or the
- * strongest 30, or all of a shorter song. What plays under the song is this same part, to the bar.
+ * strongest 30, or all of a shorter song. Whole bars from right on a downbeat, so the first cut, the last one
+ * and a loop of it all land with the music. What plays under the song is this same part, to the bar.
  */
 export function quickPart(song: Song, from?: number, seconds = QUICK_SECONDS): { start: number; end: number } {
   if (song.durationSec <= seconds + 1) return { start: 0, end: song.durationSec };
-  return snippetRange(song, from ?? smartSnippetStart(song, seconds), seconds);
+  const bar = barSec(song.bpm);
+  const length = Math.max(1, Math.round(seconds / bar)) * bar;
+  let start = song.downbeatSec + Math.round(((from ?? smartSnippetStart(song, seconds)) - song.downbeatSec) / bar) * bar;
+  while (start + length > song.durationSec + 0.001) start -= bar;
+  while (start < 0) start += bar;
+  return { start: round(start), end: round(Math.min(song.durationSec, start + length)) };
 }
 
 /** What the director proposes before anything is made, for the card under the song. */

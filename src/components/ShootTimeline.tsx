@@ -90,7 +90,7 @@ export function ShootTimeline({ project }: { project: Project }) {
       <Dialog
         visible={upgrading !== null}
         title={upgrading !== null ? `Put scene ${upgrading + 1} somewhere new?` : ''}
-        body="I build a new place around you for that scene and switch you into it. Every other scene stays exactly as shot. It's 1 credit for each started minute in new places."
+        body="I build a new place around you for that scene and switch you into it. Every other scene stays exactly as shot. It's $39 a minute in new places, less what this video has paid already."
         confirmLabel="Put it somewhere new"
         onCancel={() => setUpgrading(null)}
         onConfirm={() => {

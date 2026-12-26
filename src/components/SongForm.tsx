@@ -13,6 +13,7 @@ import { pickSong } from '@/media/pick';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space } from '@/theme/tokens';
 
+import { Chips } from './Chips';
 import { Press } from './Press';
 import { SectionTitle } from './Screen';
 import { StageGlyph } from './StageGlyph';
@@ -26,8 +27,18 @@ export interface SongChoice {
   from?: number;
 }
 
+interface Props {
+  value: SongChoice;
+  onChange: (v: SongChoice) => void;
+  /** How long the video will be. */
+  seconds?: number;
+  /** The lengths it can be, when there's a choice. */
+  lengths?: readonly number[];
+  onSeconds?: (seconds: number) => void;
+}
+
 /** Stage 1: the track. Where it gets posted is picked at export. The video is laid out in scenes by time, not by verse and hook. */
-export function SongForm({ value, onChange, seconds = QUICK_SECONDS }: { value: SongChoice; onChange: (v: SongChoice) => void; /** How long the video will be. */ seconds?: number }) {
+export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds }: Props) {
   const [busy, setBusy] = useState(false);
   /** The song the artist just picked here: it plays as soon as it's loaded. */
   const [fresh, setFresh] = useState<string | undefined>();
@@ -117,6 +128,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS }: { value: 
       {song ? (
         <View style={styles.mapped}>
           <Listen song={song} autoplay={!!song.audioId && song.audioId === fresh} seconds={seconds} from={value.from} onFrom={(from) => onChange({ ...value, from })} />
+          {lengths && onSeconds ? <Chips label="How long" value={seconds} onChange={onSeconds} options={lengths.map((n) => ({ value: n, label: `${n} seconds` }))} /> : null}
         </View>
       ) : null}
 

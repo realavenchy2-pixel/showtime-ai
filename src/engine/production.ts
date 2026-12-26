@@ -224,6 +224,13 @@ export function startSongRead(p: Project): Project {
   return p.songReadState === "reading" ? p : { ...p, songReadState: "reading" };
 }
 
+/** This song was heard already, for another video: its words and what they made of it come with it. */
+export function setHeardSong(p: Project, from: Project): Project {
+  if (!p.song || !from.song || !from.songRead || from.songRead.source !== "live") return p;
+  const lyrics = p.song.lyrics.length ? p.song.lyrics : from.song.lyrics;
+  return pitchIdeas({ ...p, song: { ...p.song, lyrics }, songRead: from.songRead, songReadState: undefined });
+}
+
 /**
  * The live read is back: genre, mood, key and the songs it sounds like with what their videos do.
  * The energy curve stays the app's own, from the waveform. The plan ideas are pitched again with it.

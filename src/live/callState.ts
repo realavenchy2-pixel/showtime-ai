@@ -77,7 +77,7 @@ export interface CallState {
   scouting: boolean;
   error?: string;
   /** What to do about the error, when it isn't trying again. */
-  fix?: 'signin' | 'credits' | 'tomorrow';
+  fix?: 'signin' | 'pay' | 'tomorrow';
 }
 
 export const IDLE: Omit<CallState, 'view' | 'clips'> = {

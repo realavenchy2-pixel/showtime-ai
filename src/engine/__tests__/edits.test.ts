@@ -36,10 +36,10 @@ describe('titles', () => {
     expect(droppedEdits(p, undefined)).toEqual(['m1', 'm2', 'm3']);
   });
 
-  it('keeps the last dozen and says which files can go', () => {
+  it('keeps the last eighteen and says which files can go', () => {
     let p = finished();
-    for (let i = 0; i < 14; i++) p = keepEdit(p, { kind: 'reveal', mediaId: `m${i}`, extension: 'mp4', seconds: 13 }, i);
-    expect(p.edits).toHaveLength(12);
+    for (let i = 0; i < 20; i++) p = keepEdit(p, { kind: 'reveal', mediaId: `m${i}`, extension: 'mp4', seconds: 13 }, i);
+    expect(p.edits).toHaveLength(18);
     expect(p.edits![0].mediaId).toBe('m2');
   });
 

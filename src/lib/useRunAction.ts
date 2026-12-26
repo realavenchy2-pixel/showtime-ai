@@ -2,9 +2,13 @@ import { router } from 'expo-router';
 
 import { approvePlan, buildEdit, finishShooting, generateBroll, lockEdit, makePlates, skipStage, startSwitch } from '@/engine/actions';
 import type { NextAction } from '@/engine/director';
+import { wrapHook } from '@/engine/hook';
+import { videoPrice } from '@/engine/pricing';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
+
+import { openPaywall } from './paying';
 
 /** Turns a director action into navigation or an engine command. */
 export function runAction(projectId: string, action: NextAction): void {
@@ -17,6 +21,9 @@ export function runAction(projectId: string, action: NextAction): void {
   switch (action.run) {
     case 'finishShooting':
       return apply(projectId, finishShooting);
+    case 'keepHook':
+      apply(projectId, wrapHook);
+      return router.push(`/project/${projectId}/export`);
     case 'approvePlan':
       return apply(projectId, approvePlan);
     case 'makePlates':
@@ -25,6 +32,12 @@ export function runAction(projectId: string, action: NextAction): void {
       return apply(projectId, (p) => startSwitch(p));
     case 'generateBroll':
       return apply(projectId, (p) => generateBroll(p));
+    case 'payForBroll': {
+      const { balance, projects } = useApp.getState();
+      const due = videoPrice(projects[projectId]);
+      if (balance < due) return openPaywall({ back: `/project/${projectId}`, doing: 'cutaways', due });
+      return apply(projectId, (p) => generateBroll(p));
+    }
     case 'buildEdit':
       return apply(projectId, (p) => buildEdit(p));
     case 'lockEdit':

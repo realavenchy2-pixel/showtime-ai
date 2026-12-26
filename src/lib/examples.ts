@@ -47,6 +47,6 @@ export const FINISHED_SNIPPETS: { id: string; title: string; source: number }[] 
   { id: 'carlot', title: 'Car lot', source: require('../../assets/examples/snip_carlot.mp4') },
 ];
 
-/** The before-and-after for the welcome screen and the credits screen. */
+/** The before-and-after for the welcome screen and the pay page. */
 export const HERO_WIPE: number = require('../../assets/examples/wipe_rooftop_916.mp4');
 export const HERO_WIPE_WIDE: number = require('../../assets/examples/wipe_rooftop_169.mp4');

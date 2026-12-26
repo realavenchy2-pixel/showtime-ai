@@ -12,7 +12,7 @@ import {
 } from './samples';
 import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
 import { DEFAULT_CAMERA_LOOK } from './cameraLooks';
-import { needsUpscale, sizeCredits, videoCredits } from './pricing';
+import { kindOf, needsUpscale, sizePrice, usd, videoPrice } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -36,7 +36,6 @@ import type {
   LocationKind,
   Look,
   Message,
-  PlanId,
   Project,
   RefImage,
   Resolution,
@@ -54,7 +53,7 @@ import type {
   VideoLength,
 } from './types';
 
-export { formatCredits, needsUpscale } from './pricing';
+export { needsUpscale } from './pricing';
 
 export { buildShots } from './broll';
 
@@ -356,7 +355,7 @@ export function blankProject(title: string, now = Date.now()): Project {
     broll: { ideas: [], approved: false },
     fx: { intensity: 'Hype', effects: emptyEffects() },
     final: { builds: 0, locked: false },
-    exportState: { formats: [], resolution: '1080p', done: false, creditsCharged: 0 },
+    exportState: { formats: [], resolution: '1080p', done: false, charged: 0 },
     skipped: [],
     ideas: [],
     messages: [],
@@ -452,8 +451,14 @@ export function setPipeline(p: Project, pipeline: Project['pipeline']): Project 
  * Points the project at the studio server and adopts its limits: shot length and reference count
  * follow whichever SwitchX the key can run. Only before any shot has been switched.
  */
+/**
+ * Shot and cut before signing in, all of it with the real camera: it joins the live studio as it stands. One that's
+ * exported already, or has anything simulated in it, stays what it was.
+ */
+const joinsLate = (p: Project) => kindOf(p) !== 'switched' && !p.versions?.length && !p.broll.ideas.some((i) => (i.status === 'clip' || i.status === 'approved') && !i.clipId);
+
 export function connectLive(p: Project, caps: LiveCaps): Project {
-  if (p.isSample || p.job || p.shots.length > 0) return p;
+  if (p.isSample || p.job || (p.shots.length > 0 && !joinsLate(p))) return p;
   const same = p.pipeline === 'live' && p.live && JSON.stringify(p.live) === JSON.stringify(caps);
   if (same) return p;
   const top = Math.max(...caps.resolutions, 720);
@@ -948,12 +953,12 @@ export function setScout(p: Project, scout: Omit<Scout, 'at'>, now = Date.now())
 }
 
 /** The director watched a take. A keeper climbs in the editor's pick; "run it back" drops. The note goes in the chat. */
-export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again' | null; note: string; frameMediaId?: string }, now = Date.now()): Project {
+export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again' | null; note: string; frameMediaId?: string; face?: { x: number; y: number } }, now = Date.now()): Project {
   // No clear verdict: the take stays unreviewed, never a silent keep.
   if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
   const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
-  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) } } : t)) };
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}), ...(review.face ? { face: review.face } : {}) } } : t)) };
   return note ? post(next, 'director', note, { stage: 'shoot', takeId, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
 }
 
@@ -1101,7 +1106,7 @@ export function updateShot(p: Project, shotId: string, patch: Partial<Pick<Shot,
 export function skipStage(p: Project, stage: StageId): Project {
   if (!canSkip(stage) || p.skipped.includes(stage) || p.job) return p;
   const before = p;
-  let next: Project = { ...p, skipped: [...p.skipped, stage] };
+  let next: Project = { ...p, skipped: [...p.skipped, stage], ...(stage === 'broll' ? { owes: undefined } : {}) };
   next = post(next, 'system', `Skipped ${STAGE_BY_ID[stage].title}.`);
   // Skipping b-roll after the switch: the spots saved for cutaways need the performance back.
   return stage === 'broll' && next.shots.length ? fillIn(before, next) : withIntro(before, next);
@@ -1139,8 +1144,19 @@ export function addBrollIdea(p: Project, shot: string, fromInbox = false): Proje
   return arrangeBroll({ ...p, broll: { ...p.broll, ideas: [...p.broll.ideas, idea] } }, idea.id);
 }
 
+/**
+ * The studio won't make the cutaways until this video's paid for. Everything stays as planned, and it's the
+ * artist's move: pay for it and they get made, or skip them and pay when they save it.
+ */
+export function brollOwes(p: Project): Project {
+  if (p.job?.stage !== 'broll') return p;
+  const next: Project = { ...p, job: undefined, lastJob: { stage: 'broll', how: 'stopped' }, owes: true };
+  return post(next, 'director', `Your cut is done. The cutaways get made once this one's paid for, ${usd(videoPrice(p))} for the whole video, and saving it after costs nothing more. Or skip them and pay when you save it.`, { stage: 'broll' });
+}
+
 export function generateBroll(p: Project, opts: { external?: boolean } = {}): Project {
   if (p.job || p.broll.approved) return p;
+  if (p.owes) p = { ...p, owes: undefined };
   // The artist's own clips are already shot: they're back the moment b-roll starts.
   const own = p.broll.ideas.some((i) => i.keep && i.clipId && i.status === 'idea');
   if (own) p = { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.keep && i.clipId && i.status === 'idea' ? { ...i, status: 'clip' as const } : i)) } };
@@ -1269,6 +1285,12 @@ export function setResolution(p: Project, resolution: Resolution): Project {
 }
 
 /** Which Topaz model takes the video to 1440p or 4K. */
+/** "Directed by" on the end of it, on or off. It's on until they take it off. */
+export function setCredit(p: Project, on: boolean): Project {
+  if (p.exportState.done || p.job || !p.exportState.noCredit === on) return p;
+  return { ...p, exportState: { ...p.exportState, noCredit: on ? undefined : true } };
+}
+
 export function setUpscaler(p: Project, upscaler: UpscaleLook): Project {
   if (p.exportState.done || p.job) return p;
   return { ...p, exportState: { ...p.exportState, upscaler } };
@@ -1283,41 +1305,29 @@ export function deliverAt(p: Project, resolution: Resolution): Project {
 /**
  * The upscale didn't finish, so the video is delivered at the size the device rendered. The export
  * becomes that size (and so does its version), and the director says what happened. `refund` is
- * the credits handed back for the upscale.
+ * the dollars handed back for the upscale.
  */
 export function upscaleFailed(p: Project, delivered: Resolution, reason: string, refund: number): Project {
   if (!p.job || p.job.stage !== 'export') return p;
   const wanted = p.exportState.resolution;
   const smaller = deliverAt(p, delivered);
-  const next: Project = { ...smaller, exportState: { ...smaller.exportState, creditsCharged: Math.max(0, p.exportState.creditsCharged - refund) } };
-  const back = refund > 0 ? ` and the ${refund === 1 ? 'upscale credit is' : `${refund} upscale credits are`} back` : '';
+  const next: Project = { ...smaller, exportState: { ...smaller.exportState, charged: Math.max(0, p.exportState.charged - refund) } };
+  const back = refund > 0 ? ` and the ${usd(refund)} for it is back` : '';
   const why = plainWords(reason).trim().replace(/\.+$/, '');
   return post(next, 'director', `The ${wanted} upscale didn't finish (${why}). You have it in ${delivered}${back}.`, { stage: 'export' });
 }
 
-/** Standard and Premium are subscriptions; the free trial pays per video with credits. */
-export function isSubscribed(plan: PlanId): boolean {
-  return plan === 'Standard' || plan === 'Premium';
-}
-
 /**
- * A video shot where you are costs half: no switch, so it's much cheaper to make. At $79 a credit
- * that's about $40 a video, low enough to make one for every song, and the switch is the step up.
+ * What this export costs in dollars, by the rules in pricing.ts (the server charges the same way). The
+ * video itself is paid for once, and one that grew since pays the difference. Touch-ups are free. 1440p, 4K
+ * and max detail go by the finished video they make (`sizePrice`).
  */
-export const REAL_VIDEO_CREDITS = 0.5;
-
-/**
- * What this export costs, by the rules in pricing.ts (the server charges the same way). The video
- * itself is paid once: half a credit shot where you are, or 1 credit a started minute of switched
- * footage. Touch-ups are free, except switched minutes the video didn't have before. 1440p, 4K and max
- * detail go by the finished minutes they make (`sizeCredits`).
- */
-export function exportCost(p: Project, plan: PlanId = 'Free trial'): number {
-  // Before credits were counted per video, an exported video had paid for what it was then.
-  const paid = p.creditsPaid ?? (p.versions?.length ? videoCredits(p) : 0);
-  const video = Math.max(0, videoCredits(p) - paid);
+export function exportCost(p: Project): number {
+  // Exported before anything was counted: it had paid for what it is.
+  const paid = p.paid ?? (p.versions?.length ? videoPrice(p) : 0);
+  const video = Math.max(0, videoPrice(p) - paid);
   if (!needsUpscale(p.exportState.resolution)) return video;
-  const { size, detail } = sizeCredits(p, plan);
+  const { size, detail } = sizePrice(p);
   return video + size + (p.exportState.upscaler === 'detail' ? detail : 0);
 }
 
@@ -1325,9 +1335,9 @@ export function exportVideo(p: Project, cost = exportCost(p), opts: { external?:
   if (p.job || !p.final.locked || p.exportState.done || p.exportState.formats.length === 0) return p;
   const n = p.exportState.formats.length;
   const label = `Rendering ${n === 1 ? 'your video' : `${n} formats`} in ${p.exportState.resolution}`;
-  // From now on the video's own price is paid: a touch-up only pays for switched minutes it adds.
-  const creditsPaid = Math.max(p.creditsPaid ?? 0, videoCredits(p));
-  return startJob({ ...p, creditsPaid, exportState: { ...p.exportState, creditsCharged: cost, paidBefore: p.creditsPaid } }, 'export', label, 4200, opts.external);
+  // From now on the video's own price is paid: a touch-up only pays for what it adds.
+  const paid = Math.max(p.paid ?? 0, videoPrice(p));
+  return startJob({ ...p, paid, exportState: { ...p.exportState, charged: cost, paidBefore: p.paid } }, 'export', label, 4200, opts.external);
 }
 
 // ---------- Ideas and chat ----------
@@ -1371,7 +1381,7 @@ function resetStage(p: Project, id: StageId): Project {
     case 'edit':
       return { ...p, final: { builds: 0, locked: false } };
     case 'export':
-      return { ...p, exportState: { ...p.exportState, done: false, creditsCharged: 0 } };
+      return { ...p, exportState: { ...p.exportState, done: false, charged: 0 } };
   }
 }
 
@@ -1466,8 +1476,8 @@ export function failJob(p: Project, why: string, opts: { stopped?: boolean } = {
   const stage = p.job.stage;
   let next: Project = { ...p, job: undefined, lastJob: { stage, how: opts.stopped ? 'stopped' : 'failed' } };
   if (stage === 'switch') next = { ...next, shots: next.shots.map((s) => (s.status === 'queued' || s.status === 'rendering' ? { ...s, status: 'failed' as const, error: reason } : s)) };
-  // The credits go back to the artist, so the video isn't paid for either.
-  if (stage === 'export') next = { ...next, creditsPaid: next.exportState.paidBefore, exportState: { ...next.exportState, creditsCharged: 0, paidBefore: undefined } };
+  // The money goes back to the artist, so the video isn't paid for either.
+  if (stage === 'export') next = { ...next, paid: next.exportState.paidBefore, exportState: { ...next.exportState, charged: 0, paidBefore: undefined } };
   return post(next, 'director', `That didn't go through: ${reason}`, { stage });
 }
 

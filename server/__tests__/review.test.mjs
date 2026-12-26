@@ -45,11 +45,11 @@ async function fetchFake(url, init = {}) {
   return new Response('no', { status: 404 });
 }
 
-const call = (path, { method = 'GET', body, session, key, project, real = true } = {}) =>
+const call = (path, { method = 'GET', body, session, key, project, kind = 'video' } = {}) =>
   app(
     new Request(`https://x.app/api${path}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(session ? { authorization: `Bearer ${session}` } : {}), ...(key ? { 'x-showtime-key': key } : {}), ...(project ? { 'x-showtime-project': project } : {}), ...(real ? { 'x-showtime-real': '1' } : {}) },
+      headers: { 'content-type': 'application/json', ...(session ? { authorization: `Bearer ${session}` } : {}), ...(key ? { 'x-showtime-key': key } : {}), ...(project ? { 'x-showtime-project': project } : {}), 'x-showtime-kind': kind },
       body: body ? JSON.stringify(body) : undefined,
     }),
   );
@@ -69,11 +69,11 @@ beforeEach(async () => {
 
 describe('signing in', () => {
   it('says the first video is free right away, however they sign in', async () => {
-    expect((await google('new@example.com')).user).toEqual({ email: 'new@example.com', credits: 0, freeVideo: true });
+    expect((await google('new@example.com')).user).toEqual({ email: 'new@example.com', balance: 0, freeVideo: true });
     await call('/v1/auth/email', { method: 'POST', body: { email: 'mail@example.com' } });
     const token = decodeURIComponent(mail[0].text.match(/token=([^\s]+)/)[1]);
     const byMail = await (await call('/v1/auth/verify', { method: 'POST', body: { token } })).json();
-    expect(byMail.user).toEqual({ email: 'mail@example.com', credits: 0, freeVideo: true });
+    expect(byMail.user).toEqual({ email: 'mail@example.com', balance: 0, freeVideo: true });
     // The same person, the same answer, from everywhere the app asks.
     expect((await (await call('/v1/me', { session: byMail.session })).json()).user).toEqual(byMail.user);
     expect((await (await call('/v1/capabilities', { session: byMail.session })).json()).account).toEqual(byMail.user);
@@ -109,12 +109,12 @@ describe('what one video can spend', () => {
     const { error } = await last.json();
     expect(error.code).toBe('SPEND_LIMIT');
     expect(error.message).toMatch(/saved/);
-    // $6 for a free video, at 40 cents a clip.
-    expect(jobs).toHaveLength(15);
+    // $4 for a free video, at 40 cents a clip.
+    expect(jobs).toHaveLength(10);
     // Many at once can't slip past it either.
     const { session: other } = await google('b@example.com');
     const all = await Promise.all(Array.from({ length: 30 }, (_, i) => broll(other, 'proj-2', `x${i}:0`)));
-    expect(all.filter((r) => r.status === 200)).toHaveLength(15);
+    expect(all.filter((r) => r.status === 200)).toHaveLength(10);
     // The owner isn't held to it.
     expect((await call('/v1/broll', { method: 'POST', key: 'owner-code', project: 'proj-9', body: { prompt: 'x', durationSec: 5, jobId: 'o:0' } })).status).toBe(200);
   });
@@ -125,7 +125,7 @@ describe('what one video can spend', () => {
     for (const who of ['a', 'b', 'c', 'd']) codes.push((await broll((await google(`${who}@example.com`)).session, `proj-${who}`, 'i:0')).status);
     expect(codes).toEqual([200, 200, 429, 429]);
     const { session } = await google('paid@example.com');
-    await db(`UPDATE users SET credits = 3 WHERE email = 'paid@example.com'`);
+    await db(`UPDATE users SET credits = 20 WHERE email = 'paid@example.com'`);
     expect((await broll(session, 'proj-p', 'i:0')).status).toBe(200);
     expect((await broll(session, 'proj-p', 'j:0')).status).toBe(429);
   });
@@ -157,50 +157,47 @@ describe('what one video can spend', () => {
 });
 
 describe('the price of an export', () => {
-  const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, project: 'proj-1', body: { real: true, ...body } })).json();
+  const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, project: 'proj-1', body: { kind: 'video', ...body } })).json();
   const upscale = (session, body) => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', ...body } });
   it('is one number, and it is the number taken', async () => {
     const { session } = await google('a@example.com');
-    await db(`UPDATE users SET credits = 5`);
+    await db(`UPDATE users SET credits = 50`);
     // The free video, at 4K: the video is free, the size isn't.
     expect(await quote(session, {})).toMatchObject({ free: true, due: 0, extras: 0 });
-    expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: true, due: 0, extras: 1 });
-    expect(await quote(session, { factor: 2, look: 'detail' })).toMatchObject({ extras: 2 });
-    expect((await upscale(session, { factor: 2, look: 'detail', exportId: 'e1' })).status).toBe(200);
-    expect((await quote(session, {})).credits).toBe(3);
-    // Paid for once: the same size again, or the other one, is covered until ten minutes are made (margins.test.mjs).
-    expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: true, due: 0, extras: 0 });
-    expect(await quote(session, { factor: 1.33, look: 'detail' })).toMatchObject({ extras: 0 });
-    expect((await upscale(session, { factor: 1.33, look: 'clean', exportId: 'e2' })).status).toBe(200);
-    expect((await quote(session, {})).credits).toBe(3);
+    expect(await quote(session, { factor: 2, look: 'clean', finished: 30 })).toMatchObject({ free: true, due: 0, extras: 5 });
+    expect(await quote(session, { factor: 2, look: 'detail', finished: 30 })).toMatchObject({ extras: 15 });
+    expect((await upscale(session, { factor: 2, look: 'detail', seconds: 30, jobId: 'e1:0' })).status).toBe(200);
+    expect((await quote(session, {})).balance).toBe(35);
+    // The same size again is made again, so it's paid for again (margins.test.mjs).
+    expect(await quote(session, { factor: 2, look: 'clean', finished: 30 })).toMatchObject({ free: true, due: 0, extras: 5 });
   });
 });
 
 describe('an answer that got lost', () => {
-  it('asking again for the same upscale takes no second credit and starts no second job', async () => {
+  it('asking again for the same upscale takes nothing more and starts no second job', async () => {
     const { session } = await google('a@example.com');
-    await db(`UPDATE users SET credits = 3`);
+    await db(`UPDATE users SET credits = 30`);
     const ask = () => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', factor: 2, look: 'detail', exportId: 'e1', seconds: 30, jobId: 'e1:abc:0' } });
     const one = await (await ask()).json();
     expect(await (await ask()).json()).toEqual(one);
     expect(jobs).toHaveLength(1);
-    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(1);
-    // It never works out: the credits come back, and what was set aside for it too.
+    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(15);
+    // It never works out: the money comes back, and what was set aside for it too.
     failed = true;
     for (let i = 0; i < 2; i++) await call(`/v1/upscale/${encodeURIComponent(one.id)}`, { session, project: 'proj-1' });
-    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(3);
+    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(30);
   });
 
-  it('what they paid credits for is never stopped by the day', async () => {
+  it('what they paid for by the second is never stopped by the day', async () => {
     start({ SPEND_DAY_USD: '3', SPEND_STUDIO_DAY_USD: '3' });
     const { session } = await google('a@example.com');
-    await db(`UPDATE users SET credits = 5`);
+    await db(`UPDATE users SET credits = 200`);
     const ask = (jobId, more) => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', factor: 2, look: 'clean', seconds: 30, jobId, ...more } });
     // Three minutes at the most detail costs us more than a whole day here. They paid for it, so it runs.
-    expect((await ask('one', { look: 'detail', seconds: 180, exportId: 'e1' })).status).toBe(200);
-    // Four more minutes on the same credit: covered, so they run too.
-    for (const n of ['two', 'three', 'four']) expect((await ask(n, { exportId: n, seconds: 80 })).status).toBe(200);
-    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(3);
+    expect((await ask('one', { look: 'detail', seconds: 180 })).status).toBe(200);
+    for (const n of ['two', 'three', 'four']) expect((await ask(n, { seconds: 80 })).status).toBe(200);
+    // Seven minutes of the size, three of the detail.
+    expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(200 - 12 * 5 - 6 * 10);
   });
 });
 
@@ -225,50 +222,38 @@ describe('how long a call ran', () => {
     sessions = [{ clientLabel: `showtime:${first.callId}`, sessionLengthMs: 60_000, endTime: 'x' }];
     expect((await (await ring(session)).json()).seconds).toBe(420);
   });
-  it('counts toward the day, and only for the minutes it really ran', async () => {
+  it('counts toward the day and what they have in all, and only for the minutes it really ran', async () => {
     const { session } = await google('a@example.com');
     const spent = async () => (await db(`SELECT key, usd FROM budgets ORDER BY key`)).map((r) => [r.key.split(':')[0], Number(r.usd)]);
     const first = await (await ring(session)).json();
     // Eight minutes at 14 cents, set aside before it starts.
-    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12]]);
+    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12], ['talk', 1.12]]);
     await call('/v1/director/call/end', { method: 'POST', session, body: { callId: first.callId, seconds: 60 } });
-    expect(await spent()).toEqual([['day', 0.14], ['studio', 0.14]]);
+    expect(await spent()).toEqual([['day', 0.14], ['studio', 0.14], ['talk', 0.14]]);
     // The service says it was two: both days square up, once, as the next call starts (six more minutes).
     sessions = [{ clientLabel: `showtime:${first.callId}`, sessionLengthMs: 120_000, endTime: 'x' }];
     await ring(session);
-    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12]]);
+    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12], ['talk', 1.12]]);
   });
 });
 
 describe('coming back from paying', () => {
   const back = (session, id) => call(`/v1/billing/session?id=${id}`, { session }).then((r) => r.json().then((d) => ({ status: r.status, ...d })));
-  it('checks the payment is theirs and really went through, and adds the credits once', async () => {
+  it('checks the payment is theirs and really went through, and adds it once', async () => {
     const { session } = await google('a@example.com');
     const [me] = await db(`SELECT id FROM users`);
-    const made = { id: 'cs_test_1', mode: 'payment', client_reference_id: me.id, metadata: { user_id: me.id, item: 'pack1' }, payment_intent: 'pi_1', payment_status: 'unpaid', status: 'open' };
+    const made = { id: 'cs_test_1', mode: 'payment', client_reference_id: me.id, metadata: { user_id: me.id, item: 'add', amount: '9' }, payment_intent: 'pi_1', payment_status: 'unpaid', status: 'open' };
     stripeSessions.cs_test_1 = made;
-    expect(await back(session, 'cs_test_1')).toMatchObject({ status: 200, paid: false, ready: false, user: { credits: 0 } });
+    expect(await back(session, 'cs_test_1')).toMatchObject({ status: 200, paid: false, ready: false, user: { balance: 0 } });
     stripeSessions.cs_test_1 = { ...made, payment_status: 'paid', status: 'complete' };
-    expect(await back(session, 'cs_test_1')).toMatchObject({ paid: true, ready: true, user: { credits: 1 } });
-    expect(await back(session, 'cs_test_1')).toMatchObject({ paid: true, ready: true, user: { credits: 1 } });
+    expect(await back(session, 'cs_test_1')).toMatchObject({ paid: true, ready: true, user: { balance: 9 } });
+    expect(await back(session, 'cs_test_1')).toMatchObject({ paid: true, ready: true, user: { balance: 9 } });
+    // A code that took it all off: nothing to pay, and it's there just the same.
+    stripeSessions.cs_test_2 = { ...made, id: 'cs_test_2', metadata: { user_id: me.id, item: 'add50' }, payment_intent: null, payment_status: 'no_payment_required', status: 'complete' };
+    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: true, user: { balance: 69 } });
     // Somebody else's payment is nobody's business.
     const other = await google('b@example.com');
     expect((await back(other.session, 'cs_test_1')).status).toBe(404);
     expect((await back(session, 'nonsense')).status).toBe(400);
-  });
-  it('starts a plan once, whichever of the two hears about it first', async () => {
-    const { session } = await google('a@example.com');
-    const [me] = await db(`SELECT id FROM users`);
-    stripeSessions.cs_test_2 = { id: 'cs_test_2', mode: 'subscription', client_reference_id: me.id, metadata: { user_id: me.id, item: 'standard' }, invoice: 'in_1', customer: 'cus_1', payment_status: 'paid', status: 'complete' };
-    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: true, user: { credits: 2, plan: 'Standard' } });
-    expect(await back(session, 'cs_test_2')).toMatchObject({ user: { credits: 2 } });
-    // Cancelled since: the old receipt says it was paid, and the plan stays off.
-    await db(`UPDATE users SET plan = 'none'`);
-    const old = await back(session, 'cs_test_2');
-    expect(old.user.plan).toBeUndefined();
-    expect(old.user.credits).toBe(2);
-    // Paid with no invoice yet: the credits are on their way.
-    stripeSessions.cs_test_3 = { ...stripeSessions.cs_test_2, id: 'cs_test_3', invoice: null };
-    expect(await back(session, 'cs_test_3')).toMatchObject({ paid: true, ready: false });
   });
 });

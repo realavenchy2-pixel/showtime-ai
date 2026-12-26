@@ -7,7 +7,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'What we keep',
     body: [
-      'Your account: the email address you sign in with, an ID from Google that tells us it is you, your plan and your credits.',
+      'Your account: the email address you sign in with, an ID from Google that tells us it is you, and your balance.',
       'What your videos used: which steps ran, how many seconds, and what they cost, so you are charged once and only for what you used.',
       'Payments go through Stripe. We never see or keep your card number, only that a payment went through and which Stripe customer you are.',
     ],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { switchCredits, switchedSeconds } from '../pricing';
+import { switchedSeconds } from '../pricing';
 
 import {
   addSampleTake,
@@ -651,25 +651,14 @@ describe('money', () => {
     expect(b.totalCredits).toBe(b.switchCredits + b.referenceCredits + b.brollCredits);
   });
 
-  it('charges a credit a started minute of switched footage, and one more for 4K, which Premium includes', () => {
+  it('charges by the minute in new places, and for a bigger size on top', () => {
     const p = lockEdit(settleAuto(approveAllShots(settleAuto(approvePlan(planned())))));
     const seconds = switchedSeconds(p);
-    expect(seconds).toBeGreaterThan(60);
-    expect(seconds).toBeLessThanOrEqual(120);
-    expect(exportCost(p)).toBe(2);
-    expect(exportCost(p, 'Standard')).toBe(2);
-    const k = setResolution(p, '4K');
-    expect(exportCost(k)).toBe(3);
-    expect(exportCost(k, 'Standard')).toBe(3);
-    expect(exportCost(k, 'Premium')).toBe(2);
-  });
-
-  it('rounds switched minutes up, and never charges less than one', () => {
-    expect(switchCredits(0)).toBe(1);
-    expect(switchCredits(30)).toBe(1);
-    expect(switchCredits(60)).toBe(1);
-    expect(switchCredits(60.2)).toBe(2);
-    expect(switchCredits(180)).toBe(3);
+    expect(seconds).toBeGreaterThan(65);
+    expect(seconds).toBeLessThanOrEqual(130);
+    expect(exportCost(p)).toBe(78);
+    const range = videoRange(p);
+    expect(exportCost(setResolution(p, '4K'))).toBe(78 + 5 * Math.ceil(((range.end - range.start) * p.exportState.formats.length) / 35));
   });
 });
 

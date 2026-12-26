@@ -42,7 +42,7 @@ import {
   swapShot,
   wordsIn,
 } from '../anime';
-import { videoCredits } from '../pricing';
+import { videoPrice } from '../pricing';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project, Song } from '../types';
 import { versionSlug } from '../versions';
@@ -103,10 +103,10 @@ describe('where the shots cut', () => {
 });
 
 describe('setting it up', () => {
-  it('turns a new project into a snippet that costs half a credit and has nothing to shoot', () => {
+  it('turns a new project into a snippet that costs $19 and has nothing to shoot', () => {
     const p = started();
     expect(p.anime).toMatchObject({ style: 'gloss', seconds: 15, hero: { who: 'made' } });
-    expect(videoCredits(p)).toBe(0.5);
+    expect(videoPrice(p)).toBe(19);
     expect(animeStep(p.anime!)).toBe('setup');
     // The autopilot has nothing to do here: no plan, no cut, no b-roll.
     expect(runAgent(p)).toBe(p);

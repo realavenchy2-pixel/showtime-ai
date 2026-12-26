@@ -7,7 +7,7 @@ import type { CutSegment, Project, SavedEdit, Take } from './types';
 // has a title of its own, and its file is named after it, so a camera roll full of edits stays readable.
 
 /** Clips kept with one video. Past this the oldest goes. */
-const KEEP = 12;
+const KEEP = 18;
 const LONGEST_TITLE = 60;
 
 let counter = 0;
@@ -17,7 +17,7 @@ export function cleanTitle(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, LONGEST_TITLE).trim();
 }
 
-const EDIT_TITLE: Record<SavedEdit['kind'], string> = { reveal: 'Raw to finished', behind: 'How we shot it' };
+const EDIT_TITLE: Record<SavedEdit['kind'], string> = { reveal: 'Raw to finished', behind: 'How we shot it', again: 'Run it back', reel: 'Reel' };
 
 /** Not one they already have: "Raw to finished", then "Raw to finished 2". */
 function freshTitle(p: Project, title: string): string {
@@ -26,9 +26,9 @@ function freshTitle(p: Project, title: string): string {
   for (let n = 2; ; n++) if (!taken.has(`${title} ${n}`.toLowerCase())) return `${title} ${n}`;
 }
 
-export function keepEdit(p: Project, edit: Pick<SavedEdit, 'kind' | 'mediaId' | 'extension' | 'seconds'>, now = Date.now()): Project {
+export function keepEdit(p: Project, edit: Pick<SavedEdit, 'kind' | 'mediaId' | 'extension' | 'seconds' | 'post'> & { title?: string }, now = Date.now()): Project {
   counter += 1;
-  const made: SavedEdit = { ...edit, id: `edit-${now.toString(36)}${counter.toString(36)}`, title: freshTitle(p, EDIT_TITLE[edit.kind]), at: now };
+  const made: SavedEdit = { ...edit, id: `edit-${now.toString(36)}${counter.toString(36)}`, title: freshTitle(p, edit.title ?? EDIT_TITLE[edit.kind]), at: now };
   return { ...p, edits: [...(p.edits ?? []), made].slice(-KEEP) };
 }
 
@@ -109,7 +109,7 @@ function rolling(p: Project, takeId: string | undefined, from: number, to: numbe
 }
 
 /** How loud the song is between two moments. */
-function loudness(p: Project, from: number, to: number): number {
+export function loudness(p: Project, from: number, to: number): number {
   const peaks = p.song?.peaks ?? [];
   if (!peaks.length) return 0;
   const per = p.song!.durationSec / peaks.length;

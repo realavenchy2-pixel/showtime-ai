@@ -35,6 +35,7 @@ import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
 import { isRealScene, isSceneLocked, scenesOf, setSceneShot, switchOpens } from './production';
 import { FRAMING_NAME } from './shots';
+import { PRICE, usd } from './pricing';
 import { plainWords } from './whitelabel';
 import { locationTitle, LOCATIONS } from './samples';
 import { currentStage, stageDef, stageStatus } from './stages';
@@ -63,6 +64,7 @@ export function agentAct(p: Project): Project | null {
       return moved(approveCleanShots(p));
     }
     case 'broll': {
+      if (p.owes) return null;
       if (p.broll.ideas.some((i) => i.status === 'clip')) return moved(approveBroll(p));
       if (brollToMake(p) || p.broll.ideas.some((i) => i.keep && i.clipId && i.status === 'idea')) return moved(generateBroll(p));
       return moved(skipStage(p, 'broll'));
@@ -415,10 +417,10 @@ function smallTalk(p: Project, input: string): string {
     if (p.job) return `${p.job.label}. About ${Math.max(1, Math.round((1 - p.job.progress) * 100))}% to go.`;
     return 'Nothing is rendering right now.';
   }
-  if (/(cost|credit|price|how much)/.test(text)) {
+  if (/(cost|credit|price|pay|how much)/.test(text)) {
     // What it costs the studio to render stays behind the scenes; the artist hears their own price.
     const opens = switchOpens(p);
-    return `Shot where you are, a video is half a credit, and your first one is free. Somewhere new is 1 credit for each started minute${opens ? `, and that opens in ${opens}` : ''}. 1440p and 4K add 1, good for ten finished minutes. Touch-ups are free.`;
+    return `Your first video's free. After that it's ${usd(PRICE.hook)} for a hook and ${usd(PRICE.video)} for a whole video shot where you are, paid when you save it. Somewhere new is ${usd(PRICE.minute)} a minute${opens ? `, and that opens in ${opens}` : ''}. 1440p and 4K add ${usd(PRICE.size)} for each half minute. Touch-ups are free, and nothing renews.`;
   }
   if (/\b(what'?s next|what now|next step|where are we)\b/.test(text)) {
     const next = nextActions(p).primary?.label;

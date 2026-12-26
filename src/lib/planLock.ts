@@ -3,7 +3,7 @@ import { suggestedLength } from '@/engine/actions';
 import { priceLine } from '@/engine/pricing';
 import { composeBrief } from '@/engine/production';
 import { useApp } from '@/engine/store';
-import { shortOfCredits } from '@/live/account';
+import { owed } from '@/live/account';
 import { lockPlan, useServer } from '@/live/session';
 
 import { haptic } from './haptics';
@@ -18,10 +18,11 @@ export function lockPlanNow(projectId: string, opts: { spoken?: boolean } = {}):
   // The newest copy: the artist may have just typed into the plan.
   const p = useApp.getState().projects[projectId];
   if (!p || p.planApproved || p.job || useServer.getState().thinking[projectId]) return false;
-  // A live video takes its credit when its paid work starts: check there's one before locking.
-  if (shortOfCredits(p)) {
-    showToast(`${priceLine(p)}. Get credits to lock the plan.`);
-    openPaywall({ back: `/project/${projectId}`, doing: 'plan' });
+  // New places are made as soon as the plan locks, so that's when they're paid for.
+  const due = owed(p);
+  if (due) {
+    showToast(`${priceLine(p)}. Your plan's saved.`);
+    openPaywall({ back: `/project/${projectId}`, doing: 'plan', due });
     return false;
   }
   haptic.confirm();

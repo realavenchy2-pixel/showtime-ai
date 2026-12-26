@@ -92,18 +92,20 @@ function MeetDirector({ director, arriving }: { director: CastMember; arriving?:
           <T v="micro">AI director</T>
         </View>
         <T v="display" style={styles.center} accessibilityRole="header">
-          {`Meet ${name}.`}
+          A director in your phone.
         </T>
         <T v="body" c="smoke" style={styles.center}>
-          Your music video director. They see your room, plan every shot, watch every take and cut the video with you.
+          {`${name} hears your song, sees your room, calls the take and tells you when you got it. You're not in it alone.`}
         </T>
         {stuck ? (
           <InsideApp app={stuck} />
         ) : (
           <>
+            <Button label="Shoot my hook" onPress={start} />
             {can || arriving ? (
               <Button
                 label={`Talk to ${name}`}
+                variant="secondary"
                 icon={Video}
                 busy={!can}
                 onPress={() => {
@@ -112,9 +114,8 @@ function MeetDirector({ director, arriving }: { director: CastMember; arriving?:
                 }}
               />
             ) : null}
-            <Button label="Start with my song" variant={can || arriving ? 'secondary' : 'primary'} onPress={start} />
             <T v="caption" c="ash" style={styles.center}>
-              Your first video is free when you shoot it where you are.
+              Bring a song, do one take. Your first video is free.
             </T>
           </>
         )}

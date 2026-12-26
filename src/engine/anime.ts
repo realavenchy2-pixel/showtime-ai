@@ -1,6 +1,6 @@
 import { videoRange } from './actions';
 import { buildCues } from './fx';
-import { smartSnippetStart } from './production';
+import { quickPart } from './quickstart';
 import { barSec } from './samples';
 import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, LyricLine, Project, Song } from './types';
 
@@ -29,20 +29,11 @@ const FEWEST_SHOTS = 4;
 const EARLY = 0.08;
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
-
 /** The nearest spot on the song's own grid, `unit` seconds apart from the first downbeat. */
 const onGrid = (song: Song, t: number, unit: number) => song.downbeatSec + Math.round((t - song.downbeatSec) / unit) * unit;
 
 /** The part of the song it covers: whole bars, starting right on a downbeat so every cut can land on one. */
-export function animePart(song: Song, seconds: number, from?: number): { start: number; end: number } {
-  if (song.durationSec <= seconds + 1) return { start: 0, end: song.durationSec };
-  const bar = barSec(song.bpm);
-  const length = Math.max(1, Math.round(seconds / bar)) * bar;
-  let start = onGrid(song, from ?? smartSnippetStart(song, seconds), bar);
-  while (start + length > song.durationSec + 0.001) start -= bar;
-  while (start < 0) start += bar;
-  return { start: round(start), end: round(Math.min(song.durationSec, start + length)) };
-}
+export const animePart = (song: Song, seconds: number, from?: number) => quickPart(song, from, seconds);
 
 /**
  * Where the shots cut: always on a downbeat, or on the half bar when the song's slow. The first and the last

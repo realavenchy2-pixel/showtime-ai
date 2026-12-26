@@ -1,14 +1,15 @@
-// Artists' accounts and credits, on Postgres (Neon through Vercel Storage, DATABASE_URL).
+// Artists' accounts and balances, on Postgres (Neon through Vercel Storage, DATABASE_URL).
 //
 // Sign-in has no passwords: a link by email (sent with Resend, RESEND_API_KEY and EMAIL_FROM) or
 // Google (a Google ID token checked against GOOGLE_CLIENT_ID). Either one gives a session token the
 // app keeps; only its hash is stored here.
 //
-// Credits live on this server, never in the app. Every change goes through the ledger, whose
-// `ref` is unique: a Stripe payment can only grant once, and a video is only charged
-// once, however many times the same request arrives.
+// The balance lives on this server, never in the app, and it's in dollars (`users.credits`: 1 is $1). Every
+// change goes through the ledger, whose `ref` is unique: a Stripe payment can only grant once, and a video is
+// only charged once, however many times the same request arrives.
 
 import { ProviderError } from './beeble.mjs';
+import { LOADS, MAKING_SHARE, minutesOf, PRICES, SIZE_SEC, TALKING_SHARE } from './prices.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SESSION_DAYS = 60;
@@ -16,34 +17,14 @@ const LINK_MINUTES = 20;
 const LINKS_PER_HOUR = 5;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
 
-/**
- * What a video costs. Shot where the artist is (no switch): half a credit, the first one free.
- * Switched: 1 credit for each started minute of switched footage, so a 30-second snippet is 1
- * credit and a full 3-minute song is 3. The first minute is the video's own credit; each further
- * minute is charged as the switch reaches it. The app shows the same rules (src/engine/pricing.ts).
- */
-export const VIDEO_CREDITS = 1;
-export const REAL_VIDEO_CREDITS = 0.5;
-/** An anime snippet, up to 30 seconds, redos included. Never the free one: every second of it is made. */
-export const ANIME_CREDITS = 0.5;
-export const SWITCH_SECONDS_PER_CREDIT = 60;
-
-/**
- * 1440p and 4K are finished by a service that bills every second it makes, in every shape. So a credit
- * covers finished time, not a video: ten minutes at either size, every shape and touch-up counted. Max
- * detail costs three times as much to make, so on top of that a credit covers three minutes of it.
- * Premium comes with ten minutes of the bigger sizes a month.
- */
-export const SIZE_SECONDS_PER_CREDIT = 600;
-export const DETAIL_SECONDS_PER_CREDIT = 180;
-export const PREMIUM_SIZE_SECONDS = 600;
 /** The longest one file can be, for the bigger sizes. */
 export const MAX_FINISHED_SECONDS = 600;
 
-/** Started minutes of switched footage, at least one. */
-export function switchCredits(seconds) {
-  return Math.max(1, Math.ceil(Number(seconds || 0) / SWITCH_SECONDS_PER_CREDIT - 1e-6));
-}
+/** A minute on a call, their face, their voice and the thinking behind it. */
+const TALK_MINUTE_USD = 0.21;
+
+const usd = (n) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+const SHORT = 'That’s more than your balance. Add to it and pick up right here.';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -98,6 +79,14 @@ const SCHEMA = [
      holds text,
      created_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS jobs_job ON jobs (job_id)`,
+  // Balances used to be credits, one for a minute in a new place or two videos at home. They're dollars now,
+  // and what somebody had, or paid for a video, still buys what it did. Once each: new rows are in dollars.
+  ...['users', 'ledger'].flatMap((table) => [
+    `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS in_dollars boolean NOT NULL DEFAULT false`,
+    `ALTER TABLE ${table} ALTER COLUMN in_dollars SET DEFAULT true`,
+    `UPDATE ${table} SET ${table === 'users' ? 'credits = credits' : 'delta = delta'} * ${PRICES.minute}, in_dollars = true WHERE NOT in_dollars`,
+  ]),
+  `CREATE INDEX IF NOT EXISTS ledger_day ON ledger (created_at)`,
 ];
 
 /** A job that was asked for and never answered (the server stopped in the middle) can be asked for again after this. */
@@ -133,7 +122,7 @@ function cleanProject(projectId) {
 
 /** What the app is told about an artist: never ids or payment details. */
 export function publicUser(u) {
-  return { email: u.email ?? undefined, plan: u.plan === 'none' ? undefined : u.plan, credits: num(u.credits) };
+  return { email: u.email ?? undefined, balance: num(u.credits) };
 }
 
 /**
@@ -223,39 +212,61 @@ export function createAccounts(cfg) {
     return { all, held: all.filter((ref) => !back.has(ref)) };
   }
 
-  /** Premium's own minutes that are still there this month. */
-  async function planSeconds(user) {
-    if (user.plan !== 'Premium') return 0;
-    const month = `${today().slice(0, 7)}-01T00:00:00.000Z`;
-    const rows = await q(`SELECT coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND provider = 'upscale' AND meta = 'plan' AND created_at >= $2`, [user.id, month]);
-    return Math.max(0, PREMIUM_SIZE_SECONDS - Number(rows[0]?.s ?? 0));
-  }
-
   /**
-   * How a video stands on its bigger sizes: for each part, the seconds made so far, the credits that
-   * covers and what's been taken. The price, the charge and the money back all go by this one count.
+   * How a video stands on its bigger sizes: for each part, the seconds made so far, the half minutes paid
+   * for and how many more this would take. The price, the charge and the money back all go by this one count.
    */
   async function sizeCount(userId, project) {
-    const rows = await q(`SELECT provider, coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND project = $2 AND provider IN ('upscale', 'detail') AND meta IS DISTINCT FROM 'plan' GROUP BY provider`, [userId, project]);
-    const part = async (provider, per) => {
+    const rows = await q(`SELECT provider, coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND project = $2 AND provider IN ('upscale', 'detail') GROUP BY provider`, [userId, project]);
+    const part = async (provider, price) => {
       const prefix = `${provider}:${userId}:${project}:`;
       const seconds = Number(rows.find((r) => r.provider === provider)?.s ?? 0);
       const { all, held } = await blocks(userId, prefix);
-      return { prefix, seconds, all, held, due: (more = 0) => Math.max(0, Math.ceil((seconds + more) / per - 1e-6) - held.length) };
+      return { prefix, price, seconds, all, held, due: (more = 0) => Math.max(0, Math.ceil((seconds + more) / SIZE_SEC - 1e-6) - held.length) };
     };
-    return { size: await part('upscale', SIZE_SECONDS_PER_CREDIT), detail: await part('detail', DETAIL_SECONDS_PER_CREDIT) };
+    return { size: await part('upscale', PRICES.size), detail: await part('detail', PRICES.detail) };
   }
 
-  /** Gives back every credit on this video's bigger sizes that nothing it has made is using. */
+  /** Gives back every half minute paid for on this video's bigger sizes that nothing it has made is using. */
   async function giveBackSpare(userId, project, reason) {
     let total = 0;
     const count = await sizeCount(userId, project);
-    for (const [part, per] of [[count.size, SIZE_SECONDS_PER_CREDIT], [count.detail, DETAIL_SECONDS_PER_CREDIT]]) {
-      const needed = Math.ceil(part.seconds / per - 1e-6);
-      total += await release(userId, part.held.slice(needed), reason);
-    }
+    for (const part of [count.size, count.detail]) total += await release(userId, part.held.slice(Math.ceil(part.seconds / SIZE_SEC - 1e-6)), reason);
     return total;
   }
+
+  /**
+   * What this video has paid for itself so far: `real` is one shot where they are (a hook, or all of it),
+   * `switched` one in new places, `anime` a drawn one. `free` is the first one, on the house.
+   */
+  async function standing(userId, project) {
+    const refs = ['real', 'whole', 'video', 'upgrade', 'anime'].map((kind) => `${kind}:${userId}:${project}`);
+    const minutes = `switchmin:${userId}:${project}:`;
+    const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [userId, refs, minutes]);
+    const has = (kind) => rows.some((r) => r.ref === `${kind}:${userId}:${project}`);
+    const paid = Math.max(0, -rows.reduce((sum, r) => sum + num(r.delta), 0));
+    const kind = has('anime') ? 'anime' : has('video') || has('upgrade') ? 'video' : has('real') ? 'real' : null;
+    return { kind, paid, free: kind === 'real' && paid === 0, minutes: rows.filter((r) => r.ref.startsWith(minutes)).length };
+  }
+
+  /** Dollars spent on videos today, less what was given back: one artist's, or everybody's. */
+  async function soldToday(userId) {
+    const rows = await q(`SELECT coalesce(-sum(delta), 0) AS s FROM ledger WHERE created_at >= $1 AND NOT starts_with(ref, 'stripe:') AND NOT starts_with(ref, 'reversal:') ${userId ? 'AND user_id = $2' : ''}`, [`${today()}T00:00:00.000Z`, ...(userId ? [userId] : [])]);
+    return Math.max(0, Number(rows[0]?.s ?? 0));
+  }
+
+  /** Every dollar they ever paid, less refunds. What came on top of a bigger load isn't money they paid. */
+  async function paidIn(userId) {
+    const paid = `CASE reason ${Object.entries(LOADS).map(([item, x]) => `WHEN '${item}' THEN ${x.pay}`).join(' ')} ELSE delta END`;
+    const rows = await q(`SELECT coalesce(sum(${paid}), 0) AS s FROM ledger WHERE user_id = $1 AND (starts_with(ref, 'stripe:') OR starts_with(ref, 'reversal:stripe:'))`, [userId]);
+    return Math.max(0, Number(rows[0]?.s ?? 0));
+  }
+
+  /**
+   * What their director's time can cost us in all: calls, chat, looks at takes and storyboards. SPEND_TALK_USD
+   * ($5) comes with the account, and a share of everything they pay in is on top.
+   */
+  const talkingRoom = async (userId) => dollars('SPEND_TALK_USD', 5) + (await paidIn(userId)) * TALKING_SHARE;
 
   async function giveBack(holds) {
     for (const [key, usd] of holds) if (usd) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
@@ -264,7 +275,7 @@ export function createAccounts(cfg) {
   /** A call turned out shorter (or longer) than what was set aside for it. */
   async function squareUp(userId, row) {
     const back = Number(row?.back ?? 0);
-    if (userId && back) await giveBack([[`day:${userId}:${dayOf(row.created_at)}`, back], [`studio:${dayOf(row.created_at)}`, back]]);
+    if (userId && back) await giveBack([`talk:${userId}`, `day:${userId}:${dayOf(row.created_at)}`, `studio:${dayOf(row.created_at)}`].map((key) => [key, back]));
   }
 
   async function sendEmail(to, link) {
@@ -287,8 +298,8 @@ export function createAccounts(cfg) {
   }
 
   /**
-   * Spends credits once per `ref`. The balance check and the ledger row are one statement, so two
-   * requests at once can't both spend the same credit, and the same ref twice costs nothing.
+   * Spends from the balance once per `ref`. The check and the ledger row are one statement, so two
+   * requests at once can't both spend the same dollar, and the same ref twice costs nothing.
    */
   async function spend(userId, ref, cost, reason) {
     try {
@@ -302,7 +313,7 @@ export function createAccounts(cfg) {
         [ref, userId, cost, reason],
       );
       if (rows[0]?.had) return { charged: false };
-      if (rows[0]?.credits == null) throw new ProviderError('You’re out of credits. Get more to finish this.', 402, 'NO_CREDITS');
+      if (rows[0]?.credits == null) throw new ProviderError(SHORT, 402, 'NO_BALANCE');
       return { charged: true, credits: num(rows[0].credits) };
     } catch (err) {
       // The same ref spent by a request that landed a moment earlier: already paid for.
@@ -311,7 +322,7 @@ export function createAccounts(cfg) {
     }
   }
 
-  /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
+  /** Adds to the balance once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
   async function grant(userId, ref, credits, reason) {
     const rows = await q(
       `WITH ins AS (
@@ -322,7 +333,7 @@ export function createAccounts(cfg) {
     return rows[0] ? num(rows[0].credits) : undefined;
   }
 
-  /** Gives back credits a step took, once each. */
+  /** Gives back what a step took, once each. */
   async function release(userId, refs, reason = 'refund') {
     let total = 0;
     for (const r of refs ?? []) {
@@ -340,29 +351,46 @@ export function createAccounts(cfg) {
     freeVideoLeft,
 
     /**
-     * Sets money aside before work starts: for this video, for this artist today and for the whole
-     * studio today. Any of the three that's used up stops it there, with nothing spent. Returns what was
-     * set aside, to give back if the work never happens. It's for work that costs us and not the artist;
-     * what they pay for with credits (a bigger size, new switched footage) is never held up by it.
+     * Sets money aside before work starts, and stops it there, with nothing spent, when there's no room left.
+     * Work on a video comes out of that video (a share of its own price, or SPEND_PROJECT_FREE_USD for the
+     * free one). Without a video it's the director's time, which comes out of the artist's own (`talkingRoom`).
+     * On top of that there's what one artist and the whole studio can use in a day. Returns what was set aside,
+     * to give back if the work never happens.
+     *
+     * Every limit grows with what's been paid, so nobody who paid is turned away on a busy day, and what isn't
+     * paid for has a ceiling. What an artist pays for by the second (a bigger size, new footage in a new place)
+     * is never held up by any of it. `kind` is what the video would be charged as, if it hasn't been yet.
      */
-    async hold(user, projectId, usd) {
+    async hold(user, projectId, usd, kind) {
       const cost = Math.max(0, Number(usd) || 0);
-      const paid = await paidBefore(user);
+      const [paid, mine] = await Promise.all([paidBefore(user), soldToday(user.id)]);
+      const all = paid ? await soldToday() : 0;
+      const day = (paid ? dollars('SPEND_DAY_USD', 15) : dollars('SPEND_DAY_FREE_USD', 5)) + mine * MAKING_SHARE.home;
+      const studio = dollars('SPEND_STUDIO_DAY_USD', 60) * (paid ? 1 : FREE_SHARE) + all * MAKING_SHARE.home;
+      let first;
+      if (projectId) {
+        const project = cleanProject(projectId);
+        const now = await standing(user.id, project);
+        const free = !now.kind && (kind === 'hook' || kind === 'video') && (await freeVideoLeft(user));
+        const price = now.kind ? now.paid : free ? 0 : (PRICES[kind === 'switched' ? 'minute' : kind] ?? 0);
+        const share = now.kind === 'video' || (!now.kind && kind === 'switched') ? MAKING_SHARE.places : MAKING_SHARE.home;
+        first = [`video:${user.id}:${project}`, Math.max(dollars('SPEND_PROJECT_FREE_USD', 4), price * share), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."];
+      } else first = [`talk:${user.id}`, await talkingRoom(user.id), 'That’s all the studio time you have for now. Everything you have is saved, and your next video brings more.', 402, 'NO_BALANCE'];
       const limits = [
-        ...(projectId ? [[`video:${user.id}:${cleanProject(projectId)}`, paid ? dollars('SPEND_PROJECT_USD', 12) : dollars('SPEND_PROJECT_FREE_USD', 6), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."]] : []),
-        [`day:${user.id}:${today()}`, paid ? dollars('SPEND_DAY_USD', 25) : dollars('SPEND_DAY_FREE_USD', 8), "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
-        [`studio:${today()}`, Math.round(dollars('SPEND_STUDIO_DAY_USD', 60) * (paid ? 1 : FREE_SHARE) * 100) / 100, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
+        first,
+        [`day:${user.id}:${today()}`, day, "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
+        [`studio:${today()}`, studio, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
       ];
       const holds = [];
-      for (const [key, limit, message] of limits) {
+      for (const [key, limit, message, status = 429, code = 'SPEND_LIMIT'] of limits) {
         const rows = await q(
           `INSERT INTO budgets (key, usd) SELECT $1, $2 WHERE $2::numeric <= $3::numeric
            ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + EXCLUDED.usd WHERE budgets.usd + EXCLUDED.usd <= $3::numeric RETURNING usd`,
-          [key, cost, limit],
+          [key, cost, Math.round(limit * 100) / 100],
         );
         if (!rows[0]) {
           await giveBack(holds);
-          throw new ProviderError(message, 429, 'SPEND_LIMIT');
+          throw new ProviderError(message, status, code);
         }
         holds.push([key, cost]);
       }
@@ -476,13 +504,9 @@ export function createAccounts(cfg) {
       await q('UPDATE users SET billing_ref = $1 WHERE id = $2', [ref, userId]);
     },
 
-    async setPlan(userId, plan) {
-      await q('UPDATE users SET plan = $1 WHERE id = $2', [plan || 'none', userId]);
-    },
-
     /**
      * Takes back what a payment granted (a refund), once: `reversal:<ref>`. Never takes the balance
-     * below zero; credits already spent on videos stay spent.
+     * below zero; what's already spent on videos stays spent.
      */
     async reverse(userId, ref, reason = 'refund') {
       const granted = await q(`SELECT delta FROM ledger WHERE ref = $1 AND user_id = $2`, [ref, userId]);
@@ -498,7 +522,7 @@ export function createAccounts(cfg) {
       return rows[0] ? num(rows[0].credits) : undefined;
     },
 
-    /** Whether a payment's credits are on the books. */
+    /** Whether a payment is on the books. */
     async granted(ref) {
       return !!(await q(`SELECT 1 FROM ledger WHERE ref = $1`, [ref]))[0];
     },
@@ -506,64 +530,40 @@ export function createAccounts(cfg) {
     grant,
 
     /**
-     * Charges a video once: `video:<project>` for a switched one, `real:<project>` for one shot where
-     * the artist is, `anime:<project>` for an anime snippet. The balance check and the ledger row are one statement, so two requests at
-     * once can't both spend the same credit, and a second charge for the same video costs nothing.
+     * Charges a video once, for what it is: a `hook`, a whole `video` shot where the artist is, an `anime`
+     * snippet, or one `switched` into new places. A video that grows pays the difference: a hook that turns
+     * into the whole song, or one shot at home that goes somewhere new. The balance check and the ledger row
+     * are one statement, so two requests at once can't both spend the same dollar, and the same video again
+     * costs nothing.
      */
-    async chargeVideo(userId, projectId, real, anime = false) {
+    async chargeVideo(userId, projectId, kind) {
       const project = cleanProject(projectId);
-      if (anime) return { ...(await spend(userId, `anime:${userId}:${project}`, ANIME_CREDITS, 'anime')), kind: 'anime' };
-      const owned = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND ref IN ($2, $3, $4)`, [userId, `video:${userId}:${project}`, `real:${userId}:${project}`, `upgrade:${userId}:${project}`]);
-      const has = (prefix) => owned.find((r) => r.ref.startsWith(prefix));
-      if (has('video:') || has('upgrade:')) return { charged: false, kind: 'video' };
-      if (has('real:')) {
-        if (real) return { charged: false, kind: 'real' };
-        // Shot where they are, then a scene goes to the switch: it becomes a switched video, and
-        // pays the difference (all of it if it was the free one).
-        const paid = -num(has('real:').delta);
-        const result = await spend(userId, `upgrade:${userId}:${project}`, Math.max(0, VIDEO_CREDITS - paid), 'upgrade');
-        return { ...result, kind: 'video' };
+      const ref = (what) => `${what}:${userId}:${project}`;
+      if (kind === 'anime') return { ...(await spend(userId, ref('anime'), PRICES.anime, 'anime')), kind };
+      const now = await standing(userId, project);
+      if (now.kind === 'video') return { charged: false, kind: 'video' };
+      if (kind === 'switched') {
+        const made = now.kind === 'real' ? await spend(userId, ref('upgrade'), Math.max(0, PRICES.minute - now.paid), 'upgrade') : await spend(userId, ref('video'), PRICES.minute, 'video');
+        return { ...made, kind: 'video' };
       }
-      const kind = real ? 'real' : 'video';
-      // The offer: every artist's first video shot where they are (no switch) is free, once. The
-      // ledger's unique ref makes "once" hold even when two videos start at the same moment.
-      if (real && freeOffer()) {
+      const price = PRICES[kind];
+      if (now.kind === 'real') {
+        // The free one is free however long it gets, and what's paid for stays paid for.
+        if (now.free || now.paid >= price) return { charged: false, kind: 'real' };
+        return { ...(await spend(userId, ref('whole'), price - now.paid, 'whole')), kind: 'real' };
+      }
+      // The offer: every artist's first video shot where they are is free, once. The ledger's unique ref
+      // makes "once" hold even when two videos start at the same moment.
+      if (freeOffer()) {
         // Both rows in one statement: the free video can't be used up without a video to show for it.
         const free = await q(
           `WITH f AS (INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free') ON CONFLICT (ref) DO NOTHING RETURNING ref)
            INSERT INTO ledger (ref, user_id, delta, reason) SELECT $3, $2, 0, 'real' FROM f ON CONFLICT (ref) DO NOTHING RETURNING ref`,
-          [`free:${userId}`, userId, `real:${userId}:${project}`],
+          [`free:${userId}`, userId, ref('real')],
         );
-        if (free[0]) return { charged: false, kind, free: true };
+        if (free[0]) return { charged: false, kind: 'real', free: true };
       }
-      const result = await spend(userId, `${kind}:${userId}:${project}`, real ? REAL_VIDEO_CREDITS : VIDEO_CREDITS, kind);
-      return { ...result, kind };
-    },
-
-    /**
-     * The light AI steps (song read, director, walkaround, take checks): for an artist who has paid
-     * for something, who still has the free video to make, or while working on the free video itself.
-     */
-    async canUseStudio(user, projectId) {
-      if (num(user.credits) > 0) return true;
-      const paid = await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]);
-      if (paid[0]) return true;
-      if (await freeVideoLeft(user)) return true;
-      if (!projectId) return false;
-      const free = await q(`SELECT 1 FROM ledger WHERE ref = $1 AND delta = 0 LIMIT 1`, [`real:${user.id}:${cleanProject(projectId)}`]);
-      return !!free[0];
-    },
-
-    /**
-     * A few looks a day at something that's normally for artists with credits: `most` of them, then it's no.
-     * Somebody who's out can still see their next storyboard before they decide.
-     */
-    async taste(user, what, most) {
-      const rows = await q(
-        `INSERT INTO budgets (key, usd) VALUES ($1, 1) ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + 1 WHERE budgets.usd + 1 <= $2::numeric RETURNING usd`,
-        [`taste:${what}:${user.id}:${today()}`, most],
-      );
-      return !!rows[0];
+      return { ...(await spend(userId, ref('real'), price, kind)), kind: 'real' };
     },
 
     /**
@@ -585,14 +585,21 @@ export function createAccounts(cfg) {
     },
 
     /**
-     * Minutes this artist can still spend face to face with their director in the last day's window:
-     * FACE_MINUTES_FREE (8) before they've paid for anything, FACE_MINUTES (40) after.
+     * Minutes this artist can still spend face to face with their director: a share a day (FACE_MINUTES_FREE,
+     * 8, before they've paid for anything and FACE_MINUTES, 40, after), out of what they have in all.
+     * FACE_MINUTES_START (20) comes with the account and every dollar they pay brings FACE_MINUTES_PER_USD
+     * (1.25) more, so the time on camera is always paid for by what they make. `spent`: it's all of it that
+     * ran out, not only today's.
      */
     async faceMinutesLeft(user) {
-      const paid = await paidBefore(user);
-      const cap = Number(paid ? env.FACE_MINUTES || 40 : env.FACE_MINUTES_FREE || 8);
-      const rows = await q(`SELECT coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND provider = 'face' AND created_at > $2`, [user.id, new Date(now() - DAY).toISOString()]);
-      return Math.max(0, Math.floor((cap - Number(rows[0]?.s ?? 0)) * 10) / 10);
+      const [paying, paid, room] = await Promise.all([paidBefore(user), paidIn(user.id), talkingRoom(user.id)]);
+      const share = Number(paying ? env.FACE_MINUTES || 40 : env.FACE_MINUTES_FREE || 8);
+      const all = dollars('FACE_MINUTES_START', 20) + dollars('FACE_MINUTES_PER_USD', 1.25) * paid;
+      const rows = await q(`SELECT coalesce(sum(units) FILTER (WHERE created_at > $2), 0) AS day, coalesce(sum(units), 0) AS ever FROM usage WHERE user_id = $1 AND provider = 'face'`, [user.id, new Date(now() - DAY).toISOString()]);
+      const talked = Number((await q(`SELECT usd FROM budgets WHERE key = $1`, [`talk:${user.id}`]))[0]?.usd ?? 0);
+      // Chat and storyboards come out of the same room: what's left of it is minutes too.
+      const ever = Math.min(all - Number(rows[0]?.ever ?? 0), (room - talked) / TALK_MINUTE_USD);
+      return { minutes: Math.max(0, Math.floor(Math.min(share - Number(rows[0]?.day ?? 0), ever) * 10) / 10), spent: ever < 1 };
     },
 
     /**
@@ -642,92 +649,82 @@ export function createAccounts(cfg) {
     /**
      * One shot is about to go through the switch. Its seconds count toward the video's switched
      * minutes once (`key` is the shot, so a redo or a retry of it counts nothing more). When the
-     * total starts a new minute, that minute's credit is taken first; without it, nothing starts.
+     * total starts a new minute, that minute is paid for first; without it, nothing starts.
      */
-    async chargeSwitch(userId, projectId, seconds, key, usd = 0) {
+    async chargeSwitch(userId, projectId, seconds, key, cost = 0) {
       const project = cleanProject(projectId);
       const secs = Math.max(0, Math.min(600, Number(seconds) || 0));
       const ref = `switchsec:${userId}:${project}:${String(key ?? '').replace(/[^\w:.-]/g, '').slice(0, 160)}`;
       const seen = await q(`SELECT 1 FROM usage WHERE ref = $1`, [ref]);
       if (seen[0]) return { charged: false, counted: false };
       const total = (await this.switchedSeconds(userId, project)) + secs;
-      const minutes = switchCredits(total);
+      const minutes = minutesOf(total);
       const extra = [];
       for (let k = 2; k <= minutes; k++) extra.push(`switchmin:${userId}:${project}:${k}`);
       const owned = extra.length ? await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [extra]) : [];
       const missing = extra.filter((r) => !owned.some((o) => o.ref === r));
       if (missing.length) {
         const me = await userBy('id', userId);
-        if (num(me?.credits) < missing.length) throw new ProviderError(`This video's switched footage runs past ${minutes - 1} ${minutes === 2 ? 'minute' : 'minutes'}: it needs ${missing.length} more ${missing.length === 1 ? 'credit' : 'credits'}.`, 402, 'NO_CREDITS');
-        for (const r of missing) await spend(userId, r, 1, 'switch minute');
+        const more = missing.length * PRICES.minute;
+        if (num(me?.credits) < more) throw new ProviderError(`This video's footage in new places runs past ${minutes - 1} ${minutes === 2 ? 'minute' : 'minutes'}: that's ${usd(more)} more.`, 402, 'NO_BALANCE');
+        for (const r of missing) await spend(userId, r, PRICES.minute, 'switch minute');
       }
-      await this.meter({ ref, userId, project, provider: 'switch', units: secs, usd });
+      await this.meter({ ref, userId, project, provider: 'switch', units: secs, usd: cost });
       return { charged: missing.length > 0, counted: true, minutes };
     },
 
     /**
      * What a video costs and what's been paid, from this server's ledger: the one price the app
-     * shows. `real` and `seconds` describe the video as planned now.
+     * shows. `kind` and `seconds` describe the video as it is now.
      */
     async quote(user, projectId, input = {}) {
       const project = cleanProject(projectId);
-      // What the video itself has cost (sizes and detail are extras, paid on their own).
-      const own = ['real', 'video', 'upgrade', 'switchmin', 'anime'].map((kind) => `${kind}:${user.id}:${project}`);
-      const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [user.id, own, `${own[3]}:`]);
-      const videoRefs = rows;
-      const paid = Math.max(0, -videoRefs.reduce((sum, r) => sum + num(r.delta), 0));
-      const anime = input.anime === true;
-      const kind = anime
-        ? rows.some((r) => r.ref.startsWith('anime:')) ? 'anime' : null
-        : rows.some((r) => r.ref.startsWith('video:') || r.ref.startsWith('upgrade:')) ? 'video' : rows.some((r) => r.ref.startsWith('real:')) ? 'real' : null;
-      const real = input.real === true && !anime;
+      const now = await standing(user.id, project);
+      const want = ['hook', 'video', 'anime', 'switched'].includes(input.kind) ? input.kind : 'video';
       const used = await this.switchedSeconds(user.id, project);
       // `seconds` is the switched footage as planned; `adding` is what's about to be switched again
       // (a new background on a scene), which counts on top of what's been switched already.
       const planned = Math.max(used + Math.max(0, Number(input.adding) || 0), Math.max(0, Number(input.seconds) || 0));
       const freeLeft = await freeVideoLeft(user);
-      const minutesPaid = rows.filter((r) => r.ref.startsWith('switchmin:')).length;
+      const home = want === 'hook' || want === 'video';
+      const more = (minutesOf(planned) - 1) * PRICES.minute;
       let due;
-      if (anime) due = kind ? 0 : ANIME_CREDITS;
-      else if (real) due = kind ? 0 : freeLeft ? 0 : REAL_VIDEO_CREDITS;
-      else if (!kind) due = switchCredits(planned);
-      else if (kind === 'real') due = Math.max(0, VIDEO_CREDITS - paid) + Math.max(0, switchCredits(planned) - 1);
-      else due = Math.max(0, switchCredits(planned) - 1 - minutesPaid);
+      if (want === 'anime') due = now.kind === 'anime' ? 0 : PRICES.anime;
+      else if (home) due = now.kind === 'video' || now.free || (!now.kind && freeLeft) ? 0 : Math.max(0, PRICES[want] - now.paid);
+      else if (now.kind === 'video') due = Math.max(0, minutesOf(planned) - 1 - now.minutes) * PRICES.minute;
+      else due = Math.max(0, PRICES.minute - now.paid) + more;
       // What a bigger size and max detail would add for this much finished video, by the same count the
       // charge goes by. Both come back whichever is picked, so every choice can say its price.
-      const more = Math.max(0, Math.min(MAX_FINISHED_SECONDS * 4, Number(input.finished) || 60));
+      const finished = Math.max(0, Math.min(MAX_FINISHED_SECONDS * 4, Number(input.finished) || 60));
       const count = await sizeCount(user.id, project);
-      const size = more <= (await planSeconds(user)) ? 0 : count.size.due(more);
-      const detail = count.detail.due(more);
+      const size = count.size.due(finished) * PRICES.size;
+      const detail = count.detail.due(finished) * PRICES.detail;
       const extras = Number(input.factor) > 1 ? size + (input.look === 'detail' ? detail : 0) : 0;
       // The free one is still the free one after its first paid step, so it keeps saying so.
-      const free = real && (kind ? kind === 'real' && paid === 0 : freeLeft);
-      return { kind, free, paid, due, extras, size, detail, switchedSeconds: used, credits: num(user.credits) };
+      const free = home && (now.kind ? now.free : freeLeft);
+      return { kind: now.kind, free, paid: now.paid, due, extras, size, detail, switchedSeconds: used, balance: num(user.credits) };
     },
 
     /**
-     * One file is about to go to 1440p or 4K: counts its finished seconds and takes the credits they
-     * need, all or none. The seconds go in before the sum is done, so two files at once can't both be
-     * the last to fit. `key` is the job's name: the same one again counts nothing more.
-     * Returns how many credits it took, so the caller knows if it's paid for or on the house.
+     * One file is about to go to 1440p or 4K: counts its finished seconds and takes what they cost, all or
+     * none. The seconds go in before the sum is done, so two files at once can't both be the last to fit. `key` is the job's name: the same one again counts nothing more.
      */
     async countUpscale(user, projectId, { key, seconds, detail = false, usd = 0 }) {
       const project = cleanProject(projectId);
       const secs = Math.max(5, Math.min(MAX_FINISHED_SECONDS, Number(seconds) || 0));
       const ref = `upscale:${user.id}:${project}:${key}`;
-      const onPlan = (await planSeconds(user)) >= secs;
-      const fresh = await this.meter({ ref, userId: user.id, project, provider: 'upscale', units: secs, usd, meta: onPlan ? 'plan' : undefined });
+      const fresh = await this.meter({ ref, userId: user.id, project, provider: 'upscale', units: secs, usd });
       if (!fresh) return;
       if (detail) await this.meter({ ref: `${ref}:detail`, userId: user.id, project, provider: 'detail', units: secs });
       const count = await sizeCount(user.id, project);
-      const wants = [count.size, count.detail].flatMap((part) => Array.from({ length: part.due() }, (_, i) => `${part.prefix}m${part.all.length + i + 1}`));
+      const wants = [count.size, count.detail].flatMap((part) => Array.from({ length: part.due() }, (_, i) => ({ ref: `${part.prefix}m${part.all.length + i + 1}`, price: part.price })));
       const took = [];
       try {
         // The balance first, then what's been taken since: another file in the same export may have just paid.
         const balance = wants.length ? num((await userBy('id', user.id))?.credits) : 0;
-        const had = wants.length ? await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [wants]) : [];
-        if (balance < wants.length - had.length) throw new ProviderError('You’re out of credits. Get more to finish this.', 402, 'NO_CREDITS');
-        for (const r of wants) if ((await spend(user.id, r, 1, r.split(':')[0])).charged) took.push(r);
+        const had = wants.length ? (await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [wants.map((w) => w.ref)])).map((r) => r.ref) : [];
+        if (balance < wants.reduce((sum, w) => sum + (had.includes(w.ref) ? 0 : w.price), 0)) throw new ProviderError(SHORT, 402, 'NO_BALANCE');
+        for (const w of wants) if ((await spend(user.id, w.ref, w.price, w.ref.split(':')[0])).charged) took.push(w.ref);
       } catch (err) {
         await q(`DELETE FROM usage WHERE ref = ANY($1::text[])`, [[ref, `${ref}:detail`]]);
         await release(user.id, took, 'not enough for all of it');
@@ -735,7 +732,7 @@ export function createAccounts(cfg) {
       }
     },
 
-    /** That file never got made: its seconds come off, and so does any credit nothing else is using. */
+    /** That file never got made: its seconds come off, and what nothing else is using comes back. */
     async uncountUpscale(userId, projectId, key) {
       const project = cleanProject(projectId);
       const ref = `upscale:${userId}:${project}:${key}`;
@@ -751,12 +748,5 @@ export function createAccounts(cfg) {
     },
 
     release,
-
-    /** Whether this artist has paid for anything yet: the light AI steps (song read, director) need that much. */
-    async hasPaid(user) {
-      if (num(user.credits) > 0) return true;
-      const rows = await q(`SELECT 1 FROM ledger WHERE user_id = $1 LIMIT 1`, [user.id]);
-      return !!rows[0];
-    },
   };
 }

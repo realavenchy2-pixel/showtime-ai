@@ -142,7 +142,7 @@ export default function ExamplesScreen() {
         <View style={styles.flex}>
           <T v="callout">Open the demo project</T>
           <T v="caption" c="smoke">
-            Tap through a finished project step by step. No credits used.
+            Tap through a finished project step by step. It&apos;s free.
           </T>
         </View>
       </Press>

@@ -32,7 +32,9 @@ export function frameSize(aspect: number, longest: number): { width: number; hei
 }
 
 export class Player {
-  readonly audio = new Audio();
+  readonly audio: HTMLAudioElement;
+  /** Somebody else's audio player: it's handed back the way it was. */
+  private borrowed: boolean;
   private comp?: Composition;
   private compositor: Compositor;
   private raf = 0;
@@ -45,14 +47,20 @@ export class Player {
   /** Where to stop, for previewing one stretch of the song. */
   private stopAt?: number;
 
-  constructor(canvas: HTMLCanvasElement) {
+  /** `audio`: a player that's already allowed to make sound, for playing with no tap right before it. */
+  constructor(canvas: HTMLCanvasElement, audio?: HTMLAudioElement) {
     this.compositor = new Compositor(canvas);
+    this.borrowed = !!audio;
+    this.audio = audio ?? new Audio();
     this.audio.preload = 'auto';
-    this.audio.addEventListener('ended', () => this.pause());
-    this.audio.addEventListener('loadedmetadata', () => this.emit(true));
+    this.pause = this.pause.bind(this);
+    this.audio.addEventListener('ended', this.pause);
+    this.audio.addEventListener('loadedmetadata', this.loaded);
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
   }
+
+  private loaded = () => this.emit(true);
 
   async load(comp: Composition, songUrl: string | undefined): Promise<void> {
     const urls = await sourceUrls(comp);
@@ -61,10 +69,7 @@ export class Player {
     const size = frameSize(comp.aspect, PREVIEW_MAX);
     this.compositor.resize(size.width, size.height);
     this.compositor.setComposition(comp, urls);
-    if (songUrl && this.audio.dataset.url !== songUrl) {
-      this.audio.dataset.url = songUrl;
-      this.audio.src = songUrl;
-    }
+    if (songUrl && this.audio.src !== songUrl) this.audio.src = songUrl;
     this.state = { ...this.state, duration: comp.durationSec };
     // A snippet opens at its first frame.
     const now = this.audio.currentTime || 0;
@@ -146,8 +151,12 @@ export class Player {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.audio.pause();
-    this.audio.removeAttribute('src');
-    this.audio.load();
+    this.audio.removeEventListener('ended', this.pause);
+    this.audio.removeEventListener('loadedmetadata', this.loaded);
+    if (!this.borrowed) {
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    }
     this.compositor.dispose();
     this.listeners.clear();
   }

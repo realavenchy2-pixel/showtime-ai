@@ -231,20 +231,25 @@ function CallError({ name }: { name: string }) {
     router.push(to as never);
   };
   const back = s.projectId ? `/project/${s.projectId}` : '/';
+  const hook = useApp((a) => !!s.projectId && !!a.projects[s.projectId]?.hook && !a.projects[s.projectId].shootLocked);
   return (
     <View style={styles.error}>
       <T v="title" style={styles.center} accessibilityRole="alert">
         {s.error}
       </T>
+      {hook ? <Button label="Shoot it without them" onPress={() => leave(`/project/${s.projectId}/record?scene=0`)} /> : null}
       {s.fix === 'signin' ? (
         <Button label="Sign in" onPress={() => leave(`/signin?next=${encodeURIComponent(`${back}?ring=1`)}`)} />
-      ) : s.fix === 'credits' ? (
-        <Button label="Get credits" onPress={() => leave(paywallPath(s.projectId ? { back } : {}))} />
+      ) : s.fix === 'pay' ? (
+        <>
+          <Button label="Get more time" variant={hook ? 'secondary' : 'primary'} onPress={() => leave(paywallPath(s.projectId ? { back } : {}))} />
+          {s.projectId ? <Button label={`Type to ${firstName(name)} instead`} variant="secondary" onPress={() => leave(back)} /> : null}
+        </>
       ) : s.fix === 'tomorrow' ? (
-        <Button label={`Type to ${firstName(name)} instead`} onPress={() => (s.projectId ? leave(back) : dismissCall())} />
+        <Button label={`Type to ${firstName(name)} instead`} variant={hook ? 'secondary' : 'primary'} onPress={() => (s.projectId ? leave(back) : dismissCall())} />
       ) : (
         <>
-          <Button label="Call back" onPress={again} />
+          <Button label="Call back" variant={hook ? 'secondary' : 'primary'} onPress={again} />
           {/* The scene they're on is still there, and so is the chat. */}
           {s.projectId ? <Button label={`Type to ${firstName(name)} instead`} variant="secondary" onPress={() => leave(back)} /> : null}
         </>

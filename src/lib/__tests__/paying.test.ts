@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('expo-router', () => ({ router: { push: vi.fn() } }));
 
-const { inApp, keepWayBack, keptWayBack, paywallPath, readWayBack, wayBackLabel } = await import('../paying');
+const { amountToPay, inApp, keepWayBack, keptWayBack, paywallPath, readWayBack, wayBackLabel } = await import('../paying');
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -10,15 +10,25 @@ describe('going off to pay and coming back', () => {
   it('lands on what they were doing, and says so', () => {
     const kept = new Map<string, string>();
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
-    const way = { back: '/project/p1/export', doing: 'export' as const };
-    expect(paywallPath(way)).toBe('/paywall?back=%2Fproject%2Fp1%2Fexport&doing=export');
+    const way = { back: '/project/p1/export', doing: 'export' as const, due: 9 };
+    expect(paywallPath(way)).toBe('/paywall?back=%2Fproject%2Fp1%2Fexport&doing=export&due=9');
+    // It comes back off the address as words.
+    expect(readWayBack({ back: way.back, doing: 'export', due: '9' })).toEqual(way);
+    expect(readWayBack({ back: way.back, due: 'free' })).toEqual({ back: way.back });
     keepWayBack(way);
     expect(keptWayBack()).toEqual(way);
-    expect(wayBackLabel(keptWayBack())).toBe('Continue export');
-    expect(wayBackLabel({ back: '/project/p1?go=1', doing: 'plan' })).toBe('Continue plan');
+    expect(wayBackLabel(keptWayBack())).toBe('Save my video');
+    expect(wayBackLabel({ back: '/project/p1?go=1', doing: 'plan' })).toBe('Back to my plan');
     expect(wayBackLabel({ back: '/project/p1' })).toBe('Back to your video');
     keepWayBack({});
     expect(wayBackLabel(keptWayBack())).toBe('Make a video');
+  });
+
+  it('asks for what they are short of, in whole dollars, and never under the least there is', () => {
+    expect(amountToPay(9, 0)).toBe(9);
+    expect(amountToPay(19, 6)).toBe(13);
+    expect(amountToPay(19, 0.5)).toBe(19);
+    expect(amountToPay(9, 7)).toBe(5);
   });
 
   it('only ever goes to a page of this app', () => {

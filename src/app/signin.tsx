@@ -134,7 +134,7 @@ export default function SignInScreen() {
                 ? `Sign in and they call you right away. Your first video is free. ${how}`
                 : planning
                   ? `Sign in and ${name} locks your plan. Your first video is free. ${how}`
-                : `Your credits follow you to any device, and your first video is free. ${how}`}
+                : `Your first video is free, and your balance follows you to any device. ${how}`}
         </T>
       </View>
 

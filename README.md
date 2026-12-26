@@ -17,7 +17,7 @@ The music video agent. The artist records with the song playing, or uploads clip
 | B-roll (MiniMax H3, Gemini Omni), Claude as director | Same as the switch |
 | Shoot plan ideas, empty locations, 3D set guides, scene-by-scene shoot, AI best-take pick, library | Real flow; location pictures are drawn stand-ins until the studio server has an image key |
 | Camera looks (cinema-camera emulations) | Real: live on the web viewfinder, in the player and export, and as .cube LUTs in `assets/luts` |
-| Payments, accounts | Simulated (launch plan: Stripe checkout in Safari) |
+| Payments, accounts | Live on the studio server: Google or email sign-in, Stripe Checkout, pay as you go |
 
 The phone app (Expo) shares every screen with the web app. Its recorder is written but not yet tested on a device, and the live switch runs from the web app for now.
 

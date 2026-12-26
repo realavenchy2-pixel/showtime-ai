@@ -26,11 +26,12 @@ const SECTIONS: LegalSection[] = [
     ],
   },
   {
-    title: 'Credits and money',
+    title: 'What you pay',
     body: [
-      'Every video shows its price before anything is charged. Your first video shot where you are is free. After that a video shot where you are is half a credit, and switched footage is 1 credit for each started minute. Touch-ups are free unless they switch minutes the video did not have before. Extra sizes and max detail show their price where you pick them.',
-      'Credits you buy one at a time do not expire. A plan renews every month until you cancel it, and you can cancel any time from your account.',
-      'If an extra you paid for does not finish on our side, its credits go back to your account. For anything else about a payment, write to us.',
+      'You pay for what you make, as you make it. There is no subscription and nothing renews. Every video shows its price in dollars before anything is charged, and you pay for a video once. Your first video shot where you are is free. Touch-ups are free unless they make the video something that costs more, like a hook that grows into the whole song, and then you only pay the difference. Bigger sizes and max detail show their price where you pick them.',
+      'What you add to your balance stays there until you use it. It is only for making videos on Showtime: it cannot be turned back into cash or moved to somebody else, except where the law says so.',
+      'Time on camera with your director comes with your account, and you get more of it with everything you pay for.',
+      'If something you paid for does not finish on our side, what it cost goes back to your balance. For anything else about a payment, write to us.',
     ],
   },
   {
@@ -47,5 +48,5 @@ const SECTIONS: LegalSection[] = [
 ];
 
 export default function TermsScreen() {
-  return <LegalPage title="Terms" updated="December 25, 2026" intro="These are the rules for using Showtime AI at showtimeai.app. By signing in or making a video, you agree to them." sections={SECTIONS} />;
+  return <LegalPage title="Terms" updated="December 26, 2026" intro="These are the rules for using Showtime AI at showtimeai.app. By signing in or making a video, you agree to them." sections={SECTIONS} />;
 }

@@ -25,9 +25,11 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
 | `DIRECTOR_CAST` | Leave it out and the lineup is Showtime's own eight directors (`src/directors.mjs`), after any you built and named yourself on your Anam account. To change what one of ours wears, make an avatar on that account and name it after them (`Sol`, `Rafa`): the lineup picks it up within half an hour, with no deploy. To pick everyone by hand, a JSON list of persona ids (`["persona-uuid"]`) or of `{"name":"Dre","avatarId":"…","voiceId":"…"}`. Each of those can carry `personality` (`hype`, `blunt`, `funny`, `wild`, `cool`, `vision`, `coach` or `dayone`), or its own `brief` (how they talk) and `line` (the one under their face). | Optional |
 | `FACE_MINUTES`, `FACE_MINUTES_FREE` | Minutes a day an artist can be on a call: after paying (40) and before (8). The owner has no limit. | Optional |
-| `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full. 60 if you leave it out. A third of it is kept for artists who have paid. | Optional |
-| `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (25) and before (8). | Optional |
-| `SPEND_PROJECT_USD`, `SPEND_PROJECT_FREE_USD` | The same for one video: after paying (12) and before (6). Covers cutaways, their sound, changes, backgrounds and everything in an anime snippet. | Optional |
+| `FACE_MINUTES_START`, `FACE_MINUTES_PER_USD` | Call minutes an account gets in all: 20 to start, and 1.25 more for each dollar it has paid. | Optional |
+| `SPEND_TALK_USD` | What the director can cost us in talking, per account, before it has paid anything: $5. Each payment adds 30% of itself. | Optional |
+| `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full: 60, plus 60% of what was sold that day. A third of it is kept for artists who have paid. | Optional |
+| `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (15) and before (5), plus 60% of what they paid that day. | Optional |
+| `SPEND_PROJECT_FREE_USD` | The most the free first video can cost: $4. A paid one can cost 60% of its price (30% for new places, on top of the switch), set in `src/prices.mjs`. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
@@ -37,7 +39,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-6`. | Optional |
 | `FAL_UPSCALE_MODEL` | The clean upscale. Defaults to `fal-ai/topaz/upscale/video` (Topaz Proteus). | Optional |
 | `FAL_UPSCALE_DETAIL_MODEL` | The max-detail upscale. Defaults to `topaz/upscale/video/generative` (Topaz Starlight). | Optional |
-| `DATABASE_URL` | Neon Postgres (Vercel, Storage, Neon). Turns on accounts and credits on the server; the tables make themselves. | For accounts |
+| `DATABASE_URL` | Neon Postgres (Vercel, Storage, Neon). Turns on accounts and balances on the server; the tables make themselves. | For accounts |
 | `STRIPE_SECRET_KEY` | Stripe secret key (Developers, API keys). `sk_test_...` while testing, `sk_live_...` at launch. | For payments |
 | `STRIPE_WEBHOOK_SECRET` | The `whsec_` signing secret of the Stripe webhook to `https://<your domain>/api/v1/stripe/webhook`. | For payments |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Resend key and the sender, like `Showtime AI <hello@showtimeai.app>`. Email sign-in links. | For email sign-in |
@@ -48,13 +50,12 @@ Never paste a key into chat or commit one. They live only in the host's settings
 
 ## Accounts and payments
 
-With `DATABASE_URL` set, artists sign in (email link or Google) and their credits live on the server. Stripe Checkout sells the plans and packs (prices are in `server/src/stripe.mjs` as inline prices, so nothing is set up by hand in Stripe); the webhook is the only thing that adds credits, and a fully refunded pack takes its credits back. A video is charged on its first paid step (by the switched minute, half a credit for one shot where the artist is), bigger sizes and max detail as the upscale starts. The owner and anyone with the access code are never charged.
+With `DATABASE_URL` set, artists sign in (email link or Google) and their balance, in dollars, lives on the server. There's no plan and nothing renews: Stripe Checkout takes the exact amount ($5 to $500), or $50 for $60 to spend, or $100 for $130. Every price is in `server/src/prices.mjs` (the app shows the same from `src/engine/pricing.ts`; `prices.test.mjs` fails if they differ), sent as inline prices, so nothing is set up by hand in Stripe. A confirmed payment is the only thing that adds to a balance, and a refund takes it back. The first video shot where the artist is is free. After that a hook is $9 and a full video $19, charged when it's saved; an anime snippet is $19, charged with its first drawing; new places are $39 a minute, charged when the plan locks. A video that grows pays the difference, and touch-ups are free. The owner and anyone with the access code are never charged.
 
 Stripe setup, once:
 1. Developers, Webhooks, Add endpoint: `https://www.showtimeai.app/api/v1/stripe/webhook`. Keep the `www`: the bare domain redirects, and Stripe doesn't follow redirects.
-2. Events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `invoice.paid`, `invoice.payment_failed`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`.
+2. Events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`.
 3. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
-4. Settings, Billing, Customer portal: save it once (turn on cancel and update payment method) so Manage subscription opens.
 
 ## Which SwitchX runs
 
@@ -64,8 +65,8 @@ The server asks Beeble what the key can do. If the account has SwitchX 3.0 on th
 
 On when `ANTHROPIC_API_KEY`, `FAL_KEY` and one of `GEMINI_API_KEY` or `OPENAI_API_KEY` are set (`anime` in the capabilities and in `/v1/account/options`).
 
-- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. An artist with no credits gets 8 a day.
-- `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). The first drawing of a video takes its half credit.
+- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. Before paying, 8 a day.
+- `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). The first drawing of a video takes its $19.
 - `POST /v1/anime/move` starts a drawing moving and answers with a job id, read at `GET /v1/broll/:id` like a cutaway.
 
 Each request carries a `jobId`. Asked for twice by the same name, it's done and paid for once. 15 seconds costs the studio about $4.50 and 30 about $7.50, so `SPEND_STUDIO_DAY_USD` (60) is around ten a day: raise it before you promote it.

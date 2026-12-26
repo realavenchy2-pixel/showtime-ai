@@ -22,7 +22,7 @@ const useToast = create<ToastState>((set) => ({
   clear: () => set({ text: null }),
 }));
 
-/** Short confirmations: "Take 2 saved", "3 credits added". */
+/** Short confirmations: "Take 2 saved", "Signed out". */
 export function showToast(text: string) {
   useToast.getState().show(text);
 }
