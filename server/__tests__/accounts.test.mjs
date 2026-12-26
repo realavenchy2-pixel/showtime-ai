@@ -177,7 +177,7 @@ describe('payments', () => {
       'line_items[0][price_data][unit_amount]': '19900',
       'line_items[0][price_data][currency]': 'usd',
       'line_items[0][price_data][product_data][name]': '3 Showtime credits',
-      success_url: 'https://www.showtimeai.app/paid?item=pack3',
+      success_url: 'https://www.showtimeai.app/paid?item=pack3&session_id={CHECKOUT_SESSION_ID}',
       customer_email: 'artist@example.com',
     });
     expect(stripe.calls.at(-1)[3]).toMatchObject({ authorization: 'Bearer sk_test_showtime' });

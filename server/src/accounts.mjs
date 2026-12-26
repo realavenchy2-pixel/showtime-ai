@@ -70,7 +70,24 @@ const SCHEMA = [
      meta text,
      created_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS usage_project ON usage (user_id, project, provider)`,
+  // What's been set aside to spend, per video, per artist a day and for the whole studio a day. One
+  // row each, so two requests at once can't both take the last of it.
+  `CREATE TABLE IF NOT EXISTS budgets (
+     key text PRIMARY KEY,
+     usd numeric(12,4) NOT NULL DEFAULT 0)`,
+  // Paid jobs by the app's own name for them: asked for again, the answer is the job that's already running.
+  `CREATE TABLE IF NOT EXISTS jobs (
+     ref text PRIMARY KEY,
+     user_id text,
+     job_id text,
+     result text,
+     holds text,
+     created_at timestamptz NOT NULL DEFAULT now())`,
+  `CREATE INDEX IF NOT EXISTS jobs_job ON jobs (job_id)`,
 ];
+
+/** A job that was asked for and never answered (the server stopped in the middle) can be asked for again after this. */
+const JOB_STALE_MS = 2 * 60 * 1000;
 
 function b64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -110,6 +127,7 @@ export function createAccounts(cfg) {
   const { sql, env } = cfg;
   const doFetch = cfg.fetch ?? fetch;
   const now = cfg.now ?? (() => Date.now());
+  const ownerEmails = new Set((env.OWNER_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
   /** The free first video is on unless FREE_FIRST_VIDEO is "off". */
   const freeOffer = () => (env.FREE_FIRST_VIDEO ?? '').toLowerCase() !== 'off';
   let ready;
@@ -154,7 +172,34 @@ export function createAccounts(cfg) {
   async function newSession(user) {
     const token = newToken();
     await q('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [await hashToken(token), user.id, new Date(now() + SESSION_DAYS * DAY).toISOString()]);
-    return { session: token, user: publicUser(user) };
+    return { session: token, user: await describe(user) };
+  }
+
+  const isOwner = (user) => !!user?.email && ownerEmails.has(user.email.toLowerCase());
+
+  async function freeVideoLeft(user) {
+    if (!freeOffer()) return false;
+    const rows = await q(`SELECT 1 FROM ledger WHERE ref = $1 LIMIT 1`, [`free:${user.id}`]);
+    return !rows[0];
+  }
+
+  /**
+   * An artist as the app sees them, the same from every door: signing in, coming back, asking what the
+   * studio can do. The app prices a video from this, so it has to be whole the first time.
+   */
+  async function describe(user) {
+    return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}) };
+  }
+
+  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const dollars = (name, fallback) => (Number(env[name]) > 0 ? Number(env[name]) : fallback);
+
+  async function paidBefore(user) {
+    return num(user.credits) > 0 || !!(await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]))[0];
+  }
+
+  async function giveBack(holds) {
+    for (const [key, usd] of holds) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
   }
 
   async function sendEmail(to, link) {
@@ -203,6 +248,83 @@ export function createAccounts(cfg) {
 
   return {
     migrate,
+    describe,
+    isOwner,
+    freeVideoLeft,
+
+    /**
+     * Sets money aside before work starts: for this video, for this artist today and for the whole
+     * studio today. Any of the three that's used up stops it there, with nothing spent. Returns what was
+     * set aside, to give back if the work never happens.
+     */
+    async hold(user, projectId, usd) {
+      const cost = Math.max(0, Number(usd) || 0);
+      const paid = await paidBefore(user);
+      const limits = [
+        ...(projectId ? [[`video:${user.id}:${cleanProject(projectId)}`, paid ? dollars('SPEND_PROJECT_USD', 12) : dollars('SPEND_PROJECT_FREE_USD', 6), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."]] : []),
+        [`day:${user.id}:${today()}`, paid ? dollars('SPEND_DAY_USD', 40) : dollars('SPEND_DAY_FREE_USD', 8), "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
+        [`studio:${today()}`, dollars('SPEND_STUDIO_DAY_USD', 150), "The studio's full for today. Everything you have is saved. Try again tomorrow."],
+      ];
+      const holds = [];
+      for (const [key, limit, message] of limits) {
+        const rows = await q(
+          `INSERT INTO budgets (key, usd) SELECT $1, $2 WHERE $2::numeric <= $3::numeric
+           ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + EXCLUDED.usd WHERE budgets.usd + EXCLUDED.usd <= $3::numeric RETURNING usd`,
+          [key, cost, limit],
+        );
+        if (!rows[0]) {
+          await giveBack(holds);
+          throw new ProviderError(message, 429, 'SPEND_LIMIT');
+        }
+        holds.push([key, cost]);
+      }
+      return holds;
+    },
+
+    giveBack,
+
+    /**
+     * Runs a paid job once per `ref`. Asked for again (a retry, a lost answer, two taps), it hands back
+     * the job that's already running. If starting it fails, nothing is kept and it can be tried again.
+     */
+    async once(ref, user, hold, start) {
+      const key = String(ref).slice(0, 300);
+      const cutoff = new Date(now() - JOB_STALE_MS).toISOString();
+      const won = await q(
+        `INSERT INTO jobs (ref, user_id, created_at) VALUES ($1, $2, $3)
+         ON CONFLICT (ref) DO UPDATE SET created_at = EXCLUDED.created_at WHERE jobs.result IS NULL AND jobs.created_at < $4 RETURNING ref`,
+        [key, user?.id ?? null, new Date(now()).toISOString(), cutoff],
+      );
+      if (!won[0]) {
+        const rows = await q(`SELECT result FROM jobs WHERE ref = $1`, [key]);
+        if (rows[0]?.result) return JSON.parse(rows[0].result);
+        throw new ProviderError("That one's already being made. Give it a minute.", 409, 'JOB_STARTING');
+      }
+      let holds = [];
+      try {
+        holds = await hold();
+        const result = await start();
+        const kept = JSON.stringify(result);
+        // A clip that came back whole is on its way to the app: there's no running job to hand out again.
+        if (kept.length > 20_000) await q(`DELETE FROM jobs WHERE ref = $1`, [key]);
+        else await q(`UPDATE jobs SET result = $2, holds = $3, job_id = $4 WHERE ref = $1`, [key, kept, JSON.stringify(holds), result?.id ?? null]);
+        return result;
+      } catch (err) {
+        await giveBack(holds);
+        await q(`DELETE FROM jobs WHERE ref = $1 AND result IS NULL`, [key]);
+        throw err;
+      }
+    },
+
+    /** A job came back with nothing: what was set aside for it is free again, once. */
+    async jobFailed(jobId, userId) {
+      const rows = await q(
+        `UPDATE jobs j SET holds = NULL FROM (SELECT ref, holds FROM jobs WHERE job_id = $1 AND user_id = $2 AND holds IS NOT NULL FOR UPDATE) was
+         WHERE j.ref = was.ref RETURNING was.holds`,
+        [String(jobId), userId],
+      );
+      for (const r of rows) await giveBack(JSON.parse(r.holds ?? '[]'));
+    },
 
     /** How sign-in works on this server, for the app's sign-in screen. Nothing secret. */
     signInOptions() {
@@ -288,6 +410,11 @@ export function createAccounts(cfg) {
       return rows[0] ? num(rows[0].credits) : undefined;
     },
 
+    /** Whether a payment's credits are on the books. */
+    async granted(ref) {
+      return !!(await q(`SELECT 1 FROM ledger WHERE ref = $1`, [ref]))[0];
+    },
+
     /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
     async grant(userId, ref, credits, reason) {
       const rows = await q(
@@ -321,21 +448,16 @@ export function createAccounts(cfg) {
       // The offer: every artist's first video shot where they are (no switch) is free, once. The
       // ledger's unique ref makes "once" hold even when two videos start at the same moment.
       if (real && freeOffer()) {
-        const free = await spend(userId, `free:${userId}`, 0, 'free');
-        if (free.charged) {
-          await spend(userId, `real:${userId}:${project}`, 0, 'real');
-          return { charged: false, kind, free: true };
-        }
+        // Both rows in one statement: the free video can't be used up without a video to show for it.
+        const free = await q(
+          `WITH f AS (INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free') ON CONFLICT (ref) DO NOTHING RETURNING ref)
+           INSERT INTO ledger (ref, user_id, delta, reason) SELECT $3, $2, 0, 'real' FROM f ON CONFLICT (ref) DO NOTHING RETURNING ref`,
+          [`free:${userId}`, userId, `real:${userId}:${project}`],
+        );
+        if (free[0]) return { charged: false, kind, free: true };
       }
       const result = await spend(userId, `${kind}:${userId}:${project}`, real ? REAL_VIDEO_CREDITS : VIDEO_CREDITS, kind);
       return { ...result, kind };
-    },
-
-    /** Whether the artist's free first video (shot where they are, no switch) is still there to use. */
-    async freeVideoLeft(user) {
-      if (!freeOffer()) return false;
-      const rows = await q(`SELECT 1 FROM ledger WHERE ref = $1 LIMIT 1`, [`free:${user.id}`]);
-      return !rows[0];
     },
 
     /**
@@ -346,7 +468,7 @@ export function createAccounts(cfg) {
       if (num(user.credits) > 0) return true;
       const paid = await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]);
       if (paid[0]) return true;
-      if (await this.freeVideoLeft(user)) return true;
+      if (await freeVideoLeft(user)) return true;
       if (!projectId) return false;
       const free = await q(`SELECT 1 FROM ledger WHERE ref = $1 AND delta = 0 LIMIT 1`, [`real:${user.id}:${cleanProject(projectId)}`]);
       return !!free[0];
@@ -380,16 +502,37 @@ export function createAccounts(cfg) {
      * FACE_MINUTES_FREE (8) before they've paid for anything, FACE_MINUTES (40) after.
      */
     async faceMinutesLeft(user) {
-      const paid = num(user.credits) > 0 || !!(await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]))[0];
+      const paid = await paidBefore(user);
       const cap = Number(paid ? env.FACE_MINUTES || 40 : env.FACE_MINUTES_FREE || 8);
       const rows = await q(`SELECT coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND provider = 'face' AND created_at > $2`, [user.id, new Date(now() - DAY).toISOString()]);
       return Math.max(0, Math.floor((cap - Number(rows[0]?.s ?? 0)) * 10) / 10);
     },
 
-    /** A call ended: it counts for what it ran, never more than it was counted for. */
+    /**
+     * A call ended, says the app: it counts for that, never more than it was counted for. That's only
+     * until the next call, when the service's own clock settles it (settleFaces).
+     */
     async endFace(ref, userId, seconds) {
       const minutes = Math.max(0.1, Math.min(120, seconds / 60));
-      await q(`UPDATE usage SET usd = usd * LEAST(units, $2) / GREATEST(units, 0.01), units = LEAST(units, $2) WHERE ref = $1 AND provider = 'face' AND user_id IS NOT DISTINCT FROM $3`, [ref, minutes, userId ?? null]);
+      await q(`UPDATE usage SET meta = coalesce(meta, units::text), usd = usd * LEAST(units, $2) / GREATEST(units, 0.01), units = LEAST(units, $2) WHERE ref = $1 AND provider = 'face' AND user_id IS NOT DISTINCT FROM $3 AND meta IS DISTINCT FROM 'settled'`, [ref, minutes, userId ?? null]);
+    },
+
+    /**
+     * Today's calls, by the service's own count instead of the browser's. `ran(callId)` gives seconds, or
+     * `live` while it's still going, or undefined when it can't say (then the app's word stands).
+     */
+    async settleFaces(user, ran) {
+      const rows = await q(`SELECT ref, units, usd, meta FROM usage WHERE user_id = $1 AND provider = 'face' AND meta IS DISTINCT FROM 'settled' AND created_at > $2 ORDER BY created_at DESC LIMIT 6`, [user.id, new Date(now() - DAY).toISOString()]);
+      await Promise.all(
+        rows.map(async (r) => {
+          const held = Number(r.meta ?? r.units);
+          const took = await ran(r.ref.replace(/^face:/, '')).catch(() => undefined);
+          if (!took) return;
+          const minutes = took.live ? held : Math.max(0.1, took.seconds / 60);
+          const rate = Number(r.units) > 0 ? Number(r.usd) / Number(r.units) : 0;
+          await q(`UPDATE usage SET units = $2, usd = $3, meta = $4 WHERE ref = $1`, [r.ref, minutes, minutes * rate, took.live ? String(held) : 'settled']);
+        }),
+      );
     },
 
     /** Switched seconds counted for a video so far. */
@@ -440,7 +583,7 @@ export function createAccounts(cfg) {
       // `seconds` is the switched footage as planned; `adding` is what's about to be switched again
       // (a new background on a scene), which counts on top of what's been switched already.
       const planned = Math.max(used + Math.max(0, Number(input.adding) || 0), Math.max(0, Number(input.seconds) || 0));
-      const freeLeft = await this.freeVideoLeft(user);
+      const freeLeft = await freeVideoLeft(user);
       const minutesPaid = rows.filter((r) => r.ref.startsWith('switchmin:')).length;
       let due;
       if (real) due = kind ? 0 : freeLeft ? 0 : REAL_VIDEO_CREDITS;

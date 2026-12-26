@@ -105,7 +105,7 @@ function allowedHost(url) {
 /** Routes anyone may call: health, sign-in and Stripe's webhook. */
 const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options']);
 /** Routes that only make sense for a signed-in artist. */
-const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal']);
+const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal', '/v1/billing/session']);
 /** Steps that spend real money on a video: the first one charges it. */
 const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
 /** Prices and the charge for a video made on the device: signed in, but no studio access needed to ask. */
@@ -115,6 +115,8 @@ const QUOTE = new Set(['/v1/quote', '/v1/videos/charge']);
 const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/];
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
+/** Roughly what the light AI steps cost each time, so a day of them has a limit too. */
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03 };
 /** Errors that really are about who's asking, so they keep their 401. */
 const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGLE_FAILED']);
 
@@ -138,9 +140,6 @@ export function createApp(env, deps = {}) {
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
-
-  /** The owner signs in like anyone else; their email makes them the owner. */
-  const ownerEmails = new Set((env.OWNER_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
 
   const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
   const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch }) : undefined;
@@ -426,7 +425,8 @@ export function createApp(env, deps = {}) {
       const coded = !!env.SHOWTIME_APP_KEY && given === env.SHOWTIME_APP_KEY;
       const session = bearer(request);
       const account = !coded && accounts && session ? await accounts.sessionUser(session) : undefined;
-      const owner = !!account?.email && ownerEmails.has(account.email.toLowerCase());
+      // The owner signs in like anyone else; their email makes them the owner.
+      const owner = !!account && accounts.isOwner(account);
       const admin = coded || owner;
       // Who pays. The owner never does, signed in or with the code.
       const user = owner ? undefined : account;
@@ -440,7 +440,8 @@ export function createApp(env, deps = {}) {
 
       if (ACCOUNT.has(path)) {
         if (!account) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
-        if (method === 'GET' && path === '/v1/me') return json(request, { user: { ...publicUser(account), freeVideo: await accounts.freeVideoLeft(account), ...(owner ? { owner: true } : {}) }, payments: !!billing });
+        if (method === 'GET' && path === '/v1/me') return json(request, { user: await accounts.describe(account), payments: !!billing });
+        if (method === 'GET' && path === '/v1/billing/session') return json(request, await need(billing, 'Payments').returned(account, url.searchParams.get('id')));
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
         if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(account, await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/billing/portal') return json(request, await need(billing, 'Payments').portal(account, appUrl(request, url)));
@@ -459,6 +460,23 @@ export function createApp(env, deps = {}) {
         if (charge.kind === 'real' && SWITCH_ONLY.some((re) => re.test(path)))
           throw new ProviderError('This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
         return charge;
+      };
+      /**
+       * A paid job: money set aside first, then the video charged, then the work, once per `jobId`. The
+       * app names its jobs, so a retry or a lost answer gets the job that's already running.
+       */
+      const work = (kind, input, usd, start) => {
+        const run = async () => (await pay(), start());
+        if (!accounts) return run();
+        const id = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID();
+        return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? accounts.hold(user, projectId, usd) : []), run);
+      };
+      /** The light steps count toward the artist's day and the studio's, not toward a video. */
+      const light = (step) => (user ? accounts.hold(user, undefined, LIGHT_USD[step]) : undefined);
+      /** It came back with nothing: what was set aside for it is free again. */
+      const settled = async (status, id) => {
+        if (status?.status === 'failed' && user && accounts) await accounts.jobFailed(id, user.id).catch(() => undefined);
+        return status;
       };
       /** Cost log: what each paid call used, once per ref. Never blocks the work if the log fails. */
       const meter = (entry) => (accounts ? accounts.meter({ userId: user?.id, project: projectId ?? undefined, ...entry }).catch(() => false) : Promise.resolve(false));
@@ -487,7 +505,7 @@ export function createApp(env, deps = {}) {
         return json(request, { ...out, credits: (await accounts.userBy('id', user.id))?.credits ?? undefined });
       }
 
-      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? { ...publicUser(account), freeVideo: await accounts.freeVideoLeft(account), ...(owner ? { owner: true } : {}) } : undefined, admin });
+      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? await accounts.describe(account) : undefined, admin });
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);
@@ -543,8 +561,7 @@ export function createApp(env, deps = {}) {
         if (!String(input.prompt ?? '').trim()) throw new ProviderError('B-roll needs a description of the shot.', 400);
         const durationSec = Math.max(1, Math.min(30, Number(input.durationSec) || 5));
         if (broll.models().length === 0) throw new ProviderError('No b-roll provider is set up on this server.', 501, 'NO_BROLL');
-        await pay();
-        const started = await broll.start({ model: ['muse', 'magi', 'omni', 'h3'].includes(input.model) ? input.model : 'muse', prompt: input.prompt, durationSec, aspect: input.aspect });
+        const started = await work('broll', input, durationSec * 0.08, () => broll.start({ model: ['muse', 'magi', 'omni', 'h3'].includes(input.model) ? input.model : 'muse', prompt: input.prompt, durationSec, aspect: input.aspect }));
         await meter({ ref: `broll:${started.id}`, provider: started.model ?? 'broll', units: durationSec, usd: durationSec * 0.08 });
         return json(request, started);
       }
@@ -553,37 +570,35 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         if (typeof input.videoUrl !== 'string' || typeof input.mask !== 'string' || !String(input.prompt ?? '').trim()) throw new ProviderError('Mark the part to change and say what goes there.', 400);
         if (!broll.canFill()) throw new ProviderError('Changing part of the video is not set up on this server.', 501, 'NO_FILL');
-        await pay();
-        const started = await broll.fill({ videoUrl: input.videoUrl, mask: input.mask, prompt: input.prompt });
-        await meter({ ref: `fill:${started.id}`, provider: 'fill', units: Number(input.seconds) || 5, usd: (Number(input.seconds) || 5) * 0.08 });
+        const seconds = Math.max(1, Math.min(30, Number(input.seconds) || 5));
+        const started = await work('fill', input, seconds * 0.08, () => broll.fill({ videoUrl: input.videoUrl, mask: input.mask, prompt: input.prompt }));
+        await meter({ ref: `fill:${started.id}`, provider: 'fill', units: seconds, usd: seconds * 0.08 });
         return json(request, started);
       }
       const fl = path.match(/^\/v1\/fill\/([^/]+)$/);
-      if (method === 'GET' && fl) return json(request, await broll.fillStatus(decodeURIComponent(fl[1])));
+      if (method === 'GET' && fl) return json(request, await settled(await broll.fillStatus(decodeURIComponent(fl[1])), decodeURIComponent(fl[1])));
 
       if (method === 'POST' && path === '/v1/sfx') {
         const input = await body(request);
         if (typeof input.videoUrl !== 'string') throw new ProviderError('Sound effects need the clip.', 400);
         const durationSec = Math.max(1, Math.min(30, Number(input.durationSec) || 5));
         if (!broll.canSfx()) throw new ProviderError('Sound effects are not set up on this server.', 501, 'NO_SFX');
-        await pay();
-        const started = await broll.sfx({ videoUrl: input.videoUrl, prompt: input.prompt, durationSec });
+        const started = await work('sfx', input, durationSec * 0.015, () => broll.sfx({ videoUrl: input.videoUrl, prompt: input.prompt, durationSec }));
         await meter({ ref: `sfx:${started.id}`, provider: 'sfx', units: durationSec, usd: durationSec * 0.015 });
         return json(request, started);
       }
       const sx = path.match(/^\/v1\/sfx\/([^/]+)$/);
-      if (method === 'GET' && sx) return json(request, await broll.sfxStatus(decodeURIComponent(sx[1])));
+      if (method === 'GET' && sx) return json(request, await settled(await broll.sfxStatus(decodeURIComponent(sx[1])), decodeURIComponent(sx[1])));
 
       const br = path.match(/^\/v1\/broll\/([^/]+)$/);
-      if (method === 'GET' && br) return json(request, await broll.status(decodeURIComponent(br[1])));
+      if (method === 'GET' && br) return json(request, await settled(await broll.status(decodeURIComponent(br[1])), decodeURIComponent(br[1])));
 
       if (method === 'POST' && path === '/v1/references') {
         const input = await body(request);
         if (!String(input.prompt ?? '').trim()) throw new ProviderError('A reference needs a prompt.', 400);
         needSwitch();
         if (!painters.openai && !painters.google) throw new ProviderError('Backgrounds are not set up on this server yet.', 501, 'NOT_CONFIGURED');
-        await pay();
-        const made = await makeReference(input);
+        const made = await work('image', input, 0.06, () => makeReference(input));
         await meter({ ref: `image:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: 0.06 });
         return json(request, made);
       }
@@ -591,8 +606,7 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         if (typeof input.person !== 'string' || typeof input.place !== 'string') throw new ProviderError('A preview needs a frame of you and the background.', 400);
         if (!painters.openai && !painters.google) throw new ProviderError('Previews are not set up on this server yet.', 501, 'NOT_CONFIGURED');
-        await pay();
-        const made = await switchPreview(input);
+        const made = await work('preview', input, 0.06, () => switchPreview(input));
         await meter({ ref: `preview:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: 0.06 });
         return json(request, made);
       }
@@ -604,7 +618,10 @@ export function createApp(env, deps = {}) {
         return json(request, await upscale.upload(input));
       }
       if (method === 'POST' && path === '/v1/song/upload') return json(request, await upscale.uploadAudio(await body(request)));
-      if (method === 'POST' && path === '/v1/song/read') return json(request, await songRead.read(await body(request)));
+      if (method === 'POST' && path === '/v1/song/read') {
+        await light('read');
+        return json(request, await songRead.read(await body(request)));
+      }
       if (method === 'POST' && path === '/v1/upscale') {
         const input = await body(request);
         if (!(Number(input.factor) >= 1 && Number(input.factor) <= 4)) throw new ProviderError('The upscale factor must be between 1 and 4.', 400);
@@ -613,9 +630,14 @@ export function createApp(env, deps = {}) {
         // The size and detail credits are taken together, and handed back if the upscale fails.
         const held = user ? await accounts.chargeUpscale(user, projectId, input) : { refs: [] };
         let started;
+        let set = [];
         try {
+          // Sizes that come with the plan still cost us, so they count toward the day; paid ones are paid.
+          const seconds = Math.max(10, Math.min(600, Number(input.seconds) || 60));
+          if (user && !held.refs.length) set = await accounts.hold(user, undefined, seconds * (input.look === 'detail' ? 0.26 : 0.05));
           started = await upscale.start(input);
         } catch (err) {
+          if (set.length) await accounts.giveBack(set);
           if (user && held.refs.length) await accounts.release(user.id, held.refs, 'upscale failed');
           throw err;
         }
@@ -635,6 +657,7 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director') {
         const input = await body(request);
+        await light(input.task === 'plan' || input.task === 'edit' ? 'plan' : 'chat');
         const answer = await direct(need(claude, 'The director'), {
           project: input.project ?? {},
           history: Array.isArray(input.history) ? input.history : [],
@@ -650,12 +673,14 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director/scout') {
         const input = await body(request);
+        await light('scout');
         const out = await scout(need(claude, 'The director'), { project: input.project ?? {}, images: input.images, said: input.said });
         return json(request, { spots: out.spots, pitch: plainWords(out.pitch) });
       }
 
       if (method === 'POST' && path === '/v1/director/review') {
         const input = await body(request);
+        await light('review');
         const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input) });
         // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}) });
@@ -663,6 +688,9 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director/live') {
         const input = await body(request);
+        // Checked while the line is being thought up, so it never slows the talk down.
+        const counted = Promise.resolve(light('live'));
+        counted.catch(() => undefined);
         const turn = talk(
           need(claude, 'The director'),
           {
@@ -680,7 +708,10 @@ export function createApp(env, deps = {}) {
           { signal: request.signal, clean: plainWords },
         );
         // The first line decides if this is an answer or an error; after that it streams.
-        const first = await turn.next();
+        const [first] = await Promise.all([turn.next(), counted]).catch((err) => {
+          void turn.return?.(undefined);
+          throw err;
+        });
         const encoder = new TextEncoder();
         const line = (x) => encoder.encode(`${JSON.stringify(x)}\n`);
         const stream = new ReadableStream({
@@ -704,11 +735,13 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         const face = need(avatar, "The director's face");
         // Face time is billed by the minute, so each artist gets a share a day. The owner has no limit.
+        // By the service's clock, not the browser's: what the last calls really ran.
+        if (user) await accounts.settleFaces(user, (id) => face.ran(id));
         const [left, longest = MAX_CALL_MINUTES] = await Promise.all([user ? accounts.faceMinutesLeft(user) : MAX_CALL_MINUTES, face.callMinutes()]);
         if (left < 1) throw new ProviderError("That's all your face time for today. Your director's still in the chat, and back on camera tomorrow.", 429, 'FACE_LIMIT');
         const minutes = Math.min(MAX_CALL_MINUTES, longest, left);
-        const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, own: input.own, tall: input.tall === true, minutes });
         const callId = crypto.randomUUID();
+        const call = await face.session({ castId: typeof input.castId === 'string' ? input.castId : undefined, own: input.own, tall: input.tall === true, minutes, callId });
         // Counted in full now, and brought down to what it really was when the app says the call ended.
         if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd: minutes * 0.14 });
         // `more`: this call has an end, but the day's share doesn't run out with it, so they can call right back.
