@@ -79,6 +79,8 @@ export function ExportStage({ project }: { project: Project }) {
   };
 
   const start = async () => {
+    // Short for the size they picked: say so now, not after minutes of rendering.
+    if (due && due > credits) return openPaywall({ back: `/project/${project.id}/export`, doing: 'export' });
     // Before anything waits: wake the song's player while this is still the tap.
     const audio = onDevice ? prepareExportAudio(project.song) : undefined;
     const outcome = await runExport(project.id, audio);

@@ -169,7 +169,7 @@ describe('the price of an export', () => {
     expect((await upscale(session, { factor: 2, look: 'detail', exportId: 'e1' })).status).toBe(200);
     expect((await quote(session, {})).credits).toBe(3);
     // Been to 4K: 4K again is paid for, and so is anything smaller. Max detail is per export.
-    expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: false, due: 0, extras: 0 });
+    expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: true, due: 0, extras: 0 });
     expect(await quote(session, { factor: 1.33, look: 'clean' })).toMatchObject({ extras: 0 });
     expect(await quote(session, { factor: 1.33, look: 'detail' })).toMatchObject({ extras: 1 });
     expect((await upscale(session, { factor: 1.33, look: 'clean', exportId: 'e2' })).status).toBe(200);

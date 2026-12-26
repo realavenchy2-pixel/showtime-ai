@@ -11,6 +11,7 @@ import { DirectorPicker } from '@/components/director/DirectorPicker';
 import { HearVoice } from '@/components/director/HearVoice';
 import { useTalk } from '@/components/director/useTalk';
 import { Video } from '@/components/icons';
+import { InsideApp, useInsideApp } from '@/components/InsideApp';
 import { LoopVideo } from '@/components/LoopVideo';
 import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
@@ -61,6 +62,8 @@ function MeetDirector({ director }: { director: CastMember }) {
   const preview = useApp((s) => s.preview);
   const signedOut = useAccount((a) => a.status === 'out') && !preview;
   const { can, talk } = useTalk();
+  // Opened from a link in TikTok or Instagram: getting out of there comes first.
+  const stuck = useInsideApp();
   const name = firstName(director.name);
   const [picking, setPicking] = useState(false);
   const { width, height } = useWindowDimensions();
@@ -92,24 +95,30 @@ function MeetDirector({ director }: { director: CastMember }) {
         <T v="body" c="smoke" style={styles.center}>
           Your music video director. They see your room, plan every shot, watch every take and cut the video with you.
         </T>
-        {can ? (
-          <Button
-            label={`Talk to ${name}`}
-            icon={Video}
-            onPress={() => {
-              router.replace('/');
-              talk();
-            }}
-          />
-        ) : null}
-        <Button label="Start with my song" variant={can ? 'secondary' : 'primary'} onPress={start} />
-        <T v="caption" c="ash" style={styles.center}>
-          Your first video is free when you shoot it where you are.
-        </T>
+        {stuck ? (
+          <InsideApp app={stuck} />
+        ) : (
+          <>
+            {can ? (
+              <Button
+                label={`Talk to ${name}`}
+                icon={Video}
+                onPress={() => {
+                  router.replace('/');
+                  talk();
+                }}
+              />
+            ) : null}
+            <Button label="Start with my song" variant={can ? 'secondary' : 'primary'} onPress={start} />
+            <T v="caption" c="ash" style={styles.center}>
+              Your first video is free when you shoot it where you are.
+            </T>
+          </>
+        )}
         <View style={styles.links}>
           <Button label="Change director" variant="quiet" onPress={() => setPicking(true)} />
           <Button label="Examples" variant="quiet" onPress={() => router.push('/examples')} />
-          {signedOut ? <Button label="Sign in" variant="quiet" onPress={() => router.push('/signin')} /> : null}
+          {signedOut && !stuck ? <Button label="Sign in" variant="quiet" onPress={() => router.push('/signin')} /> : null}
         </View>
       </View>
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} onTalk={() => router.replace('/')} />
@@ -121,6 +130,7 @@ function MeetDirector({ director }: { director: CastMember }) {
 function BeforeAfter() {
   const insets = useSafeAreaInsets();
   const opens = useSwitchOpens();
+  const stuck = useInsideApp();
   const start = useStart();
   // The preview link is for reviewers: no sign-in offered there.
   const preview = useApp((s) => s.preview);
@@ -149,7 +159,7 @@ function BeforeAfter() {
         <T v="body" c="smoke" style={styles.center}>
           {opens ? `Your phone, your song and an AI director who plans it, shoots it with you and cuts it. New places like this one open in ${opens}.` : 'Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.'}
         </T>
-        <Button label="Start with my song" onPress={start} />
+        {stuck ? <InsideApp app={stuck} /> : <Button label="Start with my song" onPress={start} />}
         <T v="caption" c="ash" style={styles.center}>
           Your first edit is free when you keep your own background.
         </T>

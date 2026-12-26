@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -30,37 +30,34 @@ export default function PaidScreen() {
   const user = useAccount((a) => a.user);
   const [where, setWhere] = useState<Where>(id ? 'checking' : 'nothing');
   const [way] = useState(keptWayBack);
-  const run = useRef(0);
-
-  const check = useCallback(async () => {
-    if (!id) return;
-    const mine = (run.current += 1);
-    let last: Where = 'lost';
-    for (let n = 0; n < TRIES; n++) {
-      if (n) await new Promise((r) => setTimeout(r, EVERY_MS));
-      if (mine !== run.current) return;
-      try {
-        const { paid, ready } = await checkPayment(id);
-        if (mine !== run.current) return;
-        if (ready) return setWhere('ready');
-        last = paid ? 'slow' : 'unpaid';
-      } catch (err) {
-        if (mine !== run.current) return;
-        const code = err instanceof StudioError ? err.code : undefined;
-        if (code === 'SIGN_IN') return setWhere('out');
-        if (code === 'NOT_YOURS' || code === 'BAD_SESSION') return setWhere('nothing');
-        last = 'lost';
-      }
-    }
-    setWhere(last);
-  }, [id]);
+  /** Each time they ask again. */
+  const [round, setRound] = useState(0);
 
   useEffect(() => {
-    void check();
-    return () => {
-      run.current += 1;
+    if (!id) return;
+    let on = true;
+    const ask = async (): Promise<Where> => {
+      let last: Where = 'lost';
+      for (let n = 0; on && n < TRIES; n++) {
+        if (n) await new Promise((r) => setTimeout(r, EVERY_MS));
+        try {
+          const { paid, ready } = await checkPayment(id);
+          if (ready) return 'ready';
+          last = paid ? 'slow' : 'unpaid';
+        } catch (err) {
+          const code = err instanceof StudioError ? err.code : undefined;
+          if (code === 'SIGN_IN') return 'out';
+          if (code === 'NOT_YOURS' || code === 'BAD_SESSION') return 'nothing';
+          last = 'lost';
+        }
+      }
+      return last;
     };
-  }, [check]);
+    void ask().then((found) => on && setWhere(found));
+    return () => {
+      on = false;
+    };
+  }, [id, round]);
 
   const on = () => {
     keepWayBack({});
@@ -99,7 +96,7 @@ export default function PaidScreen() {
           label="Check again"
           onPress={() => {
             setWhere('checking');
-            void check();
+            setRound((n) => n + 1);
           }}
         />
       ) : null}

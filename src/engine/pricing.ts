@@ -77,17 +77,18 @@ export function exportWords(price: ExportPrice, opts: { version?: number; picked
   const total = exportTotal(price);
   const again = (opts.version ?? 1) > 1;
   const what = again ? `Export v${opts.version}` : 'Export';
-  const itself = price.free
-    ? 'Your first video is on us.'
-    : price.video > 0
+  const itself =
+    price.video > 0
       ? again
         ? `${formatCredits(price.video)} for the new minutes this version switches.`
         : ''
       : again
         ? 'Touch-ups are free.'
-        : price.paid
-          ? 'This video is paid for.'
-          : '';
+        : price.free
+          ? 'Your first video is on us.'
+          : price.paid
+            ? 'This video is paid for.'
+            : '';
   const extras = price.extras > 0 ? `${opts.picked ?? 'The size you picked'} adds ${formatCredits(price.extras)}.` : '';
   return {
     button: `${what}, ${total > 0 ? formatCredits(total) : 'free'}`,

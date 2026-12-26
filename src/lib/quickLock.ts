@@ -26,7 +26,8 @@ export function useQuickLock(go: string | undefined, project: Project | undefine
     if (!due || !id) return;
     router.setParams({ go: undefined });
     if (shortOfCredits(useApp.getState().projects[id])) {
-      openPaywall({ back: `/project/${id}?go=1`, doing: 'plan' });
+      // Back from paying, the plan is filled in and waits: new credits are never spent without a tap.
+      openPaywall({ back: `/project/${id}`, doing: 'plan' });
       return;
     }
     lockQuickPlan(id);

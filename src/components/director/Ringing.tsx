@@ -11,6 +11,7 @@ import { dismissCall, startCall, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, maxWidth, radius, space } from '@/theme/tokens';
 
+import { CALL_NOTE } from './callNote';
 import { DirectorLoop } from './DirectorFace';
 
 /** The director is calling. Picking up is the tap that lets their voice play. */
@@ -36,6 +37,9 @@ export function Ringing() {
         </T>
         <Button label="Pick up" icon={Video} onPress={() => void startCall({ projectId, castId: director?.id })} />
         <Button label="Not now" variant="quiet" onPress={() => dismissCall()} />
+        <T v="caption" c="smoke" style={styles.center}>
+          {CALL_NOTE}
+        </T>
       </View>
     </View>
   );

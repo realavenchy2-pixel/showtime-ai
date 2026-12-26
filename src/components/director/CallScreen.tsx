@@ -22,13 +22,11 @@ import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setC
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
 
+import { CALL_NOTE } from './callNote';
 import { CallWork, useCallStep, useSetup } from './CallWork';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
 import { DirectorPicker } from './DirectorPicker';
 import { KeepOrAgain } from './KeepOrAgain';
-
-/** How far back a clip can go: callTape.web.ts keeps this much, in memory. */
-const TAPE_WORDS = '90 seconds';
 
 /** The one next step for the video, as something to do from the call. */
 export function nextFromCall(p: Project | undefined): (NextAction & { go?: string }) | null {
@@ -158,7 +156,7 @@ export function CallScreen() {
                   </T>
                 ) : back ? null : (
                   <T v="caption" c="smoke" style={styles.center}>
-                    They see and hear you live. The last {TAPE_WORDS} are kept on this device in case you want a clip. Nothing is saved unless you save it.
+                    {CALL_NOTE}
                   </T>
                 )}
                 {s.asking ? <Button label="Type instead" icon={Keyboard} variant="quiet" onPress={typeInstead} /> : null}
@@ -225,7 +223,7 @@ function TypeBox({ name }: { name: string }) {
 
 function CallError({ name }: { name: string }) {
   const s = useCall();
-  const again = () => void startCall({ projectId: s.projectId, castId: s.castId });
+  const again = () => void startCall({ projectId: s.projectId, castId: s.castId, muted: s.muted, typing: s.typing });
   const leave = (to: string) => {
     dismissCall();
     router.push(to as never);
@@ -243,7 +241,11 @@ function CallError({ name }: { name: string }) {
       ) : s.fix === 'tomorrow' ? (
         <Button label={`Type to ${firstName(name)} instead`} onPress={() => (s.projectId ? leave(back) : dismissCall())} />
       ) : (
-        <Button label="Call back" onPress={again} />
+        <>
+          <Button label="Call back" onPress={again} />
+          {/* The scene they're on is still there, and so is the chat. */}
+          {s.projectId ? <Button label={`Type to ${firstName(name)} instead`} variant="secondary" onPress={() => leave(back)} /> : null}
+        </>
       )}
       <Button label="Close" variant="quiet" onPress={() => dismissCall()} />
     </View>

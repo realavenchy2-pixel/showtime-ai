@@ -15,7 +15,7 @@ import { CallTape } from '@/media/callTape.web';
 import { readyTakePlayer } from '@/media/takeAudio.web';
 
 import { CaptionClock, stripCues } from './captions';
-import { IDLE, spoken, useCall, type CallEnd } from './callState';
+import { IDLE, spoken, useCall, type CallEnd, type CallState } from './callState';
 import { directorRef, pickDirector } from './cast';
 import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
 import { projectForDirector } from './prices';
@@ -78,6 +78,8 @@ const PICK_UP_MS = 2600;
 /** Loud enough to be a voice. */
 const VOICE_LEVEL = 0.012;
 const HANG_MS = 450;
+/** Everything's in place and the face still isn't here: past this, it isn't coming. */
+const GET_ON_MS = 25_000;
 /** Where the talk left off is remembered this long after a call. */
 const MEMORY_MS = 45 * 60 * 1000;
 
@@ -758,9 +760,13 @@ function measure(stream: MediaStream): void {
 
 // ---------- On and off ----------
 
+/** How they were talking, for the next call to pick up: off stays off. A browser with no mic is worked out again. */
+const manner = (s: CallState) => ({ muted: s.muted && !s.noMic, typing: s.typing && !s.noMic });
+
 function fail(message: string, fix?: 'signin' | 'credits' | 'tomorrow'): void {
+  const s = useCall.getState();
   teardown();
-  useCall.setState({ ...IDLE, status: 'error', projectId: useCall.getState().projectId, castId: useCall.getState().castId, name: useCall.getState().name, view: 'full', error: message, fix });
+  useCall.setState({ ...IDLE, status: 'error', projectId: s.projectId, castId: s.castId, name: s.name, ...manner(s), view: 'full', error: message, fix });
 }
 
 /** Closes everything a call opens. Safe to call twice. */
@@ -969,6 +975,9 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   window.addEventListener('pagehide', bye);
   off.push(() => document.removeEventListener('visibilitychange', away), () => window.removeEventListener('pagehide', bye));
 
+  const slow = setTimeout(() => mine === run && useCall.getState().status === 'connecting' && fail("They couldn't get on. Check your connection and call back, or type instead."), GET_ON_MS);
+  off.push(() => clearTimeout(slow));
+
   // The first line is thought up while the face gets on, so nobody sits there waiting for hello.
   if (!input.resume)
     void firstLook(mine).then(() => {
@@ -1039,7 +1048,8 @@ export function endCall(end: CallEnd = 'hangup'): void {
   void kept;
   // Never got going, or already just a face in the corner: nothing to wrap up.
   const card = status === 'live' && view === 'full';
-  useCall.setState({ ...IDLE, status: card ? 'ended' : 'off', projectId: card ? projectId : undefined, castId, name, ran, end });
+  // Cut off rather than hung up: calling back, they're as they were.
+  useCall.setState({ ...IDLE, status: card ? 'ended' : 'off', projectId: card ? projectId : undefined, castId, name, ran, end, ...(end === 'hangup' ? {} : manner(s)) });
 }
 
 /** Closes the wrap-up card or an error. */
@@ -1066,8 +1076,7 @@ export function setMuted(muted: boolean): void {
 export function pauseCall(): void {
   const s = useCall.getState();
   if (s.status !== 'live' && s.status !== 'connecting') return;
-  // No mic at all is worked out again; everything else comes back the way it was.
-  const back = { projectId: s.projectId, castId: s.castId, view: s.view, camera: s.camera, facing: s.facing, muted: s.muted && !s.noMic, typing: s.typing && !s.noMic };
+  const back = { projectId: s.projectId, castId: s.castId, view: s.view, camera: s.camera, facing: s.facing, ...manner(s) };
   const since = newsSince;
   teardown();
   newsSince = since;

@@ -8,6 +8,7 @@ import { DirectorCard } from '@/components/director/DirectorCard';
 import { useTalk } from '@/components/director/useTalk';
 import { FormatPick } from '@/components/FormatPick';
 import { ChevronRight, Video } from '@/components/icons';
+import { InsideApp, useInsideApp } from '@/components/InsideApp';
 import { Press } from '@/components/Press';
 import { Header, Screen } from '@/components/Screen';
 import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongForm';
@@ -44,6 +45,7 @@ export default function NewVideoScreen() {
   const opens = useSwitchOpens();
   const director = useDirector();
   const { can, onCall, talk } = useTalk();
+  const stuck = useInsideApp();
   const song = choice.song;
   const pitch = song ? quickPitch(song, choice.from) : undefined;
   // The free first video is shot where you are; otherwise the switch is what people come for.
@@ -75,7 +77,7 @@ export default function NewVideoScreen() {
     if (shortOfCredits(latest)) {
       // The plan is filled in and waits: after buying, one tap locks it.
       showToast(`${priceLine(latest)}. Get credits and your plan is ready.`);
-      openPaywall({ back: `/project/${id}?go=1`, doing: 'plan' });
+      openPaywall({ back: `/project/${id}`, doing: 'plan' });
       return;
     }
     lockQuickPlan(id);
@@ -132,6 +134,7 @@ export default function NewVideoScreen() {
 
   return (
     <Screen header={<Header title="New video" close />}>
+      {stuck ? <InsideApp app={stuck} card /> : null}
       {pitch ? null : <DirectorCard line="Bring me the song. I listen to it first, then we plan the whole video together." />}
       <SongForm value={choice} onChange={setChoice} />
       {pitch ? (

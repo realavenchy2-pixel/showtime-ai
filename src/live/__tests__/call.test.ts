@@ -343,6 +343,31 @@ describe('across a take', () => {
   });
 });
 
+describe('a call that fails', () => {
+  it('stops waiting for a face that never comes, and stays muted for the next try', async () => {
+    void startCall({ projectId: onTheMark().id, muted: true });
+    await wait(24_000);
+    expect(useCall.getState().status).toBe('connecting');
+    await wait(3000);
+    expect(useCall.getState()).toMatchObject({ status: 'error', muted: true, error: expect.stringContaining("couldn't get on") });
+    // And one that got on is never cut off by it.
+    await onTheLine(onTheMark().id);
+    await wait(26_000);
+    expect(useCall.getState().status).toBe('live');
+  });
+
+  it('dropped in the middle, calling back is still muted; hung up, it starts fresh', async () => {
+    await onTheLine(onTheMark().id);
+    setMuted(true);
+    emit('CONNECTION_CLOSED');
+    expect(useCall.getState()).toMatchObject({ status: 'ended', end: 'dropped', muted: true });
+    await onTheLine(onTheMark().id);
+    setMuted(true);
+    endCall();
+    expect(useCall.getState()).toMatchObject({ status: 'ended', end: 'hangup', muted: false });
+  });
+});
+
 describe('what the browser holds back', () => {
   it('asks for a tap when it won’t play their voice, and any tap does it', async () => {
     blocked = true;

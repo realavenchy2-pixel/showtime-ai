@@ -634,7 +634,9 @@ export function createAccounts(cfg) {
       else due = Math.max(0, switchCredits(planned) - 1 - minutesPaid);
       // What the size and detail picked add, by the same list the charge goes by.
       const extras = Number(input.factor) >= 1 ? (await extrasDue(user, project, input)).length : 0;
-      return { kind, free: real && !kind && freeLeft, paid, due, extras, switchedSeconds: used, credits: num(user.credits) };
+      // The free one is still the free one after its first paid step, so it keeps saying so.
+      const free = real && (kind ? kind === 'real' && paid === 0 : freeLeft);
+      return { kind, free, paid, due, extras, switchedSeconds: used, credits: num(user.credits) };
     },
 
     /**
