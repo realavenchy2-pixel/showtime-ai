@@ -7,6 +7,7 @@ import { upscaleVideo, uploadType } from '../upscale';
 function studio(opts: { fail?: boolean; directDownload?: boolean } = {}) {
   const uploaded: { type: string; size: number }[] = [];
   const jobs: unknown[] = [];
+  const stopped: string[] = [];
   let polls = 0;
   const fal = async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = String(input);
@@ -15,6 +16,10 @@ function studio(opts: { fail?: boolean; directDownload?: boolean } = {}) {
     if (url.startsWith('https://queue.fal.run/') && init.method === 'POST') {
       jobs.push({ url, body: JSON.parse(String(init.body)) });
       return json({ request_id: 'r1', status_url: 'https://queue.fal.run/fal-ai/topaz/requests/r1/status', response_url: 'https://queue.fal.run/fal-ai/topaz/requests/r1' });
+    }
+    if (url.endsWith('/requests/r1/cancel') && init.method === 'PUT') {
+      stopped.push('r1');
+      return json({ status: 'CANCELLATION_REQUESTED' });
     }
     if (url.endsWith('/requests/r1/status')) {
       polls += 1;
@@ -39,7 +44,7 @@ function studio(opts: { fail?: boolean; directDownload?: boolean } = {}) {
     }
     throw new TypeError(`Unexpected fetch ${url}`);
   };
-  return { browser, uploaded, jobs, fal };
+  return { browser, uploaded, jobs, stopped, fal };
 }
 
 const cfg = { url: 'https://studio.test', key: 'door' };
@@ -84,13 +89,19 @@ describe('Topaz upscale from the app', () => {
     expect((s.jobs[0] as { url: string }).url).toBe('https://queue.fal.run/topaz/upscale/video/generative');
   });
 
-  it('says why when Topaz fails, and stops when cancelled', async () => {
-    vi.stubGlobal('fetch', studio({ fail: true }).browser);
+  it('says why when Topaz fails, and stops the job itself when cancelled', async () => {
+    const broken = studio({ fail: true });
+    vi.stubGlobal('fetch', broken.browser);
     await expect(upscaleVideo(cfg, video, { look: 'clean', factor: 2, filename: 'a.mp4', pollMs: 1 })).rejects.toThrow('Video too long');
-    vi.stubGlobal('fetch', studio().browser);
+    // It's over already: nothing to stop.
+    expect(broken.stopped).toEqual([]);
+    const s = studio();
+    vi.stubGlobal('fetch', s.browser);
     const stop = new AbortController();
     const run = upscaleVideo(cfg, video, { look: 'clean', factor: 2, filename: 'a.mp4', pollMs: 50, signal: stop.signal, onProgress: (phase) => phase === 'upscaling' && stop.abort() });
     await expect(run).rejects.toThrow('Cancelled');
+    // It doesn't keep getting made, and paid for, with nobody waiting for it.
+    expect(s.stopped).toEqual(['r1']);
   });
 
   it('sends fal the plain file type', () => {

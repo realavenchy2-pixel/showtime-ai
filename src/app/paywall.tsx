@@ -43,7 +43,7 @@ function plansFor(opens: string | undefined): Plan[] {
       item: 'premium',
       price: '$299 a month',
       credits: 2,
-      perks: [now, opens ? `${later}2 minutes a month at full 1080p` : 'New places at full 1080p', 'Free touch-ups on every video', '1440p and 4K exports included', 'Every effects pack'],
+      perks: [now, opens ? `${later}2 minutes a month at full 1080p` : 'New places at full 1080p', 'Free touch-ups on every video', '10 finished minutes of 1440p or 4K a month', 'Every effects pack'],
     },
   ];
 }

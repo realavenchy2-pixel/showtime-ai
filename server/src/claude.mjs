@@ -166,6 +166,37 @@ export const DEFAULT_SMART_MODEL = 'claude-opus-5-6';
 /** The Messages API version. 2026-10-21 drops temperature and friends, which nothing here sends. */
 export const API_VERSION = '2026-10-21';
 
+/** Dollars per million tokens: in, out, writing the cache, reading it. From Anthropic's pricing page, 2026-12-25. */
+const PRICES = [
+  [/opus/, { in: 4, out: 20, write: 5, read: 0.2 }],
+  [/haiku/, { in: 0.1, out: 0.5, write: 0.125, read: 0.01 }],
+  [/./, { in: 2, out: 10, write: 2.5, read: 0.1 }],
+];
+
+/** What an answer cost, from the tokens Claude says it used. */
+export function usageUsd(model, usage) {
+  if (!usage) return 0;
+  const price = PRICES.find(([re]) => re.test(String(model)))[1];
+  const n = (key) => Math.max(0, Number(usage[key]) || 0);
+  return (n('input_tokens') * price.in + n('output_tokens') * price.out + n('cache_creation_input_tokens') * price.write + n('cache_read_input_tokens') * price.read) / 1e6;
+}
+
+/** Two answers' tokens, as one. */
+function addUsage(a, b) {
+  if (!a || !b) return a ?? b;
+  return Object.fromEntries(['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((k) => [k, (Number(a[k]) || 0) + (Number(b[k]) || 0)]));
+}
+
+/** A long video with thirty takes comes to about half of this. */
+const MAX_PROJECT = 40_000;
+const MAX_LINE = 600;
+
+/** The project as the app sent it: no longer than it has any reason to be, and nothing in it can close the tag it sits in. */
+const projectText = (project) => `<project>\n${JSON.stringify(project ?? {}).replace(/</g, '\\u003c').slice(0, MAX_PROJECT)}\n</project>`;
+
+/** What somebody said, the same way. A heart is still a heart. */
+const line = (text) => String(text ?? '').slice(0, MAX_LINE).replace(/<(?=[/!?a-z])/gi, '\u2039');
+
 /**
  * One call to Claude that answers in JSON matching `schema` (structured outputs). These models reject
  * forced tool use (tool_choice "tool" or "any" is a 400), so the shape comes from output_config.
@@ -192,9 +223,12 @@ async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
     return data;
   };
   let data = await send(maxTokens);
+  let usage = data?.usage;
   // Thinking counts toward max_tokens: an answer cut off gets one more try with room to finish.
-  if (data?.stop_reason === 'max_tokens') data = await send(maxTokens * 2);
-  const usage = data?.usage;
+  if (data?.stop_reason === 'max_tokens') {
+    data = await send(maxTokens * 2);
+    usage = addUsage(usage, data?.usage);
+  }
   // The JSON is only whole when the turn ended on its own: declined, cut off, or off the schema is no answer.
   if (data?.stop_reason && !['end_turn', 'stop_sequence', 'tool_use'].includes(data.stop_reason)) return { out: undefined, stop: data.stop_reason, usage };
   const text = (data?.content ?? [])
@@ -225,12 +259,12 @@ export async function direct(cfg, input) {
   const model = input.task === 'plan' ? cfg.smartModel || DEFAULT_SMART_MODEL : cfg.model || DEFAULT_MODEL;
   const history = (input.history ?? [])
     .slice(-12)
-    .map((m) => `${m.from === 'user' ? 'Artist' : 'Director'}: ${m.text}`)
+    .map((m) => `${m?.from === 'user' ? 'Artist' : 'Director'}: ${line(m?.text)}`)
     .join('\n');
   const said = String(input.text ?? '').slice(0, 2000);
   const ask = input.task === 'edit' ? EDIT_BRIEF : input.task === 'plan' ? PLAN_BRIEF(said) : `The artist says: ${said}`;
   const content = [
-    `<project>\n${JSON.stringify(input.project)}\n</project>`,
+    projectText(input.project),
     history ? `<conversation>\n${history}\n</conversation>` : '',
     ask,
     persona(input.persona),
@@ -362,7 +396,8 @@ const ASKS = {
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
  * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
- * @param {{ signal?: AbortSignal, clean?: (text: string) => string }} [opts]
+ * @param {{ signal?: AbortSignal, clean?: (text: string) => string, onUsage?: (model: string, usage: object) => void }} [opts]
+ *   `onUsage` hears what the turn used once it's over, however it ended.
  */
 export async function* talk(cfg, input, opts = {}) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
@@ -370,7 +405,7 @@ export async function* talk(cfg, input, opts = {}) {
   const model = cfg.voiceModel || cfg.model || DEFAULT_MODEL;
   const history = (input.history ?? [])
     .slice(-30)
-    .map((m) => `${m.from === 'user' ? 'Artist' : 'You'}: ${m.text}${m.cut ? ' ... (they cut you off here)' : ''}`)
+    .map((m) => `${m?.from === 'user' ? 'Artist' : 'You'}: ${line(m?.text)}${m?.cut ? ' ... (they cut you off here)' : ''}`)
     .join('\n');
   const said = String(input.text ?? '').slice(0, 2000);
   const sees = imageBlocks([input.image], 1);
@@ -378,7 +413,7 @@ export async function* talk(cfg, input, opts = {}) {
   const ask = typeof about === 'function' ? about(said) : (about ?? `The artist says: ${said}`);
   const tools = toolsFor(input.project, input.kind ?? 'chat');
   const text = [
-    input.project ? `<project>\n${JSON.stringify(input.project)}\n</project>` : NO_VIDEO,
+    input.project ? projectText(input.project) : NO_VIDEO,
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
     persona(input.persona),
     LIVE,
@@ -412,6 +447,9 @@ export async function* talk(cfg, input, opts = {}) {
   }
 
   let buffer = '';
+  let usage;
+  /** Characters that came in, to go by when it's cut off before the count does. */
+  let heard = 0;
   /** Every tool it called, with the arguments as they come in. */
   const called = [];
   let inTool = false;
@@ -425,29 +463,37 @@ export async function* talk(cfg, input, opts = {}) {
     buffer = buffer.slice(cut);
     return piece.trim() ? piece : undefined;
   };
-  for await (const event of sse(res.body)) {
-    if (event.type === 'content_block_start') {
-      inTool = event.content_block?.type === 'tool_use';
-      if (inTool) called.push({ name: event.content_block.name, json: '' });
-    }
-    else if (event.type === 'content_block_delta') {
-      if (event.delta?.type === 'text_delta') {
-        buffer += event.delta.text;
-        const piece = ready(false);
+  try {
+    for await (const event of sse(res.body)) {
+      if (event.type === 'message_start') usage = event.message?.usage ? { ...event.message.usage } : usage;
+      else if (event.type === 'content_block_start') {
+        inTool = event.content_block?.type === 'tool_use';
+        if (inTool) called.push({ name: event.content_block.name, json: '' });
+      }
+      else if (event.type === 'content_block_delta') {
+        heard += (event.delta?.text ?? event.delta?.partial_json ?? event.delta?.thinking ?? '').length;
+        if (event.delta?.type === 'text_delta') {
+          buffer += event.delta.text;
+          const piece = ready(false);
+          if (piece) {
+            spoke = true;
+            yield { text: piece };
+          }
+        } else if (event.delta?.type === 'input_json_delta' && inTool) called[called.length - 1].json += event.delta.partial_json ?? '';
+      } else if (event.type === 'content_block_stop') {
+        const piece = inTool ? undefined : ready(true);
         if (piece) {
           spoke = true;
           yield { text: piece };
         }
-      } else if (event.delta?.type === 'input_json_delta' && inTool) called[called.length - 1].json += event.delta.partial_json ?? '';
-    } else if (event.type === 'content_block_stop') {
-      const piece = inTool ? undefined : ready(true);
-      if (piece) {
-        spoke = true;
-        yield { text: piece };
-      }
-      inTool = false;
-    } else if (event.type === 'message_delta') stop = event.delta?.stop_reason ?? stop;
-    else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
+        inTool = false;
+      } else if (event.type === 'message_delta') {
+        stop = event.delta?.stop_reason ?? stop;
+        if (usage && event.usage) Object.assign(usage, Object.fromEntries(Object.entries(event.usage).filter(([, v]) => typeof v === 'number')));
+      } else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
+    }
+  } finally {
+    if (usage) opts.onUsage?.(model, { ...usage, output_tokens: Math.max(Number(usage.output_tokens) || 0, Math.ceil(heard / 4)) });
   }
   const commands = [];
   let plan;
@@ -571,7 +617,7 @@ export async function scout(cfg, input) {
   if (images.length === 0) throw new ProviderError('Show me your spots first: no frames came through.', 400, 'NO_FRAMES');
   const said = String(input.said ?? '').trim().slice(0, 1200);
   const model = cfg.smartModel || DEFAULT_SMART_MODEL;
-  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: SCOUT_BRIEF(images.length, said) }];
+  const content = [{ type: 'text', text: projectText(input.project) }, ...images, { type: 'text', text: SCOUT_BRIEF(images.length, said) }];
   const { out, usage } = await callJson(cfg, { model, content, schema: SCOUT_SCHEMA, maxTokens: 4096, effort: 'medium' });
   if (!out) throw new ProviderError("I couldn't make out your spots that time. Walk me around once more.", 502, 'NO_ANSWER');
   const spots = (Array.isArray(out?.spots) ? out.spots : [])
@@ -626,7 +672,7 @@ export async function review(cfg, input) {
   const take = input.take && typeof input.take === 'object' ? input.take : {};
   // Mid-shoot, a quick look: the fast model at low effort.
   const model = cfg.model || DEFAULT_MODEL;
-  const content = [{ type: 'text', text: `<project>\n${JSON.stringify(input.project ?? {})}\n</project>` }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew ? CREW_NOTE(crewName(input.project)) : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
+  const content = [{ type: 'text', text: projectText(input.project) }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew ? CREW_NOTE(crewName(input.project)) : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
   const { out, usage } = await callJson(cfg, { model, content, schema: REVIEW_SCHEMA, maxTokens: 1500, effort: 'low' });
   // Only a clear keep or again counts. Anything else leaves the take unreviewed: never a silent keep.
   const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';

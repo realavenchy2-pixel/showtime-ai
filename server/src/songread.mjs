@@ -15,6 +15,8 @@
 import { ProviderError } from './beeble.mjs';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
+/** Video searches one song read can use. */
+const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
 const MOODS = ['aggressive', 'energetic', 'uplifting', 'dark', 'sad', 'romantic', 'chill', 'sexy', 'scary'];
 const AUDIO_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
@@ -184,6 +186,11 @@ export function createSongRead(cfg) {
       if (!AUDIO_HOSTS.test(host)) throw new ProviderError('Send the song as an uploaded file.', 400);
       const audio = await doFetch(input.audioUrl);
       if (!audio.ok) throw new ProviderError('The uploaded song could not be read.', 502);
+      // Too big is said before it's all in memory, not after.
+      if (Number(audio.headers.get('content-length')) > MAX_AUDIO) {
+        await audio.body?.cancel().catch(() => undefined);
+        throw new ProviderError('That song file is too big to read. Try an MP3.', 413);
+      }
       const bytes = Buffer.from(await audio.arrayBuffer());
       if (bytes.length > MAX_AUDIO) throw new ProviderError('That song file is too big to read. Try an MP3.', 413);
       const mime = /^audio\//.test(String(input.mime)) ? input.mime : audio.headers.get('content-type') || 'audio/mpeg';
@@ -199,10 +206,13 @@ export function createSongRead(cfg) {
           { refs: read.soundsLike.slice(0, 5), want: 3, match: 'sound' },
           { refs: read.saysLike.filter((s) => !read.soundsLike.some((t) => songKey(t) === songKey(s))).slice(0, 4), want: 2, match: 'words' },
         ];
+        let searches = 0;
         search: for (const list of lists) {
           let found = 0;
           for (const ref of list.refs) {
             if (found >= list.want) break;
+            // The video search only gives out about a hundred a day, for everybody.
+            if (searches++ >= MAX_SEARCHES) break search;
             try {
               const video = await findVideo(ref);
               if (!video || seen.has(video.url)) continue;
@@ -225,7 +235,8 @@ export function createSongRead(cfg) {
       const { soundsLike, saysLike, ...rest } = read;
       return {
         ...rest,
-        similar: cfg.youtubeKey
+        // No videos to be had today: the songs themselves are still worth naming.
+        similar: similar.length
           ? similar
           : [
               ...soundsLike.slice(0, 3).map((s) => ({ ...s, match: 'sound', takeaways: [] })),

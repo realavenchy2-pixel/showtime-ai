@@ -51,13 +51,13 @@
 
 import { neon } from '@neondatabase/serverless';
 
-import { createAccounts, publicUser } from './accounts.mjs';
+import { createAccounts, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
-import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk } from './claude.mjs';
+import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd } from './claude.mjs';
 import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 
@@ -112,13 +112,17 @@ const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/
 const QUOTE = new Set(['/v1/quote', '/v1/videos/charge']);
 
 /** Of the paid steps, the ones a video shot where the artist is never uses. */
-const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/];
+const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/];
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
-/** Roughly what the light AI steps cost each time, so a day of them has a limit too. */
+/** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
 const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
+/** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
+const UPSCALE_USD = { clean: 0.08, detail: 0.26 };
+/** What passing a finished file through this server costs us, a byte. */
+const PASS_USD = 0.15 / 1e9;
 /** Errors that really are about who's asking, so they keep their 401. */
 const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGLE_FAILED']);
 
@@ -170,7 +174,7 @@ export function createApp(env, deps = {}) {
     const allow = origins.includes('*') ? '*' : origins.includes(origin) ? origin : origins[0];
     return {
       'access-control-allow-origin': allow,
-      'access-control-allow-methods': 'GET, POST, PUT, OPTIONS',
+      'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-real',
       'access-control-max-age': '86400',
       vary: 'origin',
@@ -370,7 +374,8 @@ export function createApp(env, deps = {}) {
       broll: broll.models(),
       sfx: broll.canSfx(),
       fill: broll.canFill(),
-      preview: !!(painters.google || painters.openai),
+      // A look at them somewhere else before it's switched, so only once there's a switch.
+      preview: switchOn && !!(painters.google || painters.openai),
       // eyes: it can look at the walkaround and the takes; face: it can talk face to face.
       director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
       references: !!((painters.openai || painters.google) && beeble),
@@ -454,7 +459,9 @@ export function createApp(env, deps = {}) {
       // provider. Checking on a job that already started costs nothing. The light steps need a paid
       // account. The owner's access code is never charged.
       const projectId = request.headers.get('x-showtime-project');
-      const realVideo = request.headers.get('x-showtime-real') === '1';
+      // With the switch closed every video is shot where they are, whatever the app says: nobody can be
+      // charged the switched price for something that can't be switched.
+      const realVideo = !switchOn || request.headers.get('x-showtime-real') === '1';
       let charge;
       const pay = async () => {
         if (!user) return undefined;
@@ -474,8 +481,28 @@ export function createApp(env, deps = {}) {
         const id = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID();
         return accounts.once(`${kind}:${user?.id ?? 'owner'}:${projectId ?? ''}:${id}`, user, async () => (user ? hold() : []), run);
       };
-      /** The light steps count toward the artist's day and the studio's, not toward a video. */
-      const light = (step) => (user ? accounts.hold(user, undefined, LIGHT_USD[step]) : undefined);
+      /**
+       * The light steps count toward the artist's day and the studio's, not toward a video. A guess is set
+       * aside first; `took` puts what it really cost in its place, and nothing if it never came back.
+       */
+      const light = async (step) => ({ step, holds: user ? await accounts.hold(user, undefined, LIGHT_USD[step]) : [] });
+      const took = async (set, model, usage) => {
+        const usd = usage ? usageUsd(model, usage) : 0;
+        if (set.holds.length) await accounts.giveBack(set.holds.map(([key, held]) => [key, held - usd])).catch(() => undefined);
+        if (usd) await meter({ ref: `think:${crypto.randomUUID()}`, provider: 'director', units: (Number(usage.input_tokens) || 0) + (Number(usage.output_tokens) || 0), usd, meta: set.step });
+      };
+      /** One light step, paid for at what it took. */
+      const thinking = async (step, run) => {
+        const set = await light(step);
+        try {
+          const out = await run();
+          await took(set, out.model, out.usage);
+          return out;
+        } catch (err) {
+          await took(set);
+          throw err;
+        }
+      };
       /** It came back with nothing: what was set aside for it is free again. */
       const settled = async (status, id) => {
         if (status?.status === 'failed' && user && accounts) await accounts.jobFailed(id, user.id).catch(() => undefined);
@@ -498,7 +525,7 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/quote') {
         if (!user) return json(request, { owner: true, due: 0 });
         const input = await body(request);
-        return json(request, await accounts.quote(user, projectId, { real: input.real === true, seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look }));
+        return json(request, await accounts.quote(user, projectId, { real: input.real === true, seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look, finished: input.finished }));
       }
       if (method === 'POST' && path === '/v1/videos/charge') {
         // A video with no paid step yet (shot where you are, all on the device) is charged as it
@@ -615,6 +642,7 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/preview') {
         const input = await body(request);
         if (typeof input.person !== 'string' || typeof input.place !== 'string') throw new ProviderError('A preview needs a frame of you and the background.', 400);
+        needSwitch();
         if (!painters.openai && !painters.google) throw new ProviderError('Previews are not set up on this server yet.', 501, 'NOT_CONFIGURED');
         const made = await work('preview', input, 0.06, () => switchPreview(input));
         await meter({ ref: `preview:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: 0.06 });
@@ -629,69 +657,100 @@ export function createApp(env, deps = {}) {
       }
       if (method === 'POST' && path === '/v1/song/upload') return json(request, await upscale.uploadAudio(await body(request)));
       if (method === 'POST' && path === '/v1/song/read') {
-        await light('read');
-        return json(request, await songRead.read(await body(request)));
+        const input = await body(request);
+        const set = await light('read');
+        try {
+          return json(request, await songRead.read(input));
+        } catch (err) {
+          await took(set);
+          throw err;
+        }
       }
       if (method === 'POST' && path === '/v1/upscale') {
         const input = await body(request);
         if (!(Number(input.factor) >= 1 && Number(input.factor) <= 4)) throw new ProviderError('The upscale factor must be between 1 and 4.', 400);
         if (!upscale.looks().length) throw new ProviderError('1440p and 4K are not set up on this server.', 501, 'NOT_CONFIGURED');
-        const usd = Math.max(10, Math.min(600, Number(input.seconds) || 60)) * (input.look === 'detail' ? 0.26 : 0.08);
-        const run = async () => {
-          // The size and detail credits are taken together, and handed back if the upscale fails.
-          const held = user ? await accounts.chargeUpscale(user, projectId, input) : { refs: [] };
-          try {
-            const job = await upscale.start(input);
-            if (user && held.refs.length) await meter({ ref: `hold:${job.id}`, provider: 'upscale-hold', meta: JSON.stringify(held.refs) });
-            return job;
-          } catch (err) {
-            if (user && held.refs.length) await accounts.release(user.id, held.refs, 'upscale failed');
-            throw err;
-          }
+        const detail = input.look === 'detail';
+        // How long it runs decides the price, so the file says, not the app. One that won't say goes by the
+        // app's word for now, and is counted for real when the finished one comes back.
+        const seconds = Math.max(5, (await upscale.seconds(input.videoUrl)) ?? (Number(input.seconds) || 60));
+        if (seconds > MAX_FINISHED_SECONDS + 1) throw new ProviderError('1440p and 4K go up to ten minutes a file.', 413, 'TOO_LONG');
+        const usd = seconds * UPSCALE_USD[detail ? 'detail' : 'clean'];
+        const key = (input.jobId = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120) || crypto.randomUUID());
+        // Every second of it is paid for, with credits or the plan's own minutes, so no limit holds it up.
+        const count = async () => {
+          await pay();
+          await accounts.countUpscale(user, projectId, { key, seconds, detail, usd });
+          return [];
         };
-        // Paid for with credits, it goes. A size that comes with the plan, or one it's been to before, is free to
-        // them and not to us, so it counts toward the day (never toward the video's own share).
-        const started = await work('upscale', input, usd, run, async () => ((await accounts.takesCredits(user, projectId, input)) ? [] : accounts.hold(user, undefined, usd)));
+        const started = await work(
+          'upscale',
+          input,
+          usd,
+          async () => {
+            try {
+              const job = await upscale.start(input);
+              await meter(user ? { ref: `hold:${job.id}`, provider: 'upscale-hold', meta: key } : { ref: `upscale:owner:${job.id}`, provider: 'upscale', units: seconds, usd });
+              return job;
+            } catch (err) {
+              if (user) await accounts.uncountUpscale(user.id, projectId, key);
+              throw err;
+            }
+          },
+          count,
+        );
         return json(request, started);
       }
       const up = path.match(/^\/v1\/upscale\/([^/]+)$/);
-      if (method === 'GET' && up) {
-        const status = await upscale.status(decodeURIComponent(up[1]));
-        // Failed for good: whatever it took comes back, once.
-        if (status?.status === 'failed' && user && accounts) {
-          const rows = await accounts.holdFor(`hold:${status.id ?? decodeURIComponent(up[1])}`, user.id);
-          if (rows?.length) await accounts.release(user.id, rows, 'upscale failed');
+      if ((method === 'GET' || method === 'DELETE') && up) {
+        const id = decodeURIComponent(up[1]);
+        const was = user && accounts ? await accounts.upscaleJob(id, user.id) : undefined;
+        if (method === 'DELETE') {
+          if (user && !was) throw new ProviderError('Unknown upscale job.', 404);
+          const { started } = await upscale.cancel(id);
+          // Still in line: it was never made, so it never counted.
+          if (was && !started) await accounts.uncountUpscale(user.id, was.project, was.key);
+          return json(request, { stopped: true });
         }
-        return json(request, await settled(status, decodeURIComponent(up[1])));
+        const status = await upscale.status(id);
+        // Failed for good: whatever it took comes back, once.
+        if (status.status === 'failed' && was) await accounts.uncountUpscale(user.id, was.project, was.key);
+        if (status.status === 'ready' && was) {
+          const seconds = await upscale.seconds(status.url).catch(() => undefined);
+          if (seconds) await accounts.stretchUpscale(user.id, was.project, was.key, seconds);
+        }
+        return json(request, status);
       }
 
       if (method === 'POST' && path === '/v1/director') {
         const input = await body(request);
-        await light(input.task === 'plan' || input.task === 'edit' ? 'plan' : 'chat');
-        const answer = await direct(need(claude, 'The director'), {
-          project: input.project ?? {},
-          history: Array.isArray(input.history) ? input.history : [],
-          text: input.text,
-          task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
-          voice: input.voice === true,
-          tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
-          persona: await personaFor(input),
-        });
+        const brain = need(claude, 'The director');
+        const answer = await thinking(input.task === 'plan' || input.task === 'edit' ? 'plan' : 'chat', async () =>
+          direct(brain, {
+            project: input.project ?? {},
+            history: Array.isArray(input.history) ? input.history : [],
+            text: input.text,
+            task: ['edit', 'plan'].includes(input.task) ? input.task : 'chat',
+            voice: input.voice === true,
+            tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
+            persona: await personaFor(input),
+          }),
+        );
         // Cost goes in the server's own log, never to the app.
         return json(request, { reply: plainWords(answer.reply), commands: answer.commands, model: answer.model, ...(answer.degraded ? { degraded: true } : {}) });
       }
 
       if (method === 'POST' && path === '/v1/director/scout') {
         const input = await body(request);
-        await light('scout');
-        const out = await scout(need(claude, 'The director'), { project: input.project ?? {}, images: input.images, said: input.said });
+        const brain = need(claude, 'The director');
+        const out = await thinking('scout', () => scout(brain, { project: input.project ?? {}, images: input.images, said: input.said }));
         return json(request, { spots: out.spots, pitch: plainWords(out.pitch) });
       }
 
       if (method === 'POST' && path === '/v1/director/review') {
         const input = await body(request);
-        await light('review');
-        const out = await review(need(claude, 'The director'), { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input) });
+        const brain = need(claude, 'The director');
+        const out = await thinking('review', async () => review(brain, { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input) }));
         // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}) });
       }
@@ -699,10 +758,14 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/director/live') {
         const input = await body(request);
         // Checked while the line is being thought up, so it never slows the talk down.
-        const counted = Promise.resolve(light('live'));
+        const brain = need(claude, 'The director');
+        const counted = light('live');
         counted.catch(() => undefined);
+        /** What the turn used, once it's over: said its piece, cut off, or never got a word out. */
+        let used = [];
+        const settle = () => counted.then((set) => took(set, ...used), () => undefined);
         const turn = talk(
-          need(claude, 'The director'),
+          brain,
           {
             // A call can come before the first video: then there's nothing to change yet.
             project: input.project && typeof input.project === 'object' ? input.project : undefined,
@@ -715,11 +778,12 @@ export function createApp(env, deps = {}) {
             image: input.image,
           },
           // Hang up or cut the director off and the thinking stops too.
-          { signal: request.signal, clean: plainWords },
+          { signal: request.signal, clean: plainWords, onUsage: (...x) => (used = x) },
         );
         // The first line decides if this is an answer or an error; after that it streams.
-        const [first] = await Promise.all([turn.next(), counted]).catch((err) => {
-          void turn.return?.(undefined);
+        const [first] = await Promise.all([turn.next(), counted]).catch(async (err) => {
+          await turn.return?.(undefined).catch(() => undefined);
+          await settle();
           throw err;
         });
         const encoder = new TextEncoder();
@@ -732,10 +796,20 @@ export function createApp(env, deps = {}) {
               controller.enqueue(line({ end: true }));
             } catch (err) {
               console.error('studio: live', err instanceof Error ? err.message : err);
-              controller.enqueue(line({ error: true }));
+              try {
+                controller.enqueue(line({ error: true }));
+              } catch {
+                // They hung up: there's nobody to tell.
+              }
             }
-            controller.close();
+            await settle();
+            try {
+              controller.close();
+            } catch {
+              // Already closed from the other end.
+            }
           },
+          // Cut off: the thinking stops, and `start` above settles up for what it used.
           cancel: () => void turn.return?.(undefined),
         });
         return new Response(stream, { status: 200, headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no', ...cors(request) } });
@@ -775,10 +849,21 @@ export function createApp(env, deps = {}) {
         const target = url.searchParams.get('url') ?? '';
         if (!allowedHost(target)) throw new ProviderError('That address is not a render this server hands out.', 400);
         const upstream = await doFetch(target);
-        if (!upstream.ok) throw new ProviderError(`The render could not be fetched (${upstream.status}).`, 502);
+        // It can send us on to another address: that one has to be a render's too.
+        const kind = upstream.headers.get('content-type') ?? 'application/octet-stream';
+        const refuse = (message, status, code) => {
+          void upstream.body?.cancel().catch(() => undefined);
+          throw new ProviderError(message, status, code);
+        };
+        if (!upstream.ok) refuse(`The render could not be fetched (${upstream.status}).`, 502);
+        if (upstream.url && !allowedHost(upstream.url)) refuse('That address is not a render this server hands out.', 400);
+        // Never a page or a script: this answers from our own address, and a browser would run it as ours.
+        if (/html|svg|xml|script/i.test(kind)) refuse('That is not a video, a sound or a picture.', 415, 'NOT_MEDIA');
+        // The app fetches files itself and only asks here when it can't, so this adds up to little. It has a limit all the same.
+        if (user) await accounts.hold(user, undefined, (Number(upstream.headers.get('content-length')) || 50_000_000) * PASS_USD).catch((err) => refuse(err.message, err.status, err.code));
         return new Response(upstream.body, {
           status: 200,
-          headers: { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'private, max-age=3600', ...cors(request) },
+          headers: { 'content-type': kind, 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=3600', ...cors(request) },
         });
       }
 

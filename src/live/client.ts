@@ -221,6 +221,9 @@ export interface Quote {
   due: number;
   /** Credits for the size and detail picked, when they were asked about. */
   extras?: number;
+  /** What a bigger size, and max detail on top, would add to this export. Missing on servers from before they went by the minute. */
+  size?: number;
+  detail?: number;
   switchedSeconds: number;
   credits: number;
   /** The owner's access code: nothing is charged. */
@@ -229,9 +232,10 @@ export interface Quote {
 
 /**
  * `adding`: seconds about to be switched again (a new background on a scene), on top of what's been switched.
- * `factor` and `look`: the upscale this export would ask for, so its price comes back too.
+ * `factor` and `look`: the upscale this export would ask for, so its price comes back too. `finished`: the
+ * seconds of video it makes, every shape counted.
  */
-export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook }): Promise<Quote> {
+export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook; finished?: number }): Promise<Quote> {
   return call(cfg, 'POST', '/v1/quote', input);
 }
 
@@ -520,6 +524,11 @@ export function startUpscale(cfg: ServerConfig, job: { videoUrl: string; factor:
 
 export function upscaleStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
   return call(cfg, 'GET', `/v1/upscale/${encodeURIComponent(id)}`);
+}
+
+/** Nobody wants it anymore: stops it where it's being made, and what it took comes back if it hadn't started. */
+export function stopUpscale(cfg: ServerConfig, id: string): Promise<{ stopped: boolean }> {
+  return call(cfg, 'DELETE', `/v1/upscale/${encodeURIComponent(id)}`, undefined, 8000);
 }
 
 // ---------- Accounts and payments ----------

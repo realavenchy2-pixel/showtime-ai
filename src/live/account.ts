@@ -4,7 +4,7 @@ import { create } from 'zustand';
 
 import { exportCost } from '@/engine/actions';
 import { useApp } from '@/engine/store';
-import { isAsShot, switchedSeconds, videoCredits, type ExportPrice } from '@/engine/pricing';
+import { finishedSeconds, isAsShot, sizeCredits, switchedSeconds, videoCredits, type ExportPrice, type SizePrice } from '@/engine/pricing';
 import type { Project, UpscaleLook } from '@/engine/types';
 
 import { keepWayBack, type WayBack } from '@/lib/paying';
@@ -188,6 +188,8 @@ export function shortOfCredits(p: Project | undefined): boolean {
 /** An export's price, once it's known. `checking` while the studio works it out; `failed` when it couldn't say. */
 export interface PriceNow {
   price?: ExportPrice;
+  /** What a bigger size, and max detail on top, add to this export, whichever is picked. */
+  sizes: SizePrice;
   state: 'ready' | 'checking' | 'failed';
   /** Asks again. */
   again: () => void;
@@ -209,13 +211,14 @@ export function useExportPrice(p: Project, upscale?: { factor: number; look: Ups
   const [tries, setTries] = useState(0);
   const [answer, setAnswer] = useState<{ key: string; quote?: Quote }>();
   const { factor, look } = upscale ?? {};
-  // The price follows the video's shape, the size picked and the balance, not every change to the project.
-  const key = `${p.id}:${real}:${seconds}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
+  const finished = finishedSeconds(p);
+  // The price follows the video's shapes and length, the size picked and the balance, not every change to the project.
+  const key = `${p.id}:${real}:${seconds}:${finished}:${factor ?? ''}:${look ?? ''}:${plan}:${credits}:${(p.versions ?? []).length}:${tries}`;
   useEffect(() => {
     const cfg = live ? forProject(useServer.getState().config, p) : undefined;
     if (!cfg) return;
     let on = true;
-    quoteVideo(cfg, { real, seconds, factor, look })
+    quoteVideo(cfg, { real, seconds, factor, look, finished })
       .then((quote) => on && setAnswer({ key, quote }))
       .catch(() => on && setAnswer({ key }));
     return () => {
@@ -224,15 +227,17 @@ export function useExportPrice(p: Project, upscale?: { factor: number; look: Ups
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, key]);
   const again = () => setTries((n) => n + 1);
-  if (owner) return { state: 'ready', price: { video: 0, extras: 0, free: false, paid: true }, again };
+  const sizes = owner ? { size: 0, detail: 0 } : sizeCredits(p, plan);
+  if (owner) return { state: 'ready', price: { video: 0, extras: 0, free: false, paid: true }, sizes, again };
   if (!live) {
     const extras = exportCost({ ...p, creditsPaid: videoCredits(p) }, plan);
     const video = exportCost(p, plan) - extras;
-    return { state: 'ready', price: { video, extras, free: false, paid: !!p.creditsPaid }, again };
+    return { state: 'ready', price: { video, extras, free: false, paid: !!p.creditsPaid }, sizes, again };
   }
-  if (answer?.key !== key) return { state: 'checking', again };
+  if (answer?.key !== key) return { state: 'checking', sizes, again };
   const q = answer.quote;
-  return q ? { state: 'ready', price: { video: q.due, extras: q.extras ?? 0, free: q.free, paid: q.paid > 0 }, again } : { state: 'failed', again };
+  if (!q) return { state: 'failed', sizes, again };
+  return { state: 'ready', price: { video: q.due, extras: q.extras ?? 0, free: q.free, paid: q.paid > 0 }, sizes: { size: q.size ?? sizes.size, detail: q.detail ?? sizes.detail }, again };
 }
 
 /**

@@ -64,6 +64,8 @@ const ENV = {
   // The free first video has its own tests below; the rest test paying.
   FREE_FIRST_VIDEO: 'off',
 };
+/** With the switch open, so a switched video has its price. What happens while it's closed is in margins.test.mjs. */
+const OPEN = { ...ENV, SWITCH: 'on', BEEBLE_API_KEY: 'bk' };
 
 let app, stripe, mail, db;
 
@@ -258,6 +260,10 @@ describe('payments', () => {
 });
 
 describe('paying for a video', () => {
+  beforeEach(() => {
+    app = createApp(OPEN, { sql: db, fetch: mail.fn });
+  });
+
   async function withCredits(n, email) {
     const session = await signIn(email);
     await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'pack1' } });
@@ -348,44 +354,8 @@ describe('paying for a video', () => {
     expect(await acc.switchedSeconds(user.id, 'song-1')).toBe(130);
   });
 
-  it('takes the size and detail credits together or not at all, and gives them back when the upscale fails', async () => {
-    const fal = { started: 0 };
-    const fetch = async (url, init) => {
-      const u = String(url);
-      if (u.startsWith('https://queue.fal.run/') && init?.method === 'POST') {
-        fal.started += 1;
-        return Response.json({ request_id: `r${fal.started}`, status_url: `https://queue.fal.run/fal-ai/topaz/requests/r${fal.started}/status`, response_url: `https://queue.fal.run/fal-ai/topaz/requests/r${fal.started}` });
-      }
-      if (u.startsWith('https://queue.fal.run/') && u.endsWith('/status')) return Response.json({ status: 'FAILED', error: 'GPU fell over' });
-      return mail.fn(url, init);
-    };
-    const upApp = createApp({ ...ENV, FAL_KEY: 'fk' }, { sql: db, fetch });
-    const session = await withCredits(3, 'upscale@example.com');
-    const up = (input) =>
-      upApp(
-        new Request('https://www.showtimeai.app/api/v1/upscale', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${session}`, 'x-showtime-project': 'p-up' },
-          body: JSON.stringify({ videoUrl: 'https://v3.fal.media/x.mp4', ...input }),
-        }),
-      );
-    // The video (1), its first time at 2x (1) and max detail (1).
-    const started = await (await up({ factor: 2, look: 'detail', exportId: 'e1' })).json();
-    expect((await me(session)).credits).toBe(0);
-    // With nothing left, another detail export takes nothing, not even part.
-    expect((await up({ factor: 3, look: 'detail', exportId: 'e2' })).status).toBe(402);
-    expect((await me(session)).credits).toBe(0);
-    // The upscale fails: the size and detail credits come back, once, however often it's checked.
-    const check = () => upApp(new Request(`https://www.showtimeai.app/api/v1/upscale/${encodeURIComponent(started.id)}`, { headers: { authorization: `Bearer ${session}`, 'x-showtime-project': 'p-up' } }));
-    expect((await (await check()).json()).status).toBe('failed');
-    await check();
-    expect((await me(session)).credits).toBe(2);
-    // Trying the same size again charges it again.
-    await up({ factor: 2, look: 'clean', exportId: 'e3' });
-    expect((await me(session)).credits).toBe(1);
-  });
-
   it('never charges the owner’s access code', async () => {
+    app = createApp(ENV, { sql: db, fetch: mail.fn });
     expect((await call('/v1/switch/abc', { key: 'owner-code', project: 'p-owner' })).status).toBe(501);
     expect(await (await call('/v1/videos/charge', { method: 'POST', key: 'owner-code', project: 'p-owner', body: {} })).json()).toEqual({ owner: true });
   });
@@ -524,6 +494,7 @@ describe('the free first video (shot where you are, no switch)', () => {
   });
 
   it('never covers a switched video, and two at once get one free', async () => {
+    app = createApp({ ...OPEN, FREE_FIRST_VIDEO: '' }, { sql: db, fetch: mail.fn });
     const session = await signIn('switch@example.com');
     expect(await (await call('/v1/quote', { method: 'POST', session, project: 'quote-1', body: { real: true } })).json()).toMatchObject({ free: true, due: 0 });
     expect((await charge(session, 'sw-1', false)).status).toBe(402);

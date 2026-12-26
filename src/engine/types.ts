@@ -318,6 +318,8 @@ export interface Version {
   changes: string[];
   formats: Format[];
   resolution: Resolution;
+  /** How a 1440p or 4K one was finished. Unset on the smaller ones. */
+  upscaler?: UpscaleLook;
   files?: { format: Format; mediaId: string; extension: string }[];
   /** What it was made from, to tell the next version what changed. */
   recipe: VersionRecipe;

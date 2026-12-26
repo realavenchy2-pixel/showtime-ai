@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Check, Monitor, Smartphone } from '@/components/icons';
-import { exportCost, formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
+import { formatCredits, setExportFormats, setResolution, setUpscaler } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { exportTotal, exportWords } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
@@ -39,7 +39,6 @@ const FORMATS: { id: Format; title: string; detail: string }[] = [
 export function ExportStage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const credits = useApp((s) => s.credits);
-  const plan = useApp((s) => s.plan);
   const status = stageStatus(project, 'export');
   const state = project.exportState;
   const working = project.job?.stage === 'export';
@@ -58,15 +57,10 @@ export function ExportStage({ project }: { project: Project }) {
   const due = price.price ? exportTotal(price.price) : undefined;
   const note = words?.note;
   useEffect(() => showPrice(project.id, price.price, note));
-  // What each size adds on top of the base price, for this video on this plan.
-  // Max detail is priced on its own chip, so sizes are priced with the clean upscale.
-  const extraAt = (resolution: Resolution) =>
-    owner ? 0 : exportCost({ ...project, exportState: { ...state, resolution, upscaler: 'clean' } }, plan) - exportCost({ ...project, exportState: { ...state, resolution: '1080p' } }, plan);
+  // What a bigger size, and max detail on top of it, add for this video on this plan.
+  const { size: sizeExtra, detail: detailExtra } = price.sizes;
   const plusCredits = (n: number) => `+${formatCredits(n)}`;
-  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Needs the studio server' : extraAt(resolution) > 0 ? plusCredits(extraAt(resolution)) : 'Included');
-  // What max detail adds over the clean upscale, at the size picked.
-  const detailExtra =
-    owner ? 0 : exportCost({ ...project, exportState: { ...state, upscaler: 'detail' } }, plan) - exportCost({ ...project, exportState: { ...state, upscaler: 'clean' } }, plan);
+  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Needs the studio server' : sizeExtra > 0 ? plusCredits(sizeExtra) : 'Included');
   const editable = !state.done && !project.job && project.final.locked;
 
   const shotFor = project.formats[0];
@@ -178,7 +172,7 @@ export function ExportStage({ project }: { project: Project }) {
 
           <View style={stageStyles.block}>
             <SectionTitle
-              detail={`${phoneSize ? 'This phone renders up to 720p.' : '720p and 1080p render here.'} ${canUpscale ? '1440p and 4K get upscaled after the render.' : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
+              detail={`${phoneSize ? 'This phone renders up to 720p.' : '720p and 1080p render here.'} ${canUpscale ? `1440p and 4K get upscaled after the render${owner ? '' : ': 1 credit covers 10 finished minutes, every shape and touch-up'}.` : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
               How sharp
             </SectionTitle>
             <Chips<Resolution>
@@ -197,7 +191,7 @@ export function ExportStage({ project }: { project: Project }) {
 
           {upscaling ? (
             <View style={stageStyles.block}>
-              <SectionTitle detail="The upscale runs after the render here. Both keep your timing and sound.">Upscaler</SectionTitle>
+              <SectionTitle detail={`The upscale runs after the render here. Both keep your timing and sound.${owner ? '' : ' Max detail takes its own credit, good for 3 finished minutes.'}`}>Upscaler</SectionTitle>
               <Chips<UpscaleLook>
                 label="Upscaler"
                 value={state.upscaler ?? 'clean'}

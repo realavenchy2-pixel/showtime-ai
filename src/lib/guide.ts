@@ -46,6 +46,6 @@ export const GUIDE: Record<StageId, { line: string; steps: string[] }> = {
   },
   export: {
     line: "Last stop. Then it's out in the world.",
-    steps: ['Pick every shape you post in.', '1080p from a computer, 720p from a phone. 1440p and 4K are one more credit, once per video.', 'Download it, post it, and come back any time to touch it up for free.'],
+    steps: ['Pick every shape you post in.', '1080p from a computer, 720p from a phone. 1440p and 4K are one more credit, good for 10 finished minutes.', 'Download it, post it, and come back any time to touch it up for free.'],
   },
 };

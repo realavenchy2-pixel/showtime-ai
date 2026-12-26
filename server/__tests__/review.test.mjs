@@ -168,14 +168,11 @@ describe('the price of an export', () => {
     expect(await quote(session, { factor: 2, look: 'detail' })).toMatchObject({ extras: 2 });
     expect((await upscale(session, { factor: 2, look: 'detail', exportId: 'e1' })).status).toBe(200);
     expect((await quote(session, {})).credits).toBe(3);
-    // Been to 4K: 4K again is paid for, and so is anything smaller. Max detail is per export.
+    // Paid for once: the same size again, or the other one, is covered until ten minutes are made (margins.test.mjs).
     expect(await quote(session, { factor: 2, look: 'clean' })).toMatchObject({ free: true, due: 0, extras: 0 });
-    expect(await quote(session, { factor: 1.33, look: 'clean' })).toMatchObject({ extras: 0 });
-    expect(await quote(session, { factor: 1.33, look: 'detail' })).toMatchObject({ extras: 1 });
+    expect(await quote(session, { factor: 1.33, look: 'detail' })).toMatchObject({ extras: 0 });
     expect((await upscale(session, { factor: 1.33, look: 'clean', exportId: 'e2' })).status).toBe(200);
     expect((await quote(session, {})).credits).toBe(3);
-    // Bigger than it's been is new.
-    expect(await quote(session, { factor: 3 })).toMatchObject({ extras: 1 });
   });
 });
 
@@ -194,17 +191,15 @@ describe('an answer that got lost', () => {
     expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(3);
   });
 
-  it('what they paid credits for is never stopped by the day, and what comes free is', async () => {
+  it('what they paid credits for is never stopped by the day', async () => {
     start({ SPEND_DAY_USD: '3', SPEND_STUDIO_DAY_USD: '3' });
     const { session } = await google('a@example.com');
     await db(`UPDATE users SET credits = 5`);
     const ask = (jobId, more) => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', factor: 2, look: 'clean', seconds: 30, jobId, ...more } });
     // Three minutes at the most detail costs us more than a whole day here. They paid for it, so it runs.
     expect((await ask('one', { look: 'detail', seconds: 180, exportId: 'e1' })).status).toBe(200);
-    // The same size again is free to them ($2.40 of ours each): one fits the day, two don't.
-    expect((await ask('two', { exportId: 'e2' })).status).toBe(200);
-    const more = await ask('three', { exportId: 'e3' });
-    expect(more.status).toBe(429);
+    // Four more minutes on the same credit: covered, so they run too.
+    for (const n of ['two', 'three', 'four']) expect((await ask(n, { exportId: n, seconds: 80 })).status).toBe(200);
     expect(Number((await db(`SELECT credits FROM users`))[0].credits)).toBe(3);
   });
 });

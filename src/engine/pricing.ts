@@ -1,6 +1,6 @@
 import { formatTime } from './director';
 import { isRealLook, nothingToSwitch, scenesOf } from './production';
-import type { Project } from './types';
+import type { PlanId, Project, Resolution } from './types';
 
 // What a video costs, in one place. The studio server charges by the same rules (accounts.mjs):
 //
@@ -10,11 +10,15 @@ import type { Project } from './types';
 //   flat price per video lost money on long songs.
 // - Touch-ups are free. A touch-up that switches new footage counts toward the video's switched
 //   minutes; renders that still fit are reused and count nothing. Redoing a shot doesn't count again.
-// - 1440p and 4K: 1 credit the first time a video goes that big (free on Premium), and a bigger size
-//   covers the smaller ones. Max detail: 1 credit per export.
+// - 1440p and 4K are finished by a service that bills every second it makes, in every shape. So 1 credit
+//   covers ten finished minutes of a video at either size, every shape and touch-up counted (Premium
+//   comes with ten a month). Max detail costs three times as much to make: on top of that, 1 credit
+//   covers three finished minutes of it.
 
 export const SWITCH_SECONDS_PER_CREDIT = 60;
 export const REAL_CREDITS = 0.5;
+export const SIZE_SECONDS_PER_CREDIT = 600;
+export const DETAIL_SECONDS_PER_CREDIT = 180;
 
 /** Seconds of the video that go through the switch: every scene not kept as shot. */
 export function switchedSeconds(p: Project): number {
@@ -37,6 +41,43 @@ export function isAsShot(p: Project): boolean {
 /** The video's own price, before extras and before the free first video. */
 export function videoCredits(p: Project): number {
   return isAsShot(p) ? REAL_CREDITS : switchCredits(switchedSeconds(p));
+}
+
+/** True when the picked size is bigger than any device renders, so the studio server upscales it. */
+export function needsUpscale(resolution: Resolution): boolean {
+  return resolution === '1440p' || resolution === '4K';
+}
+
+/** Seconds of finished video in an export: how long it runs, once for every shape. */
+function finished(range: { start: number; end: number }, shapes: number): number {
+  return Math.round(Math.max(5, range.end - range.start) * Math.max(1, shapes));
+}
+
+/** Seconds of finished video this export makes. */
+export function finishedSeconds(p: Project): number {
+  return finished(p.range ?? { start: 0, end: p.song?.durationSec ?? 0 }, p.exportState.formats.length);
+}
+
+/** What a bigger size, and max detail on top of it, add to this export. */
+export interface SizePrice {
+  size: number;
+  detail: number;
+}
+
+/** The same count the server keeps, from what this video has already made. */
+export function sizeCredits(p: Project, plan?: PlanId): SizePrice {
+  const more = finishedSeconds(p);
+  let made = 0;
+  let detailed = 0;
+  for (const v of p.versions ?? []) {
+    if (!needsUpscale(v.resolution)) continue;
+    const seconds = finished(v.range, v.formats.length);
+    made += seconds;
+    if (v.upscaler === 'detail') detailed += seconds;
+  }
+  const started = (seconds: number, per: number) => Math.ceil(seconds / per - 1e-6);
+  const added = (before: number, per: number) => started(before + more, per) - started(before, per);
+  return { size: plan === 'Premium' ? 0 : added(made, SIZE_SECONDS_PER_CREDIT), detail: added(detailed, DETAIL_SECONDS_PER_CREDIT) };
 }
 
 /** The price in a few words, for the button that starts the paid work: "2 credits: 1:30 switched". */

@@ -1,5 +1,6 @@
 import { lookKey } from './broll';
 import { FX_PACKS } from './fx';
+import { needsUpscale } from './pricing';
 import { scenesOf } from './production';
 import type { Format, Project, Version, VersionRecipe } from './types';
 
@@ -109,6 +110,7 @@ export function recordVersion(p: Project, now = Date.now()): Project {
     changes: describeChanges(p, before, recipe, p.exportState.formats, p.exportState.resolution),
     formats: p.exportState.formats,
     resolution: p.exportState.resolution,
+    ...(needsUpscale(p.exportState.resolution) ? { upscaler: p.exportState.upscaler ?? 'clean' } : {}),
     files: p.exportState.files,
     recipe,
   };

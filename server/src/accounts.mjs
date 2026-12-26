@@ -26,6 +26,18 @@ export const VIDEO_CREDITS = 1;
 export const REAL_VIDEO_CREDITS = 0.5;
 export const SWITCH_SECONDS_PER_CREDIT = 60;
 
+/**
+ * 1440p and 4K are finished by a service that bills every second it makes, in every shape. So a credit
+ * covers finished time, not a video: ten minutes at either size, every shape and touch-up counted. Max
+ * detail costs three times as much to make, so on top of that a credit covers three minutes of it.
+ * Premium comes with ten minutes of the bigger sizes a month.
+ */
+export const SIZE_SECONDS_PER_CREDIT = 600;
+export const DETAIL_SECONDS_PER_CREDIT = 180;
+export const PREMIUM_SIZE_SECONDS = 600;
+/** The longest one file can be, for the bigger sizes. */
+export const MAX_FINISHED_SECONDS = 600;
+
 /** Started minutes of switched footage, at least one. */
 export function switchCredits(seconds) {
   return Math.max(1, Math.ceil(Number(seconds || 0) / SWITCH_SECONDS_PER_CREDIT - 1e-6));
@@ -201,26 +213,46 @@ export function createAccounts(cfg) {
     return num(user.credits) > 0 || !!(await q(`SELECT 1 FROM ledger WHERE user_id = $1 AND delta <> 0 LIMIT 1`, [user.id]))[0];
   }
 
+  /** Refs in the ledger that start this way, and the ones that were given back since. */
+  async function blocks(userId, prefix) {
+    const rows = await q(`SELECT ref FROM ledger WHERE user_id = $1 AND (starts_with(ref, $2) OR starts_with(ref, $3))`, [userId, prefix, `refund:${prefix}`]);
+    const back = new Set(rows.filter((r) => r.ref.startsWith('refund:')).map((r) => r.ref.slice(7)));
+    const all = rows.map((r) => r.ref).filter((ref) => !ref.startsWith('refund:'));
+    return { all, held: all.filter((ref) => !back.has(ref)) };
+  }
+
+  /** Premium's own minutes that are still there this month. */
+  async function planSeconds(user) {
+    if (user.plan !== 'Premium') return 0;
+    const month = `${today().slice(0, 7)}-01T00:00:00.000Z`;
+    const rows = await q(`SELECT coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND provider = 'upscale' AND meta = 'plan' AND created_at >= $2`, [user.id, month]);
+    return Math.max(0, PREMIUM_SIZE_SECONDS - Number(rows[0]?.s ?? 0));
+  }
+
   /**
-   * The refs an export still owes for its extras: a bigger size this video hasn't been to yet (a bigger
-   * one covers the smaller ones, none on Premium), and max detail on every export that asks for it. The
-   * price and the charge both go by this, so what's shown is what's taken.
+   * How a video stands on its bigger sizes: for each part, the seconds made so far, the credits that
+   * covers and what's been taken. The price, the charge and the money back all go by this one count.
    */
-  async function extrasDue(user, project, input) {
-    const factor = Math.max(1, Math.min(4, Math.round(Number(input?.factor) || 1)));
-    const exportId = String(input?.exportId ?? '').replace(/[^\w-]/g, '').slice(0, 60) || crypto.randomUUID();
-    const wants = [];
-    if (user.plan !== 'Premium') {
-      const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref LIKE $2 OR ref LIKE $3)`, [user.id, `upscale:${user.id}:${project}:%`, `refund:upscale:${user.id}:${project}:%`]);
-      // A size credit given back can be charged again on the next try.
-      const back = new Set(rows.filter((r) => r.ref.startsWith('refund:')).map((r) => r.ref.slice(7)));
-      const been = rows.filter((r) => !r.ref.startsWith('refund:') && !back.has(r.ref)).map((r) => Number(r.ref.split(':')[3]));
-      const n = [...back].filter((ref) => Number(ref.split(':')[3]) === factor).length;
-      if (!been.some((f) => f >= factor)) wants.push(`upscale:${user.id}:${project}:${factor}${n ? `:${n}` : ''}`);
+  async function sizeCount(userId, project) {
+    const rows = await q(`SELECT provider, coalesce(sum(units), 0) AS s FROM usage WHERE user_id = $1 AND project = $2 AND provider IN ('upscale', 'detail') AND meta IS DISTINCT FROM 'plan' GROUP BY provider`, [userId, project]);
+    const part = async (provider, per) => {
+      const prefix = `${provider}:${userId}:${project}:`;
+      const seconds = Number(rows.find((r) => r.provider === provider)?.s ?? 0);
+      const { all, held } = await blocks(userId, prefix);
+      return { prefix, seconds, all, held, due: (more = 0) => Math.max(0, Math.ceil((seconds + more) / per - 1e-6) - held.length) };
+    };
+    return { size: await part('upscale', SIZE_SECONDS_PER_CREDIT), detail: await part('detail', DETAIL_SECONDS_PER_CREDIT) };
+  }
+
+  /** Gives back every credit on this video's bigger sizes that nothing it has made is using. */
+  async function giveBackSpare(userId, project, reason) {
+    let total = 0;
+    const count = await sizeCount(userId, project);
+    for (const [part, per] of [[count.size, SIZE_SECONDS_PER_CREDIT], [count.detail, DETAIL_SECONDS_PER_CREDIT]]) {
+      const needed = Math.ceil(part.seconds / per - 1e-6);
+      total += await release(userId, part.held.slice(needed), reason);
     }
-    if (input?.look === 'detail') wants.push(`detail:${user.id}:${project}:${exportId}`);
-    const owned = wants.length ? await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [wants]) : [];
-    return wants.filter((r) => !owned.some((o) => o.ref === r));
+    return total;
   }
 
   async function giveBack(holds) {
@@ -277,6 +309,28 @@ export function createAccounts(cfg) {
     }
   }
 
+  /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
+  async function grant(userId, ref, credits, reason) {
+    const rows = await q(
+      `WITH ins AS (
+         INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, $3, $4) ON CONFLICT (ref) DO NOTHING RETURNING delta)
+       UPDATE users SET credits = credits + (SELECT delta FROM ins) WHERE id = $2 AND EXISTS (SELECT 1 FROM ins) RETURNING credits`,
+      [ref, userId, credits, reason],
+    );
+    return rows[0] ? num(rows[0].credits) : undefined;
+  }
+
+  /** Gives back credits a step took, once each. */
+  async function release(userId, refs, reason = 'refund') {
+    let total = 0;
+    for (const r of refs ?? []) {
+      const rows = await q(`SELECT delta FROM ledger WHERE ref = $1 AND user_id = $2`, [r, userId]);
+      const took = -num(rows[0]?.delta);
+      if (took > 0 && (await grant(userId, `refund:${r}`, took, reason)) !== undefined) total += took;
+    }
+    return total;
+  }
+
   return {
     migrate,
     describe,
@@ -314,11 +368,6 @@ export function createAccounts(cfg) {
     },
 
     giveBack,
-
-    /** Whether an export's size or detail takes credits, or comes with what they have. */
-    async takesCredits(user, projectId, input) {
-      return (await extrasDue(user, cleanProject(projectId), input)).length > 0;
-    },
 
     /**
      * Runs a paid job once per `ref`. Asked for again (a retry, a lost answer, two taps), it hands back
@@ -452,16 +501,7 @@ export function createAccounts(cfg) {
       return !!(await q(`SELECT 1 FROM ledger WHERE ref = $1`, [ref]))[0];
     },
 
-    /** Adds credits once per `ref`. Returns the new balance, or undefined if that ref was already granted. */
-    async grant(userId, ref, credits, reason) {
-      const rows = await q(
-        `WITH ins AS (
-           INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, $3, $4) ON CONFLICT (ref) DO NOTHING RETURNING delta)
-         UPDATE users SET credits = credits + (SELECT delta FROM ins) WHERE id = $2 AND EXISTS (SELECT 1 FROM ins) RETURNING credits`,
-        [ref, userId, credits, reason],
-      );
-      return rows[0] ? num(rows[0].credits) : undefined;
-    },
+    grant,
 
     /**
      * Charges a video once: `video:<project>` for a switched one, `real:<project>` for one shot where
@@ -523,15 +563,10 @@ export function createAccounts(cfg) {
       return !!rows[0];
     },
 
-    /** The refs a still-running paid job holds, to give back if it fails. */
-    async holdFor(ref, userId) {
-      const rows = await q(`SELECT meta FROM usage WHERE ref = $1 AND user_id = $2`, [ref, userId]);
-      try {
-        const refs = JSON.parse(rows[0]?.meta ?? '[]');
-        return Array.isArray(refs) ? refs.filter((r) => typeof r === 'string') : [];
-      } catch {
-        return [];
-      }
+    /** Which file a running upscale is, and whose: what's needed when it fails, stops or comes back. */
+    async upscaleJob(jobId, userId) {
+      const rows = await q(`SELECT project, meta FROM usage WHERE ref = $1 AND user_id = $2`, [`hold:${jobId}`.slice(0, 300), userId]);
+      return rows[0] ? { project: rows[0].project, key: rows[0].meta } : undefined;
     },
 
     /**
@@ -621,9 +656,10 @@ export function createAccounts(cfg) {
      */
     async quote(user, projectId, input = {}) {
       const project = cleanProject(projectId);
-      const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND ref LIKE $2`, [user.id, `%:${user.id}:${project}%`]);
       // What the video itself has cost (sizes and detail are extras, paid on their own).
-      const videoRefs = rows.filter((r) => /^(real|video|upgrade|switchmin):/.test(r.ref));
+      const own = ['real', 'video', 'upgrade', 'switchmin'].map((kind) => `${kind}:${user.id}:${project}`);
+      const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [user.id, own, `${own[3]}:`]);
+      const videoRefs = rows;
       const paid = Math.max(0, -videoRefs.reduce((sum, r) => sum + num(r.delta), 0));
       const kind = rows.some((r) => r.ref.startsWith('video:') || r.ref.startsWith('upgrade:')) ? 'video' : rows.some((r) => r.ref.startsWith('real:')) ? 'real' : null;
       const real = input.real === true;
@@ -638,38 +674,64 @@ export function createAccounts(cfg) {
       else if (!kind) due = switchCredits(planned);
       else if (kind === 'real') due = Math.max(0, VIDEO_CREDITS - paid) + Math.max(0, switchCredits(planned) - 1);
       else due = Math.max(0, switchCredits(planned) - 1 - minutesPaid);
-      // What the size and detail picked add, by the same list the charge goes by.
-      const extras = Number(input.factor) >= 1 ? (await extrasDue(user, project, input)).length : 0;
+      // What a bigger size and max detail would add for this much finished video, by the same count the
+      // charge goes by. Both come back whichever is picked, so every choice can say its price.
+      const more = Math.max(0, Math.min(MAX_FINISHED_SECONDS * 4, Number(input.finished) || 60));
+      const count = await sizeCount(user.id, project);
+      const size = more <= (await planSeconds(user)) ? 0 : count.size.due(more);
+      const detail = count.detail.due(more);
+      const extras = Number(input.factor) > 1 ? size + (input.look === 'detail' ? detail : 0) : 0;
       // The free one is still the free one after its first paid step, so it keeps saying so.
       const free = real && (kind ? kind === 'real' && paid === 0 : freeLeft);
-      return { kind, free, paid, due, extras, switchedSeconds: used, credits: num(user.credits) };
+      return { kind, free, paid, due, extras, size, detail, switchedSeconds: used, credits: num(user.credits) };
     },
 
     /**
-     * The extras on an export that finishes on this server: 1 credit the first time a video goes to
-     * each bigger size (none on Premium), and 1 for max detail on every export that asks for it.
-     * Both or neither: the balance is checked for everything first. Returns the refs it charged, so
-     * a failed upscale can hand exactly those back.
+     * One file is about to go to 1440p or 4K: counts its finished seconds and takes the credits they
+     * need, all or none. The seconds go in before the sum is done, so two files at once can't both be
+     * the last to fit. `key` is the job's name: the same one again counts nothing more.
+     * Returns how many credits it took, so the caller knows if it's paid for or on the house.
      */
-    async chargeUpscale(user, projectId, input) {
+    async countUpscale(user, projectId, { key, seconds, detail = false, usd = 0 }) {
       const project = cleanProject(projectId);
-      const missing = await extrasDue(user, project, input);
-      const me = missing.length ? await userBy('id', user.id) : user;
-      if (missing.length && num(me?.credits) < missing.length) throw new ProviderError('You’re out of credits. Get more to finish this.', 402, 'NO_CREDITS');
-      for (const r of missing) await spend(user.id, r, 1, r.split(':')[0]);
-      return { refs: missing };
+      const secs = Math.max(5, Math.min(MAX_FINISHED_SECONDS, Number(seconds) || 0));
+      const ref = `upscale:${user.id}:${project}:${key}`;
+      const onPlan = (await planSeconds(user)) >= secs;
+      const fresh = await this.meter({ ref, userId: user.id, project, provider: 'upscale', units: secs, usd, meta: onPlan ? 'plan' : undefined });
+      if (!fresh) return;
+      if (detail) await this.meter({ ref: `${ref}:detail`, userId: user.id, project, provider: 'detail', units: secs });
+      const count = await sizeCount(user.id, project);
+      const wants = [count.size, count.detail].flatMap((part) => Array.from({ length: part.due() }, (_, i) => `${part.prefix}m${part.all.length + i + 1}`));
+      const took = [];
+      try {
+        // The balance first, then what's been taken since: another file in the same export may have just paid.
+        const balance = wants.length ? num((await userBy('id', user.id))?.credits) : 0;
+        const had = wants.length ? await q(`SELECT ref FROM ledger WHERE ref = ANY($1::text[])`, [wants]) : [];
+        if (balance < wants.length - had.length) throw new ProviderError('You’re out of credits. Get more to finish this.', 402, 'NO_CREDITS');
+        for (const r of wants) if ((await spend(user.id, r, 1, r.split(':')[0])).charged) took.push(r);
+      } catch (err) {
+        await q(`DELETE FROM usage WHERE ref = ANY($1::text[])`, [[ref, `${ref}:detail`]]);
+        await release(user.id, took, 'not enough for all of it');
+        throw err;
+      }
     },
 
-    /** Gives back credits a failed step took, once each. */
-    async release(userId, refs, reason = 'refund') {
-      let total = 0;
-      for (const r of refs ?? []) {
-        const rows = await q(`SELECT delta FROM ledger WHERE ref = $1 AND user_id = $2`, [r, userId]);
-        const took = -num(rows[0]?.delta);
-        if (took > 0 && (await this.grant(userId, `refund:${r}`, took, reason)) !== undefined) total += took;
-      }
-      return total;
+    /** That file never got made: its seconds come off, and so does any credit nothing else is using. */
+    async uncountUpscale(userId, projectId, key) {
+      const project = cleanProject(projectId);
+      const ref = `upscale:${userId}:${project}:${key}`;
+      const gone = await q(`DELETE FROM usage WHERE ref = ANY($1::text[]) AND user_id = $2 RETURNING ref`, [[ref, `${ref}:detail`], userId]);
+      return gone.length ? giveBackSpare(userId, project, 'upscale not made') : 0;
     },
+
+    /** The finished file runs longer than what was counted: the count goes up to it, never down. */
+    async stretchUpscale(userId, projectId, key, seconds) {
+      const ref = `upscale:${userId}:${cleanProject(projectId)}:${key}`;
+      const secs = Math.min(24 * 3600, Number(seconds) || 0);
+      await q(`UPDATE usage SET units = $2, usd = CASE WHEN units > 0 THEN usd * $2 / units ELSE usd END WHERE ref = ANY($1::text[]) AND user_id = $3 AND units < $2`, [[ref, `${ref}:detail`], Math.round(secs), userId]);
+    },
+
+    release,
 
     /** Whether this artist has paid for anything yet: the light AI steps (song read, director) need that much. */
     async hasPaid(user) {
