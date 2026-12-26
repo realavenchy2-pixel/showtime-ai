@@ -35,7 +35,6 @@ export default function PaidScreen() {
   const check = useCallback(async () => {
     if (!id) return;
     const mine = (run.current += 1);
-    setWhere('checking');
     let last: Where = 'lost';
     for (let n = 0; n < TRIES; n++) {
       if (n) await new Promise((r) => setTimeout(r, EVERY_MS));
@@ -96,7 +95,13 @@ export default function PaidScreen() {
       ) : where === 'out' ? (
         <Button label="Sign in" onPress={() => router.replace(`/signin?next=${encodeURIComponent(self)}` as never)} />
       ) : stuck ? (
-        <Button label="Check again" onPress={() => void check()} />
+        <Button
+          label="Check again"
+          onPress={() => {
+            setWhere('checking');
+            void check();
+          }}
+        />
       ) : null}
       {where === 'ready' ? null : <Button label={way.back ? 'Back to your video' : 'Back to Showtime'} variant="quiet" onPress={on} />}
     </Screen>

@@ -12,8 +12,6 @@ import {
 } from './samples';
 import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
 import { videoCredits } from './pricing';
-
-export { formatCredits } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
@@ -54,6 +52,8 @@ import type {
   Vibe,
   VideoLength,
 } from './types';
+
+export { formatCredits } from './pricing';
 
 export { buildShots } from './broll';
 

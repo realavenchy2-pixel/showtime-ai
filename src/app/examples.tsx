@@ -5,7 +5,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { CameraLookPicker } from '@/components/CameraLookPicker';
-import { Film } from '@/components/icons';
+import { Clapperboard, Film, Scissors, Share2, Video, type LucideIcon } from '@/components/icons';
 import { LoopVideo } from '@/components/LoopVideo';
 import { Press } from '@/components/Press';
 import { Header, Screen, SectionTitle } from '@/components/Screen';
@@ -19,39 +19,25 @@ import { FINISHED_SNIPPETS, SWITCH_EXAMPLES } from '@/lib/examples';
 import { useSwitchOpens } from '@/live/account';
 import { color, radius, space } from '@/theme/tokens';
 
+/** What works right now, for while the new places aren't open. */
+const TODAY: { icon: LucideIcon; title: string; line: string }[] = [
+  { icon: Video, title: 'Your own director, face to face', line: 'Plan it out loud. They see your room, call the shots and watch every take.' },
+  { icon: Clapperboard, title: 'A shoot that runs itself', line: 'Scene by scene, with where to stand, where the phone goes and your song playing.' },
+  { icon: Scissors, title: 'Cut on the beat', line: 'Your best takes, effects, words on screen and cutaways made from your lyrics.' },
+  { icon: Share2, title: 'Ready to post', line: 'Saved for TikTok, Reels and YouTube. Change anything after, free.' },
+];
+
 /** See it before you pay: real snippets, real before-and-afters, the camera looks and a demo project. */
 export default function ExamplesScreen() {
   const [look, setLook] = useState<CameraLookId>('fx3');
   const markWelcomed = useApp((s) => s.markWelcomed);
   const opens = useSwitchOpens();
-  return (
-    <Screen
-      header={<Header title="What it can do" fallback="/welcome" />}
-      footer={
-        <Button
-          label="Get started"
-          onPress={() => {
-            markWelcomed();
-            // Straight to making the first video: the price shows when there's something to pay for.
-            router.replace('/');
-            router.push('/new');
-          }}
-        />
-      }>
+  const places = (
+    <>
       <View style={styles.block}>
-        <T v="title">See it before you pay</T>
-        <T v="body" c="smoke">
-          Every example here is real: one phone video shot in a bedroom, switched by Showtime.
-        </T>
-        {opens ? (
-          <View style={styles.note}>
-            <T v="caption">{`Putting you somewhere new opens in ${opens}. Your director, the shoot, the cut, cutaways, effects and export all work today, and your first video is free.`}</T>
-          </View>
-        ) : null}
-      </View>
-
-      <View style={styles.block}>
-        <SectionTitle detail="Snippets from finished Showtime videos.">Finished videos</SectionTitle>
+        <SectionTitle detail={opens ? 'Shot in a bedroom on a phone, then put somewhere new. These are real, and this part opens for everyone then.' : 'Snippets from finished Showtime videos.'}>
+          {opens ? `Coming in ${opens}: new places` : 'Finished videos'}
+        </SectionTitle>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           {FINISHED_SNIPPETS.map((s) => (
             <View key={s.id} style={styles.snippet}>
@@ -82,6 +68,50 @@ export default function ExamplesScreen() {
           </View>
         </View>
       ))}
+    </>
+  );
+  return (
+    <Screen
+      header={<Header title="What it can do" fallback="/welcome" />}
+      footer={
+        <Button
+          label="Get started"
+          onPress={() => {
+            markWelcomed();
+            // Straight to making the first video: the price shows when there's something to pay for.
+            router.replace('/');
+            router.push('/new');
+          }}
+        />
+      }>
+      <View style={styles.block}>
+        <T v="title">{opens ? 'What you can make today' : 'See it before you pay'}</T>
+        <T v="body" c="smoke">
+          {opens
+            ? 'A real music video, shot where you are with your phone. Your first one is free.'
+            : 'Every example here is real: one phone video shot in a bedroom, switched by Showtime.'}
+        </T>
+      </View>
+
+      {opens ? (
+        <View style={styles.today}>
+          {TODAY.map(({ icon: Icon, title, line }) => (
+            <View key={title} style={styles.todayRow}>
+              <View style={styles.todayIcon}>
+                <Icon size={18} color={color.chalk} />
+              </View>
+              <View style={styles.flex}>
+                <T v="callout">{title}</T>
+                <T v="caption" c="smoke">
+                  {line}
+                </T>
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+        places
+      )}
 
       <View style={styles.block}>
         <SectionTitle detail="Each one is modeled on a real cinema camera. Tap through them on a raw frame.">Pick a camera</SectionTitle>
@@ -97,6 +127,9 @@ export default function ExamplesScreen() {
           </T>
         </View>
       </Press>
+
+      {/* What isn't here yet goes under what is, with its date. */}
+      {opens ? places : null}
 
       <View style={styles.note}>
         <T v="caption">Every video shows its full price before anything renders.</T>
@@ -115,5 +148,8 @@ const styles = StyleSheet.create({
   ref: { width: 96, height: 54, borderRadius: radius.s },
   wipe: { width: '60%', alignSelf: 'center', aspectRatio: 9 / 16, borderRadius: radius.l, overflow: 'hidden' },
   demo: { flexDirection: 'row', alignItems: 'center', gap: space.m, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  today: { gap: space.l, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  todayRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.m },
+  todayIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat },
   note: { padding: space.m, borderRadius: radius.m, backgroundColor: color.flat },
 });

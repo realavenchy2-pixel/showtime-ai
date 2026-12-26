@@ -16,7 +16,7 @@ import { T } from '@/components/T';
 import { useApp } from '@/engine/store';
 import { HERO_WIPE, HERO_WIPE_WIDE, SWITCH_EXAMPLES } from '@/lib/examples';
 import { firstName } from '@/lib/names';
-import { useAccount } from '@/live/account';
+import { useAccount, useSwitchOpens } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import type { CastMember } from '@/live/client';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -102,7 +102,7 @@ function MeetDirector({ director }: { director: CastMember }) {
             }}
           />
         ) : null}
-        <Button label="Make my first video" variant={can ? 'secondary' : 'primary'} onPress={start} />
+        <Button label="Start with my song" variant={can ? 'secondary' : 'primary'} onPress={start} />
         <T v="caption" c="ash" style={styles.center}>
           Your first video is free when you shoot it where you are.
         </T>
@@ -120,6 +120,7 @@ function MeetDirector({ director }: { director: CastMember }) {
 /** A real before and after, playing, then straight into making the first video. */
 function BeforeAfter() {
   const insets = useSafeAreaInsets();
+  const opens = useSwitchOpens();
   const start = useStart();
   // The preview link is for reviewers: no sign-in offered there.
   const preview = useApp((s) => s.preview);
@@ -146,9 +147,9 @@ function BeforeAfter() {
           Shot in a bedroom.
         </T>
         <T v="body" c="smoke" style={styles.center}>
-          Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.
+          {opens ? `Your phone, your song and an AI director who plans it, shoots it with you and cuts it. New places like this one open in ${opens}.` : 'Record yourself anywhere. Showtime switches the location, grades it like a cinema camera and cuts the video.'}
         </T>
-        <Button label="Make my first video" onPress={start} />
+        <Button label="Start with my song" onPress={start} />
         <T v="caption" c="ash" style={styles.center}>
           Your first edit is free when you keep your own background.
         </T>
