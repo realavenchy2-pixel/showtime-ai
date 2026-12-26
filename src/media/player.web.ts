@@ -113,8 +113,10 @@ export class Player {
       this.stopAt = undefined;
       this.pause();
     }
-    if (playing || performance.now() < this.dirtyUntil) this.compositor.render(time, playing);
-    const ready = this.audio.readyState >= 2 && this.compositor.ready(time);
+    // Past the last frame there's nothing to draw, so it stops on the last one instead of going black.
+    const shown = Math.max(comp.startSec, Math.min(time, comp.durationSec - 0.06));
+    if (playing || performance.now() < this.dirtyUntil) this.compositor.render(shown, playing);
+    const ready = this.audio.readyState >= 2 && this.compositor.ready(shown);
     if (playing !== this.state.playing || ready !== this.state.ready || Math.abs(time - this.state.time) > 0.05) {
       const force = playing !== this.state.playing || ready !== this.state.ready;
       this.state = { ...this.state, time, playing, ready };
