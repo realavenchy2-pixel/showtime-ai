@@ -3,6 +3,7 @@ import { AnamEvent, createClient, MessageRole, type AnamClient, type Message as 
 import { applyCallTurn, replyLocally } from '@/engine/agent';
 import { addUserMessage } from '@/engine/actions';
 import { callOpener } from '@/engine/director';
+import { droppedCalls, keepRollCall } from '@/engine/behind';
 import { friendFilms } from '@/engine/crew';
 import { onSet, quietLimits, verdictStands } from '@/engine/onSet';
 import { writePlan } from '@/engine/planTalk';
@@ -12,6 +13,7 @@ import { recentChat } from '@/engine/summary';
 import { plainWords } from '@/engine/whitelabel';
 import { audioContext, primeElement } from '@/media/audio.web';
 import { CallTape } from '@/media/callTape.web';
+import { removeMedia, saveMedia } from '@/media/library';
 import { readyTakePlayer } from '@/media/takeAudio.web';
 
 import { CaptionClock, stripCues } from './captions';
@@ -86,6 +88,9 @@ const VOICE_LEVEL = 0.012;
 const HANG_MS = 450;
 /** Everything's in place and the face still isn't here: past this, it isn't coming. */
 const GET_ON_MS = 25_000;
+/** How much of the call before a roll is kept with the video, and how recent the director's last word has to be. */
+const ROLL_CALL_SEC = 6;
+const JUST_SAID_MS = 15_000;
 /** Where the talk left off is remembered this long after a call. */
 const MEMORY_MS = 45 * 60 * 1000;
 
@@ -1061,6 +1066,11 @@ async function roll(mine: number, sound: MediaStream): Promise<void> {
     sound: [sound, new MediaStream([mic])],
     name: useCall.getState().name ?? 'Your director',
     caption: () => useCall.getState().caption,
+    onStop: () => {
+      if (mine !== run) return;
+      tape = undefined;
+      useCall.setState({ canClip: false });
+    },
   });
   tape = next;
   const ok = await next.start().catch(() => false);
@@ -1140,6 +1150,32 @@ export function holdToTalk(down: boolean): void {
 }
 
 /**
+ * The camera's about to roll: the last few seconds, up to the director's last word, stay with the video on
+ * this device. It's the first half of "How we shot it" (behind.ts). Nobody said anything lately, there's
+ * nothing to keep.
+ */
+function keepTheCall(): void {
+  const p = project();
+  const now = p && onSet(p);
+  const quiet = Date.now() - lastLoud;
+  if (!tape || !p || !now || now.step === 'wrap' || quiet > JUST_SAID_MS) return;
+  const { scene } = now;
+  const name = useCall.getState().name ?? 'Your director';
+  void tape
+    .keep({ until: performance.now() - quiet + 300, seconds: ROLL_CALL_SEC })
+    .then(async (clip) => {
+      if (!clip || clip.seconds < 3) return;
+      const { blob, seconds } = await clip.render(ROLL_CALL_SEC);
+      const mediaId = await saveMedia(blob, 'call');
+      const before = useApp.getState().projects[p.id];
+      useApp.getState().apply(p.id, (x) => keepRollCall(x, { mediaId, scene, seconds: Math.round(seconds * 100) / 100, at: Date.now(), name }));
+      for (const id of droppedCalls(before, useApp.getState().projects[p.id])) void removeMedia(id);
+    })
+    // The take matters, this is extra.
+    .catch(() => undefined);
+}
+
+/**
  * The recorder is opening: it needs the camera and mic to itself, and the song plays, so the call
  * steps aside. What the director thinks of the take is said when it comes back.
  */
@@ -1148,6 +1184,7 @@ export function pauseCall(): void {
   if (s.status !== 'live' && s.status !== 'connecting') return;
   const back = { projectId: s.projectId, castId: s.castId, view: s.view, camera: s.camera, facing: s.facing, ...manner(s) };
   const since = newsSince;
+  if (s.status === 'live') keepTheCall();
   teardown();
   newsSince = since;
   resumeTo = back;

@@ -20,8 +20,8 @@ export interface CallClip {
   seconds: number;
   /** A frame from it. */
   thumb?: string;
-  /** Writes the last `seconds` as a video file. */
-  render: (seconds: number) => Promise<{ blob: Blob; extension: 'mp4' | 'webm' }>;
+  /** Writes the last `seconds` as a video file. It opens on a whole picture, so it can run a little longer than asked. */
+  render: (seconds: number) => Promise<{ blob: Blob; extension: 'mp4' | 'webm'; seconds: number }>;
 }
 
 export interface CallState {

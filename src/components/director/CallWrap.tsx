@@ -108,7 +108,7 @@ export function CallWrap() {
   );
 }
 
-const LENGTHS = [15, 30, 60, 90];
+const LENGTHS = [15, 30, 60];
 
 /** One kept moment: how much of it, a look at it, and out to wherever it's posted. */
 function Clip({ clip, name }: { clip: CallClip; name: string }) {
@@ -125,7 +125,7 @@ function Clip({ clip, name }: { clip: CallClip; name: string }) {
         if (!live) return;
         url = URL.createObjectURL(out.blob);
         setFailed(false);
-        setMade({ seconds, url, ...out });
+        setMade({ ...out, seconds, url });
       },
       () => live && setFailed(true),
     );

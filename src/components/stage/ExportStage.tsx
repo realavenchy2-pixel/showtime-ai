@@ -25,6 +25,7 @@ import { PlayerView } from '../player/PlayerView';
 import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
+import { HowWeShotIt } from './HowWeShotIt';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
 import { latestTitle, TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
 
@@ -137,6 +138,7 @@ export function ExportStage({ project }: { project: Project }) {
               <VersionFiles project={project} version={latest} />
             </View>
           ) : null}
+          <HowWeShotIt project={project} />
           {project.isSample ? null : <TouchUpCard project={project} />}
           <VersionsList project={project} skipLatest={!!latest} />
         </>

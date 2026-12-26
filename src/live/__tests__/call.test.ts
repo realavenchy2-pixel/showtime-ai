@@ -24,6 +24,10 @@ const { rig, Events } = vi.hoisted(() => ({
   rig: {
     anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number; lines: number; stops: number; sent: string[] },
     turns: [] as { kind: string; text?: string }[],
+    /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
+    taped: false,
+    kept: [] as unknown[],
+    removed: [] as string[],
     /** What the director answers, by kind of turn. */
     answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; commands?: unknown[] },
   },
@@ -87,13 +91,23 @@ vi.mock('@/media/audio.web', () => ({
   // Not running, so talking goes by the words the service says it's saying.
   audioContext: () => ({ state: 'suspended', resume: async () => {}, createMediaStreamDestination: () => ({ stream: new MediaStream([track('audio')] as never) }), createMediaStreamSource: () => ({ connect() {}, disconnect() {} }), createAnalyser: () => ({ getFloatTimeDomainData() {} }) }),
 }));
-vi.mock('@/media/callTape.web', () => ({ CallTape: class { seconds = 0; start = async () => false; stop() {} } }));
+vi.mock('@/media/callTape.web', () => ({
+  CallTape: class {
+    seconds = 0;
+    start = async () => rig.taped;
+    keep = async (only: unknown) => (rig.kept.push(only), { seconds: 6, render: async () => ({ blob: new Blob(['x']), extension: 'mp4', seconds: 7.25 }) });
+    stop() {}
+  },
+}));
+let files = 0;
+vi.mock('@/media/library', () => ({ saveMedia: async () => `call-${++files}`, removeMedia: async (id: string) => void rig.removed.push(id) }));
 vi.mock('@/media/takeAudio.web', () => ({ readyTakePlayer: () => {} }));
 
 const { endCall, holdToTalk, pauseCall, resumeCall, setMuted, setTyping, startCall, say, stillTyping, useCall } = callModule;
 
 const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, onended: null, stop: vi.fn() });
 let blocked = false;
+let videoWidth = 0;
 let allow: () => Promise<unknown>;
 let taps: (() => void)[] = [];
 let done: [SetCall, string][] = [];
@@ -151,7 +165,9 @@ beforeEach(() => {
   class El {
     style = {};
     srcObject: unknown = null;
-    videoWidth = 0;
+    get videoWidth() {
+      return videoWidth;
+    }
     setAttribute() {}
     play = async () => {
       if (blocked) throw Object.assign(new Error('blocked'), { name: 'NotAllowedError' });
@@ -159,6 +175,8 @@ beforeEach(() => {
   }
   taps = [];
   blocked = false;
+  videoWidth = 0;
+  Object.assign(rig, { taped: false, kept: [], removed: [] });
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
@@ -393,6 +411,47 @@ describe('across a take', () => {
     emit('SESSION_READY');
     await wait(300);
   };
+
+  it('the last words before the roll stay with the video, one call a scene', async () => {
+    rig.taped = true;
+    const p = onTheMark();
+    /** Their face is up and there's a sound to tape. */
+    const face = async () => {
+      emit('AUDIO_STREAM_STARTED', new MediaStream());
+      emit('SESSION_READY');
+      await wait(400);
+    };
+    videoWidth = 720;
+    await startCallNow({ projectId: p.id });
+    await face();
+    await voice(900);
+    await wait(500);
+    pauseCall();
+    await wait(50);
+    expect(rig.kept).toHaveLength(1);
+    expect(rig.kept[0]).toMatchObject({ seconds: 6 });
+    // As long as the file really runs, so the cut lands after their last word.
+    expect(project(p.id).rollCalls).toMatchObject([{ scene: 0, seconds: 7.25, name: 'Nova' }]);
+    const first = project(p.id).rollCalls![0].mediaId;
+    // The same scene again: the newer one takes its place.
+    resumeCall();
+    await wait(50);
+    await face();
+    await voice(600);
+    pauseCall();
+    await wait(50);
+    expect(project(p.id).rollCalls).toHaveLength(1);
+    expect(project(p.id).rollCalls![0].mediaId).not.toBe(first);
+    expect(rig.removed).toEqual([first]);
+    // Nobody said a word before this one.
+    resumeCall();
+    await wait(50);
+    await face();
+    await wait(20_000);
+    pauseCall();
+    await wait(50);
+    expect(rig.kept).toHaveLength(2);
+  });
 
   it('stays muted, from before a word can reach the call', async () => {
     await onTheLine(onTheMark().id);

@@ -325,6 +325,17 @@ export interface Version {
   recipe: VersionRecipe;
 }
 
+/** The last few seconds of the call before a take rolled: the director calling it. On the device, with the video. */
+export interface RollCall {
+  mediaId: string;
+  /** The scene it was for, from 0. */
+  scene: number;
+  seconds: number;
+  at: number;
+  /** Who called it. */
+  name: string;
+}
+
 export interface VersionRecipe {
   range: { start: number; end: number };
   takeIds: string[];
@@ -662,6 +673,8 @@ export interface Project {
   length?: VideoLength;
   takePlan: PlannedTake[];
   takes: Take[];
+  /** What the director said right before each scene rolled, for "How we shot it" (behind.ts). */
+  rollCalls?: RollCall[];
   clips: Clip[];
   shootLocked: boolean;
   cut: { segments: CutSegment[]; locked: boolean; seed: number };

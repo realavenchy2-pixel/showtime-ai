@@ -33,23 +33,43 @@ async function codecsFor(width: number, height: number): Promise<{ sound: AudioC
   return sound ? { sound } : undefined;
 }
 
+/** Something that plays before the video starts: a clip, with its own sound. */
+export interface Opener {
+  blob: Blob;
+  seconds: number;
+}
+
 /** The song from where the video starts to where it ends, with the cutaways' sound under it. */
-async function mix(comp: Composition, songUrl: string): Promise<AudioBuffer> {
+async function mix(comp: Composition, songUrl: string, opener?: Opener): Promise<AudioBuffer> {
   const seconds = comp.durationSec - comp.startSec;
-  const ac = new OfflineAudioContext(2, Math.max(1, Math.round(seconds * SAMPLE_RATE)), SAMPLE_RATE);
+  const from = opener?.seconds ?? 0;
+  const ac = new OfflineAudioContext(2, Math.max(1, Math.round((from + seconds) * SAMPLE_RATE)), SAMPLE_RATE);
+  if (opener) {
+    try {
+      const voice = ac.createBufferSource();
+      voice.buffer = await ac.decodeAudioData(await opener.blob.arrayBuffer());
+      const out = ac.createGain();
+      out.gain.setValueAtTime(1, Math.max(0, from - 0.06));
+      out.gain.linearRampToValueAtTime(0, from);
+      voice.connect(out).connect(ac.destination);
+      voice.start(0, 0, from);
+    } catch {
+      // Nobody was heard on it: it opens quiet.
+    }
+  }
   const song = ac.createBufferSource();
   song.buffer = await decodeSong(ac, songUrl);
   const level = ac.createGain();
   if (comp.startSec > 0.01) {
-    level.gain.setValueAtTime(0, 0);
-    level.gain.linearRampToValueAtTime(1, FADE_IN);
+    level.gain.setValueAtTime(0, from);
+    level.gain.linearRampToValueAtTime(1, from + FADE_IN);
   }
   if (comp.durationSec < song.buffer.duration - 0.05) {
-    level.gain.setValueAtTime(1, Math.max(FADE_IN, seconds - FADE_OUT));
-    level.gain.linearRampToValueAtTime(0, seconds);
+    level.gain.setValueAtTime(1, from + Math.max(FADE_IN, seconds - FADE_OUT));
+    level.gain.linearRampToValueAtTime(0, from + seconds);
   }
   song.connect(level).connect(ac.destination);
-  song.start(0, comp.startSec, seconds);
+  song.start(from, comp.startSec, seconds);
   const under = ac.createGain();
   under.gain.value = SFX_GAIN;
   under.connect(ac.destination);
@@ -60,7 +80,7 @@ async function mix(comp: Composition, songUrl: string): Promise<AudioBuffer> {
       const node = ac.createBufferSource();
       node.buffer = await ac.decodeAudioData(await blob.arrayBuffer());
       node.connect(under);
-      node.start(Math.max(0, cue.at - comp.startSec), 0, cue.dur);
+      node.start(from + Math.max(0, cue.at - comp.startSec), 0, cue.dur);
     } catch {
       // That cutaway plays with the song alone.
     }
@@ -75,14 +95,14 @@ class Reel {
   private first = 0;
 
   constructor(
-    private readonly src: CompSource,
+    private readonly src: Pick<CompSource, 'mediaId' | 'url'> & { blob?: Blob },
     private readonly frame: { width: number; height: number },
   ) {}
 
   private async open(): Promise<CanvasSink> {
     if (this.sink) return this.sink;
     const { ALL_FORMATS, BlobSource, CanvasSink: Sink, Input: Reader } = await import('mediabunny');
-    const kept = this.src.mediaId ? await mediaBlob(this.src.mediaId) : undefined;
+    const kept = this.src.blob ?? (this.src.mediaId ? await mediaBlob(this.src.mediaId) : undefined);
     const blob = kept ?? (this.src.url ? await fetch(this.src.url).then((r) => (r.ok ? r.blob() : undefined)) : undefined);
     if (!blob) throw new Error('Some of the footage is missing on this device.');
     this.input = new Reader({ source: new BlobSource(blob), formats: ALL_FORMATS });
@@ -116,6 +136,13 @@ class Reel {
   }
 }
 
+/** Fills the page with a picture, cropped to its middle. */
+function cover(g: CanvasRenderingContext2D, image: HTMLCanvasElement | OffscreenCanvas, width: number, height: number): void {
+  const scale = Math.max(width / image.width, height / image.height);
+  const [w, h] = [image.width * scale, image.height * scale];
+  g.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+}
+
 /** Lets the page breathe without slowing down when the tab is in the background, the way timers do. */
 function breathe(): Promise<void> {
   return new Promise((resolve) => {
@@ -139,9 +166,16 @@ function within<T>(work: Promise<T>): Promise<T> {
   return Promise.race([work, stalled]).finally(() => clearTimeout(timer));
 }
 
+export interface FrameOptions extends ExportOptions {
+  fps: number;
+  opener?: Opener;
+  /** Draws on top of every frame of the video itself. */
+  stamp?: (g: CanvasRenderingContext2D, width: number, height: number) => void;
+}
+
 /** The finished video, or undefined when this browser can't write it this way. */
-export async function exportFrames(comp: Composition, songUrl: string, opts: ExportOptions & { fps: number }): Promise<ExportResult | undefined> {
-  const { fps } = opts;
+export async function exportFrames(comp: Composition, songUrl: string, opts: FrameOptions): Promise<ExportResult | undefined> {
+  const { fps, opener, stamp } = opts;
   const { width, height } = frameSize(comp.aspect, opts.size);
   const codecs = await codecsFor(width, height);
   if (!codecs) return undefined;
@@ -150,7 +184,7 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Exp
     if (opts.signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
   };
 
-  const sound = await mix(comp, songUrl);
+  const sound = await mix(comp, songUrl, opener);
   stopped();
 
   const canvas = document.createElement('canvas');
@@ -159,9 +193,14 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Exp
   // No players: the frames are handed over one by one.
   compositor.setComposition(comp, new Map());
 
+  // With something before the video or on top of it, every frame goes onto a page of its own first.
+  const page = opener || stamp ? document.createElement('canvas') : undefined;
+  if (page) Object.assign(page, { width, height });
+  const g = page?.getContext('2d', { alpha: false });
+
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
-  const picture = new CanvasSource(canvas, { codec: 'avc', bitrate: bitrateFor(width * height), keyFrameInterval: 2 });
+  const picture = new CanvasSource(page ?? canvas, { codec: 'avc', bitrate: bitrateFor(width * height), keyFrameInterval: 2 });
   const audio = new AudioBufferSource({ codec: codecs.sound, bitrate: 256_000 });
   output.addVideoTrack(picture, { frameRate: fps });
   output.addAudioTrack(audio);
@@ -171,6 +210,26 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Exp
   try {
     await output.start();
     const total = Math.max(1, Math.round((comp.durationSec - comp.startSec) * fps));
+    const before = opener ? Math.round(opener.seconds * fps) : 0;
+    const progress = (done: number) => opts.onProgress?.(done / (before + total));
+    if (opener && g) {
+      const reel = new Reel({ blob: opener.blob }, { width, height });
+      reels.set('opener', reel);
+      let i = 0;
+      const moments = reel.at(Array.from({ length: before }, (_, k) => k / fps));
+      for await (const shown of { [Symbol.asyncIterator]: () => ({ next: () => within(moments.next()) }) }) {
+        stopped();
+        // Nothing at this moment: the last frame stays up.
+        if (shown) cover(g, shown.canvas, width, height);
+        await within(picture.add(i / fps, 1 / fps));
+        i += 1;
+        if (i % 6 === 0) {
+          progress(i);
+          await breathe();
+        }
+      }
+      await moments.return(undefined);
+    }
     const timeOf = (i: number) => comp.startSec + i / fps;
     let on: CompSegment | undefined;
     for (let i = 0; i < total; i++) {
@@ -201,9 +260,13 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Exp
         shown = c ? { image: c, width: c.width, height: c.height } : null;
       }
       compositor.render(t, false, shown);
-      await within(picture.add(i / fps, 1 / fps));
+      if (g) {
+        g.drawImage(canvas, 0, 0);
+        stamp?.(g, width, height);
+      }
+      await within(picture.add((before + i) / fps, 1 / fps));
       if (i % 6 === 0) {
-        opts.onProgress?.(i / total);
+        progress(before + i);
         await breathe();
       }
     }
