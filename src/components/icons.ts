@@ -64,3 +64,5 @@ export { default as Minimize2 } from 'lucide-react-native/icons/minimize-2';
 export { default as Keyboard } from 'lucide-react-native/icons/keyboard';
 export { default as Pencil } from 'lucide-react-native/icons/pencil';
 export { default as Trash } from 'lucide-react-native/icons/trash';
+export { default as Brush } from 'lucide-react-native/icons/brush';
+export { default as Undo } from 'lucide-react-native/icons/undo-2';

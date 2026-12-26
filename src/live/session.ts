@@ -11,6 +11,7 @@ import {
   setVideoLength,
 } from "@/engine/actions";
 import { applyReply, replyLocally } from "@/engine/agent";
+import { relineAnime } from "@/engine/anime";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
 import {
   autoStills,
@@ -58,6 +59,7 @@ import {
 } from "./client";
 import { directorRef } from "./cast";
 import { projectForDirector } from "./prices";
+import { resumeAnime } from "./anime";
 import { pickUp, runSfx, type RunnerHost } from "./runner";
 import { plainWords } from "@/engine/whitelabel";
 
@@ -83,7 +85,7 @@ export const useServer = create<ServerState>(() => ({
   thinking: {},
 }));
 
-const host: RunnerHost = {
+export const host: RunnerHost = {
   project: (id) => useApp.getState().projects[id],
   apply: (id, fn) => useApp.getState().apply(id, fn),
 };
@@ -111,8 +113,8 @@ export function forProject(
   p: (Pick<Project, "id" | "backgrounds"> & Partial<Project>) | undefined,
 ): ServerConfig | undefined {
   if (!cfg || !p) return cfg;
-  const real = p.backgrounds === "real" || (!!p.song && !!p.looks && nothingToSwitch(p as Project));
-  return { ...cfg, project: p.id, real };
+  const real = !p.anime && (p.backgrounds === "real" || (!!p.song && !!p.looks && nothingToSwitch(p as Project)));
+  return { ...cfg, project: p.id, real, anime: !!p.anime };
 }
 
 /** Brings projects in line with the server: new work goes live, interrupted switches resume, live jobs get picked up. */
@@ -131,6 +133,7 @@ function reconcile(): void {
       app.apply(id, (x) => resumeSwitch(x));
     const now = useApp.getState().projects[id];
     if (now?.job?.external) pickUp(host, forProject(cfg, now), now);
+    if (cfg && now?.anime) resumeAnime(host, forProject(cfg, now)!, now);
   }
 }
 
@@ -521,10 +524,12 @@ export function readSong(projectId: string): void {
     const ext = /wav/.test(type) ? "wav" : /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : /flac/.test(type) ? "flac" : "mp3";
     const slot = await songUpload(cfg, { filename: `song.${ext}`, contentType: type });
     await putFile(cfg, slot.uploadUrl, blob, type);
-    const live = await readSongLive(cfg, { audioUrl: slot.fileUrl, mime: type });
+    // A snippet needs the words and the feel, not what other videos did.
+    const live = await readSongLive(cfg, { audioUrl: slot.fileUrl, mime: type, ...(project.anime ? { videos: false } : {}) });
     // Still the same song: the artist may have picked another one while it was being read.
     if (useApp.getState().projects[projectId]?.song?.audioId !== audioId) return;
-    apply(projectId, (p) => setLiveSongRead(p, live));
+    // The words are in: an anime snippet's shots get theirs.
+    apply(projectId, (p) => relineAnime(setLiveSongRead(p, live)));
   })().catch(() => {
     if (useApp.getState().projects[projectId]?.song?.audioId === audioId) apply(projectId, songReadFailed);
   });

@@ -202,9 +202,10 @@ const line = (text) => String(text ?? '').slice(0, MAX_LINE).replace(/<(?=[/!?a-
  * forced tool use (tool_choice "tool" or "any" is a 400), so the shape comes from output_config.
  * Thinking is adaptive and always on; `effort` sets how much. The system prompt is the same on every
  * call, so it is cached. Returns the parsed answer, or undefined when Claude declined, ran out of
- * room twice, or sent something that isn't the JSON asked for.
+ * room twice, or sent something that isn't the JSON asked for. `system`: the brief, when it isn't the
+ * video director's.
  */
-async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
+export async function callJson(cfg, { model, content, schema, maxTokens, effort, system = SYSTEM }) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
   const send = async (max) => {
     const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
@@ -213,7 +214,7 @@ async function callJson(cfg, { model, content, schema, maxTokens, effort }) {
       body: JSON.stringify({
         model,
         max_tokens: max,
-        system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+        system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
         messages: [{ role: 'user', content }],
         output_config: { format: { type: 'json_schema', schema }, ...(effort ? { effort } : {}) },
       }),

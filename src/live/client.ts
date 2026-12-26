@@ -18,6 +18,8 @@ export interface ServerConfig {
   project?: string;
   /** That video is shot where the artist is: half a credit, no switch. */
   real?: boolean;
+  /** It's an anime snippet: half a credit, nothing shot. */
+  anime?: boolean;
 }
 
 /** Who's asking, and for which video. */
@@ -26,6 +28,7 @@ export function authHeaders(cfg: ServerConfig): Record<string, string> {
     ...(cfg.key ? { 'x-showtime-key': cfg.key } : cfg.session ? { authorization: `Bearer ${cfg.session}` } : {}),
     ...(cfg.project ? { 'x-showtime-project': cfg.project } : {}),
     ...(cfg.real ? { 'x-showtime-real': '1' } : {}),
+    ...(cfg.anime ? { 'x-showtime-anime': '1' } : {}),
   };
 }
 
@@ -48,6 +51,8 @@ export interface ServerCaps {
   references: boolean;
   /** Topaz looks the server can upscale 1440p and 4K with. Missing on servers from before the upscale. */
   upscale?: UpscaleLook[];
+  /** Original anime drawn to a part of a song. Missing on older servers. */
+  anime?: boolean;
   /** The song read: listening, and finding and watching similar videos. Missing on older servers. */
   songRead?: { listen: boolean; videos: boolean } | null;
   locked: boolean;
@@ -215,7 +220,7 @@ export function startSwitch(
 
 /** What this video costs and what's paid, from the server's ledger: the one price to show. */
 export interface Quote {
-  kind: 'real' | 'video' | null;
+  kind: 'real' | 'video' | 'anime' | null;
   free: boolean;
   paid: number;
   due: number;
@@ -235,12 +240,12 @@ export interface Quote {
  * `factor` and `look`: the upscale this export would ask for, so its price comes back too. `finished`: the
  * seconds of video it makes, every shape counted.
  */
-export function quoteVideo(cfg: ServerConfig, input: { real: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook; finished?: number }): Promise<Quote> {
+export function quoteVideo(cfg: ServerConfig, input: { real: boolean; anime?: boolean; seconds: number; adding?: number; factor?: number; look?: UpscaleLook; finished?: number }): Promise<Quote> {
   return call(cfg, 'POST', '/v1/quote', input);
 }
 
 /** Charges a video made on the device as it exports, once: the free first one, or half a credit. */
-export function chargeVideoNow(cfg: ServerConfig): Promise<{ charged?: boolean; kind?: 'real' | 'video'; free?: boolean; owner?: boolean }> {
+export function chargeVideoNow(cfg: ServerConfig): Promise<{ charged?: boolean; kind?: 'real' | 'video' | 'anime'; free?: boolean; owner?: boolean }> {
   return call(cfg, 'POST', '/v1/videos/charge', {});
 }
 
@@ -260,6 +265,41 @@ export function brollStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
 /** The artist's frame put into a scene's background. Both are data URLs. */
 export function makeSwitchPreview(cfg: ServerConfig, input: { person: string; place: string; aspect: string }): Promise<{ dataUrl: string }> {
   return call(cfg, 'POST', '/v1/preview', input, 280000);
+}
+
+// ---------- Anime snippets ----------
+
+export interface AnimeBoard {
+  title: string;
+  hero: string;
+  world: string;
+  note: string;
+  shots: { beat: string; frame: string; motion: string; camera: string }[];
+  /** The photo couldn't be used, and what to send instead. The hero is a made-up one. */
+  photoProblem?: string;
+}
+
+/** The storyboard for one part of a song. `photo`: the artist, as a JPEG data URL, when the hero is them. */
+export function writeBoard(cfg: ServerConfig, input: Record<string, unknown> & { photo?: string }): Promise<AnimeBoard> {
+  return call(cfg, 'POST', '/v1/anime/board', input, 170000);
+}
+
+/** One shot of it, written again. */
+export function rewriteBoardShot(
+  cfg: ServerConfig,
+  input: Record<string, unknown> & { hero: string; world: string; board: AnimeBoard['shots']; change: { n: number; said?: string } },
+): Promise<{ shot: AnimeBoard['shots'][number]; note: string }> {
+  return call(cfg, 'POST', '/v1/anime/board', input, 120000);
+}
+
+/** The hero, or one shot's first frame with that hero in it. Every picture goes and comes as a data URL. */
+export function drawPicture(cfg: ServerConfig, input: Record<string, unknown> & { what: 'hero' | 'shot'; jobId: string; redo?: boolean }): Promise<{ dataUrl: string }> {
+  return call(cfg, 'POST', '/v1/anime/draw', input, 285000);
+}
+
+/** Brings one frame to life. `brollStatus` says where it stands. */
+export function startMotion(cfg: ServerConfig, input: { still: string; motion: string; camera: string; seconds: number; aspect: string; jobId: string; backup?: boolean }): Promise<RemoteJob> {
+  return call(cfg, 'POST', '/v1/anime/move', input, 120000);
 }
 
 /** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */
@@ -508,7 +548,8 @@ export interface LiveSongRead {
 }
 
 /** Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes. */
-export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string }): Promise<LiveSongRead> {
+/** `videos: false`: only listen, no looking for videos like it. */
+export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string; videos?: boolean }): Promise<LiveSongRead> {
   return call(cfg, 'POST', '/v1/song/read', input, 290000);
 }
 
@@ -539,6 +580,8 @@ export interface AccountOptions {
   payments: boolean;
   /** Whether scenes can be switched into new places yet, and when they can. Missing on older servers. */
   switch?: { on: boolean; when?: string };
+  /** Anime snippets can be made here. Missing on older servers. */
+  anime?: boolean;
 }
 
 export interface AccountUser {

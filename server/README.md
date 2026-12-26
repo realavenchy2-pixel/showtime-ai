@@ -18,19 +18,20 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `SHOWTIME_APP_KEY` | An access code you make up, for testers. Whoever types it under Account is never charged. | Yes |
 | `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
 | `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, the lineup artists pick from, and the faces and voices they make their own from. Brain stays Claude. | For the talking director |
-| `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes and 1440p/4K |
-| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, and Omni as the b-roll backup. | For backgrounds and previews |
-| `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst) and the backup for previews. | For backgrounds |
+| `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, anime shots coming to life, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes, anime and 1440p/4K |
+| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, anime drawings, and Omni as the b-roll backup. | For backgrounds, previews and anime |
+| `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst) and the backup for previews and anime drawings. | For backgrounds |
 | `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-6`. | Optional |
 | `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
 | `DIRECTOR_CAST` | Leave it out and the lineup is Showtime's own eight directors (`src/directors.mjs`), after any you built and named yourself on your Anam account. To change what one of ours wears, make an avatar on that account and name it after them (`Sol`, `Rafa`): the lineup picks it up within half an hour, with no deploy. To pick everyone by hand, a JSON list of persona ids (`["persona-uuid"]`) or of `{"name":"Dre","avatarId":"…","voiceId":"…"}`. Each of those can carry `personality` (`hype`, `blunt`, `funny`, `wild`, `cool`, `vision`, `coach` or `dayone`), or its own `brief` (how they talk) and `line` (the one under their face). | Optional |
 | `FACE_MINUTES`, `FACE_MINUTES_FREE` | Minutes a day an artist can be on a call: after paying (40) and before (8). The owner has no limit. | Optional |
 | `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full. 60 if you leave it out. A third of it is kept for artists who have paid. | Optional |
 | `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (25) and before (8). | Optional |
-| `SPEND_PROJECT_USD`, `SPEND_PROJECT_FREE_USD` | The same for one video: after paying (12) and before (6). Covers cutaways, their sound, changes and backgrounds. | Optional |
+| `SPEND_PROJECT_USD`, `SPEND_PROJECT_FREE_USD` | The same for one video: after paying (12) and before (6). Covers cutaways, their sound, changes, backgrounds and everything in an anime snippet. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
+| `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings an anime drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and what takes over when it can't (`meta/muse-video-2/image-to-video`). `kling/v4/flash/image-to-video` takes the same request for $0.094 a second. | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |
 | `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-6`. | Optional |
@@ -58,6 +59,16 @@ Stripe setup, once:
 ## Which SwitchX runs
 
 The server asks Beeble what the key can do. If the account has SwitchX 3.0 on the Product API, shots are up to 360 frames (15 seconds at 24 fps) with up to four reference images. If not, it uses the public SwitchX API: 240 frames (10 seconds) and one reference. The app cuts its shots to whichever limit the server reports.
+
+## Anime snippets
+
+On when `ANTHROPIC_API_KEY`, `FAL_KEY` and one of `GEMINI_API_KEY` or `OPENAI_API_KEY` are set (`anime` in the capabilities and in `/v1/account/options`).
+
+- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. An artist with no credits gets 8 a day.
+- `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). The first drawing of a video takes its half credit.
+- `POST /v1/anime/move` starts a drawing moving and answers with a job id, read at `GET /v1/broll/:id` like a cutaway.
+
+Each request carries a `jobId`. Asked for twice by the same name, it's done and paid for once. 15 seconds costs the studio about $4.50 and 30 about $7.50, so `SPEND_STUDIO_DAY_USD` (60) is around ten a day: raise it before you promote it.
 
 ## 1440p and 4K
 

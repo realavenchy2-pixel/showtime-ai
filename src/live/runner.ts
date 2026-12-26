@@ -19,14 +19,14 @@ export interface RunnerHost {
 
 /** Shots sent to the provider at once from this device. Uploads are the bottleneck, not the provider. */
 const SHOT_WORKERS = 3;
-const POLL_MS = 4000;
+export const POLL_MS = 4000;
 /** Frames kept free under the provider's cap, in case a phone's frame rate wobbles. */
 const FRAME_MARGIN = 2;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const words = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
+export const words = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong.');
 
-async function pool<T>(items: T[], size: number, work: (item: T) => Promise<void>): Promise<void> {
+export async function pool<T>(items: T[], size: number, work: (item: T) => Promise<void>): Promise<void> {
   const queue = [...items];
   await Promise.all(
     Array.from({ length: Math.min(size, queue.length) }, async () => {
@@ -36,7 +36,7 @@ async function pool<T>(items: T[], size: number, work: (item: T) => Promise<void
 }
 
 /** Asks for a job's status until it is ready or failed. A few dropped answers in a row are tolerated. */
-async function waitFor(read: () => Promise<RemoteJob>, alive: () => boolean, onProgress: (fraction: number) => void, pollMs: number): Promise<RemoteJob | undefined> {
+export async function waitFor(read: () => Promise<RemoteJob>, alive: () => boolean, onProgress: (fraction: number) => void, pollMs: number): Promise<RemoteJob | undefined> {
   let misses = 0;
   let guess = 0;
   while (alive()) {

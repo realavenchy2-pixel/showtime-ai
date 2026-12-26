@@ -14,6 +14,7 @@
 
 import { ProviderError } from './beeble.mjs';
 import { videoSeconds } from './duration.mjs';
+import { falError, falResult } from './falresult.mjs';
 
 const FAL_QUEUE = 'https://queue.fal.run/';
 
@@ -46,7 +47,7 @@ export function createUpscale(cfg) {
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => undefined);
-    if (!res.ok) throw new ProviderError(data?.detail?.[0]?.msg ?? data?.detail ?? data?.error ?? `fal answered ${res.status}`, res.status);
+    if (!res.ok) throw falError(data, res.status);
     return data;
   }
 
@@ -95,6 +96,17 @@ export function createUpscale(cfg) {
       return { uploadUrl: slot.upload_url, fileUrl: slot.file_url };
     },
 
+    /** Puts a picture the app sent into fal's storage, and hands back its address. */
+    async putPicture({ b64, mime }) {
+      need();
+      const name = `frame.${/jpeg/.test(mime) ? 'jpg' : /webp/.test(mime) ? 'webp' : 'png'}`;
+      const slot = await fal('POST', `${rest}/storage/upload/initiate?storage_type=fal-cdn-v3`, { content_type: mime, file_name: name });
+      if (!slot?.upload_url || !slot?.file_url) throw new ProviderError('fal did not hand out an upload slot.', 502);
+      const put = await doFetch(slot.upload_url, { method: 'PUT', headers: { 'content-type': mime }, body: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) });
+      if (!put.ok) throw new ProviderError(`The picture could not be stored (${put.status}).`, 502);
+      return slot.file_url;
+    },
+
     /**
      * Starts the upscale. `factor` is how many times bigger, 1 to 4 (a 1080p render to 4K is 2).
      * @param {{ videoUrl: string, factor: number, look?: 'clean' | 'detail' }} input
@@ -139,11 +151,7 @@ export function createUpscale(cfg) {
       const { statusUrl, responseUrl } = urls(id);
       const s = await fal('GET', statusUrl);
       const word = String(s?.status ?? '').toUpperCase();
-      if (word === 'COMPLETED') {
-        const out = await fal('GET', responseUrl);
-        const url = out?.video?.url;
-        return url ? { id, status: 'ready', url } : { id, status: 'failed', error: 'The upscale came back empty.' };
-      }
+      if (word === 'COMPLETED') return falResult({ id, status: s, ask: () => fal('GET', responseUrl), pick: (out) => out?.video?.url, empty: 'The upscale came back empty.', broke: 'The upscale failed.' });
       if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s?.error ?? 'The upscale failed.' };
       return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
     },

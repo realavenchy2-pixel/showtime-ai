@@ -18,9 +18,9 @@ export type QuickWhere = 'real' | 'new';
  * The part of the song a quick start uses: 30 seconds from where the artist said (`from`), or the
  * strongest 30, or all of a shorter song. What plays under the song is this same part, to the bar.
  */
-export function quickPart(song: Song, from?: number): { start: number; end: number } {
-  if (song.durationSec <= QUICK_SECONDS + 1) return { start: 0, end: song.durationSec };
-  return snippetRange(song, from ?? smartSnippetStart(song, QUICK_SECONDS), QUICK_SECONDS);
+export function quickPart(song: Song, from?: number, seconds = QUICK_SECONDS): { start: number; end: number } {
+  if (song.durationSec <= seconds + 1) return { start: 0, end: song.durationSec };
+  return snippetRange(song, from ?? smartSnippetStart(song, seconds), seconds);
 }
 
 /** What the director proposes before anything is made, for the card under the song. */

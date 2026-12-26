@@ -1,5 +1,6 @@
 import { coverage, videoLength, videoRange } from './actions';
 import { estimateBudget } from './agent';
+import { animeStep } from './anime';
 import { crewFor } from './crew';
 import { nextActions } from './director';
 import { formatSummary } from './formats';
@@ -14,6 +15,11 @@ import type { Project } from './types';
  * Kept small on purpose; it is sent with every chat message.
  */
 export function summarize(p: Project): Record<string, unknown> {
+  // Drawn, not shot: none of the stages, takes or scenes mean anything here.
+  if (p.anime) {
+    const { style, seconds, idea, title, world, shots } = p.anime;
+    return { title: p.title, kind: 'anime snippet: original drawn action, no camera, made on its own page', anime: { step: animeStep(p.anime), style, seconds, idea, title, world, shots: shots.map((s) => s.beat).filter(Boolean) }, song: p.song ? { title: p.song.title, bpm: p.song.bpm } : undefined };
+  }
   const stage = currentStage(p);
   const sections = p.song?.sections ?? [];
   const label = (id: string) => sections.find((s) => s.id === id)?.label ?? id;

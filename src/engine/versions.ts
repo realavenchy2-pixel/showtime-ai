@@ -40,6 +40,7 @@ export function recipeOf(p: Project): VersionRecipe {
     broll: p.broll.ideas.filter((i) => i.status === 'approved' && i.keep).map((i) => ({ id: i.id, shot: i.shot })),
     fx: JSON.stringify([p.fx.pack, p.fx.intensity, p.fx.effects, p.fx.copied ? 1 : 0, p.cameraLook ?? '']),
     cutSeed: p.cut.seed,
+    ...(p.anime ? { drawn: p.anime.shots.map((s) => s.clip?.mediaId ?? s.art?.mediaId ?? '') } : {}),
   };
 }
 
@@ -84,7 +85,11 @@ export function describeChanges(p: Project, before: Version | undefined, now: Ve
   if (removed.length === 1) out.push(`Took out b-roll: ${words(removed[0].shot, 6)}`);
   else if (removed.length > 1) out.push(`Took out ${removed.length} b-roll clips`);
 
-  if (now.fx !== prev.fx) {
+  const redrawn = (now.drawn ?? []).flatMap((id, i) => (prev.drawn && prev.drawn[i] !== id ? [i + 1] : []));
+  if (redrawn.length) out.push(redrawn.length === now.drawn!.length ? 'Drawn again' : `New ${redrawn.length === 1 ? 'shot' : 'shots'} ${list(redrawn.map(String))}`);
+
+  if (now.fx !== prev.fx && p.anime) out.push(p.fx.effects.kineticLyrics ? 'Words on screen' : 'No words on screen');
+  else if (now.fx !== prev.fx) {
     const pack = FX_PACKS.find((x) => x.id === p.fx.pack)?.title;
     out.push(p.fx.pack === 'copied' ? 'Effects copied from your video' : pack ? `New effects: ${pack}, ${p.fx.intensity}` : 'New effects');
   }
@@ -102,9 +107,12 @@ export function recordVersion(p: Project, now = Date.now()): Project {
   const before = latestVersion(p);
   const recipe = recipeOf(p);
   const range = p.range ?? { start: 0, end: p.song?.durationSec ?? 0 };
+  const n = (before?.n ?? 0) + 1;
   const version: Version = {
     id: uid(),
-    n: (before?.n ?? 0) + 1,
+    n,
+    // An anime snippet came with a name of its own.
+    ...(p.anime?.title ? { title: n === 1 ? p.anime.title : `${p.anime.title} ${n}` } : {}),
     part: isFullSong(p) ? 'full' : 'snippet',
     range: { start: range.start, end: range.end },
     at: now,

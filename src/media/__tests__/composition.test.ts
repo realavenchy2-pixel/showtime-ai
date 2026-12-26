@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
+import { createProject } from '@/engine/actions';
+import { heroDrawn, setAnimeBoard, setAnimeLyrics, shotDrawn, shotMaking, shotMoved, startAnime } from '@/engine/anime';
+import { NEUTRAL_GRADE } from '@/engine/fx';
 import { setCameraLook } from '@/engine/production';
 import { buildSampleProjects } from '@/engine/sampleProjects';
+import { DEMO_TRACKS, songFromDemo, withScenes } from '@/engine/samples';
 import type { Project } from '@/engine/types';
 
-import { samePicture } from '../composition';
+import { buildComposition, samePicture } from '../composition';
 
 describe('when the picture is drawn again', () => {
   const [mud, , windy] = buildSampleProjects();
@@ -21,5 +25,55 @@ describe('when the picture is drawn again', () => {
     expect(samePicture(mud, quiet)).toBe(true);
     expect(samePicture(mud, { ...mud, shots: mud.shots.map((s) => ({ ...s, progress: 0.5 })) })).toBe(true);
     expect(samePicture(mud, { ...mud, shots: mud.shots.map((s) => ({ ...s, renderUrl: 'https://files.test/shot.mp4' })) })).toBe(false);
+  });
+});
+
+describe('an anime snippet', () => {
+  const song = withScenes({ ...songFromDemo(DEMO_TRACKS[0]), analyzed: true });
+  const started = () => {
+    const p = startAnime(createProject({ song, formats: ['9:16'], path: 'vision' }), { seconds: 15 });
+    return setAnimeBoard(p, { title: 't', hero: 'h', world: 'w', note: '', shots: p.anime!.shots.map((_, i) => ({ beat: `Beat ${i + 1}`, frame: 'f', motion: 'm', camera: 'c' })) });
+  };
+
+  it('plays its clips, its drawings until they move, and says what is coming where there is neither', () => {
+    let p = started();
+    const [a, b] = p.anime!.shots;
+    p = shotDrawn(shotDrawn(p, a.id, { mediaId: 'art-a' }), b.id, { mediaId: 'art-b' });
+    p = shotMoved(p, a.id, { mediaId: 'clip-a', url: 'https://x/clip.mp4' });
+    const comp = buildComposition(p)!;
+    expect(comp.segments).toHaveLength(p.anime!.shots.length);
+    expect(comp.startSec).toBe(comp.segments[0].start);
+    expect(comp.durationSec).toBe(comp.segments.at(-1)!.end);
+    expect(comp.segments[0]).toMatchObject({ kind: 'take', source: { id: 'anime:clip-a', mediaAt: 0 } });
+    expect(comp.segments[0].push).toBeUndefined();
+    expect(comp.segments[1]).toMatchObject({ kind: 'take', source: { id: 'anime:art-b' }, push: expect.any(Number) });
+    expect(comp.segments[2]).toMatchObject({ kind: 'gap', tag: 'SHOT 3', caption: 'Beat 3' });
+    expect(comp.sources).toEqual([expect.objectContaining({ mediaId: 'clip-a' }), expect.objectContaining({ mediaId: 'art-b', still: true })]);
+    expect(comp.aspect).toBeCloseTo(9 / 16);
+  });
+
+  it('keeps the colors it was drawn in, moves on twos, and puts the words on', () => {
+    const comp = buildComposition(started())!;
+    expect(comp.grade).toEqual(NEUTRAL_GRADE);
+    expect(comp.look).toBeUndefined();
+    expect(comp.stepFps).toBe(12);
+    expect(comp.kineticLyrics).toBe(true);
+    expect(comp.cues.some((c) => c.fx === 'flash')).toBe(true);
+    expect(buildComposition(setAnimeLyrics(started(), false))!.kineticLyrics).toBe(false);
+  });
+
+  it('never opens on words from before the part', () => {
+    const p = startAnime(createProject({ song, formats: ['9:16'], path: 'vision' }), { seconds: 15, from: 21 });
+    const comp = buildComposition(p)!;
+    expect(comp.lyrics.length).toBeGreaterThan(1);
+    for (const l of comp.lyrics) for (const w of l.words) expect(w.t >= comp.startSec - 0.1 && w.t < comp.durationSec).toBe(true);
+  });
+
+  it('is only drawn again when a drawing or a clip lands', () => {
+    const p = started();
+    const id = p.anime!.shots[0].id;
+    expect(samePicture(p, shotMaking(p, id, 'art'))).toBe(true);
+    expect(samePicture(p, heroDrawn(p, { mediaId: 'h' }))).toBe(true);
+    expect(samePicture(p, shotDrawn(p, id, { mediaId: 'art' }))).toBe(false);
   });
 });

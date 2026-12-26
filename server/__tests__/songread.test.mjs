@@ -108,6 +108,15 @@ describe('the live song read', () => {
     expect(m.calls.some((c) => c.url.includes('youtube'))).toBe(false);
   });
 
+  it('told to only listen, it looks for no videos and still hears the words', async () => {
+    const m = mockFetch();
+    const read = await createSongRead({ geminiKey: 'g', youtubeKey: 'y', fetch: m.fn }).read({ audioUrl: 'https://v3.fal.media/files/song.mp3', videos: false });
+    expect(read.lyrics).toHaveLength(2);
+    expect(read.themes[0]).toBe('Coming up from nothing');
+    expect(m.calls.some((c) => c.url.includes('youtube'))).toBe(false);
+    expect(m.calls.filter((c) => c.body?.contents?.[0]?.parts?.[0]?.file_data)).toHaveLength(0);
+  });
+
   it('only reads songs from its own upload storage, and says when it is not set up', async () => {
     const m = mockFetch();
     await expect(createSongRead({ geminiKey: 'g', fetch: m.fn }).read({ audioUrl: 'https://evil.example.com/a.mp3' })).rejects.toThrow(/uploaded file/);

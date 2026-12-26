@@ -1,7 +1,9 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { AnimeCard } from '@/components/anime/AnimeCard';
+import { DirectorSays } from '@/components/anime/DirectorSays';
 import { Button } from '@/components/Button';
 import { DirectorAvatar } from '@/components/director/DirectorAvatar';
 import { DirectorCard } from '@/components/director/DirectorCard';
@@ -15,14 +17,16 @@ import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongFor
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { pickPart } from '@/engine/actions';
+import { ANIME_SECONDS } from '@/engine/anime';
 import { priceLine } from '@/engine/pricing';
 import { quickPart, quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
+import { newAnime } from '@/lib/animeRun';
 import { haptic } from '@/lib/haptics';
 import { lockQuickPlan } from '@/lib/quickLock';
 import { firstName } from '@/lib/names';
 import { openPaywall } from '@/lib/paying';
-import { shortOfCredits, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
+import { shortOfCredits, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
 import { moveCallTo } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { goLive } from '@/live/session';
@@ -43,6 +47,9 @@ export default function NewVideoScreen() {
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const opens = useSwitchOpens();
+  // Came here for an anime snippet: the song is all it takes.
+  const anime = useAnimeOn();
+  const drawn = useLocalSearchParams<{ make?: string }>().make === 'anime' && anime;
   const director = useDirector();
   const { can, onCall, talk } = useTalk();
   const stuck = useInsideApp();
@@ -91,6 +98,13 @@ export default function NewVideoScreen() {
     router.replace(`/project/${id}`);
   };
 
+  /** No shoot: they go straight to how it's drawn. Setting it up is free, so signing in waits until there's something to write. */
+  const drawIt = () => {
+    if (!song) return;
+    haptic.confirm();
+    router.replace(newAnime(song, { from: choice.from }) as never);
+  };
+
   const callFirst = () => {
     const id = create('ai');
     if (!id) return;
@@ -133,11 +147,15 @@ export default function NewVideoScreen() {
   };
 
   return (
-    <Screen header={<Header title="New video" close />}>
+    <Screen header={<Header title={drawn ? 'New anime snippet' : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={drawIt} /> : undefined}>
       {stuck ? <InsideApp app={stuck} card /> : null}
-      {pitch ? null : <DirectorCard line="Bring me the song. I listen to it first, then we plan the whole video together." />}
-      <SongForm value={choice} onChange={setChoice} />
-      {pitch ? (
+      {pitch ? null : drawn ? (
+        <DirectorSays line="Bring me the song. I write a story from your lyrics and draw it on the beat. No camera." />
+      ) : (
+        <DirectorCard line="Bring me the song. I listen to it first, then we plan the whole video together." />
+      )}
+      <SongForm value={choice} onChange={setChoice} seconds={drawn ? ANIME_SECONDS[0] : undefined} />
+      {pitch && !drawn ? (
         <View style={styles.plan}>
           <View style={styles.pitch}>
             <DirectorAvatar size={44} />
@@ -152,6 +170,7 @@ export default function NewVideoScreen() {
           <T v="heading">Where does it happen?</T>
           {option(recommended)}
           {option(recommended === 'real' ? 'new' : 'real')}
+          {anime ? <AnimeCard title="Make it anime" line="No camera. I draw original action to your lyrics, cut on the beat." price={owner ? undefined : '½ credit'} onPress={drawIt} /> : null}
           <T v="caption" c="ash">
             {needsAccount ? 'Next you sign in, so your free video is yours. You can change any of this before you shoot.' : 'You can change any of it before you shoot, and make it the full song after.'}
           </T>

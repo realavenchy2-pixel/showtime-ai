@@ -12,14 +12,16 @@ import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
 import { latestVersion, versionTitle } from '@/engine/versions';
 import { cancelExport, deliveredDimensions, deviceExportSize, runExport, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
-import { useExportPrice, useOwner } from '@/live/account';
+import { useAnimeOn, useExportPrice, useOwner } from '@/live/account';
 import { showPrice } from '@/live/prices';
 import { useUpscaleLooks } from '@/live/session';
+import { newAnime } from '@/lib/animeRun';
 import { haptic } from '@/lib/haptics';
 import { openPaywall } from '@/lib/paying';
 import { canExport, prepareExportAudio } from '@/media/exporter';
 import { color, radius, space } from '@/theme/tokens';
 
+import { AnimeCard } from '../anime/AnimeCard';
 import { Button } from '../Button';
 import { Chips } from '../Chips';
 import { PlayerView } from '../player/PlayerView';
@@ -54,6 +56,7 @@ export function ExportStage({ project }: { project: Project }) {
   const upscaling = onDevice && upscalesOnServer(state.resolution) && canUpscale;
   const phoneSize = deviceExportSize() < 1920;
   const owner = useOwner();
+  const anime = useAnimeOn() && !project.isSample && !!project.song;
   const latest = latestVersion(project);
   // One price, all of it, for the button, the line above it and what the director says.
   const price = useExportPrice(project, upscaling ? { factor: upscaleFactor(state.resolution), look: state.upscaler ?? 'clean' } : undefined);
@@ -143,6 +146,7 @@ export function ExportStage({ project }: { project: Project }) {
             </View>
           ) : null}
           <ShootEdits project={project} />
+          {anime ? <AnimeCard title="Same song, in anime" line="A quick one to post next to it. No camera." price={owner ? undefined : '½ credit'} onPress={() => router.push(newAnime(project.song!, { from: project.range?.start }) as never)} /> : null}
           {project.isSample ? null : <TouchUpCard project={project} />}
           <VersionsList project={project} skipLatest={!!latest} />
         </>

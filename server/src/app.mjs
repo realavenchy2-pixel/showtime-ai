@@ -10,6 +10,9 @@
 //   POST /v1/sfx                    sound effects for a b-roll clip     GET /v1/sfx/:id      where it stands
 //   POST /v1/fill                   change one part of a stretch        GET /v1/fill/:id     where it stands
 //   POST /v1/preview                the artist's frame put into a scene's background (a preview of the switch)
+//   POST /v1/anime/board            anime snippets: the storyboard for one part of a song, or one shot of it again
+//   POST /v1/anime/draw             draw the hero, or one shot's first frame with that hero in it
+//   POST /v1/anime/move             bring one frame to life; GET /v1/broll/:id says where it stands
 //   POST /v1/references             paint a background for a scene (default image model; a redo goes to the backup)
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
@@ -46,13 +49,14 @@
 //   - the owner signed in with an email in OWNER_EMAILS: full access, never charged
 //   - an artist. The heavy steps (uploads, switch, b-roll, backgrounds, upscale) charge the video named
 //     in `x-showtime-project` the first time: 1 credit, or half for a video shot where they are
-//     (`x-showtime-real: 1`, which then can't use the switch). The light steps (song read, director,
+//     (`x-showtime-real: 1`, which then can't use the switch) or an anime snippet (`x-showtime-anime: 1`). The light steps (song read, director,
 //     downloads) need an account that has paid for something or still has the free video to make.
 // With no access code and no database the server is open, for local development.
 
 import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
+import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, movePrompt, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
@@ -108,7 +112,9 @@ const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/emai
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/portal', '/v1/billing/session']);
 /** Steps that spend real money on a video: the first one charges it. */
-const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/];
+const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/, /^\/v1\/anime\/(draw|move)$/];
+/** What an artist with nothing left can still do for an anime snippet, a few times a day: have the song heard and see the storyboard. */
+const TASTES = { '/v1/anime/board': 8, '/v1/song/upload': 3, '/v1/song/read': 3 };
 /** Prices and the charge for a video made on the device: signed in, but no studio access needed to ask. */
 const QUOTE = new Set(['/v1/quote', '/v1/videos/charge']);
 
@@ -117,7 +123,7 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
 /** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
-const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03 };
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
@@ -140,7 +146,7 @@ export function createApp(env, deps = {}) {
   const switchWhen = env.SWITCH_WHEN?.trim() || 'early January';
   const beeble = switchOn ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
-  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, fetch: doFetch });
+  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
@@ -176,7 +182,7 @@ export function createApp(env, deps = {}) {
     return {
       'access-control-allow-origin': allow,
       'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-real',
+      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-real, x-showtime-anime',
       'access-control-max-age': '86400',
       vary: 'origin',
     };
@@ -221,19 +227,22 @@ export function createApp(env, deps = {}) {
     google: env.GEMINI_API_KEY ? { model: env.GEMINI_IMAGE_MODEL || 'gemini-3-pro-image', size: env.GEMINI_IMAGE_SIZE || '2K' } : undefined,
   };
 
+  /** As JPEG: a big PNG in base64 can run past the 4.5 MB one answer may carry here. */
+  const OPENAI_FILE = { output_format: 'jpeg', output_compression: 92 };
+
   async function paintOpenAI(prompt, aspect, signal) {
     const cfg = painters.openai;
     const res = await doFetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
       headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: cfg.model, prompt, size: aspect === '9:16' ? '1024x1536' : '1536x1024', quality: cfg.quality, n: 1 }),
+      body: JSON.stringify({ model: cfg.model, prompt, size: aspect === '9:16' ? '1024x1536' : '1536x1024', quality: cfg.quality, n: 1, ...OPENAI_FILE }),
       signal,
     });
     const data = await res.json().catch(() => undefined);
     if (!res.ok) throw new ProviderError(data?.error?.message ?? `OpenAI answered ${res.status}`, res.status);
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) throw new ProviderError('The image model finished without an image.', 502);
-    return { b64, mime: 'image/png' };
+    return { b64, mime: 'image/jpeg' };
   }
 
   async function paintGoogle(prompt, aspect, signal) {
@@ -278,6 +287,63 @@ export function createApp(env, deps = {}) {
     throw last instanceof ProviderError ? last : new ProviderError('The background could not be made.', 502);
   }
 
+  /** A drawing made from other pictures: Google's model, told what each one is by its place in line. */
+  async function drawGoogle(prompt, pictures, aspect, signal) {
+    const res = await doFetch(`https://generativelanguage.googleapis.com/v1beta/interactions?key=${encodeURIComponent(env.GEMINI_API_KEY)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: painters.google.model,
+        input: [{ type: 'text', text: prompt }, ...pictures.map((x) => ({ type: 'image', data: x.b64, mime_type: x.mime }))],
+        response_format: { type: 'image', aspect_ratio: aspect, image_size: '1K' },
+      }),
+      signal,
+    });
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `Gemini answered ${res.status}`, res.status);
+    const image = (data?.steps ?? []).flatMap((st) => st.content ?? []).find((c) => c.type === 'image' && c.data);
+    if (!image) throw new ProviderError('The image model finished without an image.', 502);
+    return { b64: image.data, mime: image.mime_type ?? 'image/png' };
+  }
+
+  async function drawOpenAI(prompt, pictures, aspect, signal) {
+    if (!pictures.length) return paintOpenAI(prompt, aspect, signal);
+    const form = new FormData();
+    form.append('model', painters.openai.model);
+    form.append('prompt', prompt);
+    form.append('size', aspect === '9:16' ? '1024x1536' : '1536x1024');
+    form.append('quality', painters.openai.quality);
+    for (const [k, v] of Object.entries(OPENAI_FILE)) form.append(k, String(v));
+    pictures.forEach((x, i) => form.append('image[]', new Blob([Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0))], { type: x.mime }), `picture-${i + 1}.${/jpeg/.test(x.mime) ? 'jpg' : 'png'}`));
+    const res = await doFetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal });
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `OpenAI answered ${res.status}`, res.status);
+    const b64 = data?.data?.[0]?.b64_json;
+    if (!b64) throw new ProviderError('The image model finished without an image.', 502);
+    return { b64, mime: 'image/jpeg' };
+  }
+
+  /** One drawing. Google's model goes first: it's the best at keeping a character the same. The other covers, and goes first on a redo. */
+  async function draw(prompt, pictures, aspect, redo) {
+    const order = (redo ? ['openai', 'google'] : ['google', 'openai']).filter((name) => painters[name]);
+    let last;
+    for (let i = 0; i < order.length; i++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), i === 0 && order.length > 1 ? 150_000 : 120_000);
+      try {
+        return await (order[i] === 'google' ? drawGoogle : drawOpenAI)(prompt, pictures, aspect, controller.signal);
+      } catch (err) {
+        last = err;
+        console.error(`anime: ${order[i]} would not draw it`, err instanceof Error ? err.message : err);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw last instanceof ProviderError ? last : new ProviderError('The drawing could not be made.', 502);
+  }
+
+  const canDraw = () => !!claude && !!(painters.google || painters.openai) && broll.canAnimate();
+
   // Switch previews: the artist's frame from their best take, put into the scene's planned
   // background, so they see themselves switched before anything renders. Google's image model
   // first (it keeps a face and pose best), OpenAI's edit as the backup.
@@ -321,6 +387,7 @@ export function createApp(env, deps = {}) {
     form.append('model', cfg.model);
     form.append('prompt', PREVIEW_PROMPT);
     form.append('size', aspect === '9:16' ? '1024x1536' : '1536x1024');
+    for (const [k, v] of Object.entries(OPENAI_FILE)) form.append(k, String(v));
     form.append('image[]', new Blob([Uint8Array.from(atob(person.b64), (c) => c.charCodeAt(0))], { type: person.mime }), 'artist.jpg');
     form.append('image[]', new Blob([Uint8Array.from(atob(place.b64), (c) => c.charCodeAt(0))], { type: place.mime }), 'location.png');
     const res = await doFetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal });
@@ -328,7 +395,7 @@ export function createApp(env, deps = {}) {
     if (!res.ok) throw new ProviderError(data?.error?.message ?? `OpenAI answered ${res.status}`, res.status);
     const b64 = data?.data?.[0]?.b64_json;
     if (!b64) throw new ProviderError('The image model finished without an image.', 502);
-    return { b64, mime: 'image/png' };
+    return { b64, mime: 'image/jpeg' };
   }
 
   async function switchPreview(input) {
@@ -381,6 +448,8 @@ export function createApp(env, deps = {}) {
       director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
+      // Original anime drawn to a part of the song: it needs the director, a painter and the motion.
+      anime: canDraw(),
       songRead: songRead.caps(),
       locked: !!env.SHOWTIME_APP_KEY,
     };
@@ -412,7 +481,7 @@ export function createApp(env, deps = {}) {
       // ---------- Public: sign-in and Stripe's webhook ----------
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options')
-          return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen } });
+          return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw() });
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
         if (method === 'GET' && path === '/v1/director/cast') {
           const cast = avatar ? await avatar.cast().catch((err) => (console.error('studio: cast', err instanceof Error ? err.message : err), [])) : [];
@@ -463,12 +532,13 @@ export function createApp(env, deps = {}) {
       // With the switch closed every video is shot where they are, whatever the app says: nobody can be
       // charged the switched price for something that can't be switched.
       const realVideo = !switchOn || request.headers.get('x-showtime-real') === '1';
+      const anime = request.headers.get('x-showtime-anime') === '1' || path.startsWith('/v1/anime/');
       let charge;
       const pay = async () => {
         if (!user) return undefined;
-        charge ??= await accounts.chargeVideo(user.id, projectId, realVideo);
-        if (charge.kind === 'real' && SWITCH_ONLY.some((re) => re.test(path)))
-          throw new ProviderError('This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
+        charge ??= await accounts.chargeVideo(user.id, projectId, realVideo, anime);
+        if (charge.kind !== 'video' && SWITCH_ONLY.some((re) => re.test(path)))
+          throw new ProviderError(anime ? 'An anime snippet has no switch.' : 'This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
         return charge;
       };
       /**
@@ -518,7 +588,7 @@ export function createApp(env, deps = {}) {
           services: await checkup({ env, fetch: doFetch, face: avatar ? () => avatar.tryout() : undefined, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
         });
       }
-      if (user && path !== '/v1/capabilities' && !HEAVY.some((re) => re.test(path)) && !QUOTE.has(path) && !(await accounts.canUseStudio(user, projectId))) {
+      if (user && path !== '/v1/capabilities' && !HEAVY.some((re) => re.test(path)) && !QUOTE.has(path) && !(await accounts.canUseStudio(user, projectId)) && !(anime && TASTES[path] && (await accounts.taste(user, path, TASTES[path])))) {
         throw new ProviderError('Get credits to use the live studio.', 402, 'NO_CREDITS');
       }
 
@@ -526,7 +596,7 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/quote') {
         if (!user) return json(request, { owner: true, due: 0 });
         const input = await body(request);
-        return json(request, await accounts.quote(user, projectId, { real: input.real === true, seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look, finished: input.finished }));
+        return json(request, await accounts.quote(user, projectId, { real: input.real === true, anime: input.anime === true, seconds: input.seconds, adding: input.adding, factor: input.factor, look: input.look, finished: input.finished }));
       }
       if (method === 'POST' && path === '/v1/videos/charge') {
         // A video with no paid step yet (shot where you are, all on the device) is charged as it
@@ -648,6 +718,47 @@ export function createApp(env, deps = {}) {
         const made = await work('preview', input, 0.06, () => switchPreview(input));
         await meter({ ref: `preview:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: 0.06 });
         return json(request, made);
+      }
+
+      // ---------- Anime snippets ----------
+      if (method === 'POST' && path.startsWith('/v1/anime/')) {
+        if (!canDraw()) throw new ProviderError('Anime is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+        const input = await body(request);
+        const aspect = input.aspect === '16:9' ? '16:9' : '9:16';
+
+        if (path === '/v1/anime/board') {
+          const write = async () => {
+            const { model: _model, usage: _usage, ...board } = await thinking('board', () => animeBoard(claude, input));
+            return { ...board, ...(board.note ? { note: plainWords(board.note) } : {}) };
+          };
+          // It takes a minute, and a phone can sleep on it: asked for again by name, it's the one that was written.
+          const name = String(input.jobId ?? '').replace(/[^\w:.-]/g, '').slice(0, 120);
+          return json(request, accounts && name ? await accounts.once(`board:${user?.id ?? 'owner'}:${projectId ?? ''}:${name}`, user, async () => [], write) : await write());
+        }
+
+        if (path === '/v1/anime/draw') {
+          const hero = input.what === 'hero';
+          if (!String(input.hero ?? '').trim() || (!hero && !String(input.frame ?? '').trim())) throw new ProviderError('A drawing needs the storyboard first.', 400);
+          const given = [input.photo, input.heroArt, input.seen].map(picture);
+          const [photo, heroArt, seen] = given;
+          if (!hero && !heroArt) throw new ProviderError('Draw the hero first, so every shot has the same one.', 400, 'NO_HERO');
+          const made = await work('anime-art', input, DRAW_USD, () =>
+            hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', input.redo === true) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, input.redo === true),
+          );
+          await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: DRAW_USD });
+          return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
+        }
+
+        if (path === '/v1/anime/move') {
+          const still = picture(input.still);
+          if (!still || !String(input.motion ?? '').trim()) throw new ProviderError('A shot needs its drawing and what happens in it.', 400);
+          const seconds = Math.max(2, Math.min(10, Number(input.seconds) || 3));
+          // Three seconds is the least it makes, however short the shot.
+          const usd = Math.max(3, Math.ceil(seconds)) * MOVE_USD.kling;
+          const started = await work('anime', input, usd, async () => broll.animate({ stillUrl: await upscale.putPicture(still), prompt: movePrompt(input), seconds, aspect, backup: input.backup === true }));
+          await meter({ ref: `anime:${started.id}`, provider: started.model, units: started.seconds, usd: started.seconds * (MOVE_USD[started.model] ?? MOVE_USD.kling) });
+          return json(request, { id: started.id, status: started.status, seconds: started.seconds });
+        }
       }
 
       if (method === 'POST' && path === '/v1/upscale/upload') {
