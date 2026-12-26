@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { Song } from '@/engine/types';
+import { useCall } from '@/live/callState';
 
 import { songUrl } from './audio';
 
@@ -24,6 +25,12 @@ export function useSongPreview(song: Song | undefined, opts: { stopAt?: number }
   useEffect(() => {
     stopAt.current = opts.stopAt;
   });
+
+  // The director's talking: the song makes room, and doesn't play into the mic they're listening on.
+  const talking = useCall((s) => s.talking);
+  useEffect(() => {
+    if (talking) audioRef.current?.pause();
+  }, [talking]);
 
   const audioId = song?.audioId;
   const source = song?.source;

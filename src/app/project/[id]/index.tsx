@@ -148,6 +148,7 @@ export default function StudioScreen() {
         <View style={styles.wide}>
           <View style={styles.left}>
             {header}
+            <SaveBanner />
             <View style={styles.pad}>{player}</View>
           </View>
           <KeyboardAvoidingView style={styles.right} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>

@@ -138,8 +138,9 @@ function Clip({ clip, name }: { clip: CallClip; name: string }) {
   const ready = made?.seconds === seconds ? made : undefined;
   const save = async () => {
     if (!ready) return;
-    haptic.success();
     const how = await saveToDevice(ready.blob, `me-and-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'my-director'}.${ready.extension}`);
+    if (how === 'cancelled') return;
+    haptic.success();
     showToast(how === 'shared' ? 'Sent' : 'Clip saved');
   };
 

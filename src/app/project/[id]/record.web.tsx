@@ -25,6 +25,7 @@ import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songU
 import { cameraSupported, CameraSession, grabStill, type Facing } from '@/media/recorder.web';
 import { takePlayer } from '@/media/takeAudio.web';
 import { saveRecording } from '@/media/takes.web';
+import { isUnsaved } from '@/media/unsaved';
 import { color } from '@/theme/tokens';
 
 const NO_CAMERA = {
@@ -198,7 +199,7 @@ export default function RecordScreen() {
       if (saved && directorCanSee(latest)) {
         setWatched({ takeId: saved.id, watching: true });
         void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));
-      } else showToast(`Take ${n + 1} saved and lined up with the song`);
+      } else showToast(isUnsaved(rec.mediaId) ? `Got take ${n + 1}, but your browser couldn't store it. Save the original from the video's page before you close it.` : `Take ${n + 1} saved and lined up with the song`);
     } catch {
       showToast('That take could not be saved. Try again.');
     }

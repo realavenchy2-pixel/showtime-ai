@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
 import { ArrowUp, ChevronDown, Keyboard, Mic, MicOff, Minimize2, PhoneOff, Scissors, SwitchCamera, Video, VideoOff, Volume2, X, type LucideIcon } from '@/components/icons';
 import { Press } from '@/components/Press';
+import { SaveBanner } from '@/components/SaveBanner';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { formatTime, nextActions, type NextAction } from '@/engine/director';
@@ -132,6 +133,7 @@ export function CallScreen() {
           <CallError name={name} />
         ) : (
           <>
+            <SaveBanner inset />
             {!side && project && (live || back) ? <CallWork project={project} setup={setup} /> : null}
             {live ? (
               <View style={styles.captionBox} accessibilityLiveRegion="polite">

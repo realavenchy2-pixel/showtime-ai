@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createProject, sendToSwitch, settle, videoRange } from '../actions';
+import { createProject, pickPart, sendToSwitch, setFormat, settle, videoRange } from '../actions';
 import { lockPlan } from '../brief';
 import { allLocationsLocked, isRealScene, lockAllLocations, locationsToLock, nothingToSwitch, sceneName, scenesOf } from '../production';
 import { quickBrief, quickPart, quickPitch, quickSetup, QUICK_SECONDS } from '../quickstart';
@@ -24,6 +24,29 @@ describe('one tap from the song to the shoot', () => {
     // A song shorter than the snippet is used whole.
     const short = { ...p.song!, durationSec: 20 };
     expect(quickPart(short)).toEqual({ start: 0, end: 20 });
+  });
+
+  it('uses the part the artist picked, everywhere it says one', () => {
+    const p = fresh();
+    const song = p.song!;
+    const at = quickPart(song).start + 12;
+    const mine = quickPart(song, at);
+    expect(mine.start).toBeCloseTo(at, 1);
+    expect(quickPitch(song, at)).toMatchObject({ start: mine.start, end: mine.end });
+    expect(quickPitch(song, at).line).toMatch(/the part you picked/);
+    const set = quickSetup(p, 'real', at);
+    expect(videoRange(set)).toMatchObject(mine);
+    expect(quickBrief(set)).toMatch(/the part I picked, \d+:\d\d to \d+:\d\d/);
+    expect(quickBrief(quickSetup(p, 'real'))).toMatch(/the strongest part/);
+    // Too close to the end, it slides back so it's still the full length.
+    const late = quickPart(song, song.durationSec - 3);
+    expect(late.end).toBeCloseTo(song.durationSec, 0);
+    expect(late.end - late.start).toBeGreaterThan(QUICK_SECONDS - 3);
+    // A snippet setup keeps where they said to start, at its own length.
+    const picked = pickPart(p, 'snippet', mine);
+    const floor = setFormat(picked, { mode: 'snippet', preset: 'floor' });
+    expect(floor.range!.start).toBeCloseTo(mine.start, 1);
+    expect(floor.range!.end - floor.range!.start).toBeLessThan(QUICK_SECONDS - 3);
   });
 
   it('shot where you are: answers every question, plans real spots, and opens the shoot with nothing to switch', () => {

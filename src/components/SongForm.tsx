@@ -3,11 +3,12 @@ import { StyleSheet, View, type GestureResponderEvent } from 'react-native';
 
 import { Check, Music, Pause, Play, Upload } from '@/components/icons';
 import { formatTime } from '@/engine/director';
-import { smartSnippetStart } from '@/engine/production';
+import { quickPart, QUICK_SECONDS } from '@/engine/quickstart';
 import { songFromImport, withScenes } from '@/engine/samples';
 import { useApp } from '@/engine/store';
 import type { Format, Song } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
+import { useCall } from '@/live/call';
 import { pickSong } from '@/media/pick';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space } from '@/theme/tokens';
@@ -21,6 +22,8 @@ import { showToast } from './Toast';
 export interface SongChoice {
   song?: Song;
   formats: Format[];
+  /** Where the video starts in the song, in seconds, when the artist picked it. Left out, it's the strongest part. */
+  from?: number;
 }
 
 /** Stage 1: the track. Where it gets posted is picked at export. The video is laid out in scenes by time, not by verse and hook. */
@@ -50,7 +53,7 @@ export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v:
       // No guessing at verses and hooks: the director lays the video out in scenes on the beat.
       const next = withScenes(songFromImport({ ...picked, bpm, sections: [] }, true));
       setFresh(next.audioId);
-      onChange({ ...value, song: next });
+      onChange({ ...value, song: next, from: undefined });
       haptic.success();
     } catch {
       showToast('That file could not be read. Try an MP3, WAV or M4A.');
@@ -89,7 +92,7 @@ export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v:
                   onPress={() => {
                     haptic.select();
                     setFresh(r.audioId);
-                    onChange({ ...value, song: withScenes({ ...r, sections: [] }, undefined) });
+                    onChange({ ...value, song: withScenes({ ...r, sections: [] }, undefined), from: undefined });
                   }}
                   scaleTo={0.99}
                   style={[styles.option, selected && styles.selected]}
@@ -113,7 +116,7 @@ export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v:
 
       {song ? (
         <View style={styles.mapped}>
-          <Listen song={song} autoplay={!!song.audioId && song.audioId === fresh} />
+          <Listen song={song} autoplay={!!song.audioId && song.audioId === fresh} from={value.from} onFrom={(from) => onChange({ ...value, from })} />
         </View>
       ) : null}
 
@@ -121,27 +124,51 @@ export function SongForm({ value, onChange }: { value: SongChoice; onChange: (v:
   );
 }
 
-/** Play the track before going on: tap play, or tap or drag the bar to jump. Where the video starts is picked right before the first take. */
-function Listen({ song, autoplay }: { song: Song; autoplay?: boolean }) {
-  const preview = useSongPreview(song);
-  // A song just picked plays straight away from its biggest part, so the artist hears they picked the right one.
+/**
+ * The part of the song the video will be, to hear before anything's planned: it's lit on the bar, it's
+ * what plays, and it stops where the video would. Drag anywhere else and "Start here" moves it.
+ */
+function Listen({ song, autoplay, from, onFrom }: { song: Song; autoplay?: boolean; from?: number; onFrom: (from: number | undefined) => void }) {
+  const part = quickPart(song, from);
+  const whole = part.end - part.start >= song.durationSec - 0.1;
+  /** They went looking around the song, so it plays on past the part. */
+  const [roaming, setRoaming] = useState(false);
+  const preview = useSongPreview(song, { stopAt: roaming ? undefined : part.end });
+  const onCall = useCall((s) => s.status === 'live' || s.status === 'connecting');
+  // A song just picked plays straight away from the part the video uses, so the artist hears they picked
+  // the right one. Not over a call: the director's talking.
   const started = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!autoplay || !preview.ready || started.current === song.audioId) return;
     started.current = song.audioId;
-    preview.play(smartSnippetStart(song, 20));
-  }, [autoplay, preview, song]);
+    if (!onCall) preview.play(quickPart(song).start);
+  }, [autoplay, onCall, preview, song]);
   const duration = Math.max(0.001, song.durationSec);
   const [width, setWidth] = useState(0);
   const [drag, setDrag] = useState<number | undefined>();
   const shown = drag ?? preview.time;
+  const inPart = shown >= part.start - 0.1 && shown < part.end - 0.2;
   const toggle = () => {
     haptic.select();
     if (preview.playing) preview.pause();
-    else preview.play(preview.time >= duration - 0.2 ? 0 : undefined);
+    else if (roaming) preview.play(preview.time >= duration - 0.2 ? 0 : undefined);
+    else preview.play(inPart ? undefined : part.start);
   };
+  const pickStart = (at: number | undefined) => {
+    haptic.success();
+    setRoaming(false);
+    onFrom(at);
+    preview.play(quickPart(song, at).start);
+  };
+  // Worth offering once they're somewhere that would change it.
+  const here = quickPart(song, shown);
+  const canStart = !whole && roaming && Math.abs(here.start - part.start) > 0.75;
   const timeAt = (e: GestureResponderEvent) => Math.max(0, Math.min(duration, (e.nativeEvent.locationX / Math.max(1, width)) * duration));
-  const nudge = (by: number) => preview.seek(Math.max(0, Math.min(duration - 0.5, preview.time + by)));
+  const nudge = (by: number) => {
+    setRoaming(true);
+    preview.seek(Math.max(0, Math.min(duration - 0.5, preview.time + by)));
+  };
+  const pct = (t: number) => `${Math.min(100, Math.max(0, (t / duration) * 100))}%` as const;
   return (
     <View style={styles.listen}>
       <Press onPress={toggle} disabled={!preview.ready} style={[styles.play, !preview.ready && styles.playOff]} accessibilityLabel={preview.playing ? 'Pause the song' : 'Play the song'}>
@@ -154,7 +181,10 @@ function Listen({ song, autoplay }: { song: Song; autoplay?: boolean }) {
           onStartShouldSetResponder={() => preview.ready}
           onMoveShouldSetResponder={() => preview.ready}
           onResponderTerminationRequest={() => false}
-          onResponderGrant={(e) => setDrag(timeAt(e))}
+          onResponderGrant={(e) => {
+            setRoaming(true);
+            setDrag(timeAt(e));
+          }}
           onResponderMove={(e) => setDrag(timeAt(e))}
           onResponderRelease={(e) => {
             preview.seek(timeAt(e));
@@ -168,14 +198,34 @@ function Listen({ song, autoplay }: { song: Song; autoplay?: boolean }) {
           accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
           onAccessibilityAction={(e) => nudge(e.nativeEvent.actionName === 'increment' ? 10 : -10)}>
           <View style={styles.track} pointerEvents="none">
-            <View style={[styles.trackFill, { width: `${Math.min(100, (shown / duration) * 100)}%` }]} />
+            {/* The part the video uses. */}
+            <View style={[styles.part, { left: pct(part.start), width: pct(part.end - part.start) }]} />
           </View>
-          <View style={[styles.knob, { left: `${Math.min(100, (shown / duration) * 100)}%` }]} pointerEvents="none" />
+          <View style={[styles.knob, { left: pct(shown) }]} pointerEvents="none" />
         </View>
         <T v="caption" c="smoke" style={styles.tabular}>
           {`${formatTime(shown)} / ${formatTime(duration)}`}
         </T>
       </View>
+      {whole ? null : (
+        <View style={styles.partRow}>
+          <View style={styles.flex}>
+            <T v="callout" style={styles.tabular}>{`${from === undefined ? 'Strongest part' : 'My pick'}: ${formatTime(part.start)} to ${formatTime(part.end)}`}</T>
+            <T v="caption" c="smoke">
+              {canStart ? `Or make it ${formatTime(here.start)} to ${formatTime(here.end)}.` : from === undefined ? `Your video is these ${QUICK_SECONDS} seconds. Drag to find another part.` : 'Your video starts where you said.'}
+            </T>
+          </View>
+          {canStart ? (
+            <Press onPress={() => pickStart(shown)} style={styles.start} accessibilityLabel={`Start the video here, at ${formatTime(here.start)}`}>
+              <T v="callout">Start here</T>
+            </Press>
+          ) : from !== undefined ? (
+            <Press onPress={() => pickStart(undefined)} style={styles.start} accessibilityLabel="Go back to the strongest part">
+              <T v="callout">Undo</T>
+            </Press>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -216,6 +266,7 @@ const styles = StyleSheet.create({
   },
   listen: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: space.m,
   },
@@ -249,9 +300,26 @@ const styles = StyleSheet.create({
     backgroundColor: color.flat,
     overflow: 'hidden',
   },
-  trackFill: {
+  part: {
+    position: 'absolute',
+    top: 0,
     height: 4,
-    backgroundColor: color.chalk,
+    borderRadius: 2,
+    backgroundColor: color.smoke,
+  },
+  partRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.m,
+  },
+  start: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: space.l,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: color.hairlineStrong,
   },
   tabular: {
     fontVariant: ['tabular-nums'],

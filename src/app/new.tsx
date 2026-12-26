@@ -13,8 +13,9 @@ import { Header, Screen } from '@/components/Screen';
 import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongForm';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { pickPart } from '@/engine/actions';
 import { priceLine } from '@/engine/pricing';
-import { quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
+import { quickPart, quickPitch, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
 import { lockQuickPlan } from '@/lib/quickLock';
@@ -43,13 +44,16 @@ export default function NewVideoScreen() {
   const director = useDirector();
   const { can, onCall, talk } = useTalk();
   const song = choice.song;
-  const pitch = song ? quickPitch(song) : undefined;
+  const pitch = song ? quickPitch(song, choice.from) : undefined;
   // The free first video is shot where you are; otherwise the switch is what people come for.
   const recommended: QuickWhere = freeVideo || opens ? 'real' : 'new';
 
   const create = (path: 'ai' | 'vision') => {
     if (!songChoiceReady(choice)) return undefined;
     const id = createProject({ song: choice.song, formats: choice.formats, path, approveEachStep: false });
+    // The part they picked under the song is the part, whichever way they go from here.
+    const { from } = choice;
+    if (from !== undefined) apply(id, (p) => (p.song ? pickPart(p, 'snippet', quickPart(p.song, from)) : p));
     goLive(id);
     // They were already talking: the director keeps going, about this video now.
     moveCallTo(id);
@@ -62,7 +66,7 @@ export default function NewVideoScreen() {
     const id = create('ai');
     if (!id) return;
     haptic.confirm();
-    apply(id, (p) => quickSetup(p, where));
+    apply(id, (p) => quickSetup(p, where, choice.from));
     if (needsAccount) return signIn(`/project/${id}?go=1`);
     const latest = useApp.getState().projects[id];
     router.replace(`/project/${id}`);

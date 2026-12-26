@@ -7,6 +7,7 @@ import { color, radius, space } from '@/theme/tokens';
 
 import { CallButton } from '../director/CallButton';
 import { Press } from '../Press';
+import { SaveBanner } from '../SaveBanner';
 import { Header, Screen } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { StepBar, useStepBack } from '../StepBack';
@@ -52,6 +53,7 @@ export function StageScreen({ project, stage, children, footer, scrollRef }: Pro
         </Press>
       ) : null}
       {back.dialog}
+      <SaveBanner inset />
       {status === 'locked' ? (
         <View style={styles.notice}>
           <T v="body" c="smoke">

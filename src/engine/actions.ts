@@ -182,10 +182,10 @@ export function setFormat(p: Project, pick: FormatPick): Project {
   const format = cleanFormat(pick);
   if (JSON.stringify(format) === JSON.stringify(p.format ?? { mode: 'music' })) return p;
   let next: Project = { ...p, format };
-  // A snippet setup has a length: the strongest stretch of that length, unless the part is picked.
+  // A snippet setup has a length: the strongest stretch of that length, or from where the artist said.
   const seconds = presetOf(next)?.seconds;
-  if (seconds && !p.partPicked) {
-    next = setRange({ ...next, length: 'snippet' }, snippetRange(p.song, smartSnippetStart(p.song, seconds), seconds));
+  if (seconds) {
+    next = setRange({ ...next, length: 'snippet' }, snippetRange(p.song, p.partPicked && p.range ? p.range.start : smartSnippetStart(p.song, seconds), seconds));
   }
   // One take or scenes: lay the video out again when that changed.
   if (next.song && isOneTake(next) !== isOneTake(p) && (isOneTake(next) || next.song.sections.some((s) => s.scene))) {
