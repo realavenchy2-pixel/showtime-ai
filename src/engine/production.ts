@@ -256,7 +256,8 @@ export function setLiveSongRead(
   const known = new Set(["aggressive", "energetic", "uplifting", "dark", "sad", "romantic", "chill", "sexy", "scary"]);
   const read: SongRead = {
     source: "live",
-    bpm: live.bpm ?? Math.round(p.song.bpm),
+    // Counted from the file, not by ear: the number they see is the one it's cut to.
+    bpm: Math.round(p.song.bpm),
     key: live.key,
     genres: live.genres.length ? live.genres : (p.songRead?.genres ?? []),
     moods: live.moods
