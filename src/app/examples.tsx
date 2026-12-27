@@ -18,12 +18,14 @@ import { useApp } from '@/engine/store';
 import type { CameraLookId } from '@/engine/types';
 import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { FINISHED_SNIPPETS, SWITCH_EXAMPLES } from '@/lib/examples';
+import { firstName } from '@/lib/names';
 import { useAnimeOn, useSwitchOpens } from '@/live/account';
+import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
 /** What works right now, for while the new places aren't open. */
-const TODAY: { icon: LucideIcon; title: string; line: string }[] = [
-  { icon: Video, title: 'Your own director, face to face', line: 'Plan it out loud. They see your room, call the shots and watch every take.' },
+const today = (director?: string): { icon: LucideIcon; title: string; line: string }[] => [
+  { icon: Video, title: director ? `${director}, your director, face to face` : 'Your own director, face to face', line: `Plan it out loud. ${director ? `${director} sees your room, calls the shots and watches every take.` : 'They see your room, call the shots and watch every take.'}` },
   { icon: Clapperboard, title: 'A shoot that runs itself', line: 'Scene by scene, with where to stand, where the phone goes and your song playing.' },
   { icon: Scissors, title: 'Cut on the beat', line: 'Your best takes, effects, words on screen and cutaways made from your lyrics.' },
   { icon: Share2, title: 'Ready to post', line: 'Saved for TikTok, Reels and YouTube. Change anything after, free.' },
@@ -35,6 +37,7 @@ export default function ExamplesScreen() {
   const markWelcomed = useApp((s) => s.markWelcomed);
   const opens = useSwitchOpens();
   const anime = useAnimeOn();
+  const director = useDirector();
   const places = (
     <>
       <View style={styles.block}>
@@ -98,7 +101,7 @@ export default function ExamplesScreen() {
 
       {opens ? (
         <View style={styles.today}>
-          {TODAY.map(({ icon: Icon, title, line }) => (
+          {today(director && firstName(director.name)).map(({ icon: Icon, title, line }) => (
             <View key={title} style={styles.todayRow}>
               <View style={styles.todayIcon}>
                 <Icon size={18} color={color.chalk} />
@@ -118,7 +121,7 @@ export default function ExamplesScreen() {
 
       {anime ? (
         <View style={styles.block}>
-          <SectionTitle detail="Fifteen or thirty seconds of your song, drawn from your lyrics and cut on the beat. A hero made for it, or you.">No camera? Make it anime</SectionTitle>
+          <SectionTitle detail="Fifteen or thirty seconds of your song, made from your lyrics and cut on the beat. A hero made for it, or you.">No camera? Make it anime, or a video game</SectionTitle>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
             {ANIME_STYLES.map((s) => (
               <View key={s.id} style={styles.drawing}>

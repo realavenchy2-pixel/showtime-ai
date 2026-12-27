@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createProject } from '@/engine/actions';
-import { heroDrawn, setAnimeBoard, setAnimeLyrics, shotDrawn, shotMaking, shotMoved, startAnime } from '@/engine/anime';
+import { heroDrawn, setAnimeBoard, setAnimeSetup, setAnimeLyrics, shotDrawn, shotMaking, shotMoved, startAnime } from '@/engine/anime';
 import { NEUTRAL_GRADE } from '@/engine/fx';
 import { setCameraLook } from '@/engine/production';
 import { buildSampleProjects } from '@/engine/sampleProjects';
@@ -60,6 +60,16 @@ describe('an anime snippet', () => {
     expect(comp.kineticLyrics).toBe(true);
     expect(comp.cues.some((c) => c.fx === 'flash')).toBe(true);
     expect(buildComposition(setAnimeLyrics(started(), false))!.kineticLyrics).toBe(false);
+  });
+
+  it('moves at full speed when it looks like a game: only drawings move on twos', () => {
+    const p = started();
+    const game: Project = { ...p, anime: { ...p.anime!, style: 'game' } };
+    const comp = buildComposition(game)!;
+    expect(comp.stepFps).toBeUndefined();
+    expect(comp.grade).toEqual(NEUTRAL_GRADE);
+    // Picked while it's set up, too.
+    expect(setAnimeSetup(startAnime(createProject({ song, formats: ['9:16'], path: 'vision' }), {}), { style: 'game' }).anime!.style).toBe('game');
   });
 
   it('never opens on words from before the part', () => {

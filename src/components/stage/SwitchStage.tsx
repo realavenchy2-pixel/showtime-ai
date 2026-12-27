@@ -20,6 +20,7 @@ import { PlayerView } from '../player/PlayerView';
 import { Press } from '../Press';
 import { T } from '../T';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
+import { WhatChanges } from './WhatChanges';
 
 const ALPHA: { value: AlphaMode; label: string; detail: string }[] = [
   { value: 'auto', label: 'Auto', detail: 'Keeps you, rebuilds the rest' },
@@ -150,6 +151,8 @@ export function SwitchStage({ project }: { project: Project }) {
             : 'The switch opens once the cut is locked.'}
         </T>
       )}
+
+      <WhatChanges project={project} />
 
       <Panel n="2" title="Alpha mask">
         <Chips<AlphaMode> label="Alpha mask" value={settings.alphaMode} disabled={!editable} onChange={(alphaMode) => apply(project.id, (p) => setSwitchSettings(p, { alphaMode }))} options={ALPHA} />

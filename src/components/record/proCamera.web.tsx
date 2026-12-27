@@ -4,7 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useCamPrefs } from '@/lib/camPrefs';
 import { haptic } from '@/lib/haptics';
 import { audioContext } from '@/media/audio.web';
-import { clippedShare, dbfs, fitRect, formatGuides, formatMinutes, holdPeak, lumaHistogram, meterFill, minutesLeft, resolutionName, rollDegrees, timecode, type Rect, type Size } from '@/media/procam';
+import { bitsFor, clippedShare, dbfs, fitRect, formatGuides, formatMinutes, holdPeak, lumaHistogram, meterFill, minutesLeft, resolutionName, rollDegrees, timecode, type Rect, type Size } from '@/media/procam';
 import { color, radius, space } from '@/theme/tokens';
 
 import { T } from '../T';
@@ -365,7 +365,8 @@ export function useProCamera(input: ProCameraInput): ProCameraParts {
   const frame = fitRect(box, media.w ? media : box, fit);
   const settings = stream?.getVideoTracks()[0]?.getSettings();
   const fps = Math.round(settings?.frameRate ?? 30) || 30;
-  const bitrate = media.w * media.h > 1280 * 720 ? 8_128_000 : 5_128_000;
+  // The most a take is ever written with, and its sound, so the time left is never an overstatement.
+  const bitrate = bitsFor(media.w * media.h, 0) + 128_000;
   const guides = prefs.pro && prefs.guides && media.w ? formatGuides(formats, media, frame) : [];
 
   const applyLens = (patch: MediaTrackConstraintSet) => {

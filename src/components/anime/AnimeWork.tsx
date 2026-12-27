@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { animeStarted, animeStep, type AnimeStep, rethinkAnime, setAnimeLyrics, shotDone } from '@/engine/anime';
+import { animeTalk, animeStarted, animeStep, type AnimeStep, rethinkAnime, setAnimeLyrics, shotDone } from '@/engine/anime';
 import { renameVersion } from '@/engine/edits';
 import { PRICE } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
@@ -52,19 +52,20 @@ function Progress({ label, done, of }: { label: string; done: number; of: number
 /** What the director says about it, from the first drawing on. */
 function lineFor(a: AnimePlan, step: AnimeStep, over: boolean, saved: boolean): string {
   const stuck = a.shots.filter((s) => s.error).length;
+  const talk = animeTalk(a.style);
   if (a.error) return a.error;
   if (over) return 'Give me a minute with that one. The rest stay as they are.';
   if (stuck && step === 'ready') return "The new one didn't come out, so I kept the one you had.";
   if (stuck) return stuck === 1 ? "One shot didn't come out. Tap it to see why, or run it again." : `${stuck} shots didn't come out. Tap one to see why, or run them again.`;
   switch (step) {
     case 'drawn':
-      return "Play it with the song. Tap any drawing you'd change, then I bring all of it to life.";
+      return `Play it with the song. Tap any ${talk.picture} you'd change, then I bring all of it to life.`;
     case 'moving':
-      return 'It plays with the drawings till each shot starts moving.';
+      return 'It plays with still pictures till each shot starts moving.';
     case 'ready':
       return saved ? "Saved. Post it while it's hot." : "Watch it through. Tap any shot you'd change.";
     default:
-      return a.hero.error ?? (a.shots.some((s) => s.art) ? 'Your hero stays the same in every shot. Tap any drawing when it lands.' : "Drawing your hero first, so it's the same one in every shot.");
+      return a.hero.error ?? (a.shots.some((s) => s.art) ? `Your hero stays the same in every shot. Tap any ${talk.picture} when it lands.` : `${talk.making} your hero first, so it's the same one in every shot.`);
   }
 }
 
@@ -85,6 +86,7 @@ export function AnimeWork({ project }: { project: Project }) {
   const [open, setOpen] = useState<string>();
   const a = project.anime!;
   const step = animeStep(a);
+  const talk = animeTalk(a.style);
   const n = a.shots.length;
   const drawn = a.shots.filter((s) => s.art).length;
   const moving = a.shots.filter(shotDone).length;
@@ -113,10 +115,10 @@ export function AnimeWork({ project }: { project: Project }) {
       {project.job?.external ? <Button label="Cancel" variant="quiet" onPress={() => cancelExport(project.id)} /> : null}
     </>
   ) : over ? (
-    <OneShot label={over.making === 'words' ? `Writing shot ${overN} again` : over.making === 'art' ? `Drawing shot ${overN} again` : `Bringing shot ${overN} to life`} />
+    <OneShot label={over.making === 'words' ? `Writing shot ${overN} again` : over.making === 'art' ? `${talk.making} shot ${overN} again` : `Bringing shot ${overN} to life`} />
   ) : step === 'drawing' ? (
     <>
-      <Progress label={a.hero.making ? 'Drawing the hero' : 'Drawing it'} done={drawn} of={n} />
+      <Progress label={a.hero.making ? `${talk.making} the hero` : `${talk.making} it`} done={drawn} of={n} />
       <DingMe />
     </>
   ) : step === 'moving' ? (
@@ -126,7 +128,7 @@ export function AnimeWork({ project }: { project: Project }) {
     </>
   ) : step === 'board' ? (
     <>
-      <Button label={drawn || a.hero.art ? 'Keep drawing' : 'Try the drawing again'} onPress={() => void drawAnime(project.id)} />
+      <Button label={drawn || a.hero.art ? `Keep ${talk.making.toLowerCase()}` : 'Try it again'} onPress={() => void drawAnime(project.id)} />
       {animeStarted(a) ? null : <Button label="Change the setup" variant="quiet" onPress={() => apply(project.id, rethinkAnime)} />}
     </>
   ) : step === 'drawn' ? (
@@ -146,8 +148,8 @@ export function AnimeWork({ project }: { project: Project }) {
   );
 
   return (
-    <Screen header={<Header kicker="Anime snippet" title={a.title ? `${project.title}: ${a.title}` : project.title} fallback="/" />} footer={footer}>
-      {all ? <PlayerView project={project} effects maxHeight={Math.round(height * 0.5)} label={step === 'drawn' ? 'The drawings' : step === 'moving' ? 'Coming to life' : undefined} /> : null}
+    <Screen header={<Header kicker={talk.name} title={a.title ? `${project.title}: ${a.title}` : project.title} fallback="/" />} footer={footer}>
+      {all ? <PlayerView project={project} effects maxHeight={Math.round(height * 0.5)} label={step === 'drawn' ? 'Before it moves' : step === 'moving' ? 'Coming to life' : undefined} /> : null}
       <DirectorSays line={lineFor(a, step, !!over, saved)} />
 
       {saved && latest ? (
@@ -155,7 +157,7 @@ export function AnimeWork({ project }: { project: Project }) {
           <SectionTitle>Your video</SectionTitle>
           <TitleField value={versionTitle(latest)} onChange={(title) => apply(project.id, (p) => renameVersion(p, latest.id, title))} label="Title of this video" />
           <VersionFiles project={project} version={latest} />
-          <Button label="Make another one from this song" variant="secondary" onPress={() => router.replace(newAnime(project.song!) as never)} />
+          <Button label="Make another one from this song" variant="secondary" onPress={() => router.replace(newAnime(project.song!, { style: a.style }) as never)} />
         </View>
       ) : null}
 
@@ -200,7 +202,7 @@ export function AnimeWork({ project }: { project: Project }) {
 }
 
 function Tile({ shot, n, wide, onPress }: { shot: AnimeShot; n: number; wide: boolean; onPress: () => void }) {
-  const state = shot.making === 'clip' ? 'Moving' : shot.making === 'art' ? 'Drawing' : shot.making === 'words' ? 'Writing' : undefined;
+  const state = shot.making === 'clip' ? 'Moving' : shot.making === 'art' ? 'Making it' : shot.making === 'words' ? 'Writing' : undefined;
   return (
     <Press onPress={onPress} disabled={!shot.art && !shot.error} style={[styles.tile, wide ? styles.tileWide : styles.tileTall]} accessibilityLabel={`Shot ${n}. ${shot.beat}${state ? `. ${state}` : ''}${shot.error ? `. ${shot.error}` : ''}`}>
       <ShotMedia shot={shot} label={shot.beat} play />

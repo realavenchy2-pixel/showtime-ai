@@ -71,6 +71,14 @@ On when `ANTHROPIC_API_KEY`, `FAL_KEY` and one of `GEMINI_API_KEY` or `OPENAI_AP
 
 Each request carries a `jobId`. Asked for twice by the same name, it's done and paid for once. 15 seconds costs the studio about $4.50 and 30 about $7.50, so `SPEND_STUDIO_DAY_USD` (60) is around ten a day: raise it before you promote it.
 
+`style: "game"` is the open world video game look: the same three steps and the same price, with a game director, a character model sheet and game motion in place of the drawn ones. It never uses a game that exists.
+
+## Switching by hand
+
+`POST /v1/look` is for the owner only, until the switch runs from here. It takes a frame of a take (`photo`), the place in words (`words`), what they hold (`held`: `mic`, `standIn` or `nothing`) and the shape (`aspect`), and answers with that frame finished: the artist as they were, the new place, band and light around them. It needs `GEMINI_API_KEY` or `OPENAI_API_KEY` and costs about 14 cents. `redo: true` starts with the other one of the two.
+
+The song read names the players a live band would need for the song (`band`), loudest first.
+
 ## 1440p and 4K
 
 The app renders the video on the device at up to 1080p, then sends the file straight to fal storage (a signed upload, so big files never pass through this server). The server asks Topaz on fal to upscale it, and the app downloads the result and keeps the original audio. Two looks: Proteus (clean, true to the footage) and Starlight (rebuilds fine detail, costs more on fal). It's billed by the second of finished video, so credits go by the minute: 1 covers ten finished minutes, and max detail takes 1 more for every three. The server reads the length from the file itself, checks it again on what comes back, and takes at most ten minutes a file. `DELETE /v1/upscale/:id` stops one: if it hadn't started, its credit comes back. Without `FAL_KEY`, 1440p and 4K can't be picked in the app.

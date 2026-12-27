@@ -249,6 +249,17 @@ describe('drawing it and bringing it to life', () => {
     }
   });
 
+  it('is talked about as a game when that is the look, and never as a drawing', () => {
+    const game = (p: Project): Project => ({ ...p, anime: { ...p.anime!, style: 'game' } });
+    const d = drawn();
+    const said = [started(), animeWriting(started()), boarded(), heroMaking(boarded()), d, shotStarted(shotMaking(d, d.anime!.shots[0].id, 'clip'), d.anime!.shots[0].id, 'x'), alive()]
+      .map(game)
+      .flatMap((p) => [animeLine(p), animeSays(p)])
+      .join(' ');
+    expect(said).not.toMatch(/anime|draw/i);
+    for (const word of [/Game snippet/, /Building it/, /Built\./, /game scene/]) expect(said).toMatch(word);
+  });
+
   it('is a finished edit the moment the last shot lands, and exports like any other', () => {
     const d = drawn();
     const [first, ...rest] = d.anime!.shots;

@@ -131,6 +131,8 @@ export function summarize(p: Project): Record<string, unknown> {
           energy: p.songRead.energyLevel,
           voice: p.songRead.voice,
           themes: p.songRead.themes,
+          // What's loud in the beat, as the players it would take.
+          band: p.songRead.band,
           songs: p.songRead.similar.map((r) => ({ title: r.title, artist: r.artist, match: r.match ?? 'sound', why: r.why, sample: r.sample || undefined, video: r.sample ? undefined : r.takeaways })),
         }
       : undefined,

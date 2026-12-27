@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { animeTalk } from '@/engine/anime';
 import type { Project } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -22,7 +23,7 @@ export function AnimeWriting({ project }: { project: Project }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <Screen header={<Header kicker="Anime snippet" title={project.title} fallback="/" />} scroll={false} footer={<DingMe />}>
+    <Screen header={<Header kicker={animeTalk(project.anime?.style).name} title={project.title} fallback="/" />} scroll={false} footer={<DingMe />}>
       <View style={styles.middle} accessibilityLiveRegion="polite">
         <DirectorAvatar size={112} />
         <T v="title" style={styles.center}>

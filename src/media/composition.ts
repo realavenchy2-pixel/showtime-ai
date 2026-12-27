@@ -1,6 +1,7 @@
 import { HOLD_SEC, videoRange } from '@/engine/actions';
 import { anglesOver, cutsAngles, type Crop } from '@/engine/angles';
 import { ANIME_FPS, animeCues } from '@/engine/anime';
+import { overHand } from '@/engine/byHand';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
 import { cameraLook, lookGrade } from '@/engine/cameraLooks';
@@ -138,7 +139,7 @@ function overShots(shots: Shot[], takeId: string, start: number, end: number): {
   return out;
 }
 
-const PICTURE_PARTS = ['song', 'takes', 'clips', 'cut', 'shots', 'looks', 'broll', 'fills', 'fx', 'cameraLook', 'final', 'formats', 'range', 'skipped', 'title', 'anime'] as const satisfies readonly (keyof Project)[];
+const PICTURE_PARTS = ['song', 'takes', 'handSwitches', 'clips', 'cut', 'shots', 'looks', 'broll', 'fills', 'fx', 'cameraLook', 'final', 'formats', 'range', 'skipped', 'title', 'anime'] as const satisfies readonly (keyof Project)[];
 
 /** The parts of a project the picture is made from, and nothing else gets read: a player only draws again when one changes. */
 export type Picture = Pick<Project, (typeof PICTURE_PARTS)[number]>;
@@ -190,14 +191,23 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
             if (!sources.has(id)) sources.set(id, { id, mediaId: shot.renderMediaId, url: shot.renderUrl, angle: take.angle });
             segments.push({ start: part.start, end: part.end, kind: 'take', switched: true, source: { id, mediaAt: part.start - shot.start } });
           } else {
-            segments.push({
-              start: part.start,
-              end: part.end,
-              kind: 'take',
-              switched: !!shot || undefined,
-              source: { id: takeSource(take).id, mediaAt: take.mediaOffsetSec + (part.start - take.start) },
-              grade: shot && look && look.location !== 'custom' ? LOOK_GRADE[look.location] : undefined,
-            });
+            for (const bit of overHand(p.handSwitches, take.id, part.start, part.end)) {
+              if (bit.hand) {
+                // Switched outside the app and brought back: its file starts where the piece does.
+                const id = `hand:${bit.hand.id}`;
+                if (!sources.has(id)) sources.set(id, { id, mediaId: bit.hand.mediaId, angle: take.angle });
+                segments.push({ start: bit.start, end: bit.end, kind: 'take', switched: true, source: { id, mediaAt: bit.start - bit.hand.start + SAME_FRAME } });
+                continue;
+              }
+              segments.push({
+                start: bit.start,
+                end: bit.end,
+                kind: 'take',
+                switched: !!shot || undefined,
+                source: { id: takeSource(take).id, mediaAt: take.mediaOffsetSec + (bit.start - take.start) },
+                grade: shot && look && look.location !== 'custom' ? LOOK_GRADE[look.location] : undefined,
+              });
+            }
           }
         }
       }
@@ -242,9 +252,16 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
 
 const signed = (title: string, end: number, credit: CompositionOptions['credit']): Pick<Composition, 'credit'> => (credit ? { credit: { ...credit, title, at: end - CREDIT_SEC } } : {});
 
+/** A hair into the frame, so counting in seconds never lands on the one before it. */
+const SAME_FRAME = 0.004;
+
 /** Where the director saw their face in this footage, when they've watched it back. */
 function faceOf(p: Picture, sourceId: string): { x: number; y: number } | undefined {
-  const takeId = sourceId.startsWith('shot:') ? p.shots.find((s) => `shot:${s.id}` === sourceId)?.takeId : sourceId;
+  const takeId = sourceId.startsWith('shot:')
+    ? p.shots.find((s) => `shot:${s.id}` === sourceId)?.takeId
+    : sourceId.startsWith('hand:')
+      ? p.handSwitches?.find((h) => `hand:${h.id}` === sourceId)?.takeId
+      : sourceId;
   return p.takes.find((t) => t.id === takeId)?.review?.face;
 }
 
@@ -290,7 +307,7 @@ export function takeReveal(p: Project, takeId: string): Composition | null {
   let flash = downbeatSec + Math.ceil((start + REVEAL_RAW_SEC * 0.8 - downbeatSec) / bar - 0.02) * bar;
   if (flash > last - 1.5) flash = start + (last - start) * 0.3;
   const end = last - start > REVEAL_SEC + bar ? Math.min(last, flash + Math.round((REVEAL_SEC - REVEAL_RAW_SEC) / bar) * bar) : last;
-  const only: Project = { ...p, shots: [], fills: undefined, cut: { ...p.cut, segments: [{ id: 'reveal', sectionId: '', start, end, takeId }] }, broll: { ...p.broll, ideas: [] }, range: { start, end } };
+  const only: Project = { ...p, shots: [], handSwitches: undefined, fills: undefined, cut: { ...p.cut, segments: [{ id: 'reveal', sectionId: '', start, end, takeId }] }, broll: { ...p.broll, ideas: [] }, range: { start, end } };
   const comp = buildComposition(only, { effects: true });
   return comp && { ...comp, rawUntil: flash };
 }
@@ -336,7 +353,8 @@ function animeComposition(p: Picture, song: NonNullable<Project['song']>, opts: 
     letterbox: false,
     lyrics: lyricsIn(song.lyrics, range),
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
-    stepFps: ANIME_FPS,
+    // A game moves like a game; only drawings move on twos.
+    ...(p.anime?.style === 'game' ? {} : { stepFps: ANIME_FPS }),
     sfx: [],
   };
 }

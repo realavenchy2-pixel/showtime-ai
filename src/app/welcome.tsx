@@ -89,13 +89,13 @@ function MeetDirector({ director, arriving }: { director: CastMember; arriving?:
       </View>
       <View style={[wide ? styles.words : styles.bottom, wide ? null : { paddingBottom: insets.bottom + space.l }]}>
         <View style={styles.tag}>
-          <T v="micro">AI director</T>
+          <T v="micro">{`${name}, your AI director`}</T>
         </View>
         <T v="display" style={styles.center} accessibilityRole="header">
           A director in your phone.
         </T>
         <T v="body" c="smoke" style={styles.center}>
-          {`${name} hears your song, sees your room, calls the take and tells you when you got it. You're not in it alone.`}
+          {`${name} is your director: hears your song, sees your room, calls the take and tells you when you got it. You're not in it alone.`}
         </T>
         {stuck ? (
           <InsideApp app={stuck} />
@@ -104,7 +104,7 @@ function MeetDirector({ director, arriving }: { director: CastMember; arriving?:
             <Button label="Shoot my hook" onPress={start} />
             {can || arriving ? (
               <Button
-                label={`Talk to ${name}`}
+                label={`Talk to ${name}, your director`}
                 variant="secondary"
                 icon={Video}
                 busy={!can}

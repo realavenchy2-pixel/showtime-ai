@@ -1,9 +1,10 @@
 import { pickPart, setBrief, setFormat, snippetRange, videoRange } from './actions';
 import { friendFilms, friendName } from './crew';
 import { formatTime } from './director';
+import { cleanBand } from './band';
 import { MODES, modeOf, presetOf, PRESETS } from './formats';
 import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
-import type { Project, VideoLength, VideoMode } from './types';
+import type { BandPlayer, Project, VideoLength, VideoMode } from './types';
 
 // Planning the video by talking it through with the director. The director writes down what the artist
 // says as they say it, the plan fills in on screen, and it's the same plan the questions make: what
@@ -18,6 +19,8 @@ export interface PlanNotes {
   idea?: string;
   /** The street or the corner, for a setup on their own block. */
   address?: string;
+  /** Who's in the live band, all of them, when they changed it. */
+  band?: BandPlayer[];
   /** Switched into new places, or shot where they really are. */
   where?: 'new' | 'real';
   part?: VideoLength;
@@ -42,16 +45,18 @@ export function writePlan(p: Project, notes: PlanNotes): Project {
   if (where && next.backgrounds !== where) next = setBackgrounds(next, where);
 
   const setup = PRESETS.find((x) => x.id === notes.setup);
-  if (notes.make || setup || notes.idea?.trim() || notes.address?.trim()) {
+  if (notes.make || setup || notes.idea?.trim() || notes.address?.trim() || notes.band?.length) {
     const now = next.format;
     // A setup says what it's for; their own idea goes with whatever they're making.
-    const mode = setup?.mode ?? notes.make ?? now?.mode ?? 'music';
+    const mode = setup?.mode ?? notes.make ?? (notes.band?.length ? 'band' : undefined) ?? now?.mode ?? 'music';
     const same = now?.mode === mode;
     next = setFormat(next, {
       mode,
       preset: setup?.id ?? (notes.idea?.trim() ? 'custom' : same ? now?.preset : undefined),
       custom: notes.idea ?? (same ? now?.custom : undefined),
       address: notes.address ?? (same ? now?.address : undefined),
+      band: cleanBand(notes.band) ?? (same ? now?.band : undefined),
+      closeUps: same ? now?.closeUps : undefined,
     });
     // A music video is what a plan starts as: now it's an answer, not a default.
     if (mode === 'music' && !next.format) next = { ...next, format: { mode } };
@@ -113,7 +118,7 @@ export function planSoFar(p: Project): PlanItem[] {
       id: 'make',
       label: 'Making',
       value: !p.format ? undefined : oneTake ? (setup?.title ?? own) : MODES[0].title,
-      ask: oneTake ? 'which setup' : "what they're making: a music video, a live performance or a snippet",
+      ask: oneTake ? 'which setup' : "what they're making: a music video, a live performance, a live band or a snippet",
       needed: true,
     },
     {

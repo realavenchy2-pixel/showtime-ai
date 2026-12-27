@@ -18,9 +18,10 @@ import { showToast } from '@/components/Toast';
 import { ANIME_SECONDS } from '@/engine/anime';
 import { HOOK_SECONDS } from '@/engine/hook';
 import { PRICE, priceLine, usd } from '@/engine/pricing';
+import { setFormat } from '@/engine/actions';
 import { QUICK_SECONDS, quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
-import type { Format } from '@/engine/types';
+import type { AnimeStyleId, Format } from '@/engine/types';
 import { newAnime } from '@/lib/animeRun';
 import { haptic } from '@/lib/haptics';
 import { hearSong } from '@/lib/hear';
@@ -53,7 +54,9 @@ export default function NewVideoScreen() {
   const opens = useSwitchOpens();
   // Came here for an anime snippet: the song is all it takes.
   const anime = useAnimeOn();
-  const drawn = useLocalSearchParams<{ make?: string }>().make === 'anime' && anime;
+  const make = useLocalSearchParams<{ make?: string }>().make;
+  const game = make === 'game';
+  const drawn = (make === 'anime' || game) && anime;
   const director = useDirector();
   const { can, signIn, talk } = useTalk();
   const stuck = useInsideApp();
@@ -113,6 +116,16 @@ export default function NewVideoScreen() {
     lockQuickPlan(id);
   };
 
+  /** On the mic with a band behind them: the room and the lineup are the first things on the plan. */
+  const liveBand = () => {
+    const id = create('ai');
+    if (!id) return;
+    haptic.confirm();
+    apply(id, (p) => setFormat(p, { mode: 'band', preset: 'patio' }));
+    if (needsAccount) return toSignIn(`/project/${id}`);
+    router.replace(`/project/${id}`);
+  };
+
   const planMyself = () => {
     const id = create('vision');
     if (!id) return;
@@ -122,19 +135,19 @@ export default function NewVideoScreen() {
   };
 
   /** No shoot: they go straight to how it's drawn. Setting it up is free, so signing in waits until there's something to write. */
-  const drawIt = () => {
+  const drawIt = (style?: AnimeStyleId) => {
     if (!song) return;
     haptic.confirm();
-    router.replace(newAnime(song, { from: choice.from }) as never);
+    router.replace(newAnime(song, { from: choice.from, style }) as never);
   };
 
   const price = (dollars: number) => (owner ? undefined : freeVideo ? 'Free' : usd(dollars));
 
   return (
-    <Screen header={<Header title={drawn ? 'New anime snippet' : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={drawIt} /> : undefined}>
+    <Screen header={<Header title={drawn ? (game ? 'New game snippet' : 'Anime or video game') : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={() => drawIt(game ? 'game' : undefined)} /> : undefined}>
       {stuck ? <InsideApp app={stuck} card /> : null}
       {drawn ? (
-        song ? null : <DirectorSays line="Bring me the song. I write a story from your lyrics and draw it on the beat. No camera." />
+        song ? null : <DirectorSays line={game ? 'Bring me the song. I turn your lyrics into missions in an open world, cut on the beat. No camera.' : 'Bring me the song. I turn your lyrics into anime or a video game, cut on the beat. No camera.'} />
       ) : (
         <DirectorCard line={song ? "That's the part that hits. Give me one take of it, or let's talk about the whole thing." : 'Bring me the song. I listen to it first, then we shoot.'} quiet={!!song} />
       )}
@@ -149,7 +162,7 @@ export default function NewVideoScreen() {
             onPress={shootHook}
           />
           <Door
-            title={can && name ? `Plan the full video with ${name}` : 'Plan the full video'}
+            title={can && name ? `Plan the full video with ${name}, your director` : 'Plan the full video'}
             detail={`${can && name ? `${name} listens to your song first. You say what you see, ${name} says what's next, and you shoot it together.` : 'Your director plans it with you, scene by scene.'} Comes with the full video and up to 6 reels chopped out of it.`}
             price={price(PRICE.video)}
             onPress={planTogether}
@@ -172,16 +185,18 @@ export default function NewVideoScreen() {
             accessibilityState={{ expanded: more }}
             accessibilityLabel="More ways to make it">
             <T v="callout" c="smoke">
-              More ways to make it
+              More ways: live band, anime, video game
             </T>
             {more ? <ChevronUp size={18} color={color.smoke} /> : <ChevronDown size={18} color={color.smoke} />}
           </Press>
           {more ? (
             <View style={styles.list}>
+              <Door title="Live band" detail={opens ? `You on the mic, your band behind you, one take. No band? I put one behind you from ${opens}.` : "You on the mic, a band behind you playing what's in your song. One take."} price={price(PRICE.video)} onPress={liveBand} />
               <Door title="Plan it for me" detail={`${QUICK_SECONDS} seconds in a few scenes, right where you are. Nothing to answer.`} price={price(PRICE.video)} onPress={() => planForMe('real')} />
               <Door title="Put me somewhere new" detail={opens ? `Rooftops, stages, anywhere, from any room. Opens in ${opens}.` : 'Shoot in any room. I switch you into rooftops, stages, anywhere.'} price={opens ? 'Soon' : owner ? undefined : usd(PRICE.minute)} disabled={!!opens} onPress={() => planForMe('new')} />
               <Door title="I'll plan it myself" detail="Your vision, scene by scene. You type it, I lay it out." price={price(PRICE.video)} onPress={planMyself} />
-              {anime ? <AnimeCard title="Make it anime" line="No camera. I draw original action to your lyrics, cut on the beat." price={owner ? undefined : usd(PRICE.anime)} onPress={drawIt} /> : null}
+              {anime ? <AnimeCard title="Make it anime" line="No camera. I draw original action to your lyrics, cut on the beat." price={owner ? undefined : usd(PRICE.anime)} onPress={() => drawIt()} /> : null}
+              {anime ? <AnimeCard title="Make it a video game" line="No camera. You in an open world city: chases, low riders and missions from your lyrics." picture="game" price={owner ? undefined : usd(PRICE.anime)} onPress={() => drawIt('game')} /> : null}
             </View>
           ) : null}
           <T v="caption" c="ash">

@@ -24,7 +24,7 @@ export function chromeLink(href: string): string {
   return `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(href)};end`;
 }
 
-/** Puts this page's link on the clipboard, the old way too: some of these browsers don't have the new one. */
+/** Puts a link, or any words, on the clipboard, the old way too: some of these browsers don't have the new one. */
 export async function copyLink(href: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(href);

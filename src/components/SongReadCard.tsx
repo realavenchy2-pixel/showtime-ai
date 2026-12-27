@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import Svg, { Polyline } from 'react-native-svg';
 
+import { player } from '@/engine/band';
 import { moodWords, soundRefs, themeWords, wordRefs } from '@/engine/songread';
 import type { SongRead, SongRef } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
@@ -125,6 +126,16 @@ export function SongReadCard({ read, reading }: { read: SongRead; reading?: bool
                 What it&apos;s about
               </T>
               <T v="callout">{about}</T>
+            </View>
+          ) : null}
+          {read.band?.length ? (
+            <View style={styles.refs}>
+              <T v="micro" c="smoke">
+                In your beat
+              </T>
+              {read.band.map((b) => (
+                <T key={b.player} v="callout">{b.plays ? `${player(b.player).name}: ${b.plays.charAt(0).toLowerCase()}${b.plays.slice(1)}` : player(b.player).name}</T>
+              ))}
             </View>
           ) : null}
           <RefList title="Sounds like" refs={soundRefs(read)} />

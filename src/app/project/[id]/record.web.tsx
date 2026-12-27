@@ -378,7 +378,7 @@ export default function RecordScreen() {
     await waitUntil(ac, downbeat - 0.3, cancelled);
     if (cancelled()) return;
     try {
-      await session.start();
+      await session.start(to - from);
     } catch {
       showToast('The camera could not start recording.');
       setPhase('idle');
@@ -573,8 +573,8 @@ export default function RecordScreen() {
                       if (!signIn) goBack(`/project/${project.id}`);
                     }}
                     hitSlop={8}
-                    accessibilityLabel={`Get ${firstName(director.name)} on the line first`}>
-                    <T v="caption" c="accentText">{`Get ${firstName(director.name)} on the line first`}</T>
+                    accessibilityLabel={`Get ${firstName(director.name)}, your director, on the line first`}>
+                    <T v="caption" c="accentText">{`Get ${firstName(director.name)}, your director, on the line`}</T>
                   </Press>
                 ) : null}
               </View>

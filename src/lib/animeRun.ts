@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { relineAnime, startAnime } from '@/engine/anime';
 import { PRICE } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import type { Song } from '@/engine/types';
+import type { AnimeStyleId, Song } from '@/engine/types';
 import { owed, refreshAccount } from '@/live/account';
 import { bringAnime, redoShot, redoTheHero, rewriteShot, writeStoryboard, type AnimeOutcome } from '@/live/anime';
 import type { ServerConfig } from '@/live/client';
@@ -58,8 +58,8 @@ export const redoAnimeShot = (projectId: string, shotId: string, what: 'art' | '
 export const rewriteAnimeShot = (projectId: string, shotId: string, said?: string) => run(projectId, (cfg) => rewriteShot(host, cfg, projectId, shotId, said));
 export const redoAnimeHero = (projectId: string, said?: string) => run(projectId, (cfg) => redoTheHero(host, cfg, projectId, said));
 
-/** A new anime snippet of this song. Returns its page. */
-export function newAnime(song: Song, input: { from?: number; seconds?: number } = {}): string {
+/** A new anime or game snippet of this song. Returns its page. */
+export function newAnime(song: Song, input: { from?: number; seconds?: number; style?: AnimeStyleId } = {}): string {
   const app = useApp.getState();
   const id = app.createProject({ song, formats: ['9:16'], path: 'vision', approveEachStep: false });
   app.apply(id, (p) => startAnime(p, input));

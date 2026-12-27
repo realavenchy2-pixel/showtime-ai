@@ -729,9 +729,10 @@ export const MOVE_NAME: Record<CameraMove, string> = {
 };
 
 /** The set guide for a called shot: where everything goes and the plain steps to get there. */
-export function buildGuide(scene: number, pick: ShotPick, place: { side: number; light: SetGuide['light']; real?: boolean; upright?: boolean }): SetGuide {
+export function buildGuide(scene: number, pick: ShotPick, place: { side: number; light: SetGuide['light']; real?: boolean; upright?: boolean; /** Meters to keep clear behind them, when it's more than the shot needs. */ behind?: number }): SetGuide {
   const { side, light, real, upright } = place;
-  const rig = rigFor(pick.framing, pick.pose, pick.angle, upright);
+  const plain = rigFor(pick.framing, pick.pose, pick.angle, upright);
+  const rig = { ...plain, backroomM: Math.max(plain.backroomM, place.behind ?? 0) };
   const tilt = pick.angle === 'low' ? ', tilted up at you' : pick.angle === 'high' ? ', tilted down at you' : '';
   // Shooting where you are, what's behind you is the location: pick it for how it looks, not for the switch.
   const steps = [

@@ -93,6 +93,23 @@ export interface SongRead {
   /** What the song is about, from its words: "Coming up from nothing". */
   themes?: string[];
   similar: SongRef[];
+  /** Who a live band would need to play this song, the loudest part first, and what each one plays in it. */
+  band?: { player: BandPlayer; plays: string }[];
+}
+
+/** What the artist had in their hand: a real mic, something standing in for one, or nothing. */
+export type Held = 'mic' | 'standIn' | 'nothing';
+
+/**
+ * A stretch of a take that was switched outside the app and brought back. It starts on the take's own frame at
+ * `start`, and plays in place of the take from there to `end`. The take itself stays as it was shot.
+ */
+export interface HandSwitch {
+  id: string;
+  takeId: string;
+  start: number;
+  end: number;
+  mediaId: string;
 }
 
 export type TakeAngle = 'Wide' | 'Close-up' | 'Low angle' | 'Second outfit';
@@ -332,7 +349,7 @@ export interface Version {
 // ---------- Anime snippets ----------
 
 /** How it's drawn. The studio knows what each one means to the painters (server/src/anime.mjs). */
-export type AnimeStyleId = 'cel' | 'gloss' | 'ink' | 'neon';
+export type AnimeStyleId = 'cel' | 'gloss' | 'ink' | 'neon' | 'game';
 
 /** One shot of an anime snippet: a drawing, brought to life for as long as it's on screen. */
 export interface AnimeShot {
@@ -444,6 +461,8 @@ export interface VersionRecipe {
   cutSeed: number;
   /** An anime snippet's shots, in order: the file each one plays. */
   drawn?: string[];
+  /** Pieces switched outside the app, by their file. */
+  byHand?: string[];
 }
 
 export type BrollStatus = 'idea' | 'clip' | 'approved';
@@ -469,6 +488,8 @@ export interface BrollIdea {
   /** Turned off because the video had no room for it, not by the artist. Comes back when there is room. */
   bumped?: boolean;
   model: BrollModel;
+  /** How many bars it runs, when it isn't the usual two. */
+  bars?: number;
   /** One of the artist's own uploaded clips instead of a generated one. */
   clipId?: string;
   remoteId?: string;
@@ -614,7 +635,10 @@ export type CreativePath = 'ai' | 'vision';
  * filmed in one take (the booth freestyle, the lunch table, the block, the stage). `snippet`: one
  * short take made to stop the scroll.
  */
-export type VideoMode = 'music' | 'live' | 'snippet';
+export type VideoMode = 'music' | 'live' | 'band' | 'snippet';
+
+/** Who can be in a live band. */
+export type BandPlayer = 'drums' | 'bass' | 'keys' | 'guitar' | 'strings' | 'horns' | 'percussion' | 'dj';
 
 /** The mode, and for a live performance or a snippet, its setup: a preset or the artist's own. */
 export interface FormatPick {
@@ -625,6 +649,10 @@ export interface FormatPick {
   custom?: string;
   /** For a setup on the artist's own street: the address or the place, in their words. */
   address?: string;
+  /** For a live band: who's in it, when the artist changed it. Without it, it's who the song calls for. */
+  band?: BandPlayer[];
+  /** For a live band: cut to hands on the instruments, when the artist said. Without it, only when the band is built around them. */
+  closeUps?: boolean;
 }
 
 /** A direction for the video, before it's locked into scenes. */
@@ -696,6 +724,8 @@ export interface SetGuide {
   props?: Prop[];
   /** The phone is held upright: the video is vertical. Unset is sideways. */
   upright?: boolean;
+  /** Who plays behind them, so there's room left for everybody. */
+  band?: BandPlayer[];
 }
 
 export type PropKind = 'bar' | 'stand' | 'mic' | 'seat' | 'wall' | 'table' | 'steps';
@@ -772,6 +802,10 @@ export interface Project {
   length?: VideoLength;
   takePlan: PlannedTake[];
   takes: Take[];
+  /** Pieces of the takes switched outside the app and brought back. */
+  handSwitches?: HandSwitch[];
+  /** For switching by hand: what they held, the room or the place in their own words, and the finished frame every piece is switched to look like. */
+  byHand?: { held: Held; room?: string; words?: string; look?: { mediaId: string; tries: number } };
   /** What the director said right before each scene rolled, for "How we shot it" (behind.ts). */
   rollCalls?: RollCall[];
   /** An anime snippet: no shoot, every shot is drawn (anime.ts). */

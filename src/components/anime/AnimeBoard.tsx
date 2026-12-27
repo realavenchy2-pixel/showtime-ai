@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { videoRange } from '@/engine/actions';
-import { rethinkAnime } from '@/engine/anime';
+import { animeTalk, rethinkAnime } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
@@ -29,11 +29,12 @@ export function AnimeBoard({ project }: { project: Project }) {
   const price = useExportPrice(project);
   const due = price.price?.video;
   const changing = a.shots.some((s) => s.making === 'words');
-  const label = needsAccount ? 'Sign in to draw it' : due ? `Draw it, ${usd(due)}` : 'Draw it';
+  const talk = animeTalk(a.style);
+  const label = needsAccount ? `Sign in to ${talk.make.toLowerCase()}` : due ? `${talk.make}, ${usd(due)}` : talk.make;
 
   return (
     <Screen
-      header={<Header kicker="Anime snippet" title={project.title} fallback="/" />}
+      header={<Header kicker={talk.name} title={project.title} fallback="/" />}
       footer={
         <>
           <Button
@@ -43,7 +44,7 @@ export function AnimeBoard({ project }: { project: Project }) {
             onPress={() => (needsAccount ? toSignIn(project.id) : price.state === 'failed' ? price.again() : void drawAnime(project.id))}
           />
           <T v="caption" c="ash" style={styles.center}>
-            {due ? 'That covers the drawings, the motion and redos.' : 'About two minutes. You see every drawing before it moves.'}
+            {due ? `That covers every ${talk.picture}, the motion and redos.` : `About two minutes. You see every ${talk.picture} before it moves.`}
           </T>
         </>
       }>

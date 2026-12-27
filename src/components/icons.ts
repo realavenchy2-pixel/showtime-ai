@@ -23,6 +23,7 @@ export { default as Lock } from 'lucide-react-native/icons/lock';
 export { default as Minus } from 'lucide-react-native/icons/minus';
 export { default as Monitor } from 'lucide-react-native/icons/monitor';
 export { default as MonitorPlay } from 'lucide-react-native/icons/monitor-play';
+export { default as Copy } from 'lucide-react-native/icons/copy';
 export { default as Music } from 'lucide-react-native/icons/eighth-notes';
 export { default as Pause } from 'lucide-react-native/icons/pause';
 export { default as Play } from 'lucide-react-native/icons/play';

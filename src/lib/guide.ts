@@ -14,7 +14,7 @@ export const GUIDE: Record<StageId, { line: string; steps: string[] }> = {
     line: "Tell me what you see. If you don't see anything yet, that's my job.",
     steps: [
       'Get me on a call and talk it through like you would with a friend, or answer a few quick questions.',
-      'Pick what it is: a music video, a live performance or a snippet, all of the song or a part.',
+      'Pick what it is: a music video, a live performance, a live band or a snippet, all of the song or a part.',
       'I lay the whole shoot out as a storyboard. Change anything, then we shoot.',
     ],
   },

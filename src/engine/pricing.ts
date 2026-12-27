@@ -107,7 +107,7 @@ export function usd(n: number): string {
 /** A video's price in a few words. Say it where they decide, before anything is charged. */
 export function priceLine(p: Project, opts: { free?: boolean } = {}): string {
   const kind = kindOf(p);
-  if (kind === 'anime') return `${usd(PRICE.anime)}: an anime snippet, redos included`;
+  if (kind === 'anime') return `${usd(PRICE.anime)}: an anime or game snippet, redos included`;
   if (kind === 'switched') {
     const n = minutesOf(switchedSeconds(p));
     return `${usd(videoPrice(p))}: ${n === 1 ? 'a minute' : `${n} minutes`} in new places`;

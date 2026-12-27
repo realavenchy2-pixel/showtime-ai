@@ -1,5 +1,6 @@
+import { bandOf, cleanBand, player } from "./band";
 import { cameraLook } from "./cameraLooks";
-import { formatSummary, presetOf } from "./formats";
+import { modeOf, formatSummary, presetOf } from "./formats";
 import { locationPreset, locationTitle } from "./samples";
 import { linesFromHeard, moodWords, readSong, referenceIdea, storyIdea } from "./songread";
 import {
@@ -247,6 +248,7 @@ export function setLiveSongRead(
     voice: SongRead["voice"];
     lyrics?: { start: number; text: string }[];
     themes?: string[];
+    band?: { player: string; plays: string }[];
     similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: "sound" | "words"; why?: string }[];
   },
 ): Project {
@@ -265,6 +267,10 @@ export function setLiveSongRead(
     energyMoves: live.energyMoves,
     voice: live.voice,
     themes: live.themes?.length ? live.themes.slice(0, 3) : p.songRead?.themes,
+    band: live.band?.flatMap((b) => {
+      const id = cleanBand([b.player])?.[0];
+      return id ? [{ player: id, plays: b.plays }] : [];
+    }),
     similar: live.similar.map((r) => ({
       title: r.title,
       artist: r.artist,
@@ -407,11 +413,13 @@ export function composeBrief(p: Project): string {
 }
 
 /** What they're making, in one line for the brief. */
-export function formatBrief(p: Pick<Project, "format" | "backgrounds">): string {
+export function formatBrief(p: Pick<Project, "format" | "backgrounds" | "songRead">): string {
   const f = formatSummary(p);
   if (!f || f.mode === "music") return "";
-  const what = f.mode === "live" ? "a live performance, one take" : "a snippet, one short take made to stop the scroll";
-  return `Making ${what}${f.setup ? `: ${f.setup}` : ""}.${f.place ? ` The place: ${f.place}` : ""}`;
+  const what =
+    f.mode === "live" ? "a live performance, one take" : f.mode === "band" ? "a live band performance, one take" : "a snippet, one short take made to stop the scroll";
+  const band = f.band ? ` The band: ${f.band}.` : "";
+  return `Making ${what}${f.setup ? `: ${f.setup}` : ""}.${band}${f.place ? ` The place: ${f.place}` : ""}`;
 }
 
 /** The artist's real spots from the walkaround, in one line for the brief. */
@@ -1010,6 +1018,9 @@ export function readScene(
   };
 }
 
+/** From the player furthest back to the wall. */
+const BAND_ROOM_M = 0.6;
+
 /**
  * The set guide for one scene: the director calls the shot (or keeps the one picked on purpose),
  * and everything else follows from it: where to stand, where the phone goes, how high, which zoom.
@@ -1028,7 +1039,10 @@ export function guideFor(
       : scene.index % 2 === 0
         ? "left"
         : "right";
-  const guide = buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p) });
+  // A band needs somewhere to be: everybody who plays gets room behind the artist.
+  const band = p && modeOf(p) === "band" ? bandOf(p) : undefined;
+  const behind = band && Math.max(...band.map((id) => player(id).at[1])) + BAND_ROOM_M;
+  const guide = { ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind }), ...(band ? { band } : {}) };
   // A live or snippet setup says how to set it up before the guide's own steps.
   const preset = p ? presetOf(p) : undefined;
   return preset ? { ...guide, steps: [...preset.setup, ...guide.steps] } : guide;

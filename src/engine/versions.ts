@@ -40,6 +40,7 @@ export function recipeOf(p: Project): VersionRecipe {
     broll: p.broll.ideas.filter((i) => i.status === 'approved' && i.keep).map((i) => ({ id: i.id, shot: i.shot })),
     fx: JSON.stringify([p.fx.pack, p.fx.intensity, p.fx.effects, p.fx.copied ? 1 : 0, p.cameraLook ?? '']),
     cutSeed: p.cut.seed,
+    ...(p.handSwitches?.length ? { byHand: p.handSwitches.map((h) => h.mediaId) } : {}),
     ...(p.anime ? { drawn: p.anime.shots.map((s) => s.clip?.mediaId ?? s.art?.mediaId ?? '') } : {}),
   };
 }
@@ -77,6 +78,10 @@ export function describeChanges(p: Project, before: Version | undefined, now: Ve
 
   const restyled = Object.keys(now.looks).filter((id) => prev.looks[id] !== undefined && prev.looks[id] !== now.looks[id]);
   if (restyled.length) out.push(`New background in ${list(restyled.map(sceneOf).sort((a, b) => a - b).map(sceneWord))}`);
+
+  const swapped = (now.byHand ?? []).filter((id) => !prev.byHand?.includes(id)).length;
+  if (swapped) out.push(swapped === 1 ? 'A switched piece in' : `${swapped} switched pieces in`);
+  else if ((prev.byHand?.length ?? 0) > (now.byHand?.length ?? 0)) out.push('Back to the take as shot');
 
   const added = now.broll.filter((b) => !prev.broll.some((x) => x.id === b.id));
   const removed = prev.broll.filter((b) => !now.broll.some((x) => x.id === b.id));

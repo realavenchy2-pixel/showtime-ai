@@ -13,10 +13,26 @@ export const ANIME_SECONDS = [15, 30] as const;
 
 export const ANIME_STYLES: { id: AnimeStyleId; name: string; feel: string }[] = [
   { id: 'gloss', name: 'Big budget', feel: 'Clean lines, glowing light, huge effects' },
+  { id: 'game', name: 'Open world', feel: 'City streets, chases, low riders' },
   { id: 'cel', name: 'Hand painted', feel: 'Hard shadows and film grain, like an old tape' },
   { id: 'ink', name: 'Ink', feel: 'Black and white brush with one hit of red' },
   { id: 'neon', name: 'Neon city', feel: 'Rain, reflections, pink and blue light' },
 ];
+
+/** What it's called and how it gets made, in the words that fit: drawn, or built like a game. */
+export interface AnimeTalk {
+  name: string;
+  short: string;
+  make: string;
+  making: string;
+  made: string;
+  picture: string;
+}
+
+const DRAWN: AnimeTalk = { name: 'Anime snippet', short: 'anime', make: 'Draw it', making: 'Drawing', made: 'drawn', picture: 'drawing' };
+const BUILT: AnimeTalk = { name: 'Game snippet', short: 'game scene', make: 'Build it', making: 'Building', made: 'built', picture: 'scene' };
+
+export const animeTalk = (style: AnimeStyleId | undefined): AnimeTalk => (style === 'game' ? BUILT : DRAWN);
 
 /** Drawn action moves on twos: twelve drawings a second under a camera that moves on every frame. */
 export const ANIME_FPS = 12;
@@ -379,17 +395,18 @@ export function animeLine(p: Project): string {
   const a = p.anime!;
   const n = a.shots.length;
   const drawn = count(a, (s) => !!s.art);
+  const talk = animeTalk(a.style);
   switch (animeStep(a)) {
     case 'setup':
-      return 'Anime. Pick the hero and the style';
+      return `${talk.name}. Pick the hero and the look`;
     case 'writing':
       return 'Writing the storyboard';
     case 'board':
-      return drawn ? `${drawn} of ${n} shots drawn` : 'Your storyboard is ready';
+      return drawn ? `${drawn} of ${n} shots ${talk.made}` : 'Your storyboard is ready';
     case 'drawing':
-      return `Drawing it, ${drawn} of ${n}`;
+      return `${talk.making} it, ${drawn} of ${n}`;
     case 'drawn':
-      return 'Drawn. Bring it to life';
+      return `${talk.made.replace(/^./, (c) => c.toUpperCase())}. Bring it to life`;
     case 'moving':
       return `Bringing it to life, ${count(a, shotDone)} of ${n}`;
     default:
@@ -401,21 +418,22 @@ export function animeLine(p: Project): string {
 export function animeSays(p: Project): string {
   const a = p.anime!;
   const stuck = a.shots.some((s) => s.error) || !!a.hero.error || !!a.error;
+  const talk = animeTalk(a.style);
   switch (animeStep(a)) {
     case 'setup':
-      return a.error ? "The storyboard didn't come out. Let's run it again." : "Tell me who's in it and how it's drawn. I write it from your lyrics.";
+      return a.error ? "The storyboard didn't come out. Let's run it again." : "Tell me who's in it and how it looks. I write it from your lyrics.";
     case 'writing':
       return "I'm writing your storyboard now.";
     case 'board':
-      return stuck ? "Some of it didn't come out. Come look, and I'll run those again." : 'Your storyboard is ready. Read it, and I draw it.';
+      return stuck ? "Some of it didn't come out. Come look, and I'll run those again." : `Your storyboard is ready. Read it, and I ${talk.make.toLowerCase()}.`;
     case 'drawing':
-      return "I'm drawing it. Go chill, I'll ding you.";
+      return `I'm ${talk.making.toLowerCase()} it. Go chill, I'll ding you.`;
     case 'drawn':
-      return stuck ? "One of them didn't come out right. Come look." : "It's drawn. Play it with the song, then I bring it to life.";
+      return stuck ? "One of them didn't come out right. Come look." : `It's ${talk.made}. Play it with the song, then I bring it to life.`;
     case 'moving':
       return "It's coming to life. Go chill, I'll ding you.";
     default:
-      return p.exportState.done ? 'Your anime is saved. Post it, or we make another one.' : 'Your anime is ready. Come watch it.';
+      return p.exportState.done ? `Your ${talk.short} is saved. Post it, or we make another one.` : `Your ${talk.short} is ready. Come watch it.`;
   }
 }
 

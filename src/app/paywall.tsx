@@ -127,7 +127,7 @@ export default function PaywallScreen() {
           <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
           <View style={styles.waitingText}>
             <T v="title">Your storyboard is saved</T>
-            <T v="body">{`${usd(PRICE.anime)} draws it and brings it to life, redos included.`}</T>
+            <T v="body">{`${usd(PRICE.anime)} makes it and brings it to life, redos included.`}</T>
           </View>
         </View>
       ) : short ? (
@@ -193,7 +193,7 @@ export default function PaywallScreen() {
         <SectionTitle>What things cost</SectionTitle>
         <Price what="Hook" note="One take of the part that hits, up to 30 seconds" price={usd(PRICE.hook)} />
         <Price what="Full video" note="Shot where you are, any length. Comes with up to 6 reels chopped out of it" price={usd(PRICE.video)} />
-        {anime ? <Price what="Anime snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
+        {anime ? <Price what="Anime or game snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
         <Price what="New places" note={opens ? `Puts you anywhere. Opens in ${opens}` : 'Puts you anywhere, the video included'} price={`${usd(PRICE.minute)} a minute`} />
         <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} />
         <Price what="Your director" note="On camera with you: 20 minutes to start, then more than a minute for every dollar you add" price="Included" />

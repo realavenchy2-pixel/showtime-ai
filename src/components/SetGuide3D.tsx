@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, G, Line, Polygon, Polyline, Text as SvgText } from 'react-native-svg';
 
+import { player } from '@/engine/band';
 import { feet, frameHeight, frameWidth, heightWord, MOVE_NAME, shotTitle } from '@/engine/shots';
 import type { SetGuide } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
+import { bandFigure } from './bandFigure';
 import { Minus, Plus, RotateCcw, Smartphone } from './icons';
 import { Press } from './Press';
 import { T } from './T';
@@ -55,6 +57,11 @@ interface Figure {
 /** A limb and its mirror image. */
 const both = (joints: Vec[]): Vec[][] => [joints, joints.map(([x, y, z]): Vec => [-x, y, z])];
 
+/** The arm that has the mic, and the mic: from the hand to just under the mouth, its cable down to the floor. */
+const ON_MIC: Vec[] = [[0.2, 1.4, 0], [0.34, 1.17, 0.1], [0.11, 1.42, 0.22]];
+const MIC: Vec[] = [[0.12, 1.38, 0.21], [0.04, 1.53, 0.21]];
+const CABLE: Vec[] = [[0.12, 1.37, 0.21], [0.2, 0.95, 0.2], [0.24, 0.4, 0.2], [0.36, 0.02, 0.24], [0.8, 0.02, 0.1]];
+
 function figureFor(guide: SetGuide): Figure {
   const kinds = new Set((guide.props ?? []).map((p) => p.kind));
   const legs = both([[0.09, 0.9, 0], [0.13, 0.47, 0.03], [0.16, 0.05, 0]]);
@@ -85,7 +92,10 @@ function figureFor(guide: SetGuide): Figure {
       return {
         head: [0, 1.68, 0],
         torso: [[0, 0.96, 0], [0, 1.38, 0]],
-        arms: kinds.has('stand')
+        // In front of a band they're on the mic, holding it.
+        arms: guide.band
+          ? [ON_MIC, both(down)[1]]
+          : kinds.has('stand')
           ? [[[0.2, 1.4, 0], [0.3, 1.2, 0.16], [0.07, 1.48, 0.4]], both(down)[1]]
           : kinds.has('table')
             ? both([[0.2, 1.4, 0], [0.31, 1.14, 0.06], [0.24, 0.92, 0.25]])
@@ -303,6 +313,26 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
     }
     return null;
   };
+  // Whoever plays behind you, furthest first, so the near ones cover the far ones.
+  const band = (guide.band ?? [])
+    .map((id) => ({ id, ...bandFigure(id, guide) }))
+    .sort((a, b) => a.head[2] - b.head[2]);
+  const drawPlayer = ({ id, head: top, body, gear, discs }: (typeof band)[number]) => {
+    const [x, y] = P(top);
+    return (
+      <G key={`band-${id}`} opacity={0.9}>
+        {body.map((s, i) => limb(s.points, s.wide, `b${i}`, color.ash))}
+        <Circle cx={x} cy={y} r={Math.max(3, px(0.11, top))} fill={color.ash} />
+        {discs.map((d, i) => {
+          const [dx, dy] = P(d.at);
+          return <Circle key={`d${i}`} cx={dx} cy={dy} r={Math.max(2, px(d.r, d.at))} fill={color.flat} stroke={color.smoke} strokeWidth={1.4} />;
+        })}
+        {gear.map((s, i) => (
+          <Polyline key={`g${i}`} points={pts(s.points)} fill="none" stroke={color.smoke} strokeWidth={Math.max(1.2, px(s.wide, s.points[0]))} strokeLinecap="round" />
+        ))}
+      </G>
+    );
+  };
   /** Drawn over you when it's between you and whoever is looking, so a mic stand is in front of you and a seat is under you. */
   const middle: Record<string, Vec> = { stand: [0.05, 1.2, mouth[2] + 0.17], mic: mouth, table: [0, 0.9, 0.38], seat: [0, 0.45, -0.25], steps: [0, 0.25, -0.25], wall: [0, 1, -0.32] };
   const far = (at: Vec) => Math.hypot(at[0] - eye[0], at[2] - eye[2]);
@@ -369,6 +399,7 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
               <Line x1={mx - 10} y1={my - 5} x2={mx + 10} y2={my + 5} stroke={color.accent} strokeWidth={3} />
               <Line x1={mx - 10} y1={my + 5} x2={mx + 10} y2={my - 5} stroke={color.accent} strokeWidth={3} />
             </G>
+            {band.map(drawPlayer)}
             {props.filter((pr) => !inFront(pr.kind)).map(drawProp)}
             {/* You */}
             {you.legs.map((l, i) => limb(l, 0.11, `leg${i}`))}
@@ -377,6 +408,13 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
             {limb([you.arms[0][0], you.arms[1][0]], 0.1, 'shoulders')}
             {you.arms.map((l, i) => limb(l, 0.075, `arm${i}`))}
             <Circle cx={hx} cy={hy} r={headR} fill={color.chalk} />
+            {guide.band ? (
+              <G>
+                <Polyline points={pts(CABLE)} fill="none" stroke={PROP} strokeOpacity={0.7} strokeWidth={1.2} strokeLinejoin="round" />
+                <Line x1={P(MIC[0])[0]} y1={P(MIC[0])[1]} x2={P(MIC[1])[0]} y2={P(MIC[1])[1]} stroke={PROP} strokeWidth={Math.max(2, px(0.045, MIC[0]))} strokeLinecap="round" />
+                <Circle cx={P(MIC[1])[0]} cy={P(MIC[1])[1]} r={Math.max(2.5, px(0.042, MIC[1]))} fill={PROP} />
+              </G>
+            ) : null}
             {props.filter((pr) => inFront(pr.kind)).map(drawProp)}
             {/* The phone: on a stand, or in someone's hands with the move they make. Not drawn from its own view. */}
             {phoneView ? null : film ? (
@@ -411,6 +449,12 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
             {/* Light */}
             <Circle cx={lx} cy={ly} r={7} fill={PROP} opacity={0.9} />
             <Circle cx={lx} cy={ly} r={13} fill={PROP} opacity={0.18} />
+            {compact
+              ? null
+              : band.map(({ id, head: top }) => {
+                  const [x, y] = P(top);
+                  return label(player(id).name, x, y - Math.max(3, px(0.11, top)) - 6, color.smoke, { size: 10, anchor: 'middle' });
+                })}
             {!compact && phoneView ? label('What your phone sees from its spot', 12, 20, color.chalk, { bold: true }) : null}
             {!compact && !phoneView ? (
               <>

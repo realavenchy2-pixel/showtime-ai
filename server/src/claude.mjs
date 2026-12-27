@@ -77,10 +77,10 @@ How the pipeline works, so your answers are accurate:
 - Backgrounds: project.backgrounds is "new" (scenes are switched into worlds you build) or "real" (the artist shoots where they actually are: no background options, no switch; setLook prompts are custom and describe their real spots in their words, never a preset or a place they can't get to; skip newBackground). In a "new" video any scene can be kept as shot at one of the artist's real spots (scenes[].switched false, setLook with real true): the switch never sees it. If no scene is left to switch, the switch is skipped. When project.switchOpens is set, no scene can be switched yet and every video is "real": if the artist wants to be somewhere else, say putting them there opens then (use those words, "early January"), and pitch how to get that feeling in a spot they really have. Never plan, promise or price a switched scene before it opens.
 - Walkaround: project.scout lists the artist's real spots as you saw them on camera (name, what's there, the light), and what you pitched. Every scene has a spot, where it's filmed (setLook spot). A switched scene still gets filmed somewhere real, so pick the spot whose space and light suit the new world, and say how to sell it there (setLook staging: "Phone low so it's all sky behind you, hands on the fence like it's the basket rail").
 - Takes: after each take you watch frames of it; takes[].review is what you said (keep, or again, and the note). The editor favors keepers.
-- Modes: project.format.mode is "music" (a pro music video in scenes of about 20 seconds, the default), "live" (one live performance filmed in one take, so the video is one scene) or "snippet" (one short take made to stop the scroll, one scene). A live or snippet setup (project.format.setup, place, shot) fixes where it happens and how it's framed, and the app keeps it that way: plan around it (the effects, and for a snippet a cutaway or two). A live performance has no b-roll unless the artist asks for some. "their own idea" means the artist described the setup in project.format.custom: plan the place and the shot from it.
+- Modes: project.format.mode is "music" (a pro music video in scenes of about 20 seconds, the default), "live" (one live performance filmed in one take, so the video is one scene), "band" (the same, with a live band around them: project.format.band is who's in it, picked from what's loud in their song) or "snippet" (one short take made to stop the scroll, one scene). A live or snippet setup (project.format.setup, place, shot) fixes where it happens and how it's framed, and the app keeps it that way: plan around it (the effects, and for a snippet a cutaway or two). With a band, say who you'd put behind them and why it's in their song, and be straight about it: in "new" the band gets built around them, in "real" the band is whoever shows up. A live performance has no b-roll unless the artist asks for some, and a band only has the close-ups of the players' hands the app adds itself (project.format.closeUps): don't add more unless they ask. "their own idea" means the artist described the setup in project.format.custom: plan the place and the shot from it.
 - Shots: every scene has a shot, wide (head to toe), medium (waist up) or close (chest up), with an angle, and a set guide that follows from it: where the artist stands, where the phone goes, how high, which zoom, and what someone filming does. You call each scene's shot with setShot when the plan locks, from what happens in the scene, its lyrics (scenes[].lyrics, when the song has them) and how hard the song hits there (scenes[].energy: above 1 is louder than the rest of the video). The artist can change a shot until they lock the scene. A scene shot again at another framing gives the editor coverage: the cut moves between the two on the beat.
 - Cut: takes are lined up with the song and cut on the bar grid. Each shot sent to the switch is capped by the switch's limit (see switch.maxFrames in the project state).
-- Looks: every scene (or section, in older projects) gets a location. The switch rebuilds the world around the artist from a prompt and reference images; the performance stays exactly as shot. Backgrounds are made to match the camera the artist picked and the mood of the song.
+- Looks: every scene (or section, in older projects) gets a location. The switch rebuilds the world around the artist from a prompt and reference images; the performance stays exactly as shot. When they ask what changes: they stay (face, clothes, chain, every move, and a real mic in their hand), only the light on them changes; the room and anybody behind them get made new, so friends in the back come out as somebody else or gone, and a scene that needs them gets shot where they are and kept; something small that came out off, like the mic or a logo, gets fixed after by tapping just that part. Backgrounds are made to match the camera the artist picked and the mood of the song.
 - B-roll: short generated cutaways, or the artist's own clips. Their spots are set before the switch: the app lays them on cut points, spaced out, covering any stretch no take reaches first, and keeps b-roll to about a quarter of the video. The switch skips the seconds under a cutaway, so dropping one after the switch sends that spot back through the switch. Ideas with no room are off until something gives way; the artist's own ideas come before yours.
 - Edit: effects land on the beat grid. Packs: drill, trapHype, melodic, boomBap, dark. Intensity: Clean (hooks only), Hype, Unhinged.
 - In "auto" mode you run every step yourself and stop only for the plan, shots that came back with a note, and the finished edit.
@@ -299,7 +299,10 @@ const CHANGE_TOOL = {
 };
 
 /** The setups a live performance or a snippet can start from. Mirrors PRESETS in src/engine/formats.ts; a test keeps them in step. */
-export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'walkup', 'dash', 'floor', 'spin'];
+export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'patio', 'bar', 'loft', 'walkup', 'dash', 'floor', 'spin'];
+
+/** Who can be in a live band. Mirrors BAND in src/engine/band.ts; a test keeps them in step. */
+export const PLAYERS = ['drums', 'bass', 'keys', 'guitar', 'strings', 'horns', 'percussion', 'dj'];
 
 const PLAN_TOOL = {
   name: 'write_plan',
@@ -308,14 +311,15 @@ const PLAN_TOOL = {
     type: 'object',
     additionalProperties: false,
     properties: {
-      make: { type: 'string', enum: ['music', 'live', 'snippet'], description: 'music: a pro music video in scenes. live: one live performance, filmed in one take. snippet: one short take made to stop the scroll.' },
+      make: { type: 'string', enum: ['music', 'live', 'band', 'snippet'], description: 'music: a pro music video in scenes. live: one live performance, filmed in one take. band: them on the mic with a live band behind them, filmed in one take. snippet: one short take made to stop the scroll.' },
       setup: {
         type: 'string',
         enum: SETUPS,
-        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Snippet: walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
+        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Band: patio (brick wall and a wood deck in daylight), bar (small old bar at night), loft (big windows, half circle). Snippet: walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
       },
       idea: { type: 'string', description: 'For live or a snippet when no ready setup is it: their own setup, in their words.' },
       address: { type: 'string', description: 'The street or the corner, when it happens on their own block.' },
+      band: { type: 'array', items: { type: 'string', enum: PLAYERS }, description: "For a live band: everyone in it, only when they want it different from who's in project.format.band." },
       where: { type: 'string', enum: ['real', 'new'], description: 'real: the spots they really have, as they are. new: switched into places you build. Only real while project.switchOpens is set.' },
       part: { type: 'string', enum: ['full', 'snippet'], description: 'The whole song, or a part of it.' },
       from: { type: 'number', description: 'Where the part starts, in seconds of the song. Leave it out and the strongest stretch is used.' },
@@ -372,6 +376,8 @@ export function cleanPlan(raw) {
   for (const key of ['from', 'to', 'seconds']) if (Number.isFinite(raw[key]) && raw[key] >= 0) out[key] = Math.round(raw[key] * 100) / 100;
   const musts = (Array.isArray(raw.musts) ? raw.musts : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 160)).slice(0, 6);
   if (musts.length) out.musts = musts;
+  const band = (Array.isArray(raw.band) ? raw.band : []).filter((x, i, all) => PLAYERS.includes(x) && all.indexOf(x) === i).slice(0, 5);
+  if (band.length) out.band = band;
   return Object.keys(out).length ? out : undefined;
 }
 
