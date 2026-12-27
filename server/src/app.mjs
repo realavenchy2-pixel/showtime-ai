@@ -36,6 +36,7 @@
 //   POST /v1/auth/email             email a one-time sign-in link                                (public)
 //   POST /v1/auth/verify            trade the link's token for a session                         (public)
 //   POST /v1/auth/google            trade a Google ID token for a session                        (public)
+//   POST /v1/auth/google/return     Google brings a phone back here in the same tab, on to the app  (public)
 //   POST /v1/stripe/webhook         Stripe's events: the only way a balance goes up               (public, signed)
 //   GET  /v1/me                     the signed-in artist: email, balance, whether the free video is still there
 //   POST /v1/auth/signout           end this session
@@ -58,7 +59,7 @@
 
 import { neon } from '@neondatabase/serverless';
 
-import { createAccounts, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
+import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
 import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, movePrompt, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
@@ -112,7 +113,7 @@ function allowedHost(url) {
 }
 
 /** Routes anyone may call: health, sign-in and Stripe's webhook. */
-const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options']);
+const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', GOOGLE_RETURN, '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options']);
 /** Routes that only make sense for a signed-in artist. */
 const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/session']);
 /** Steps that spend real money on a video: the first one charges it. */
@@ -207,6 +208,25 @@ export function createApp(env, deps = {}) {
       return (await request.json()) ?? {};
     } catch {
       throw new ProviderError('The request body was not JSON.', 400);
+    }
+  }
+
+  /**
+   * Google brought them back in the same tab, with their ID token in a form. A phone's pop-up is another tab, and the
+   * app is asleep behind it, so there's nobody to hand it to there. On to the app with a token that works once. The
+   * form carries a word Google's button also left in a cookie here: where the browser sends it, the two have to match,
+   * and the app checks that it's the one that sent them (`cameFromGoogle`).
+   */
+  async function googleReturn(request, acc) {
+    const go = (location) => new Response(null, { status: 303, headers: { location, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
+    try {
+      const form = new URLSearchParams(await request.text());
+      const left = /(?:^|;\s*)g_csrf_token=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1];
+      if (left !== undefined && left !== form.get('g_csrf_token')) throw new ProviderError('That sign-in didn’t start here.', 401, 'GOOGLE_FAILED');
+      return go(`/signin?by=google&token=${encodeURIComponent(await acc.googleLink({ credential: form.get('credential') }))}`);
+    } catch (err) {
+      console.error('studio: back from Google', err instanceof Error ? err.message : err);
+      return go('/signin?by=google&problem=1');
     }
   }
 
@@ -483,7 +503,7 @@ export function createApp(env, deps = {}) {
       // ---------- Public: sign-in and Stripe's webhook ----------
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options')
-          return json(request, { accounts: !!accounts, signIn: accounts?.signInOptions() ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw() });
+          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw() });
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
         if (method === 'GET' && path === '/v1/director/cast') {
           const cast = avatar ? await avatar.cast().catch((err) => (console.error('studio: cast', err instanceof Error ? err.message : err), [])) : [];
@@ -495,6 +515,7 @@ export function createApp(env, deps = {}) {
         if (method === 'POST' && path === '/v1/auth/email') return json(request, await acc.startEmail(await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/auth/verify') return json(request, await acc.verifyEmail(await body(request)));
         if (method === 'POST' && path === '/v1/auth/google') return json(request, await acc.google(await body(request)));
+        if (method === 'POST' && path === GOOGLE_RETURN) return googleReturn(request, acc);
         if (method === 'POST' && path === '/v1/stripe/webhook') return json(request, await need(billing, 'Payments').webhook(await request.text(), Object.fromEntries(request.headers)));
         return json(request, { error: { message: 'No such route.', code: 'NOT_FOUND' } }, 404);
       }

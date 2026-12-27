@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAccounts } from '../src/accounts.mjs';
 import { createApp } from '../src/app.mjs';
@@ -148,6 +148,71 @@ describe('signing in', () => {
     const byGoogle = (await res.json()).session;
         expect(await me(byGoogle)).toEqual(await me(byEmail));
     expect((await call('/v1/auth/google', { method: 'POST', body: { credential: 'forged' } })).status).toBe(401);
+  });
+
+  describe('with Google in the same tab, the way a phone does it', () => {
+    /** Google's page posting its form back, from its own address. */
+    const back = (fields, cookie) =>
+      app(
+        new Request('https://www.showtimeai.app/api/v1/auth/google/return', {
+          method: 'POST',
+          headers: { origin: 'https://accounts.google.com', 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie } : {}) },
+          body: new URLSearchParams(fields).toString(),
+        }),
+      );
+    const landed = (res) => {
+      expect(res.status).toBe(303);
+      // On this site, whatever address Google came from.
+      expect(res.headers.get('location')).toMatch(/^\/signin\?/);
+      return new URL(res.headers.get('location'), 'https://www.showtimeai.app').searchParams;
+    };
+
+    it('goes on to the app with a token that signs them in once, to the same account', async () => {
+      const byEmail = await signIn('artist@example.com');
+      const at = landed(await back({ credential: 'good-google-token', g_csrf_token: 'word' }, 'other=1; g_csrf_token=word'));
+      expect(at.get('by')).toBe('google');
+      const token = at.get('token');
+      const res = await call('/v1/auth/verify', { method: 'POST', body: { token } });
+      expect(res.status).toBe(200);
+      expect(await me((await res.json()).session)).toEqual(await me(byEmail));
+      expect((await call('/v1/auth/verify', { method: 'POST', body: { token } })).status).toBe(401);
+      // Some browsers don't send a cookie along with a form from another site. The app checks who left for Google.
+      expect(landed(await back({ credential: 'good-google-token', g_csrf_token: 'word' })).get('token')).toBeTruthy();
+    });
+
+    it("sends anything else back to try again, without a token", async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const res of [await back({ credential: 'good-google-token', g_csrf_token: 'word' }, 'g_csrf_token=another'), await back({ credential: 'forged', g_csrf_token: 'word' }, 'g_csrf_token=word'), await back({})]) {
+        const at = landed(res);
+        expect([at.get('problem'), at.get('token')]).toEqual(['1', null]);
+      }
+      vi.restoreAllMocks();
+    });
+
+    it('is on once Google has the address on its list, and asks it no more than it has to', async () => {
+      let list = false;
+      let now = Date.now();
+      const asks = [];
+      const google = async (url, init) => {
+        asks.push(new URL(url));
+        expect(init.redirect).toBe('manual');
+        return new Response(null, { status: 302, headers: { location: list ? 'https://accounts.google.com/v3/signin/identifier?x=1' : 'https://accounts.google.com/signin/oauth/error?authError=x' } });
+      };
+      const accounts = createAccounts({ sql: db, env: ENV, fetch: google, now: () => now });
+      const sameTab = async () => (await accounts.signInOptions('https://www.showtimeai.app')).sameTab;
+      expect(await sameTab()).toBeUndefined();
+      expect(asks[0].searchParams.get('redirect_uri')).toBe('https://www.showtimeai.app/api/v1/auth/google/return');
+      list = true;
+      expect([await sameTab(), asks.length]).toEqual([undefined, 1]);
+      now += 61_000;
+      expect([await sameTab(), asks.length]).toEqual([true, 2]);
+      now += 60 * 60 * 1000;
+      expect([await sameTab(), asks.length]).toEqual([true, 2]);
+      // Google not answering changes nothing.
+      now += 24 * 60 * 60 * 1000;
+      const down = createAccounts({ sql: db, env: ENV, fetch: async () => Promise.reject(new Error('down')), now: () => now });
+      expect((await down.signInOptions('https://www.showtimeai.app')).sameTab).toBeUndefined();
+    });
   });
 
   it('needs a session or the access code for everything else, and signing out ends the session', async () => {

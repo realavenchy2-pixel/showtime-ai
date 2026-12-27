@@ -114,6 +114,12 @@ export async function finishEmailSignIn(token: string): Promise<AccountUser> {
   return signedIn(await verifySignIn(need(), token));
 }
 
+/** Where Google brings a phone back to, in the same tab: the studio, which sends it on to the sign-in page. */
+export const googleReturn = (): string | undefined => {
+  const url = server();
+  return url && `${url}/v1/auth/google/return`;
+};
+
 export async function finishGoogleSignIn(credential: string): Promise<AccountUser> {
   return signedIn(await googleSignIn(need(), credential));
 }
