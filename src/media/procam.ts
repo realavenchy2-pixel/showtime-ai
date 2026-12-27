@@ -150,3 +150,12 @@ export function resolutionName(width: number, height: number): string {
   if (short >= 1400) return '1440p';
   return `${short}p`;
 }
+
+/**
+ * How much detail a take is written with. The raw take gets switched, graded and cropped in on, so a short one
+ * is written close to what the phone's own camera would. A whole song has to fit in the phone's memory.
+ */
+export function bitsFor(pixels: number, seconds = 180): number {
+  const full = seconds <= 45 ? 16_000_000 : seconds <= 100 ? 12_000_000 : 8_000_000;
+  return pixels > 1280 * 720 ? full : Math.round(full * 0.6);
+}

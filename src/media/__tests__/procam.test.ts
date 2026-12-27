@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clippedShare, cropOf, dbfs, fitRect, formatGuides, formatMinutes, holdPeak, lumaHistogram, meterFill, minutesLeft, resolutionName, rollDegrees, timecode } from '../procam';
+import { bitsFor, clippedShare, cropOf, dbfs, fitRect, formatGuides, formatMinutes, holdPeak, lumaHistogram, meterFill, minutesLeft, resolutionName, rollDegrees, timecode } from '../procam';
 
 describe('pro viewfinder math', () => {
   it('counts timecode in frames', () => {
@@ -61,6 +61,17 @@ describe('pro viewfinder math', () => {
     expect(rollDegrees(80, 3, 0)).toBe(3);
     expect(rollDegrees(4, 70, 90)).toBe(-4);
     expect(rollDegrees(4, 70, 270)).toBe(4);
+  });
+
+  it('writes a short take in all the detail a phone has, and a whole song small enough to hold', () => {
+    const full = 1920 * 1080;
+    expect(bitsFor(full, 20)).toBeGreaterThan(bitsFor(full, 90));
+    expect(bitsFor(full, 90)).toBeGreaterThan(bitsFor(full, 200));
+    // Nobody said how long: written like it could run the whole song.
+    expect(bitsFor(full)).toBe(bitsFor(full, 200));
+    expect(bitsFor(1280 * 720, 20)).toBeLessThan(bitsFor(full, 20));
+    // Five minutes of 1080p stays under what a raw take can be saved from.
+    expect((bitsFor(full, 300) / 8) * 300).toBeLessThan(500 * 1024 * 1024);
   });
 
   it('turns free space into recording time', () => {

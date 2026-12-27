@@ -191,7 +191,7 @@ async function moveShot(host: RunnerHost, cfg: ServerConfig, id: string, shotId:
         change(host, id, (x) => shotMaking(x, shotId, 'clip'));
         const still = await sent(art);
         if (!still) throw new Error('This drawing is missing on this device. Draw it again.');
-        const ask = { motion: shot.motion, camera: shot.camera, seconds: Math.round((shot.end - shot.start + 0.2) * 10) / 10, aspect: aspectOf(p), backup: (shot.second === 'clip') !== attempt > 0 };
+        const ask = { style: p.anime?.style, motion: shot.motion, camera: shot.camera, seconds: Math.round((shot.end - shot.start + 0.2) * 10) / 10, aspect: aspectOf(p), backup: (shot.second === 'clip') !== attempt > 0 };
         const job = await startOnce(() => startMotion(cfg, { ...ask, still, jobId: jobName(`${shotId}:move`, [ask, art], tries) }), alive, pollMs);
         remoteId = job.id;
         change(host, id, (x) => shotStarted(x, shotId, job.id));

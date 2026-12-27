@@ -28,7 +28,7 @@ export function DirectorCard({ line, projectId, label, kicker, quiet }: { line: 
       </Press>
       <View style={styles.body}>
         <T v="micro" c="ash">
-          {kicker ?? (director ? director.name : 'Your director')}
+          {kicker ?? (director ? `${firstName(director.name)}, your director` : 'Your director')}
         </T>
         <T v="body">{line}</T>
         {can && !onCall && !quiet ? <Button label={label ?? `Talk to ${director ? firstName(director.name) : 'your director'}`} variant="secondary" icon={Video} onPress={() => talk(projectId)} style={styles.talk} /> : null}

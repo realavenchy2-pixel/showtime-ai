@@ -121,6 +121,9 @@ export interface ImportedTrack {
   peaks?: number[];
 }
 
+/** Goes up when the beat finder gets better (`media/analyze.ts`). */
+export const BEAT_FINDER = 2;
+
 export function songFromImport(track: ImportedTrack, analyzed = false): Song {
   return {
     id: `song-${track.audioId}`,
@@ -134,6 +137,7 @@ export function songFromImport(track: ImportedTrack, analyzed = false): Song {
     source: 'import',
     audioId: track.audioId,
     peaks: track.peaks,
+    mappedBy: BEAT_FINDER,
   };
 }
 

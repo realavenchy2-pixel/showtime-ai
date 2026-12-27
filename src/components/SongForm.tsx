@@ -4,11 +4,12 @@ import { StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { Check, Music, Pause, Play, Upload } from '@/components/icons';
 import { formatTime } from '@/engine/director';
 import { quickPart, QUICK_SECONDS } from '@/engine/quickstart';
-import { songFromImport, withScenes } from '@/engine/samples';
+import { BEAT_FINDER, songFromImport, withScenes } from '@/engine/samples';
 import { useApp } from '@/engine/store';
 import type { Format, Song } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { useCall } from '@/live/call';
+import { mapAgain } from '@/media/audio';
 import { pickSong } from '@/media/pick';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space } from '@/theme/tokens';
@@ -73,6 +74,21 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
     }
   };
 
+  /** One from an earlier video. Mapped before the beat finder got better, it's mapped again first. */
+  const again = async (r: Song) => {
+    if (busy) return;
+    haptic.select();
+    let next = r;
+    if ((r.mappedBy ?? 1) < BEAT_FINDER) {
+      setBusy(true);
+      const beat = await mapAgain(r).catch(() => undefined);
+      if (beat) next = { ...r, ...beat, mappedBy: BEAT_FINDER };
+      setBusy(false);
+    }
+    setFresh(next.audioId);
+    onChange({ ...value, song: withScenes({ ...next, sections: [] }, undefined), from: undefined });
+  };
+
   return (
     <View style={styles.wrap}>
       <View style={styles.block}>
@@ -100,11 +116,8 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
               return (
                 <Press
                   key={r.audioId ?? r.id}
-                  onPress={() => {
-                    haptic.select();
-                    setFresh(r.audioId);
-                    onChange({ ...value, song: withScenes({ ...r, sections: [] }, undefined), from: undefined });
-                  }}
+                  onPress={() => void again(r)}
+                  disabled={busy}
                   scaleTo={0.99}
                   style={[styles.option, selected && styles.selected]}
                   accessibilityRole="radio"

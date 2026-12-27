@@ -47,6 +47,13 @@ export const FINISHED_SNIPPETS: { id: string; title: string; source: number }[] 
   { id: 'carlot', title: 'Car lot', source: require('../../assets/examples/snip_carlot.mp4') },
 ];
 
-/** The before-and-after for the welcome screen and the pay page. */
-export const HERO_WIPE: number = require('../../assets/examples/wipe_rooftop_916.mp4');
-export const HERO_WIPE_WIDE: number = require('../../assets/examples/wipe_rooftop_169.mp4');
+/**
+ * The first screen: his own bedroom take the way the phone saw it, a flash, and the video it becomes, drawn by the
+ * same picture engine an export uses. `still` is half and half, for before it plays. When there's a better one,
+ * scripts/make-first-flash.py makes all of it from a "Raw to finished" export, and `rawSec` is how long it's raw.
+ */
+export const FIRST_FLASH: { clip: number; still: number; rawSec: number } = {
+  clip: require('../../assets/hero/flash.mp4'),
+  still: require('../../assets/hero/flash.jpg'),
+  rawSec: 1.8,
+};

@@ -96,7 +96,7 @@ export async function makeReveal(p: Project, plan: RevealPlan, opts: { labels: b
   const format = p.formats[0];
   const finished = buildComposition(p, { format, effects: true });
   const raw = buildComposition(
-    { ...p, shots: [], fills: undefined, skipped: [...p.skipped, 'broll'], cut: { ...p.cut, segments: plan.raw.map((r, i) => ({ id: `raw-${i}`, sectionId: '', ...r })) } },
+    { ...p, shots: [], handSwitches: undefined, fills: undefined, skipped: [...p.skipped, 'broll'], cut: { ...p.cut, segments: plan.raw.map((r, i) => ({ id: `raw-${i}`, sectionId: '', ...r })) } },
     { format, effects: false },
   );
   if (!finished || !raw) throw new Error('There is nothing to show yet.');

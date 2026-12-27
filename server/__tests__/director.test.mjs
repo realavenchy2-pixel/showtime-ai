@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { createApp, plainWords } from '../src/app.mjs';
 import { createAvatar, PERSONALITIES } from '../src/avatar.mjs';
 import { FACES, LINEUP, ownDirector, VOICES } from '../src/directors.mjs';
-import { cleanCommands, cleanPlan, direct, imageBlocks, review, scout, SET_CALLS, SETUPS, talk, toolsFor } from '../src/claude.mjs';
+import { cleanCommands, cleanPlan, direct, imageBlocks, PLAYERS, review, scout, SET_CALLS, SETUPS, talk, toolsFor } from '../src/claude.mjs';
+import { BAND } from '../../src/engine/band.ts';
 import { PRESETS } from '../../src/engine/formats.ts';
 import { mayCall, SET_CALLS as SET_CALLS_APP } from '../../src/live/setCalls.ts';
 
@@ -326,6 +327,8 @@ describe('the director on a call', () => {
 
   it('knows the same setups and set calls as the app', () => {
     expect([...SETUPS].sort()).toEqual(PRESETS.map((x) => x.id).sort());
+    expect(PLAYERS).toEqual(BAND.map((x) => x.id));
+    expect(cleanPlan({ make: 'band', setup: 'patio', band: ['drums', 'kazoo', 'drums', 'keys'] })).toEqual({ make: 'band', setup: 'patio', band: ['drums', 'keys'] });
     expect([...SET_CALLS].sort()).toEqual([...SET_CALLS_APP].sort());
   });
 

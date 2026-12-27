@@ -5,10 +5,12 @@ import { videoRange } from '@/engine/actions';
 import { estimateBudget } from '@/engine/agent';
 import { formatTime, lookSummary } from '@/engine/director';
 import { fxPack } from '@/engine/fx';
+import { kindOf } from '@/engine/pricing';
 import { shootTimeline } from '@/engine/production';
 import { FRAMING_NAME } from '@/engine/shots';
 import type { AttachmentKind, Message, Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
+import { firstName } from '@/lib/names';
 import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -32,7 +34,7 @@ export function DirectorLine({ message, project, showAvatar, onFace }: { message
       <View style={styles.directorBody}>
         {showAvatar ? (
           <T v="micro" c="ash">
-            {`${director?.name ?? 'Director'}${message.call ? ', on the call' : ''}`}
+            {`${director ? firstName(director.name) : 'Your director'}${message.call ? ', on the call' : director ? ', your director' : ''}`}
           </T>
         ) : null}
         <T v="body">{message.text}</T>
@@ -70,7 +72,8 @@ function Attachment({ kind, project }: { kind: AttachmentKind; project: Project 
     case 'cutSummary':
       return <CutSummary project={project} />;
     case 'plan':
-      return <PlanCard project={project} />;
+      // Until it's locked there's no plan to show, only a first guess at one.
+      return project.planApproved ? <PlanCard project={project} /> : null;
     case 'shotsSummary':
       return <ShotsSummary project={project} />;
     case 'wrap': {
@@ -205,7 +208,7 @@ function PlanCard({ project }: { project: Project }) {
     },
     { label: 'Effects', value: pack ? `${pack.title} pack at ${project.fx.intensity}` : 'Picked in the edit' },
     ...(shots
-      ? [{ label: 'Switch', value: `${shots} shots, ${budget.switchFrames.toLocaleString('en-US')} frames at ${project.switchSettings.resolution}p` }]
+      ? [kindOf(project) === 'switched' ? { label: 'Switch', value: `${shots} shots, ${budget.switchFrames.toLocaleString('en-US')} frames at ${project.switchSettings.resolution}p` } : { label: 'Cut', value: `${shots} ${shots === 1 ? 'shot' : 'shots'}, right where you shot them` }]
       : [{ label: 'Shoot', value: 'Next. Record with the song playing, or upload clips' }]),
   ];
   return (

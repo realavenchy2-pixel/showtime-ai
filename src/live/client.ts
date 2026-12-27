@@ -301,6 +301,11 @@ export function startMotion(cfg: ServerConfig, input: { still: string; motion: s
   return call(cfg, 'POST', '/v1/anime/move', input, 120000);
 }
 
+/** The owner's: one frame of a take with the new place already around them, for switching it by hand. */
+export function drawLook(cfg: ServerConfig, input: { photo: string; words: string; held: string; aspect: string; redo?: boolean; jobId: string }): Promise<{ dataUrl: string }> {
+  return call(cfg, 'POST', '/v1/look', input, 280000);
+}
+
 /** Redraw a marked part of a stretch already in fal storage. `mask`: PNG data URL, white where to change. */
 export function startFill(cfg: ServerConfig, job: { videoUrl: string; mask: string; prompt: string; seconds: number; jobId: string }): Promise<RemoteJob> {
   return call(cfg, 'POST', '/v1/fill', job, 60000);
@@ -543,6 +548,8 @@ export interface LiveSongRead {
   /** The words as heard, each line with when it starts. */
   lyrics?: { start: number; text: string }[];
   themes?: string[];
+  /** Who a live band would need to play it. */
+  band?: { player: string; plays: string }[];
   similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: 'sound' | 'words'; why?: string }[];
 }
 

@@ -23,7 +23,7 @@ export default function AnimeScreen() {
 
   if (!project?.song)
     return (
-      <Screen header={<Header title="Anime snippet" fallback="/" />}>
+      <Screen header={<Header title="Snippet" fallback="/" />}>
         <T v="body" c="smoke">
           This one isn&apos;t on this device anymore.
         </T>

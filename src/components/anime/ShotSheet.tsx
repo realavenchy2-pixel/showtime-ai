@@ -3,7 +3,7 @@ import { Modal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } f
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { videoRange } from '@/engine/actions';
-import { holdShot, swapShot } from '@/engine/anime';
+import { animeTalk, holdShot, swapShot } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
@@ -26,6 +26,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
   const [text, setText] = useState('');
   const a = project.anime!;
   const hero = shotId === 'hero';
+  const talk = animeTalk(a.style);
   const i = a.shots.findIndex((s) => s.id === shotId);
   const shot = a.shots[i];
   if (!hero && !shot) return null;
@@ -63,7 +64,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
             </View>
             {hero ? (
               <T v="body" c="smoke">
-                Every shot is drawn from this one, so a new hero means every shot gets drawn again.
+                Every shot is made from this one, so a new hero means every shot gets made again.
               </T>
             ) : (
               <View style={styles.words}>
@@ -96,14 +97,14 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
             </View>
 
             {hero ? (
-              <Button label="Draw a different one" icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeHero(project.id))} />
+              <Button label="Make a different one" icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeHero(project.id))} />
             ) : (
               <>
-                <Button label="Draw it again" icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'art'))} />
+                <Button label={`${talk.make} again`} icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'art'))} />
                 {shot.clip || shot.held || (shot.art && shot.error) ? (
-                  <Button label={shot.clip ? 'Same drawing, move it another way' : 'Bring it to life'} icon={RefreshCcw} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'clip'))} />
+                  <Button label={shot.clip ? `Same ${talk.picture}, move it another way` : 'Bring it to life'} icon={RefreshCcw} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'clip'))} />
                 ) : null}
-                {shot.art && !shot.clip && !shot.held && shot.error ? <Button label="Leave it as a drawing" variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => holdShot(p, shot.id)))} /> : null}
+                {shot.art && !shot.clip && !shot.held && shot.error ? <Button label="Leave it still" variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => holdShot(p, shot.id)))} /> : null}
                 {shot.before ? <Button label="Go back to the one before" icon={Undo} variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => swapShot(p, shot.id)))} /> : null}
               </>
             )}

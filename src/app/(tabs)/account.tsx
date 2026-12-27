@@ -76,7 +76,7 @@ export default function AccountScreen() {
 
       {owner ? <CheckupCard /> : null}
 
-      {director ? <DirectorCard kicker={`${director.name}${director.style ? `, ${director.style.toLowerCase()}` : ''}`} line={director.line ?? 'Your director on every video.'} /> : null}
+      {director ? <DirectorCard line={director.line ?? 'Your director on every video.'} /> : null}
       {director && possible ? <TalkingSwitch /> : null}
 
       {account === 'in' ? (

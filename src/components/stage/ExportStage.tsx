@@ -40,6 +40,7 @@ import { Toggle } from '../Toggle';
 import { useTalk } from '../director/useTalk';
 import { Posts } from './Posts';
 import { ShootEdits } from './ShootEdits';
+import { SwitchByHand } from './SwitchByHand';
 import { JobBar, StageScreen, WrappedNote, stageStyles } from './StageChrome';
 import { TouchUpCard, VersionFiles, VersionsList } from './TouchUp';
 
@@ -208,8 +209,10 @@ export function ExportStage({ project }: { project: Project }) {
           <Posts project={project} />
           <NextPart project={project} price={owner ? undefined : usd(PRICE.hook)} />
           <ShootEdits project={project} />
-          {anime ? <AnimeCard title="Same song, in anime" line="A quick one to post next to it. No camera." price={owner ? undefined : usd(PRICE.anime)} onPress={() => router.push(newAnime(project.song!, { from: project.range?.start }) as never)} /> : null}
+          {owner ? <SwitchByHand project={project} /> : null}
           {project.isSample ? null : <TouchUpCard project={project} />}
+          {/* One thing comes next, and that's the next part of the song. This is for when they're done shooting. */}
+          {anime ? <AnimeCard title="Same song, no camera" line="In anime, or as a video game. Pick the look and go." price={owner ? undefined : usd(PRICE.anime)} onPress={() => router.push(newAnime(project.song!, { from: project.range?.start }) as never)} /> : null}
           <VersionsList project={project} skipLatest={!!latest} />
         </>
       ) : (
@@ -286,6 +289,8 @@ export function ExportStage({ project }: { project: Project }) {
               />
             </View>
           ) : null}
+          <ShootEdits project={project} />
+          {owner ? <SwitchByHand project={project} /> : null}
           <VersionsList project={project} />
         </>
       )}

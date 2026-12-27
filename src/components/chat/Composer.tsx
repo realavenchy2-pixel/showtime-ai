@@ -2,6 +2,8 @@ import { ArrowUp, Video } from '@/components/icons';
 import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
+import { firstName } from '@/lib/names';
+import { useDirector } from '@/live/cast';
 import { color, gutter, radius, space, type } from '@/theme/tokens';
 
 import { Press } from '../Press';
@@ -16,6 +18,8 @@ interface Props {
 /** Talk to the director. Ideas get filed to the stage where they're used. */
 export function Composer({ onSend, bottomInset, onTalk }: Props) {
   const [text, setText] = useState('');
+  const director = useDirector();
+  const name = director ? `${firstName(director.name)}, your director` : 'your director';
   const ready = text.trim().length > 0;
   const send = () => {
     if (!ready) return;
@@ -26,7 +30,7 @@ export function Composer({ onSend, bottomInset, onTalk }: Props) {
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(bottomInset, space.m) }]}>
       {onTalk ? (
-        <Press onPress={onTalk} accessibilityLabel="Talk to your director face to face" style={[styles.send, styles.sendIdle]} hitSlop={6}>
+        <Press onPress={onTalk} accessibilityLabel={`Talk to ${name}, face to face`} style={[styles.send, styles.sendIdle]} hitSlop={6}>
           <Video size={20} color={color.chalk} strokeWidth={2.2} />
         </Press>
       ) : null}
@@ -35,7 +39,7 @@ export function Composer({ onSend, bottomInset, onTalk }: Props) {
         value={text}
         onChangeText={setText}
         onSubmitEditing={send}
-        placeholder="Talk to your director"
+        placeholder={`Talk to ${name}`}
         placeholderTextColor={color.ash}
         style={styles.input}
         returnKeyType="send"

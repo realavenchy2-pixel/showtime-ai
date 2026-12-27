@@ -71,6 +71,12 @@ describe('the live song read', () => {
     expect(r.saysLike).toHaveLength(4);
   });
 
+  it('hears who would be in the band, each one once, and nobody it made up', () => {
+    const r = cleanRead({ ...LISTENED, band: [{ player: 'bass', plays: '  The 808,  long and heavy ' }, { player: 'theremin', plays: 'x' }, { player: 'bass', plays: 'again' }, { player: 'drums' }, null] });
+    expect(r.band).toEqual([{ player: 'bass', plays: 'The 808, long and heavy' }, { player: 'drums', plays: '' }]);
+    expect(cleanRead(LISTENED).band).toEqual([]);
+  });
+
   it('names the song from the video found when the listener misremembered it', () => {
     expect(videoSongTitle('Lil Test - Real Song (Official Music Video)', 'Lil Test')).toBe('Real Song');
     expect(videoSongTitle('Real Song [4K]', 'Lil Test')).toBe('Real Song');

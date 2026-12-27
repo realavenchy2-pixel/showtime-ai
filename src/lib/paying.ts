@@ -6,7 +6,7 @@ import { ADD_LEAST } from '@/engine/pricing';
 // and what they were doing is kept on this tab until they're back.
 
 /** What they were in the middle of, for the button that takes them back to it. */
-const DOING = { export: 'Save my video', plan: 'Back to my plan', anime: 'Draw my anime', cutaways: 'Make my cutaways' } as const;
+const DOING = { export: 'Save my video', plan: 'Back to my plan', anime: 'Make my snippet', cutaways: 'Make my cutaways' } as const;
 export type Doing = keyof typeof DOING;
 
 export interface WayBack {

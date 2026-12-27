@@ -1,6 +1,6 @@
 // Finishes a web export so it installs like an app and survives a reload on a static host.
 // Usage: node scripts/postbuild-web.mjs <dist> [base path, e.g. /showtime-ai]
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const dist = process.argv[2] ?? 'dist';
@@ -22,7 +22,20 @@ const manifest = {
 };
 writeFileSync(join(dist, 'manifest.webmanifest'), JSON.stringify(manifest, null, 2));
 
+/** A file the export put its hash in, by the name it had: "flash.jpg" is /assets/assets/hero/flash.1a2b.jpg. */
+const built = readdirSync(join(dist, 'assets'), { recursive: true }).map((path) => String(path).split('\\').join('/'));
+function asset(dir, name) {
+  const [, stem, ext] = /^(.+)\.(\w+)$/.exec(name);
+  const found = built.find((path) => path.startsWith(`${dir}/${stem}.`) && path.endsWith(`.${ext}`));
+  if (!found) throw new Error(`The web export has no ${dir}/${name}`);
+  return `${base}/assets/${found}`;
+}
+// Asked for along with the app instead of after it.
+const fonts = readdirSync('assets/fonts').filter((name) => name.endsWith('.woff2')).map((name) => asset('assets/fonts', name));
+const still = asset('assets/hero', 'flash.jpg');
+
 const head = `
+    ${fonts.map((href) => `<link rel="preload" as="font" type="font/woff2" crossorigin href="${href}" />`).join('\n    ')}
     <meta name="theme-color" content="#000000" />
     <meta name="color-scheme" content="dark" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -39,18 +52,51 @@ const head = `
     <link rel="apple-touch-icon" href="${base}/icons/icon-180.png" />
     <style>
       html, body { background: #000; color-scheme: dark; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
-      #boot { position: fixed; inset: 0; display: grid; place-items: center; }
-      #boot img { width: min(64vw, 280px); height: auto; animation: boot 1.1s ease-in-out infinite alternate; }
+      #boot { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: #000; }
+      #boot .logo { width: min(64vw, 280px); height: auto; animation: boot 1.1s ease-in-out infinite alternate; }
+      #boot .door { display: none; }
+      @media (max-width: 899px), (orientation: portrait) {
+        [data-door] #boot .door { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 40%, rgba(0,0,0,0.9) 70%, rgba(0,0,0,0.98)); }
+        [data-door] #boot .logo { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + 12px); left: 20px; width: 120px; animation: none; }
+      }
       @keyframes boot { from { opacity: 0.55; } to { opacity: 1; } }
-      @media (prefers-reduced-motion: reduce) { #boot img { animation: none; } }
-      #root:not(:empty) + #boot { display: none; }
+      @media (prefers-reduced-motion: reduce) { #boot .logo { animation: none; } }
+      [data-on] #boot { display: none; }
     </style>`;
 
 const file = join(dist, 'index.html');
 let html = readFileSync(file, 'utf8');
 html = html.replace('content="width=device-width, initial-scale=1, shrink-to-fit=no"', 'content="width=device-width, initial-scale=1, viewport-fit=cover"');
 html = html.replace('</head>', `${head}\n  </head>`);
-html = html.replace(/(<div id="root"><\/div>)/, `$1\n    <div id="boot" role="status"><img src="${base}/icons/logo.png" alt="Showtime AI is loading" width="1100" height="330" /></div>`);
+// Somebody new sees the first screen's picture while the app loads, in the place it's about to be: a link opened from a
+// comment has about a second. Everybody else gets the logo. It comes down when the app says so (src/lib/boot.web.ts).
+/** Where src/engine/store.ts keeps their videos. */
+const KEY = 'showtime:v2';
+const rooms = ['account', 'tutorials', 'new', 'examples', 'signin', 'paid', 'paywall', 'privacy', 'terms', 'director'];
+const door = `(function () {
+        var saved = {};
+        try {
+          saved = JSON.parse(localStorage.getItem('${KEY}') || 'null') || {};
+        } catch (e) {}
+        try {
+          var page = location.pathname.slice(${base.length}).replace(/^\\/|\\/$/g, '').toLowerCase();
+          var theirs = saved.seenWelcome || (saved.projects || []).length;
+          if (page ? !/^[a-z0-9-]+$/.test(page) || ${JSON.stringify(rooms)}.indexOf(page) >= 0 : theirs) return;
+          var picture = new Image();
+          picture.className = 'door';
+          picture.alt = '';
+          picture.fetchPriority = 'high';
+          picture.src = '${still}';
+          var boot = document.getElementById('boot');
+          boot.insertBefore(picture, boot.firstChild);
+          document.documentElement.setAttribute('data-door', '');
+        } catch (e) {}
+      })();`;
+html = html.replace(
+  /(<div id="root"><\/div>)/,
+  (root) => `${root}\n    <div id="boot" role="status"><img class="logo" src="${base}/icons/logo.png" alt="Showtime AI is loading" width="560" height="168" /></div>\n    <script>${door}</script>`,
+);
 writeFileSync(file, html);
 
 // A static host answers unknown paths with 404.html; serving the app there lets deep links and reloads work.

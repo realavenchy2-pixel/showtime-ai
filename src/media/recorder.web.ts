@@ -1,6 +1,7 @@
 import { RECORD_FPS } from '@/engine/switchx';
 
 import { audioContext } from './audio.web';
+import { bitsFor } from './procam';
 
 // The browser camera: live preview, recording to a file, and a copy of what the mic heard
 // so the take can be lined up with the song by ear.
@@ -171,11 +172,11 @@ export class CameraSession {
     if (failed) throw failed;
   }
 
-  /** Starts writing the take. Resolves once the first frame is being recorded. */
-  start(): Promise<void> {
+  /** Starts writing a take about this long. Resolves once the first frame is being recorded. */
+  start(seconds?: number): Promise<void> {
     const mimeType = recordingMime();
     const { width, height } = this.settings();
-    const videoBitsPerSecond = width * height > 1280 * 720 ? 8_000_000 : 5_000_000;
+    const videoBitsPerSecond = bitsFor(width * height, seconds);
     this.chunks = [];
     this.listener?.reset();
     // A whole picture every couple of seconds: what's on disk is never more than that behind, and cuts land faster.

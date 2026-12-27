@@ -1,4 +1,5 @@
 import { buildShots, skippedSeconds } from './broll';
+import { isOneTake } from './formats';
 import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
 import { currentStage, stageStatus } from './stages';
@@ -100,7 +101,9 @@ export function stageIntro(p: Project, id: StageId): { text: string; attachment?
       return { text: 'What are we shooting? Bring the track and tell me where it posts.' };
     case 'shoot':
       return {
-        text: p.guides?.length
+        text: p.guides?.length && isOneTake(p)
+          ? 'Your move. One take, start to finish, with the set guide. Run it back as many times as you want, the best one carries the video.'
+          : p.guides?.length
           ? 'Your move. Shoot one scene at a time with its set guide and lock it when you have it. Shoot a scene at two framings and my editor cuts between them.'
           : p.length
           ? 'Your move. Pick where you start in the recorder; the video starts there. One full pass is enough, and every extra take is another angle I can cut to. Already shot it? Upload your clips.'

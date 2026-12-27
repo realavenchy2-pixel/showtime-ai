@@ -19,10 +19,10 @@ const MOST_BYTES = 500 * 1024 * 1024;
 const PLAYS_ANYWHERE = ['avc', 'hevc'];
 
 /** Browser tests can widen this list. */
-const soundCodecs = (): AudioCodec[] => (globalThis as { __SHOWTIME_SOUND_CODECS__?: AudioCodec[] }).__SHOWTIME_SOUND_CODECS__ ?? ['aac'];
+export const soundCodecs = (): AudioCodec[] => (globalThis as { __SHOWTIME_SOUND_CODECS__?: AudioCodec[] }).__SHOWTIME_SOUND_CODECS__ ?? ['aac'];
 
 /** The song under the whole file: its first frame is this far into the song, or that long before it. */
-async function songUnder(p: Project, take: Take, seconds: number): Promise<AudioBuffer> {
+export async function songUnder(p: Pick<Project, 'song'>, take: Pick<Take, 'start' | 'mediaOffsetSec'>, seconds: number): Promise<AudioBuffer> {
   const url = p.song && (await songUrl(p.song));
   if (!url) throw new Error("The song isn't on this device anymore.");
   const ac = new OfflineAudioContext(2, Math.max(1, Math.ceil(seconds * SAMPLE_RATE)), SAMPLE_RATE);

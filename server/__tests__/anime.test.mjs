@@ -280,3 +280,54 @@ describe('what this server can do', () => {
     expect((await call('/v1/anime/board', { owner: true, body: { shots: SLOTS } })).status).toBe(501);
   });
 });
+
+describe('the open world game look', () => {
+  it('gets a game director, a game character and game motion, and nothing about anime', async () => {
+    const session = await signIn('g@example.com', 40);
+    expect((await write(session, { style: 'game' })).status).toBe(200);
+    expect(asked[0].system[0].text).toMatch(/cinematics director of an original open-world city video game/);
+    expect(asked[0].system[0].text).not.toMatch(/anime action director|spirit beasts/);
+    const text = JSON.stringify(asked[0].messages);
+    expect(text).toMatch(/Nothing from a game that exists/);
+    await drawHero(session, { style: 'game', photo: JPEG });
+    expect(drawn[0].prompt).toMatch(/playable character of an original video game/);
+    expect(drawn[0].prompt).toMatch(/Draw them as a video game character/);
+    expect(drawn[0].prompt).not.toMatch(/anime hero|anime character/);
+    await drawShot(session, 1, { style: 'game' });
+    expect(drawn[1].prompt).toMatch(/cutscene in an original open-world video game/);
+    // No menus or maps on it, and never somebody else's game.
+    expect(drawn[1].prompt).toMatch(/no menus, maps, health bars/);
+    expect(drawn[1].prompt).toMatch(/Nothing from any existing anime, manga, game/);
+    await move(session, 1, { style: 'game' });
+    expect(moved[0].prompt).toMatch(/weighty physics/);
+    expect(moved[0].prompt).not.toMatch(/Hand-drawn|stays 2D/);
+    // It costs what an anime one does.
+    expect((await me(session)).balance).toBe(21);
+  });
+});
+
+describe('the finished frame, for switching by hand', () => {
+  const look = (who, more = {}) => call('/v1/look', { ...who, project: 'take-1', body: { photo: JPEG, words: 'A back patio with a drummer behind.', held: 'standIn', aspect: '9:16', jobId: 'look-1', ...more } });
+
+  it("is the owner's: made from a frame of the take, with the artist left as they are", async () => {
+    const res = await look({ owner: true });
+    expect(res.status).toBe(200);
+    expect((await res.json()).dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(drawn[0]).toMatchObject({ by: 'google', aspect: '9:16', pictures: ['a picture'] });
+    for (const bit of [/artist does not change at all/, /becomes a real handheld wired vocal microphone/, /back patio with a drummer/, /No drawing, no illustration/]) expect(drawn[0].prompt).toMatch(bit);
+    // A real mic is left alone, and another go starts with the other painter.
+    await look({ owner: true }, { held: 'mic', redo: true, jobId: 'look-2' });
+    expect(drawn[1].by).toBe('openai');
+    expect(drawn[1].prompt).toMatch(/microphone in their hand stays exactly as it is/);
+  });
+
+  it('turns everybody else away, and asks for what it needs', async () => {
+    const session = await signIn('a@example.com', 100);
+    const res = await look({ session });
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe('OWNER_ONLY');
+    expect((await look({ owner: true }, { photo: 'nope' })).status).toBe(400);
+    expect((await look({ owner: true }, { words: ' ' })).status).toBe(400);
+    expect(drawn).toHaveLength(0);
+  });
+});

@@ -12,6 +12,7 @@ import {
 } from "@/engine/actions";
 import { formatTime } from "@/engine/director";
 import { minutesOf, PRICE, usd } from "@/engine/pricing";
+import { BAND, bandOf, closeUpsOn, heardBand, player, toggleBand } from "@/engine/band";
 import { MODES, presetOf, presetsFor } from "@/engine/formats";
 import {
   addPlanRef,
@@ -47,6 +48,8 @@ import { useStepBack } from "./StepBack";
 import { useFreeVideo, useSwitchOpens } from "@/live/account";
 import { T } from "./T";
 import { showToast } from "./Toast";
+import { Toggle } from "./Toggle";
+import { WhatChanges } from "./stage/WhatChanges";
 
 /** Locks the plan from everything the artist said: the vision or idea, what the song is about, the must-haves. */
 export function usePlanLock(project: Project) {
@@ -92,8 +95,9 @@ export function PlanBrief({
   const canScout = useServer((s) => s.status === "on" && !!s.caps?.director?.eyes) && directorCanSee(project);
   const song = project.song;
   const [step, setStep] = useState<Step>(
-    // A part picked under the song is one answer; what they're making is still the first question.
-    !project.format && !(project.partPicked && project.backgrounds)
+    // A part picked under the song is one answer; what they're making is still the first question. A live band
+    // starts on its room and who's in it.
+    (!project.format && !(project.partPicked && project.backgrounds)) || (project.format?.mode === "band" && !project.partPicked)
       ? "make"
       : !project.backgrounds
       ? "where"
@@ -133,6 +137,7 @@ export function PlanBrief({
     if (which === "part") preview.play(listening === "part" && inPart ? undefined : range.start);
     else preview.play(listening === "full" && preview.time < song!.durationSec - 0.3 ? undefined : 0);
   };
+  const [allModes, setAllModes] = useState(false);
   const [custom, setCustom] = useState(project.format?.custom ?? "");
   const [address, setAddress] = useState(project.format?.address ?? "");
   const [about, setAbout] = useState(project.songAbout ?? "");
@@ -156,12 +161,14 @@ export function PlanBrief({
   const preset = presetOf(project);
   const chooseMake = (m: VideoMode) => {
     haptic.select();
-    apply(project.id, (p) => setFormat(p, { mode: m }));
+    // Tapped again, what's picked stays picked.
+    if (m !== making || !project.format) apply(project.id, (p) => setFormat(p, { mode: m }));
+    setAllModes(false);
     if (m === "music") setStep("where");
   };
   const choosePreset = (id: string) => {
     haptic.select();
-    apply(project.id, (p) => setFormat(p, { mode: making, preset: id, custom: id === "custom" ? custom : undefined, address }));
+    apply(project.id, (p) => setFormat(p, { mode: making, preset: id, custom: id === "custom" ? custom : undefined, address, band: p.format?.band, closeUps: p.format?.closeUps }));
     // A snippet setup has its own length: the part step starts on it.
     const latest = useApp.getState().projects[project.id];
     const secs = latest && presetOf(latest)?.seconds;
@@ -173,7 +180,7 @@ export function PlanBrief({
   };
   const saveMake = () => {
     apply(project.id, (p) =>
-      setFormat(p, { mode: making, preset: p.format?.preset ?? (custom.trim() ? "custom" : undefined), custom, address }),
+      setFormat(p, { mode: making, preset: p.format?.preset ?? (custom.trim() ? "custom" : undefined), custom, address, band: p.format?.band, closeUps: p.format?.closeUps }),
     );
     setStep("where");
   };
@@ -273,7 +280,8 @@ export function PlanBrief({
             <FormatPick value={project.formats[0] ?? "9:16"} onChange={(f) => apply(project.id, (p) => setShootFormat(p, f))} />
           ) : null}
           <T v="heading">What are we making?</T>
-          {MODES.map((m) => (
+          {/* Picked already: the rest fold away, so its rooms and setups are what's next on the page. */}
+          {MODES.filter((m) => allModes || making === "music" || m.id === making).map((m) => (
             <Mode
               key={m.id}
               title={m.title}
@@ -282,10 +290,13 @@ export function PlanBrief({
               onPress={() => chooseMake(m.id)}
             />
           ))}
+          {!allModes && making !== "music" ? (
+            <Button label="Make something else" variant="quiet" onPress={() => setAllModes(true)} />
+          ) : null}
           {making !== "music" ? (
             <>
               <T v="heading">
-                {making === "live" ? "Pick the setup" : "Pick the snippet"}
+                {making === "snippet" ? "Pick the snippet" : making === "band" ? "Pick the room" : "Pick the setup"}
               </T>
               <T v="caption" c="smoke">
                 Each one comes with the shot, the place and a 3D guide for how to stand and where the phone goes.
@@ -312,7 +323,9 @@ export function PlanBrief({
                   multiline
                   maxLength={600}
                   placeholder={
-                    making === "live"
+                    making === "band"
+                      ? "Church basement, wood panels, the band in a circle around me."
+                      : making === "live"
                       ? "Me and the crew on the roof, one mic, the city behind us."
                       : "I jump off the couch onto a mattress right when the beat drops."
                   }
@@ -339,6 +352,7 @@ export function PlanBrief({
                     : "The address steers the background. For the exact block, snap a photo standing there and use it as that scene's background with Use my own image."}
                 </T>
               ) : null}
+              {making === "band" ? <Lineup project={project} onChange={(patch) => apply(project.id, (p) => setFormat(p, { ...p.format!, ...patch }))} opens={opens} /> : null}
               <Button
                 label="Next"
                 disabled={!project.format?.preset || (project.format.preset === "custom" && !custom.trim())}
@@ -378,6 +392,7 @@ export function PlanBrief({
               <T v="caption" c="ash">{`Rooftops, stages, the moon, from any room. Opens in ${opens}.`}</T>
             </View>
           ) : null}
+          <WhatChanges project={project} opens={opens} />
         </View>
       ) : null}
 
@@ -388,12 +403,14 @@ export function PlanBrief({
             <Mode
               title="Snippet"
               detail="Any part, any length"
+              half
               on={mode === "snippet"}
               onPress={() => chooseMode("snippet")}
             />
             <Mode
               title="Full song"
               detail="Trim the start or end"
+              half
               on={mode === "full"}
               onPress={() => chooseMode("full")}
             />
@@ -729,18 +746,21 @@ function Mode({
   title,
   detail,
   on,
+  half,
   onPress,
 }: {
   title: string;
   detail: string;
   on: boolean;
+  /** Next to another one, sharing the row. */
+  half?: boolean;
   onPress: () => void;
 }) {
   return (
     <Press
       onPress={onPress}
       scaleTo={0.98}
-      style={[styles.mode, on && styles.modeOn]}
+      style={[styles.mode, half && styles.flex, on && styles.modeOn]}
       accessibilityRole="radio"
       accessibilityState={{ selected: on }}
       accessibilityLabel={`${title}. ${detail}`}
@@ -842,7 +862,6 @@ const styles = StyleSheet.create({
   soon: { gap: 4, padding: space.m, borderRadius: radius.m, borderWidth: 1, borderColor: color.hairline, borderStyle: "dashed" },
   modes: { flexDirection: "row", gap: space.m },
   mode: {
-    flex: 1,
     gap: 4,
     padding: space.m,
     borderRadius: radius.m,
@@ -867,6 +886,10 @@ const styles = StyleSheet.create({
     backgroundColor: color.flat,
     alignItems: "center",
   },
+  member: { flexDirection: "row", gap: 6 },
+  plays: { gap: 2 },
+  cutTo: { flexDirection: "row", alignItems: "center", gap: space.m },
+  cutToWords: { flex: 1, gap: 2 },
   // A picked length is a selection, not the next thing to do.
   chipOn: { backgroundColor: color.rig, borderWidth: 1, borderColor: color.chalk },
   listenRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.s },
@@ -946,3 +969,62 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 });
+
+/** Who's behind them: what the song is made of, and anybody they want in or out. */
+function Lineup({ project, onChange, opens }: { project: Project; onChange: (patch: { band?: ReturnType<typeof toggleBand>; closeUps?: boolean }) => void; opens?: string }) {
+  const band = bandOf(project);
+  const { heard } = heardBand(project.songRead);
+  const plays = (id: (typeof BAND)[number]["id"]) => project.songRead?.band?.find((x) => x.player === id)?.plays;
+  const listening = project.songReadState === "reading";
+  const said = band.filter(plays);
+  return (
+    <>
+      <T v="heading">Your band</T>
+      <T v="caption" c="smoke">
+        {listening ? "I'm still listening. This is who most songs need, and it changes once I hear yours." : heard ? "This is who's in your song. Add or drop anybody." : "Who most songs need. Add or drop anybody."}
+      </T>
+      <View style={styles.chips}>
+        {BAND.map((x) => {
+          const on = band.includes(x.id);
+          return (
+            <Press
+              key={x.id}
+              onPress={() => {
+                haptic.select();
+                onChange({ band: toggleBand(project, x.id) });
+              }}
+              style={[styles.chip, styles.member, on && styles.chipOn]}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: on }}
+              accessibilityLabel={x.name}
+            >
+              {on ? <Check size={14} color={color.chalk} strokeWidth={3} /> : null}
+              <T v="callout" c={on ? "chalk" : "smoke"}>{x.name}</T>
+            </Press>
+          );
+        })}
+      </View>
+      {heard && said.length ? (
+        <View style={styles.plays}>
+          {said.map((id) => (
+            <T key={id} v="caption" c="smoke">{`${player(id).name}: ${plays(id)!.charAt(0).toLowerCase()}${plays(id)!.slice(1)}`}</T>
+          ))}
+        </View>
+      ) : null}
+      <View style={styles.cutTo}>
+        <View style={styles.cutToWords}>
+          <T v="callout">Cut to their hands</T>
+          <T v="caption" c="smoke">
+            Sticks on the snare, fingers on the bass, a bar at a time. I make those, so nobody has to film them.
+          </T>
+        </View>
+        <Toggle value={closeUpsOn(project)} onChange={(on) => onChange({ closeUps: on })} label="Cut to the band's hands" />
+      </View>
+      {opens ? (
+        <T v="caption" c="smoke">
+          {`Got a band? Bring them and shoot it for real right now. No band yet? They get built behind you when new places open in ${opens}.`}
+        </T>
+      ) : null}
+    </>
+  );
+}

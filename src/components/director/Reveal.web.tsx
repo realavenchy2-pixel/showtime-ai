@@ -35,7 +35,8 @@ export function Reveal({ project, take, watching, onKeep, onAgain, onOver }: Rev
   // As it was when the take landed: a note coming in doesn't start it over.
   const [comp] = useState(() => takeReveal(project, take.id));
   const song = project.song;
-  const [now, setNow] = useState<{ raw: boolean; over: boolean; playing: boolean }>({ raw: true, over: false, playing: false });
+  /** `up`: the footage is on screen. Until then it's the last frame of the take, the way the camera left it. */
+  const [now, setNow] = useState({ raw: true, over: false, playing: false, up: false });
   const director = useDirector();
   const name = director ? firstName(director.name) : 'Your director';
   const review = take.review;
@@ -68,8 +69,8 @@ export function Reveal({ project, take, watching, onKeep, onAgain, onOver }: Rev
       }
       const ended = started && !s.playing && s.time >= comp.durationSec - 0.15;
       setNow((was) => {
-        const next = { raw: comp.rawUntil !== undefined && s.time < comp.rawUntil, over: ended, playing: s.playing };
-        return was.raw === next.raw && was.over === next.over && was.playing === next.playing ? was : next;
+        const next = { raw: comp.rawUntil !== undefined && s.time < comp.rawUntil, over: ended, playing: s.playing, up: started };
+        return was.raw === next.raw && was.over === next.over && was.playing === next.playing && was.up === next.up ? was : next;
       });
       if (ended) over.current?.();
     });
@@ -96,7 +97,8 @@ export function Reveal({ project, take, watching, onKeep, onAgain, onOver }: Rev
     <View style={styles.page} accessibilityViewIsModal>
       <View style={[styles.stage, aspect < 1 ? null : { justifyContent: 'flex-start', paddingTop: insets.top + 64 }]}>
         <View style={[size, styles.picture]}>
-          <canvas ref={canvasRef} style={{ width: '100%', height: '100%', display: 'block', background: '#000' }} />
+          {take.thumb ? <img src={take.thumb} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+          <canvas ref={canvasRef} style={{ position: 'relative', width: '100%', height: '100%', display: 'block', opacity: now.up ? 1 : 0, transition: 'opacity 120ms ease-out' }} />
         </View>
       </View>
       <Press onPress={() => playerRef.current?.toggle()} scaleTo={1} style={StyleSheet.absoluteFill} accessibilityLabel={now.playing ? 'Pause' : 'Play'} />

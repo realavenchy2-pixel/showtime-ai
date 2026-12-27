@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { videoRange } from '@/engine/actions';
-import { ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
+import { ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeTalk, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
@@ -31,6 +31,7 @@ import { DirectorSays } from './DirectorSays';
 
 /** Somewhere to start, for a quick post: a tap fills the box and they can change it. */
 const IDEAS = ['Rooftop chase in a storm', 'Me against a giant', 'From nothing to the throne', 'Racing the sun home'];
+const MISSIONS = ['Low rider cruise, then a chase under the train tracks', 'From the bus stop to the yacht', 'Street race at midnight, the whole block watching', 'One last run, then the penthouse'];
 
 /**
  * Before the storyboard: how it's drawn, who's in it, what happens, which part of the song and its words.
@@ -39,6 +40,11 @@ const IDEAS = ['Rooftop chase in a storm', 'Me against a giant', 'From nothing t
 export function AnimeSetup({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
   const a = project.anime!;
+  const talk = animeTalk(a.style);
+  const game = a.style === 'game';
+  // What they came for is the first one they see. It stays put when they try the others.
+  const [first] = useState(a.style);
+  const looks = [...ANIME_STYLES].sort((x, y) => Number(y.id === first) - Number(x.id === first));
   const song = project.song!;
   const range = videoRange(project);
   const set = (patch: Parameters<typeof setAnimeSetup>[1]) => apply(project.id, (p) => setAnimeSetup(p, patch));
@@ -75,22 +81,22 @@ export function AnimeSetup({ project }: { project: Project }) {
 
   return (
     <Screen
-      header={<Header kicker="Anime snippet" title={project.title} fallback="/" />}
+      header={<Header kicker={talk.name} title={project.title} fallback="/" />}
       footer={
         <>
           <Button label={listening ? 'Listening for the words' : 'Write the storyboard'} busy={listening} disabled={!!needs} onPress={write} />
           {listening ? <Button label="Write it without the words" variant="quiet" disabled={!!needs} onPress={write} /> : null}
           <T v="caption" c="ash" style={styles.center}>
-            {needs ?? 'Free. You read every shot before anything gets drawn.'}
+            {needs ?? `Free. You read every shot before anything gets ${talk.made}.`}
           </T>
         </>
       }>
-      <DirectorSays line={a.error ?? "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it."} />
+      <DirectorSays line={a.error ?? (game ? "No camera on this one. I turn your lyrics into missions in an open world, build every scene and cut it on the beat. Change anything here, or just tell me to write it." : "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it.")} />
 
       <View style={styles.block}>
-        <SectionTitle>How it&apos;s drawn</SectionTitle>
+        <SectionTitle>How it looks</SectionTitle>
         <View style={styles.styles} accessibilityRole="radiogroup" accessibilityLabel="Style">
-          {ANIME_STYLES.map((s) => {
+          {looks.map((s) => {
             const on = a.style === s.id;
             return (
               <Press
@@ -130,7 +136,7 @@ export function AnimeSetup({ project }: { project: Project }) {
           onChange={(who) => set({ who })}
           options={[
             { value: 'made', label: 'Made for the song', detail: 'I come up with them' },
-            { value: 'me', label: 'Me', detail: 'Drawn from a photo' },
+            { value: 'me', label: 'Me', detail: 'From one photo of you' },
           ]}
         />
         {a.hero.error ? (
@@ -146,7 +152,7 @@ export function AnimeSetup({ project }: { project: Project }) {
             <View style={styles.flex}>
               <T v="callout">{a.hero.photoId ? 'Tap it to use another one' : 'Add a photo of you'}</T>
               <T v="caption" c="smoke">
-                Your face, looking at the camera, light on you. It&apos;s only used to draw you.
+                Your face, looking at the camera, light on you. {game ? "It's only used to make your character." : "It's only used to draw you."}
               </T>
               {a.hero.photoId ? (
                 <Press
@@ -170,7 +176,7 @@ export function AnimeSetup({ project }: { project: Project }) {
         <TextInput
           value={a.hero.asked ?? ''}
           onChangeText={(asked) => set({ asked })}
-          placeholder={a.hero.who === 'me' ? 'What are you wearing in it?' : 'Any wishes? A white coat, a wolf'}
+          placeholder={a.hero.who === 'me' ? 'What are you wearing in it?' : game ? 'Any wishes? A varsity jacket, gold chains' : 'Any wishes? A white coat, a wolf'}
           placeholderTextColor={color.ash}
           style={styles.input}
           maxLength={400}
@@ -191,7 +197,7 @@ export function AnimeSetup({ project }: { project: Project }) {
           accessibilityLabel="What happens in it"
         />
         <View style={styles.ideas}>
-          {IDEAS.map((idea) => (
+          {(game ? MISSIONS : IDEAS).map((idea) => (
             <Press
               key={idea}
               onPress={() => {

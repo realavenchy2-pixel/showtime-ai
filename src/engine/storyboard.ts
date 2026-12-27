@@ -1,6 +1,7 @@
 import { videoRange } from './actions';
 import { formatTime } from './director';
-import { modeOf, presetOf } from './formats';
+import { bandCutTitle } from './bandShots';
+import { modeOf, MODES, presetOf } from './formats';
 import { firstWords, isRealLook, sceneName, shotList } from './production';
 import { feet, shotTitle } from './shots';
 import type { BrollIdea, Look, Project, SetGuide } from './types';
@@ -83,7 +84,7 @@ export function storyboard(p: Project): Board {
   });
   const cutaways: BoardFrame[] = p.broll.ideas
     .filter((i) => i.keep && i.at !== undefined)
-    .map((idea) => ({ id: idea.id, kind: 'cutaway', start: Math.max(0, idea.at! - range.start), end: idea.at! - range.start + idea.durationSec, title: firstWords(idea.shot, 5), what: gist(idea.shot), idea }));
+    .map((idea) => ({ id: idea.id, kind: 'cutaway', start: Math.max(0, idea.at! - range.start), end: idea.at! - range.start + idea.durationSec, title: bandCutTitle(idea) ?? firstWords(idea.shot, 5), what: gist(idea.shot), idea }));
   const frames = [...scenes, ...cutaways].sort((a, b) => a.start - b.start || (a.kind === 'scene' ? -1 : 1));
 
   const seconds = range.end - range.start;
@@ -95,7 +96,7 @@ export function storyboard(p: Project): Board {
   const guide = scenes[0]?.guide;
   const steps = oneTake ? [...(setup?.setup ?? []), ...(!setup && guide ? [`Phone ${guide.upright ? 'upright' : 'sideways'}, about ${feet(guide.camera.z)} feet from you.`] : [])] : [];
   return {
-    title: mode === 'live' ? 'Live performance' : mode === 'snippet' ? 'Snippet' : 'Your storyboard',
+    title: mode === 'music' ? 'Your storyboard' : MODES.find((m) => m.id === mode)!.title,
     line: [formatTime(seconds), oneTake ? 'one take' : many(scenes.length, 'scene'), cutaways.length ? many(cutaways.length, 'cutaway') : '', where].filter(Boolean).join(' · '),
     oneTake,
     frames,

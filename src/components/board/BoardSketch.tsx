@@ -4,6 +4,7 @@ import Svg, { Circle, Ellipse, G, Line, Path, Polyline, Rect } from 'react-nativ
 import type { Format, SetGuide } from '@/engine/types';
 import { color } from '@/theme/tokens';
 
+import { bandFigure, type Point } from '../bandFigure';
 import { settingOf, type Setting } from './setting';
 
 // A scene the way a storyboard artist would rough it in: you at the size the shot has you, in the pose
@@ -53,9 +54,38 @@ export function BoardSketch({ guide, place = '', format = '9:16', empty, bare }:
           </G>
         </>
       )}
+      {empty || !guide?.band ? null : <Players guide={guide} cx={cx} y={y} m={scale} />}
       {empty ? null : <You guide={guide} cx={cx} y={y} m={scale} />}
       {guide && !empty ? <Move guide={guide} w={w} h={h} /> : null}
     </Svg>
+  );
+}
+
+/** The band behind you, smaller the further back they are, the way the phone sees them. */
+function Players({ guide, cx, y, m }: { guide: SetGuide; cx: number; y: (meters: number) => number; m: number }) {
+  const eye = guide.camera.height;
+  const away = guide.camera.z;
+  const size = (at: Point) => (m * away) / Math.max(0.5, away - at[2]);
+  const spot = (at: Point): [number, number] => [cx + at[0] * size(at), y(eye) - (at[1] - eye) * size(at)];
+  const path = (points: Point[]) => points.map((p) => spot(p).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const band = (guide.band ?? []).map((id) => ({ id, ...bandFigure(id, guide) })).sort((a, b) => a.head[2] - b.head[2]);
+  return (
+    <G opacity={0.8}>
+      {band.map(({ id, head, body, gear, discs }) => (
+        <G key={id}>
+          {body.map((s, i) => (
+            <Polyline key={`b${i}`} points={path(s.points)} fill="none" stroke={BACK} strokeWidth={Math.max(0.8, s.wide * size(s.points[0]))} strokeLinecap="round" strokeLinejoin="round" />
+          ))}
+          <Circle cx={spot(head)[0]} cy={spot(head)[1]} r={0.115 * size(head)} fill={BACK} />
+          {discs.map((d, i) => (
+            <Circle key={`d${i}`} cx={spot(d.at)[0]} cy={spot(d.at)[1]} r={d.r * size(d.at)} fill={color.flat} stroke={LINE} strokeOpacity={0.6} strokeWidth={0.7} />
+          ))}
+          {gear.map((s, i) => (
+            <Polyline key={`g${i}`} points={path(s.points)} fill="none" stroke={LINE} strokeOpacity={0.6} strokeWidth={Math.max(0.6, s.wide * size(s.points[0]))} strokeLinecap="round" />
+          ))}
+        </G>
+      ))}
+    </G>
   );
 }
 
@@ -80,12 +110,14 @@ function You({ guide, cx, y, m }: { guide?: SetGuide; cx: number; y: (meters: nu
   const hip = 0.94 - drop;
   const torso = `M ${p(-0.21, shoulder - 0.03)} Q ${p(-0.19, shoulder + 0.05)} ${p(-0.07, shoulder + 0.06)} L ${p(0.07, shoulder + 0.06)} Q ${p(0.19, shoulder + 0.05)} ${p(0.21, shoulder - 0.03)} L ${p(0.16, hip)} L ${p(-0.16, hip)} Z`;
   const mic = kinds.has('stand') || kinds.has('mic');
+  // In front of a band they're on the mic, holding it, with the cable down to the floor.
+  const held = !!guide?.band && !mic && !sit;
   const arms: [number, number][][] =
     pose === 'hang'
       ? [[[-0.2, shoulder], [-0.32, shoulder + 0.3], [-0.42, 2.04]], [[0.2, shoulder], [0.32, shoulder + 0.3], [0.42, 2.04]]]
       : sit
         ? [[[-0.2, shoulder - 0.05], [-0.27, shoulder - 0.32], [-0.15, hip + 0.06]], [[0.2, shoulder - 0.05], [0.27, shoulder - 0.32], [0.15, hip + 0.06]]]
-        : [[[-0.2, shoulder - 0.05], [-0.28, shoulder - 0.32], [-0.24, hip - 0.04]], mic ? [[0.2, shoulder - 0.05], [0.31, shoulder - 0.26], [0.1, shoulder + 0.02]] : [[0.2, shoulder - 0.05], [0.34, shoulder - 0.27], [0.15, shoulder - 0.16]]];
+        : [[[-0.2, shoulder - 0.05], [-0.28, shoulder - 0.32], [-0.24, hip - 0.04]], mic ? [[0.2, shoulder - 0.05], [0.31, shoulder - 0.26], [0.1, shoulder + 0.02]] : held ? [[0.2, shoulder - 0.05], [0.33, shoulder - 0.27], [0.12, shoulder - 0.02]] : [[0.2, shoulder - 0.05], [0.34, shoulder - 0.27], [0.15, shoulder - 0.16]]];
   const legs: [number, number][][] = sit
     ? [[[-0.1, hip], [-0.17, hip - 0.04], [-0.16, 0.06]], [[0.1, hip], [0.17, hip - 0.04], [0.16, 0.06]]]
     : [[[-0.09, hip], [-0.12, 0.5], [-0.15, 0.05]], [[0.09, hip], [0.1, 0.5], [0.13, 0.05]]];
@@ -107,6 +139,13 @@ function You({ guide, cx, y, m }: { guide?: SetGuide; cx: number; y: (meters: nu
       {kinds.has('stand') ? <Line x1={x(0.05)} y1={y(0)} x2={x(0.03)} y2={y(shoulder + 0.06)} stroke={LINE} strokeWidth={edge * 1.4} /> : null}
       {kinds.has('mic') ? <Line x1={x(0.03)} y1={y(3)} x2={x(0.03)} y2={y(shoulder + 0.12)} stroke={LINE} strokeWidth={edge} /> : null}
       {mic ? <Ellipse cx={x(0.03)} cy={y(shoulder + 0.09)} rx={0.034 * m} ry={0.045 * m} fill={LINE} /> : null}
+      {held ? (
+        <G>
+          <Path d={`M ${p(0.13, shoulder - 0.04)} C ${p(0.24, shoulder - 0.5)} ${p(0.16, 0.5)} ${p(0.3, 0.02)} S ${p(0.55, -0.04)} ${p(0.8, 0.02)}`} stroke={LINE} strokeOpacity={0.55} strokeWidth={edge} fill="none" />
+          <Line x1={x(0.13)} y1={y(shoulder - 0.05)} x2={x(0.045)} y2={y(shoulder + 0.09)} stroke={LINE} strokeWidth={0.042 * m} strokeLinecap="round" />
+          <Circle cx={x(0.035)} cy={y(shoulder + 0.105)} r={0.041 * m} fill={LINE} />
+        </G>
+      ) : null}
       {kinds.has('table') ? <Rect x={x(-0.6)} y={y(0.78)} width={1.2 * m} height={0.05 * m} fill={LINE} /> : null}
     </G>
   );

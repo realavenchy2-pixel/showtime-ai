@@ -25,6 +25,7 @@ import { currentStage, STAGE_BY_ID, stagesToRedo } from '@/engine/stages';
 import { useApp, useProject } from '@/engine/store';
 import type { Message, Project, StageId } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
+import { firstName } from '@/lib/names';
 import { useDirector } from '@/live/cast';
 import { sendToDirector, useServer } from '@/live/session';
 import { versionLabel } from '@/lib/preview';
@@ -130,7 +131,7 @@ export default function StudioScreen() {
           <>
             {thinking ? (
               <T v="caption" c="smoke" style={styles.thinking} accessibilityLiveRegion="polite">
-                Your director is thinking
+                {`${director ? firstName(director.name) : 'Your director'} is thinking`}
               </T>
             ) : null}
             {planning && canTalk && !onCall ? (

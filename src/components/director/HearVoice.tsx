@@ -4,6 +4,7 @@ import { StyleSheet } from 'react-native';
 import { Pause, Volume2 } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { firstName } from '@/lib/names';
 import type { CastMember } from '@/live/client';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -20,7 +21,7 @@ export function HearVoice({ member }: { member: CastMember }) {
   return (
     <Press onPress={() => toggleSample(sample)} style={styles.pill} accessibilityLabel={playing ? `Stop ${member.name}'s voice` : `Hear ${member.name}'s voice`}>
       <Icon size={16} color={color.chalk} />
-      <T v="callout">{playing ? 'Stop' : 'Hear them'}</T>
+      <T v="callout">{playing ? 'Stop' : `Hear ${firstName(member.name)}`}</T>
     </Press>
   );
 }

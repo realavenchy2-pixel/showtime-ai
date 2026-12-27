@@ -13,6 +13,7 @@
 // gemini-3.6-flash as the backup; audio inline up to about 20 MB a request; YouTube URLs as file_data.
 
 import { ProviderError } from './beeble.mjs';
+import { PLAYERS } from './claude.mjs';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
 /** Video searches one song read can use. */
@@ -25,6 +26,7 @@ const LISTEN = `You are a music video director listening to an artist's song bef
 Answer only with JSON in exactly this shape:
 {"genres": [string], "moods": [{"name": string, "score": number}], "bpm": number, "key": string,
  "energyLevel": "low" | "medium" | "high", "energyMoves": boolean, "voice": "low" | "medium" | "high",
+ "band": [{"player": string, "plays": string}],
  "lyrics": [{"start": number, "text": string}], "themes": [string],
  "soundsLike": [{"title": string, "artist": string}], "saysLike": [{"title": string, "artist": string, "theme": string}]}
 - genres: 2 or 3, broadest first, like "Rap / hip-hop", "Drill", "Melodic rap".
@@ -32,6 +34,7 @@ Answer only with JSON in exactly this shape:
 - key like "C minor"; bpm as you hear it.
 - energyMoves: true if the energy rises and falls a lot, false if it holds steady.
 - voice: how much of the song the vocal carries.
+- band: the live band that would play this beat, 2 to 5 players, the most prominent part of the beat first, player only from: ${PLAYERS.join(', ')}. Only parts you really hear: an 808 is bass, a drum machine is drums, a synth line is keys or whatever it sounds closest to. plays = what they'd play in this song, under 8 words, like "The 808, long and heavy".
 - lyrics: every sung or rapped line as you hear it, in order, with start = seconds into the song when the line begins. Write only what is said; leave out ad-libs you can't make out. Empty if there are no words.
 - themes: 2 or 3 things the song is about, from its words, each under 6 words, plain, like "Coming up from nothing", "Loyalty to the day ones", "Missing someone who left".
 - soundsLike: up to 6 released songs by real artists with a similar sound, energy and era, that have an official music video. Only songs you are sure exist. Never this artist's own song.
@@ -81,6 +84,10 @@ export function cleanRead(raw) {
       .filter((s) => s && typeof s.title === 'string' && typeof s.artist === 'string' && s.title.trim() && s.artist.trim())
       .map((s) => ({ title: s.title.trim().slice(0, 80), artist: s.artist.trim().slice(0, 60) }))
       .slice(0, 6),
+    band: (Array.isArray(r.band) ? r.band : [])
+      .filter((b, i, all) => b && PLAYERS.includes(b.player) && all.findIndex((x) => x?.player === b.player) === i)
+      .map((b) => ({ player: b.player, plays: String(b.plays ?? '').replace(/\s+/g, ' ').trim().slice(0, 70) }))
+      .slice(0, 5),
     lyrics: (Array.isArray(r.lyrics) ? r.lyrics : [])
       .filter((l) => l && typeof l.text === 'string' && l.text.trim() && Number.isFinite(Number(l.start)) && Number(l.start) >= 0)
       .map((l) => ({ start: Math.round(Number(l.start) * 10) / 10, text: l.text.replace(/\s+/g, ' ').trim().slice(0, 140) }))

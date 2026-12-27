@@ -90,7 +90,7 @@ export default function VideosScreen() {
               </>
             ) : director ? (
               <DirectorLineup>
-                {can && !onCall ? <Button label={`Talk to ${firstName(director.name)}`} icon={Video} onPress={() => talk()} /> : null}
+                {can && !onCall ? <Button label={`Talk to ${firstName(director.name)}, your director`} icon={Video} onPress={() => talk()} /> : null}
               </DirectorLineup>
             ) : (
               <T v="body" c="smoke">
@@ -98,7 +98,7 @@ export default function VideosScreen() {
               </T>
             )}
             <Button label="New video" icon={Plus} variant={last || (director && can) ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
-            {anime ? <AnimeCard title="Anime snippet" line="No camera. Bring a song, get original anime to post." onPress={() => router.push('/new?make=anime')} /> : null}
+            {anime ? <AnimeCard title="Anime or video game" line="No camera. Bring a song, get original action to post." onPress={() => router.push('/new?make=anime')} /> : null}
             <Press onPress={() => router.push('/examples')} style={styles.examples} accessibilityLabel="See what Showtime can do">
               <T v="callout" c="accentText">
                 See what it can do

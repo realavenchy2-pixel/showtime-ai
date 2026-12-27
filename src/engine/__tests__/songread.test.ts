@@ -109,7 +109,8 @@ describe('the live song read in the project', () => {
       similar: [{ title: 'Song One', artist: 'Artist A', videoUrl: 'https://www.youtube.com/watch?v=a', takeaways: ['Slow wide opening'] }],
     });
     expect(p.songReadState).toBeUndefined();
-    expect(p.songRead).toMatchObject({ source: 'live', key: 'C minor', bpm: 79 });
+    // The tempo is the one it's cut to, whatever the listener made of it.
+    expect(p.songRead).toMatchObject({ source: 'live', key: 'C minor', bpm: Math.round(p.song!.bpm) });
     expect(p.songRead!.moods.map((m) => m.name)).toEqual(['aggressive']);
     expect(p.songRead!.energy).toEqual(energy);
     expect(p.planIdeas!.some((i) => /slow wide opening/.test(i.pitch))).toBe(true);

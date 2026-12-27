@@ -117,7 +117,15 @@ export function loudness(p: Project, from: number, to: number): number {
   return part.length ? part.reduce((sum, x) => sum + x, 0) / part.length : 0;
 }
 
-const switchedAt = (p: Project, t: number) => p.shots.some((s) => !!s.renderUrl && t >= s.start - 0.01 && t < s.end - 0.01);
+const switchedAt = (p: Project, t: number) =>
+  p.shots.some((s) => !!s.renderUrl && t >= s.start - 0.01 && t < s.end - 0.01) || !!p.handSwitches?.some((h) => h.takeId === onScreen(p, t)?.takeId && t >= h.start - 0.01 && t < h.end - 0.01);
+
+/** How long it stays switched from a moment on, up to `end`. */
+function switchedUntil(p: Project, from: number, end: number): number {
+  let t = from;
+  while (t < end && switchedAt(p, t + 0.1)) t += 0.25;
+  return Math.min(t, end);
+}
 
 /** Once in the video, the flash lands on a downbeat: where the background changes, and the song hits. */
 function oneReveal(p: Project): RevealPlan | undefined {
@@ -136,8 +144,12 @@ function oneReveal(p: Project): RevealPlan | undefined {
       const take = seg && rolling(p, seg.takeId, flash - lead, Math.min(seg.end, flash + 0.5));
       if (!take) continue;
       const jump = loudness(p, flash, flash + bar) - loudness(p, flash - bar, flash);
-      const score = (switchedAt(p, flash + 0.1) ? 4 : 0) + loudness(p, flash, end) + 2 * Math.max(0, jump) + Math.min(1, (end - flash) / AFTER_SEC);
-      if (!best || score > best.score + 1e-6) best = { score, plan: { start: flash - lead, end, raw: [{ start: flash - lead, end: flash, takeId: take.id }] } };
+      const till = switchedUntil(p, flash, end);
+      // Only some of it's been switched by hand: it ends in the new place, before the old one comes back.
+      const partly = !!p.handSwitches?.length && till < end - 0.3 && till - flash >= SHORTEST_SCENE_SEC;
+      const last = partly ? flash + Math.floor((till - flash) / bar + 0.05) * bar : end;
+      const score = (till > flash ? 2 + (2 * (till - flash)) / (end - flash) : 0) + loudness(p, flash, last) + 2 * Math.max(0, jump) + Math.min(1, (last - flash) / AFTER_SEC);
+      if (!best || score > best.score + 1e-6) best = { score, plan: { start: flash - lead, end: last, raw: [{ start: flash - lead, end: flash, takeId: take.id }] } };
     }
     if (best) return best.plan;
   }

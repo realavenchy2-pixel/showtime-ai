@@ -1,7 +1,9 @@
+import { bandNames, bandOf, bandWords, cleanBand, closeUpsOn } from './band';
 import type { CameraMove, FormatPick, Framing, Pose, Project, ShotAngle, ShotCall, VideoMode } from './types';
 
-// The three modes and their setups. A pro music video is scenes, worlds and b-roll. A live
-// performance is one take of the whole part, at a setup people know from the freestyle sets. A
+// The modes and their setups. A pro music video is scenes, worlds and b-roll. A live performance
+// is one take of the whole part, at a setup people know from the freestyle sets. A live band is
+// that with players around the artist, picked from what's in the song (band.ts). A
 // snippet is one short take built to stop the scroll. Live and snippet setups come with the shot,
 // the place and how to stand; the 3D set guide draws them, and the switch builds the place (or the
 // artist shoots it for real).
@@ -22,6 +24,8 @@ export interface FormatPreset {
   place: string;
   /** What to look for when shooting it for real. */
   real: string;
+  /** The room in a few words, for a cutaway in it. */
+  room?: string;
   /** How to set it up, said before the take, ahead of the guide's own steps. */
   setup: string[];
   /** Shot on the artist's own street: asks for the address. */
@@ -38,6 +42,11 @@ export const MODES: { id: VideoMode; title: string; detail: string }[] = [
     id: 'live',
     title: 'Live performance',
     detail: 'One take, the whole part, like the freestyle sets: a radio booth, the lunch table, your block, a stage.',
+  },
+  {
+    id: 'band',
+    title: 'Live band',
+    detail: 'You on the mic with a band behind you, playing what your song is made of. One take, start to finish.',
   },
   {
     id: 'snippet',
@@ -100,6 +109,48 @@ export const PRESETS: FormatPreset[] = [
     real: 'Any raised spot with a bright light behind you, friends in front of you as the crowd.',
     setup: ['Mic in your hand, not on a stand. Move like you would on a real stage.', 'Phone low, below your waist, tilted up so you tower over it.', 'A light behind you, pointing at the phone, for the stage glow.'],
   },
+  // ---------- Live band ----------
+  {
+    id: 'patio',
+    mode: 'band',
+    title: 'Back patio',
+    pitch: 'Brick wall, wood deck, daylight. The band around you, one camera, nothing to hide behind.',
+    shot: { framing: 'wide', angle: 'level', pose: 'stand', move: 'still', why: 'Everybody has to be in it: wide and dead still, so the band can be around you and you own the middle.' },
+    place: 'A city back patio in soft daylight: a tall red brick wall straight behind, green vines hanging in from the left, a worn wood deck under everyone, plant pots, cables running over the boards.',
+    room: 'on a back patio with a red brick wall behind, soft daylight',
+    real: 'A patio, a yard or a rooftop with a wall behind you and soft daylight, no sun straight in your face. Your band around you if they came.',
+    setup: [
+      'A real mic in your hand if you have one, with the cable hanging. What you hold is what they see.',
+      'Leave room for the band: two big steps between you and the wall, and nobody walking behind you.',
+      'Phone on a tripod at chest height, far enough back to see your shoes. It never moves.',
+    ],
+  },
+  {
+    id: 'bar',
+    mode: 'band',
+    title: 'Old bar session',
+    pitch: 'Bottles on the shelves, warm lamps, a rug on the floor. Late night, small room, loud band.',
+    shot: { framing: 'wide', angle: 'level', pose: 'stand', move: 'still', why: 'A small room full of players: a still wide shot holds all of it, and the closer angles come out of the same take.' },
+    place: 'A small old bar at night with a pressed tin ceiling: dark green wood shelves full of bottles straight behind, three metal pendant lamps, a red patterned rug on the floor, one tall soft light tube standing at the right edge, warm and dim.',
+    room: 'in a small old bar at night, warm lamps and bottles out of focus behind',
+    real: 'A room with a dark wall or shelves behind you and one warm lamp to the side. Your band around you if they came.',
+    setup: [
+      'A real mic in your hand if you have one. What you hold is what they see.',
+      'One warm lamp in front of you and off to the side, the rest of the room dark.',
+      'Two big steps between you and the wall, for the band. Phone on a tripod at chest height, and it never moves.',
+    ],
+  },
+  {
+    id: 'loft',
+    mode: 'band',
+    title: 'Studio loft',
+    pitch: 'Big windows, bare floor, everybody in a half circle. Clean and grown.',
+    shot: { framing: 'wide', angle: 'level', pose: 'stand', move: 'still', why: 'The half circle is the picture: wide and still, with you at the open end of it.' },
+    place: 'A big loft studio with tall factory windows and soft white daylight, a bare concrete floor with one large faded rug, amps and cables, the players set up in a half circle.',
+    room: 'in a big loft with tall windows, soft white daylight',
+    real: 'Any big room with window light from the side and an empty floor. Your band around you if they came.',
+    setup: ['A real mic in your hand if you have one.', 'Window light from the side, never behind you.', 'Phone on a tripod at chest height, back far enough to see your shoes. It never moves.'],
+  },
   // ---------- Snippets ----------
   {
     id: 'walkup',
@@ -160,40 +211,44 @@ export function modeOf(p: Pick<Project, 'format'>): VideoMode {
   return p.format?.mode ?? 'music';
 }
 
-/** A live performance or a snippet is filmed in one take: one scene over the whole part. */
+/** A live performance, a live band or a snippet is filmed in one take: one scene over the whole part. */
 export function isOneTake(p: Pick<Project, 'format'>): boolean {
   const mode = modeOf(p);
-  return mode === 'live' || mode === 'snippet';
+  return mode !== 'music';
 }
 
 /** A tidy pick: a known mode, a known preset (or custom with words), an address only where it's used. */
 export function cleanFormat(pick: FormatPick): FormatPick {
-  const mode: VideoMode = pick.mode === 'live' || pick.mode === 'snippet' ? pick.mode : 'music';
+  const mode: VideoMode = pick.mode === 'live' || pick.mode === 'band' || pick.mode === 'snippet' ? pick.mode : 'music';
   if (mode === 'music') return { mode };
   const known = PRESETS.find((x) => x.id === pick.preset && x.mode === mode);
   const custom = pick.custom?.trim().slice(0, 600);
   const preset = known ? known.id : pick.preset === 'custom' || custom ? 'custom' : undefined;
   const address = pick.address?.trim().slice(0, 200);
+  const band = mode === 'band' ? cleanBand(pick.band) : undefined;
   return {
     mode,
     ...(preset ? { preset } : {}),
     ...(preset === 'custom' && custom ? { custom } : {}),
     ...(address && (known?.address || preset === 'custom') ? { address } : {}),
+    ...(band ? { band } : {}),
+    ...(mode === 'band' && pick.closeUps !== undefined ? { closeUps: !!pick.closeUps } : {}),
   };
 }
 
 /** Where the take happens, in words for the switch (or for the artist, shooting it for real). */
-export function placeFor(p: Pick<Project, 'format' | 'backgrounds'>): string | undefined {
+export function placeFor(p: Pick<Project, 'format' | 'backgrounds' | 'songRead'>): string | undefined {
   const preset = presetOf(p);
   const address = p.format?.address?.trim();
   if (!preset) {
     const custom = p.format?.preset === 'custom' ? p.format.custom?.trim() : undefined;
     if (!custom) return undefined;
-    return address ? `${custom} At ${address}.` : custom;
+    const there = address ? `${custom} At ${address}.` : custom;
+    return modeOf(p) === 'band' && p.backgrounds !== 'real' ? `${there} ${bandWords(bandOf(p))}` : there;
   }
   if (p.backgrounds === 'real') return `${preset.real}${address ? ` At ${address}.` : ''}`;
   if (preset.address && address) return `${address}: the artist's own street, exactly as it looks there. ${preset.place}`;
-  return preset.place;
+  return preset.mode === 'band' ? `${preset.place} ${bandWords(bandOf(p))}` : preset.place;
 }
 
 /** The shot a preset fixes, as the director's call. */
@@ -205,7 +260,7 @@ export function shotCallFor(p: Pick<Project, 'format'>): ShotCall | undefined {
 }
 
 /** What the director tells the artist about the format, for its own planning. */
-export function formatSummary(p: Pick<Project, 'format' | 'backgrounds'>): Record<string, unknown> | undefined {
+export function formatSummary(p: Pick<Project, 'format' | 'backgrounds' | 'songRead'>): Record<string, unknown> | undefined {
   if (!p.format) return undefined;
   const preset = presetOf(p);
   return {
@@ -215,5 +270,8 @@ export function formatSummary(p: Pick<Project, 'format' | 'backgrounds'>): Recor
     shot: preset ? `${preset.shot.framing}, ${preset.shot.angle} angle, ${preset.shot.pose}, camera ${preset.shot.move}` : undefined,
     custom: p.format.custom,
     address: p.format.address,
+    band: p.format.mode === 'band' ? bandNames(bandOf(p)) : undefined,
+    // It cuts to the players' hands: those are planned already.
+    closeUps: p.format.mode === 'band' ? closeUpsOn(p) : undefined,
   };
 }

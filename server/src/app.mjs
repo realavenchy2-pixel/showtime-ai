@@ -22,6 +22,7 @@
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
 //   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
 //   POST /v1/director/call/end      the call is over: how long it really ran
+//   POST /v1/look                   the owner only: one frame of a take, finished, for switching it by hand
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
@@ -65,6 +66,7 @@ import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
 import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd } from './claude.mjs';
+import { lookPrompt } from './look.mjs';
 import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 
@@ -714,6 +716,18 @@ export function createApp(env, deps = {}) {
         const made = await work('preview', input, 0.06, () => switchPreview(input));
         await meter({ ref: `preview:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: 0.06 });
         return json(request, made);
+      }
+
+      // ---------- Switching by hand: the owner only ----------
+      if (method === 'POST' && path === '/v1/look') {
+        if (!admin && !open) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
+        const input = await body(request);
+        const photo = picture(input.photo);
+        if (!photo || !String(input.words ?? '').trim()) throw new ProviderError('It needs a frame of the take and the new place.', 400);
+        if (!painters.openai && !painters.google) throw new ProviderError('Pictures are not set up on this server yet.', 501, 'NOT_CONFIGURED');
+        const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', input.redo === true));
+        await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: DRAW_USD });
+        return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
       }
 
       // ---------- Anime snippets ----------

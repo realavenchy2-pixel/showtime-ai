@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 
+import { firstName } from '@/lib/names';
 import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -14,7 +15,7 @@ export function DirectorSays({ line }: { line: string }) {
       <DirectorAvatar size={44} />
       <View style={styles.body}>
         <T v="micro" c="ash">
-          {director?.name ?? 'Your director'}
+          {director ? `${firstName(director.name)}, your director` : 'Your director'}
         </T>
         <T v="body">{line}</T>
       </View>

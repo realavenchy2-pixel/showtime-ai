@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { analyzeTrack, envelopes, estimateDownbeat, estimateTempo, peaks, sectionsForTempo } from '../analyze';
 import { alignTake } from '../sync';
+import { barOff, makeBeat, PATTERNS } from './beats';
 
 const SR = 22050;
 
@@ -72,9 +73,27 @@ const SONG: [number, number, boolean][] = [
 describe('beat mapping', () => {
   it.each([142, 92, 128, 140])('finds %i BPM', (bpm) => {
     const env = envelopes(beat(bpm, SONG), SR);
-    const found = estimateTempo(env.onset, env.rate);
+    const found = estimateTempo(env);
     expect(Math.abs(found.bpm - bpm)).toBeLessThan(0.35);
     expect(found.confidence).toBeGreaterThan(0.25);
+  });
+
+  it.each(Object.keys(PATTERNS))('counts a %s beat the way an artist would, with the bar where it starts', (name) => {
+    const p = PATTERNS[name];
+    const env = envelopes(makeBeat(p), SR);
+    const { bpm, confidence } = estimateTempo(env);
+    expect(Math.abs(bpm - p.bpm)).toBeLessThan(0.2);
+    expect(confidence).toBeGreaterThan(0.25);
+    expect(barOff(p, 0.026, estimateDownbeat(env, bpm))).toBeLessThan(0.045);
+  });
+
+  it.each(['trap', 'drill', 'boomBap', 'westCoast'])('finds the bar in a %s song somebody cut in the middle', (name) => {
+    const p = PATTERNS[name];
+    const lead = 0.9;
+    const env = envelopes(makeBeat(p, { lead, seed: 4 }), SR);
+    const { bpm } = estimateTempo(env);
+    expect(Math.abs(bpm - p.bpm)).toBeLessThan(0.2);
+    expect(barOff(p, lead, estimateDownbeat(env, bpm))).toBeLessThan(0.045);
   });
 
   it('puts bar lines on the kick, even when the song starts late', () => {

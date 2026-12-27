@@ -25,6 +25,8 @@ const SPACE_BARS = 2;
 const TAIL_BARS = 1;
 /** Longest cutaway the video models make in one go. */
 export const CUTAWAY_MAX_SEC = 15;
+/** The shortest a cutaway of a bar runs: long enough to see whose hands those are. */
+const SHORT_SEC = 1.6;
 /** Performance shorter than this between a cutaway and a cut is a flash, not a shot. */
 const SLIVER_SEC = 1;
 
@@ -147,7 +149,8 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
   const sectionAt = (t: number) => song.sections.find((s) => t >= s.start - 1e-6 && t < s.end - 1e-6)?.id;
   const lengthOf = (i: BrollIdea) => {
     const clip = i.clipId ? p.clips.find((c) => c.id === i.clipId) : undefined;
-    return clip ? round(Math.max(beat, Math.min(dur, clip.durationSec))) : dur;
+    if (clip) return round(Math.max(beat, Math.min(dur, clip.durationSec)));
+    return i.bars ? round(Math.min(dur, Math.max(SHORT_SEC, i.bars * bar))) : dur;
   };
 
   const windows: { start: number; end: number }[] = [];
@@ -220,9 +223,16 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
   const taken = windows.reduce((sum, w) => sum + (w.end - w.start), 0);
   const budget = BROLL_SHARE * length - taken;
   const rest = wanting.filter((i) => !used.has(i.id));
-  const count = Math.max(Math.floor(budget / dur + 1e-6), rest.length && rest[0].id === prefer ? 1 : 0);
+  let left = budget;
+  let count = 0;
+  for (const idea of rest) {
+    const d = idea.bars ? lengthOf(idea) : dur;
+    if (d > left + 1e-6 && !(count === 0 && idea.id === prefer)) break;
+    left -= d;
+    count += 1;
+  }
   const chosen = rest
-    .slice(0, Math.max(0, count))
+    .slice(0, count)
     .sort((a, b) => index.get(a.id)! - index.get(b.id)!);
   const lo = r.start + OPEN_BARS * bar;
   chosen.forEach((idea, k) => {

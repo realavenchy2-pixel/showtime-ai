@@ -16,7 +16,7 @@ const locked = (p: Project) => lockPlan(p, { brief: '', length: p.length ?? 'sni
 
 describe('the three modes', () => {
   it('offers a pro music video, a live performance and a snippet, each setup with its own shot', () => {
-    expect(MODES.map((m) => m.id)).toEqual(['music', 'live', 'snippet']);
+    expect(MODES.map((m) => m.id)).toEqual(['music', 'live', 'band', 'snippet']);
     expect(presetsFor('live').map((x) => x.id)).toEqual(['booth', 'lunch', 'block', 'stage']);
     expect(presetsFor('snippet').length).toBeGreaterThanOrEqual(4);
     for (const preset of PRESETS) expect(preset.setup.length).toBeGreaterThan(0);

@@ -83,6 +83,15 @@ export async function importSong(file: File): Promise<ImportedSong & { analysis:
   };
 }
 
+/** The beat of a song that's here already, found again. Undefined when its file isn't. */
+export async function mapAgain(song: Song): Promise<Pick<Song, 'bpm' | 'downbeatSec'> | undefined> {
+  const data = await songData(song);
+  if (!data) return undefined;
+  const { mono, sampleRate } = await decodeMono(data);
+  const { bpm, downbeatSec } = analyzeTrack(mono, sampleRate);
+  return { bpm, downbeatSec };
+}
+
 export async function songUrl(song: Song): Promise<string | undefined> {
   if (!song.audioId) return undefined;
   return song.source === 'demo' ? demoAudioUrl(song.audioId) : mediaUrl(song.audioId);

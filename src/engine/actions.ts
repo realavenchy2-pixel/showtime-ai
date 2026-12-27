@@ -16,7 +16,8 @@ import { kindOf, needsUpscale, sizePrice, usd, videoPrice } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
-import { cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
+import { modeOf, cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
+import { bandCutaways } from './bandShots';
 import { plainWords } from './whitelabel';
 import { HANDLE_SEC, maxShotSec, RECORD_FPS, SWITCHX } from './switchx';
 import type {
@@ -196,12 +197,14 @@ export function setFormat(p: Project, pick: FormatPick): Project {
 
 /**
  * A live or snippet setup fixes the place and the shot of the take, so the set guide draws exactly
- * that setup. A live performance has no b-roll of the director's (the artist's own stays).
+ * that setup. A live performance has no b-roll of the director's (the artist's own stays), and a live
+ * band only has the band's hands.
  */
 function applyFormat(p: Project): Project {
   const preset = presetOf(p);
-  if (!preset || !p.song) return p;
-  const place = placeFor(p);
+  const band = modeOf(p) === 'band';
+  if ((!preset && !band) || !p.song) return p;
+  const place = preset ? placeFor(p) : undefined;
   const call = shotCallFor(p);
   let next = p;
   for (const scene of scenesOf(next)) {
@@ -212,8 +215,10 @@ function applyFormat(p: Project): Project {
     }
     if (call) next = { ...next, shotCalls: { ...(next.shotCalls ?? {}), [id]: call } };
   }
-  if (preset.mode === 'live') {
-    const ideas = next.broll.ideas.filter((i) => i.fromInbox || i.mine || i.clipId);
+  if (band || preset?.mode === 'live') {
+    const own = next.broll.ideas.filter((i) => i.fromInbox || i.mine || i.clipId);
+    // A band session cuts to the players' hands. Anything else in there is the artist's own.
+    const ideas = band ? [...own, ...bandCutaways(next)] : own;
     next = arrangeBroll({ ...next, broll: { ...next.broll, ideas } });
   }
   return next;
@@ -467,7 +472,9 @@ export function connectLive(p: Project, caps: LiveCaps): Project {
   const looks = Object.fromEntries(Object.entries(p.looks).map(([id, look]) => [id, { ...look, refs: look.refs.slice(0, caps.maxRefs) }]));
   const model = p.broll.ideas.length && !caps.broll.includes(p.broll.ideas[0].model) && caps.broll.length ? caps.broll[0] : undefined;
   const broll = model ? { ...p.broll, ideas: p.broll.ideas.map((i) => ({ ...i, model })) } : p.broll;
-  let next: Project = { ...p, pipeline: 'live', live: caps, switchSettings: settings, looks, broll };
+  // Live from here: the note about what was only simulated is out of date.
+  const messages = p.messages.filter((m) => m.text !== DEMO_NOTE);
+  let next: Project = { ...p, pipeline: 'live', live: caps, switchSettings: settings, looks, broll, messages };
   // White label: the artist hears what's on, never whose model it is.
   const parts: string[] = [];
   if (caps.switch === false) {
@@ -1003,7 +1010,11 @@ export function approvePlan(p: Project): Project {
   const next = post(
     prepareShoot({ ...p, planApproved: true }),
     'director',
-    isReal(p)
+    isOneTake(p)
+      ? isReal(p)
+        ? "Plan's locked: one take, start to finish. Your set guide shows where you stand and where the phone goes."
+        : "Plan's locked: one take, start to finish. I made the place so you can see where you're going, and a set guide for how to stand in it."
+      : isReal(p)
       ? "Plan's locked. Every scene has its shot and a set guide for where you really are. We shoot one scene at a time."
       : kept
         ? `Plan's locked. ${kept === 1 ? '1 scene stays' : `${kept} scenes stay`} the way you shoot ${kept === 1 ? 'it' : 'them'}, no switch. I made the new places for the rest so you can see where you're going, and a set guide for every scene. We shoot one scene at a time.`
