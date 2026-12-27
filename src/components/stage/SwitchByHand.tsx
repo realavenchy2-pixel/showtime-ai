@@ -55,6 +55,12 @@ export function SwitchByHand({ project }: { project: Project }) {
   /** Typing in the words ends as the button's tapped, so it reads what's there now. */
   const now = () => useApp.getState().projects[project.id] ?? project;
 
+  /** Something about the frame changed: one that no longer fits goes, file and all. */
+  const change = (fn: (p: Project) => Project) => {
+    apply(project.id, fn);
+    if (look && now().byHand?.look?.mediaId !== look.mediaId) void removeMedia(look.mediaId);
+  };
+
   const makeLook = async () => {
     haptic.select();
     setLooking(true);
@@ -135,7 +141,7 @@ export function SwitchByHand({ project }: { project: Project }) {
         <Chips<Held>
           label="In your hand"
           value={held}
-          onChange={(next) => apply(project.id, (p) => setHeld(p, next))}
+          onChange={(next) => change((p) => setHeld(p, next))}
           options={[
             { value: 'mic', label: 'A real mic', detail: 'It stays' },
             { value: 'standIn', label: 'A stand-in', detail: 'It turns into a mic' },
@@ -145,7 +151,7 @@ export function SwitchByHand({ project }: { project: Project }) {
       </Step>
 
       <Step n={2} title="Where does it go?" detail="Same take, any of these. Change the words to change the place.">
-        <Chips<string> label="The room" value={roomOf(project)?.id} onChange={(id) => apply(project.id, (p) => setHandRoom(p, id))} options={rooms.map((r) => ({ value: r.id, label: r.title }))} />
+        <Chips<string> label="The room" value={roomOf(project)?.id} onChange={(id) => change((p) => setHandRoom(p, id))} options={rooms.map((r) => ({ value: r.id, label: r.title }))} />
         <TextInput
           key={`${roomOf(project)?.id ?? 'own'}:${project.byHand?.words ? 'theirs' : 'ours'}`}
           defaultValue={place}
