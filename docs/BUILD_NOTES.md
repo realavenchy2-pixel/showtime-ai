@@ -213,6 +213,6 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - [x] The finish screen has one thing next, the next part of the song. Anime and the video game are one card at the end of it
 - [ ] Before the switch opens: the per-video limit doesn't count switched footage (its price covers it). Look at the real cost of redos in the first week
 - [ ] Payments are in Stripe's test mode. Live: swap `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for the live ones and add the live webhook at `https://www.showtimeai.app/api/v1/stripe/webhook` (with `www`: the bare domain redirects and Stripe doesn't follow it)
-- [ ] Google sign-in is in Testing, for listed accounts only, so a stranger can shoot a hook and not save it. The terms and privacy pages are live now: publish it in Google Cloud
+- [ ] Google sign-in is still marked Testing in Google Cloud. That limit to listed accounts doesn't count for an app that only asks who you are (name, email, picture: https://support.google.com/cloud/answer/15549945), which is all this one does, so anybody should get in. Not tried with a stranger's account yet. Publishing it is still worth doing now that the terms and privacy pages are live
 - [ ] Anam is on the free plan: 30 minutes a month, 3-minute calls, one at a time, with a watermark. Explorer is the smallest that fits a beta
 - [ ] Credits back when a paid step fails for good (switched shots). Bigger sizes already do this
