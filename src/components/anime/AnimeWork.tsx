@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
-import { animeTalk, animeStarted, animeStep, type AnimeStep, rethinkAnime, setAnimeLyrics, shotDone } from '@/engine/anime';
+import { animeTalk, animeStarted, animeStep, type AnimeStep, rethinkAnime, setAnimeLyrics, setGameRadio, setGameScreen, shotDone } from '@/engine/anime';
 import { renameVersion } from '@/engine/edits';
 import { PRICE } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
@@ -157,7 +157,7 @@ export function AnimeWork({ project }: { project: Project }) {
           <SectionTitle>Your video</SectionTitle>
           <TitleField value={versionTitle(latest)} onChange={(title) => apply(project.id, (p) => renameVersion(p, latest.id, title))} label="Title of this video" />
           <VersionFiles project={project} version={latest} />
-          <Button label="Make another one from this song" variant="secondary" onPress={() => router.replace(newAnime(project.song!, { style: a.style }) as never)} />
+          <Button label="Make another one from this song" variant="secondary" onPress={() => router.replace(newAnime(project.song!, { style: a.style, city: a.city }) as never)} />
         </View>
       ) : null}
 
@@ -182,6 +182,25 @@ export function AnimeWork({ project }: { project: Project }) {
         </View>
         {a.hero.art ? <ChevronRight size={18} color={color.smoke} /> : null}
       </Press>
+
+      {all && a.style === 'game' ? (
+        <View style={styles.toggleRow}>
+          <View style={styles.flex}>
+            <T v="callout">Game screen</T>
+            <T v="caption" c="smoke">
+              The map, the mission, the heat, the money and your song on the radio.
+            </T>
+          </View>
+          <Toggle value={a.hud !== false} onChange={(on) => apply(project.id, (p) => setGameScreen(p, on))} label="Game screen" disabled={exporting} />
+        </View>
+      ) : null}
+      {all && a.style === 'game' && a.hud !== false && !exporting ? (
+        <View style={styles.block}>
+          <SectionTitle detail="What people read when your song comes on in it.">On the radio</SectionTitle>
+          <TitleField value={a.radio?.song ?? project.song?.title ?? ''} onChange={(song) => apply(project.id, (p) => setGameRadio(p, { song }))} label="Song name on the radio" />
+          <TitleField value={a.radio?.artist ?? ''} onChange={(artist) => apply(project.id, (p) => setGameRadio(p, { artist }))} label="Artist name on the radio" placeholder="Your artist name" />
+        </View>
+      ) : null}
 
       {all && project.song?.lyrics.length ? (
         <View style={styles.toggleRow}>

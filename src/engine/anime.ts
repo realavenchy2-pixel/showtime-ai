@@ -1,8 +1,10 @@
 import { videoRange } from './actions';
+import { energyIn } from './energy';
 import { buildCues } from './fx';
+import { cleanPlay } from './game';
 import { quickPart } from './quickstart';
 import { barSec } from './samples';
-import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, LyricLine, Project, Song } from './types';
+import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, GameCityId, LyricLine, Project, Song } from './types';
 
 // Anime snippets: a part of the song, original action drawn to its words, cut on the beat. No camera. The
 // director writes it, the studio draws one hero and a frame for each shot, and each frame moves for as long
@@ -13,7 +15,7 @@ export const ANIME_SECONDS = [15, 30] as const;
 
 export const ANIME_STYLES: { id: AnimeStyleId; name: string; feel: string }[] = [
   { id: 'gloss', name: 'Big budget', feel: 'Clean lines, glowing light, huge effects' },
-  { id: 'game', name: 'Open world', feel: 'City streets, chases, low riders' },
+  { id: 'game', name: 'Video game', feel: 'Open world city, missions, chases' },
   { id: 'cel', name: 'Hand painted', feel: 'Hard shadows and film grain, like an old tape' },
   { id: 'ink', name: 'Ink', feel: 'Black and white brush with one hit of red' },
   { id: 'neon', name: 'Neon city', feel: 'Rain, reflections, pink and blue light' },
@@ -30,7 +32,7 @@ export interface AnimeTalk {
 }
 
 const DRAWN: AnimeTalk = { name: 'Anime snippet', short: 'anime', make: 'Draw it', making: 'Drawing', made: 'drawn', picture: 'drawing' };
-const BUILT: AnimeTalk = { name: 'Game snippet', short: 'game scene', make: 'Build it', making: 'Building', made: 'built', picture: 'scene' };
+const BUILT: AnimeTalk = { name: 'Video game', short: 'mission', make: 'Build it', making: 'Building', made: 'built', picture: 'scene' };
 
 export const animeTalk = (style: AnimeStyleId | undefined): AnimeTalk => (style === 'game' ? BUILT : DRAWN);
 
@@ -82,20 +84,6 @@ export function wordsIn(song: Song, start: number, end: number): string {
     .trim();
 }
 
-/** How hard the song hits in a stretch, 0 to 1, next to the loudest part of it. */
-export function energyIn(song: Song, start: number, end: number): number {
-  const peaks = song.peaks ?? [];
-  if (!peaks.length) return 0.6;
-  const per = song.durationSec / peaks.length;
-  const mean = (from: number, to: number) => {
-    const part = peaks.slice(Math.max(0, Math.floor(from / per)), Math.max(1, Math.ceil(to / per)));
-    return part.length ? part.reduce((a, b) => a + b, 0) / part.length : 0;
-  };
-  let top = 1e-6;
-  for (let t = 0; t + 2 <= song.durationSec; t += 2) top = Math.max(top, mean(t, t + 2));
-  return Math.round(Math.min(1, mean(start, end) / top) * 100) / 100;
-}
-
 // ---------- Setting it up ----------
 
 /** Punches, shakes and flashes on the beat, and the words. No color: the drawing already has its own. */
@@ -115,7 +103,7 @@ function layOut(p: Project): AnimeShot[] {
 }
 
 /** Turns a new project into an anime snippet of the part they picked, or the strongest one. */
-export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId } = {}): Project {
+export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; radio?: AnimePlan['radio'] } = {}): Project {
   const song = p.song;
   if (!song || p.takes.length || p.clips.length) return p;
   const seconds = input.seconds ?? ANIME_SECONDS[0];
@@ -129,7 +117,7 @@ export function startAnime(p: Project, input: { from?: number; seconds?: number;
     cameraLook: 'natural',
     fx: ANIME_FX,
     broll: { ideas: [], approved: false },
-    anime: { style: input.style ?? p.anime?.style ?? 'gloss', seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
+    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
   };
   return { ...next, anime: { ...next.anime!, shots: layOut(next) } };
 }
@@ -145,7 +133,7 @@ export const animeWritten = (a: AnimePlan): boolean => a.shots.length > 0 && a.s
 export const shotDone = (s: AnimeShot): boolean => !!s.clip || (!!s.held && !!s.art);
 
 /** Style, length, hero and idea: open until something's been drawn from them. */
-export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
+export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
   const a = p.anime;
   if (!a || !p.song || a.writing || animeStarted(a)) return p;
   const moved = patch.seconds !== undefined || patch.from !== undefined;
@@ -159,7 +147,7 @@ export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; seconds
     // Another photo is another promise.
     mine: patch.photoId !== undefined ? undefined : (patch.mine ?? a.hero.mine),
   };
-  return edit(next, { style: patch.style ?? a.style, idea: patch.idea !== undefined ? patch.idea.slice(0, 600) : a.idea, hero });
+  return edit(next, { style: patch.style ?? a.style, city: patch.city ?? a.city, idea: patch.idea !== undefined ? patch.idea.slice(0, 600) : a.idea, hero });
 }
 
 /** What's still missing before it can be written, in their words. The rest is up to the director. */
@@ -229,9 +217,30 @@ export function setAnimeLyrics(p: Project, on: boolean): Project {
   return finish({ ...reopen(p), fx: { ...p.fx, effects: { ...p.fx.effects, kineticLyrics: on } } });
 }
 
+/** The game's screen over a game snippet, on or off. */
+export function setGameScreen(p: Project, on: boolean): Project {
+  if (p.anime?.style !== 'game' || p.job || (p.anime.hud !== false) === on) return p;
+  return finish(edit(reopen(p), { hud: on }));
+}
+
+const RADIO_MAX = 48;
+/** How the song reads on the radio in a game. An uploaded file is hardly ever called what the song is. */
+export function setGameRadio(p: Project, patch: { song?: string; artist?: string }): Project {
+  const a = p.anime;
+  if (a?.style !== 'game' || p.job) return p;
+  const tidy = (x: string | undefined) => x?.replace(/\s+/g, ' ').trim().slice(0, RADIO_MAX).trim() || undefined;
+  const song = 'song' in patch ? tidy(patch.song) : a.radio?.song;
+  const artist = 'artist' in patch ? tidy(patch.artist) : a.radio?.artist;
+  if (song === a.radio?.song && artist === a.radio?.artist) return p;
+  return finish(edit(reopen(p), { radio: { song, artist } }));
+}
+
 // ---------- The storyboard ----------
 
-type Written = Pick<AnimeShot, 'beat' | 'frame' | 'motion' | 'camera'>;
+type Written = Pick<AnimeShot, 'beat' | 'frame' | 'motion' | 'camera' | 'play'>;
+
+/** A shot the way the director wrote it. In a game it comes with what's being played. */
+const asWritten = (a: AnimePlan, { beat, frame, motion, camera, play }: Written): Written => ({ beat, frame, motion, camera, play: a.style === 'game' ? cleanPlay(play) : undefined });
 
 /** What the director writes from. */
 export function boardAsk(p: Project) {
@@ -240,6 +249,7 @@ export function boardAsk(p: Project) {
   const read = p.songRead;
   return {
     style: a.style,
+    city: a.style === 'game' ? a.city : undefined,
     idea: a.idea?.trim() || undefined,
     heroAsk: a.hero.asked?.trim() || undefined,
     song: {
@@ -264,7 +274,7 @@ export function setAnimeBoard(p: Project, out: { title: string; hero: string; wo
   if (!a || out.shots.length < a.shots.length) return p;
   // A photo that can't be used is let go of: the hero on the board is one the director made up.
   const hero = { ...a.hero, look: out.hero, error: out.photoProblem || undefined, ...(out.photoProblem ? { who: 'made' as const, photoId: undefined } : {}) };
-  return edit(p, { writing: undefined, goal: undefined, boards: (a.boards ?? 0) + 1, error: undefined, title: out.title, world: out.world, note: out.note, hero, shots: a.shots.map((s, i) => ({ ...s, ...out.shots[i], error: undefined })) });
+  return edit(p, { writing: undefined, goal: undefined, boards: (a.boards ?? 0) + 1, error: undefined, title: out.title, world: out.world, note: out.note, hero, shots: a.shots.map((s, i) => ({ ...s, ...asWritten(a, out.shots[i]), error: undefined })) });
 }
 
 // ---------- The drawings and the motion ----------
@@ -311,7 +321,7 @@ export function redoHero(p: Project, said?: string): Project {
 export const shotMaking = (p: Project, id: string, making: AnimeShot['making']): Project => editShot(edit(p, { error: undefined }), id, (s) => ({ ...s, making, remoteId: undefined, error: undefined }));
 
 /** What a shot is, to go back to if they liked it better. */
-const asItIs = ({ beat, frame, motion, camera, art, clip, held }: AnimeShot): NonNullable<AnimeShot['before']> => ({ beat, frame, motion, camera, art, clip, held });
+const asItIs = ({ beat, frame, motion, camera, play, art, clip, held }: AnimeShot): NonNullable<AnimeShot['before']> => ({ beat, frame, motion, camera, play, art, clip, held });
 
 /** Makes one shot again from the same words: its drawing (and so its motion), or the motion alone. */
 export function redoShotOf(p: Project, id: string, what: 'art' | 'clip'): Project {
@@ -320,7 +330,9 @@ export function redoShotOf(p: Project, id: string, what: 'art' | 'clip'): Projec
 
 /** New words for one shot. What was drawn is of the old ones. */
 export function shotWritten(p: Project, id: string, written: Written): Project {
-  return editShot(reopen(p), id, (s) => ({ ...s, ...(s.art ? { before: asItIs(s) } : {}), ...cleared, art: undefined, ...written, tries: (s.tries ?? 0) + 1, second: undefined }));
+  if (!p.anime) return p;
+  const now = asWritten(p.anime, written);
+  return editShot(reopen(p), id, (s) => ({ ...s, ...(s.art ? { before: asItIs(s) } : {}), ...cleared, art: undefined, ...now, tries: (s.tries ?? 0) + 1, second: undefined }));
 }
 
 export const shotDrawn = (p: Project, id: string, art: { mediaId: string; thumb?: string }): Project => editShot(p, id, (s) => ({ ...s, ...cleared, art }));
@@ -398,7 +410,7 @@ export function animeLine(p: Project): string {
   const talk = animeTalk(a.style);
   switch (animeStep(a)) {
     case 'setup':
-      return `${talk.name}. Pick the hero and the look`;
+      return `${talk.name}. Pick the hero and the ${a.style === 'game' ? 'city' : 'look'}`;
     case 'writing':
       return 'Writing the storyboard';
     case 'board':

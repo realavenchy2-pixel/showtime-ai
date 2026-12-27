@@ -166,7 +166,7 @@ async function drawShot(host: RunnerHost, cfg: ServerConfig, id: string, shotId:
   const near = a.shots.find((s) => s.id !== shotId && s.art)?.art?.mediaId;
   const [heroArt, seen] = await Promise.all([sent(a.hero.art.mediaId), sent(near, 1024)]);
   if (!heroArt) throw new Error('The hero is missing on this device. Draw the hero again.');
-  const ask = { style: a.style, hero: a.hero.look, world: a.world, frame: shot.frame, camera: shot.camera, aspect: aspectOf(p) };
+  const ask = { style: a.style, mode: shot.play?.mode, hero: a.hero.look, world: a.world, frame: shot.frame, camera: shot.camera, aspect: aspectOf(p) };
   const jobId = jobName(shotId, [ask, a.hero.art.mediaId], tries);
   const { dataUrl } = await startOnce(() => drawPicture(cfg, { what: 'shot', ...ask, heroArt, seen, redo: shot.second === 'art', jobId }), same);
   const i = a.shots.findIndex((s) => s.id === shotId);
@@ -191,7 +191,7 @@ async function moveShot(host: RunnerHost, cfg: ServerConfig, id: string, shotId:
         change(host, id, (x) => shotMaking(x, shotId, 'clip'));
         const still = await sent(art);
         if (!still) throw new Error('This drawing is missing on this device. Draw it again.');
-        const ask = { style: p.anime?.style, motion: shot.motion, camera: shot.camera, seconds: Math.round((shot.end - shot.start + 0.2) * 10) / 10, aspect: aspectOf(p), backup: (shot.second === 'clip') !== attempt > 0 };
+        const ask = { style: p.anime?.style, mode: shot.play?.mode, motion: shot.motion, camera: shot.camera, seconds: Math.round((shot.end - shot.start + 0.2) * 10) / 10, aspect: aspectOf(p), backup: (shot.second === 'clip') !== attempt > 0 };
         const job = await startOnce(() => startMotion(cfg, { ...ask, still, jobId: jobName(`${shotId}:move`, [ask, art], tries) }), alive, pollMs);
         remoteId = job.id;
         change(host, id, (x) => shotStarted(x, shotId, job.id));
@@ -289,7 +289,7 @@ export async function rewriteShot(host: RunnerHost, cfg: ServerConfig, id: strin
   busy.add(key);
   change(host, id, (x) => shotMaking(x, shotId, 'words'));
   try {
-    const board = a.shots.map(({ beat, frame, motion, camera }) => ({ beat, frame, motion, camera }));
+    const board = a.shots.map(({ beat, frame, motion, camera, play }) => ({ beat, frame, motion, camera, play }));
     const ask = { ...boardAsk(p), hero: a.hero.look, world: a.world ?? '', board, change: { n: a.shots.findIndex((s) => s.id === shotId) + 1, said: said?.trim() || undefined } };
     const jobId = jobName(`${shotId}:words`, [ask], a.shots.find((s) => s.id === shotId)?.tries);
     const out = await startOnce(() => rewriteBoardShot(cfg, { ...ask, jobId }), () => shotOf(host, id, shotId)?.making === 'words', opts.pollMs ?? POLL_MS);

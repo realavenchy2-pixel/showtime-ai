@@ -365,6 +365,8 @@ export function createApp(env, deps = {}) {
   }
 
   const canDraw = () => !!claude && !!(painters.google || painters.openai) && broll.canAnimate();
+  // The director only brings it up where it's there to make.
+  if (claude) claude.noCamera = canDraw();
 
   // Switch previews: the artist's frame from their best take, put into the scene's planned
   // background, so they see themselves switched before anything renders. Google's image model

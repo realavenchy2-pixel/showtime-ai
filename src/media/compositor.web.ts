@@ -1,8 +1,10 @@
 import { cameraLook, LUT_SIZE, lutTable } from '@/engine/cameraLooks';
 import { NEUTRAL_GRADE, type Grade } from '@/engine/fx';
+import { gameMap, type GameMap, type GameScreen } from '@/engine/game';
 import type { CameraLookId, FxCue, FxEffectId, LyricLine, TakeAngle } from '@/engine/types';
 
 import { nextSource, segmentAt, type CompSegment, type Composition, type Credit } from './composition';
+import { drawDone, drawHud, drawOpening, gameCard, hudShare, hudUp } from './gameHud';
 
 // Draws the video: the right footage for the moment, the camera look's own LUT, and every effect on the beat.
 // One WebGL pass per frame, so the preview and the export are the same pixels.
@@ -50,6 +52,9 @@ uniform sampler2D uLut;
 uniform float uLutOn;
 uniform float uHalation;
 uniform vec2 uSize;
+uniform sampler2D uHud;
+uniform float uHudOn;
+uniform float uHudTall;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -147,6 +152,11 @@ void main() {
   // Under a step of brightness: it keeps skies and dark walls from showing bands.
   col += (hash(vUv * 719.0 + frame) - 0.5) / 255.0;
 
+  // The game's screen, under the words: a page of its own, only as deep as it needs to be, because it changes on every frame.
+  if (uHudOn > 0.0 && vUv.y > 1.0 - uHudTall) {
+    vec4 h = texture2D(uHud, vec2(vUv.x, (vUv.y - 1.0 + uHudTall) / uHudTall)) * uHudOn;
+    col = col * (1.0 - h.a) + h.rgb;
+  }
   if (uOverlayOn > 0.5) {
     vec4 o = texture2D(uOverlay, vUv);
     col = col * (1.0 - o.a) + o.rgb;
@@ -159,7 +169,7 @@ void main() {
 const UNIFORMS = [
   'uSrc', 'uOverlay', 'uCover', 'uPan', 'uHasSrc', 'uOverlayOn', 'uTime', 'uZoom', 'uShake', 'uRgb', 'uGlitch', 'uVhs', 'uFlash',
   'uTemp', 'uTint', 'uContrast', 'uSat', 'uCrush', 'uGrain', 'uVignette', 'uLetterbox',
-  'uLut', 'uLutOn', 'uHalation', 'uSize',
+  'uLut', 'uLutOn', 'uHalation', 'uSize', 'uHud', 'uHudOn', 'uHudTall',
 ] as const;
 
 type Uniform = (typeof UNIFORMS)[number];
@@ -200,6 +210,7 @@ export class Compositor {
   private srcTex: WebGLTexture;
   private overlayTex: WebGLTexture;
   private lutTex: WebGLTexture;
+  private hudTex: WebGLTexture;
   /** The look that's in the LUT texture right now. */
   private lutOf?: CameraLookId;
   private comp?: Composition;
@@ -212,6 +223,10 @@ export class Compositor {
   private standIn = document.createElement('canvas');
   private overlay = document.createElement('canvas');
   private overlayKey = '';
+  /** The game's screen, and the city on its map. */
+  private hud = document.createElement('canvas');
+  private hudKey = '';
+  private map?: { of: GameScreen; map: GameMap };
   private lastSourceId = '';
   private holdUntilStep = -1;
   /** Width over height of whatever was last uploaded as the source. */
@@ -241,9 +256,11 @@ export class Compositor {
     this.srcTex = this.texture(0);
     this.overlayTex = this.texture(1);
     this.lutTex = this.texture(2);
+    this.hudTex = this.texture(3);
     gl.uniform1i(this.loc.uSrc, 0);
     gl.uniform1i(this.loc.uOverlay, 1);
     gl.uniform1i(this.loc.uLut, 2);
+    gl.uniform1i(this.loc.uHud, 3);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
     this.standIn.width = 640;
     this.standIn.height = 360;
@@ -323,6 +340,8 @@ export class Compositor {
       this.videos.set(src.id, video);
     }
     this.overlayKey = '';
+    this.hudKey = '';
+    this.map = comp.game && { of: comp.game, map: gameMap(comp.game) };
     if (comp.look) this.loadLut(comp.look);
   }
 
@@ -331,6 +350,7 @@ export class Compositor {
       this.canvas.width = width;
       this.canvas.height = height;
       this.overlayKey = '';
+      this.hudKey = '';
     }
     this.gl.viewport(0, 0, width, height);
   }
@@ -463,6 +483,7 @@ export class Compositor {
     const look = raw ? undefined : comp.look;
     const shakeAmt = fx.shake * 0.014;
     const overlayOn = !raw && this.drawOverlay(comp, t);
+    const hudOn = raw ? 0 : this.drawScreen(t);
     // A closer angle: it centers on their face, and stops at the edge of what was shot.
     const crop = raw ? undefined : seg?.crop;
     const reach = (at: number, of: number) => Math.max(-0.5 + of / 2, Math.min(0.5 - of / 2, at - 0.5));
@@ -489,18 +510,36 @@ export class Compositor {
     gl.uniform1f(this.loc.uLutOn, look ? 1 : 0);
     gl.uniform1f(this.loc.uHalation, look ? cameraLook(look).halation : 0);
     gl.uniform2f(this.loc.uSize, this.canvas.width, this.canvas.height);
+    gl.uniform1f(this.loc.uHudOn, hudOn);
+    gl.uniform1f(this.loc.uHudTall, this.hud.height / this.canvas.height);
     gl.uniform1f(this.loc.uLetterbox, comp.letterbox && !raw ? (1 - (16 / 9) / 2.39) / 2 : 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
-  /** Puts what's on the overlay page in its texture. */
-  private loadOverlay(): void {
+  /** Puts a page in its texture. */
+  private load(unit: number, tex: WebGLTexture, page: HTMLCanvasElement): void {
     const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, this.overlayTex);
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.overlay);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, page);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+  }
+
+  /** The game's screen for this moment. Returns how much of it is up. */
+  private drawScreen(t: number): number {
+    if (!this.map) return 0;
+    const { of: game, map } = this.map;
+    const up = hudUp(game, t);
+    const key = `${t.toFixed(3)}`;
+    if (!up || key === this.hudKey) return up;
+    this.hudKey = key;
+    const { width, height } = this.canvas;
+    const tall = Math.ceil(height * hudShare(width, height));
+    if (this.hud.width !== width || this.hud.height !== tall) Object.assign(this.hud, { width, height: tall });
+    drawHud(this.hud.getContext('2d')!, game, map, t, width, height);
+    this.load(3, this.hudTex, this.hud);
+    return up;
   }
 
   /** The end of a music video: its name, and who directed it, over the last shot. */
@@ -536,70 +575,78 @@ export class Compositor {
     g.font = `500 ${Math.round(s * 0.034)}px Inter_500Medium, Inter, system-ui, sans-serif`;
     g.fillStyle = 'rgba(242,240,236,0.78)';
     g.fillText(credit.where, c.width / 2, y, wide);
-    this.loadOverlay();
+    this.load(1, this.overlayTex, this.overlay);
   }
 
-  /** Lyrics that land word by word, and the credit at the end. Returns false when there is nothing to draw. */
+  /** Lyrics that land word by word, a game's mission, and the credit at the end. Returns false when there is nothing to draw. */
   private drawOverlay(comp: Composition, t: number): boolean {
-    if (comp.credit && t >= comp.credit.at) {
-      this.drawCredit(comp.credit, t);
+    const { game } = comp;
+    const signing = comp.credit && t >= comp.credit.at ? comp.credit : undefined;
+    if (signing && !game) {
+      this.drawCredit(signing, t);
       return true;
     }
-    if (!comp.kineticLyrics) return false;
-    const line = currentLine(comp.lyrics, t);
+    const card = game ? gameCard(game, t, comp.credit) : '';
+    const line = comp.kineticLyrics && !signing ? currentLine(comp.lyrics, t) : undefined;
     const shown = line ? line.words.filter((w) => w.t <= t) : [];
-    if (!line || shown.length === 0) {
-      if (this.overlayKey === 'empty') return false;
+    if (!card && !shown.length) {
       this.overlayKey = 'empty';
       return false;
     }
-    const last = shown[shown.length - 1];
-    const pop = Math.max(0, 1 - (t - last.t) / 0.14);
-    const key = `${line.words[0].t}:${shown.length}:${Math.round(pop * 4)}:${this.canvas.width}`;
-    if (key !== this.overlayKey) {
-      this.overlayKey = key;
-      const c = this.overlay;
-      c.width = this.canvas.width;
-      c.height = this.canvas.height;
-      const g = c.getContext('2d')!;
-      g.clearRect(0, 0, c.width, c.height);
-      const size = Math.round(Math.min(c.width * 0.085, c.height * 0.11));
-      g.font = `800 ${size}px Sora_800ExtraBold, Sora, sans-serif`;
-      g.textBaseline = 'alphabetic';
-      const words = shown.map((w) => w.text.toUpperCase());
-      // Wrap to two lines at most, centered in the lower third. Upright, it stays clear of where TikTok and
-      // Reels put the caption and the buttons.
-      const tall = c.width / c.height < 0.7;
-      const maxWidth = c.width * (tall ? 0.78 : 0.86);
-      const lines: string[][] = [[]];
-      for (const w of words) {
-        const row = lines[lines.length - 1];
-        if (row.length && g.measureText([...row, w].join(' ')).width > maxWidth) lines.push([w]);
-        else row.push(w);
-      }
-      const rows = lines.slice(-2);
-      rows.forEach((row, i) => {
-        const text = row.join(' ');
-        const width = g.measureText(text).width;
-        const x = (c.width - width) / 2;
-        const y = c.height * (tall ? 0.74 : 0.82) + (i - (rows.length - 1)) * size * 1.05;
-        g.lineWidth = Math.max(2, size * 0.09);
-        g.strokeStyle = 'rgba(0,0,0,0.85)';
-        g.lineJoin = 'round';
-        g.strokeText(text, x, y);
-        g.fillStyle = '#F2F0EC';
-        g.fillText(text, x, y);
-        if (i === rows.length - 1) {
-          // The newest word lands in accent and settles to white.
-          const before = row.slice(0, -1).join(' ');
-          const wx = x + (before ? g.measureText(`${before} `).width : 0);
-          g.fillStyle = `rgba(253,27,85,${0.35 + 0.65 * pop})`;
-          g.fillText(row[row.length - 1], wx, y);
-        }
-      });
-      this.loadOverlay();
+    const pop = shown.length ? Math.max(0, 1 - (t - shown[shown.length - 1].t) / 0.14) : 0;
+    const key = `${card}|${shown.length ? `${line!.words[0].t}:${shown.length}:${Math.round(pop * 4)}` : ''}|${this.canvas.width}`;
+    if (key === this.overlayKey) return true;
+    this.overlayKey = key;
+    const c = this.overlay;
+    c.width = this.canvas.width;
+    c.height = this.canvas.height;
+    const g = c.getContext('2d')!;
+    if (game && card) {
+      if (t < game.openUntil) drawOpening(g, game, t, c.width, c.height);
+      else drawDone(g, game, t, c.width, c.height, comp.credit);
     }
+    if (shown.length) this.drawWords(g, shown.map((w) => w.text.toUpperCase()), pop);
+    this.load(1, this.overlayTex, c);
     return true;
+  }
+
+  /** The words sung so far in this line, in the lower third. */
+  private drawWords(g: CanvasRenderingContext2D, words: string[], pop: number): void {
+    const c = this.overlay;
+    const size = Math.round(Math.min(c.width * 0.085, c.height * 0.11));
+    g.font = `800 ${size}px Sora_800ExtraBold, Sora, sans-serif`;
+    g.textAlign = 'left';
+    g.textBaseline = 'alphabetic';
+    // Wrap to two lines at most, centered in the lower third. Upright, it stays clear of where TikTok and
+    // Reels put the caption and the buttons.
+    const tall = c.width / c.height < 0.7;
+    const maxWidth = c.width * (tall ? 0.78 : 0.86);
+    const lines: string[][] = [[]];
+    for (const w of words) {
+      const row = lines[lines.length - 1];
+      if (row.length && g.measureText([...row, w].join(' ')).width > maxWidth) lines.push([w]);
+      else row.push(w);
+    }
+    const rows = lines.slice(-2);
+    rows.forEach((row, i) => {
+      const text = row.join(' ');
+      const width = g.measureText(text).width;
+      const x = (c.width - width) / 2;
+      const y = c.height * (tall ? 0.74 : 0.82) + (i - (rows.length - 1)) * size * 1.05;
+      g.lineWidth = Math.max(2, size * 0.09);
+      g.strokeStyle = 'rgba(0,0,0,0.85)';
+      g.lineJoin = 'round';
+      g.strokeText(text, x, y);
+      g.fillStyle = '#F2F0EC';
+      g.fillText(text, x, y);
+      if (i === rows.length - 1) {
+        // The newest word lands in accent and settles to white.
+        const before = row.slice(0, -1).join(' ');
+        const wx = x + (before ? g.measureText(`${before} `).width : 0);
+        g.fillStyle = `rgba(253,27,85,${0.35 + 0.65 * pop})`;
+        g.fillText(row[row.length - 1], wx, y);
+      }
+    });
   }
 
   /** Sample projects have no footage: a performer on a bare set, moving on the beat. */

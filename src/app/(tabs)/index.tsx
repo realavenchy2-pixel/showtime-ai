@@ -3,8 +3,8 @@ import { Plus, Video } from '@/components/icons';
 import { FlatList, Image, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AnimeCard } from '@/components/anime/AnimeCard';
 import { DirectorSays } from '@/components/anime/DirectorSays';
+import { SnippetDoors } from '@/components/anime/SnippetDoors';
 import { Button } from '@/components/Button';
 import { DirectorCard } from '@/components/director/DirectorCard';
 import { DirectorLineup } from '@/components/director/DirectorLineup';
@@ -98,7 +98,12 @@ export default function VideosScreen() {
               </T>
             )}
             <Button label="New video" icon={Plus} variant={last || (director && can) ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
-            {anime ? <AnimeCard title="Anime or video game" line="No camera. Bring a song, get original action to post." onPress={() => router.push('/new?make=anime')} /> : null}
+            {anime ? (
+              <View style={styles.doors}>
+                <T v="heading">No camera? Bring a song</T>
+                <SnippetDoors onPick={(make) => router.push(`/new?make=${make}`)} />
+              </View>
+            ) : null}
             <Press onPress={() => router.push('/examples')} style={styles.examples} accessibilityLabel="See what Showtime can do">
               <T v="callout" c="accentText">
                 See what it can do
@@ -154,6 +159,7 @@ function ProjectTile({ project }: { project: Project }) {
 }
 
 const styles = StyleSheet.create({
+  doors: { gap: space.m },
   examples: { minHeight: 32, justifyContent: 'center' },
   page: {
     flex: 1,

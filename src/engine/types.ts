@@ -353,6 +353,23 @@ export interface Version {
 /** How it's drawn. The studio knows what each one means to the painters (server/src/anime.mjs). */
 export type AnimeStyleId = 'cel' | 'gloss' | 'ink' | 'neon' | 'game';
 
+/** The city a game snippet happens in. The studio knows what each one looks like (server/src/anime.mjs). */
+export type GameCityId = 'song' | 'lake' | 'beach' | 'hills' | 'bridges' | 'south';
+
+/** What you're doing in a shot of a game snippet. It decides where the camera is and what's on the game's screen. */
+export type GameMode = 'scene' | 'sky' | 'foot' | 'drive' | 'chase' | 'stunt';
+
+/** A shot of a game snippet in the game's own terms. */
+export interface GamePlay {
+  mode: GameMode;
+  /** What the game tells you to do: "Lose them". Empty in a cutscene, or while the last one still stands. */
+  task: string;
+  /** How badly they want you, 0 to 5. */
+  heat: number;
+  /** Dollars this shot earns. */
+  cash: number;
+}
+
 /** One shot of an anime snippet: a drawing, brought to life for as long as it's on screen. */
 export interface AnimeShot {
   id: string;
@@ -367,6 +384,8 @@ export interface AnimeShot {
   frame: string;
   motion: string;
   camera: string;
+  /** Only in a game snippet: what's being played. */
+  play?: GamePlay;
   /** The drawing. `thumb` is a small copy that's always there. */
   art?: { mediaId: string; thumb?: string };
   /** The drawing, moving. */
@@ -383,7 +402,7 @@ export interface AnimeShot {
   /** The next drawing, or the next motion, starts with the other painter or engine: a real second opinion. */
   second?: 'art' | 'clip';
   /** How it was before the last redo, in case that one was better. */
-  before?: Pick<AnimeShot, 'beat' | 'frame' | 'motion' | 'camera' | 'art' | 'clip' | 'held'>;
+  before?: Pick<AnimeShot, 'beat' | 'frame' | 'motion' | 'camera' | 'play' | 'art' | 'clip' | 'held'>;
 }
 
 export interface AnimePlan {
@@ -410,6 +429,12 @@ export interface AnimePlan {
   };
   title?: string;
   world?: string;
+  /** In a game snippet: the city it's in. Without one, it's whatever fits the song. */
+  city?: GameCityId;
+  /** In a game snippet: the game's screen over it, with the map, the mission and the money. On unless this is false. */
+  hud?: boolean;
+  /** In a game snippet: how the song reads on the radio in it. Without this it's the name of the file they uploaded. */
+  radio?: { song?: string; artist?: string };
   /** What the director says about it. */
   note?: string;
   shots: AnimeShot[];
@@ -463,6 +488,8 @@ export interface VersionRecipe {
   cutSeed: number;
   /** An anime snippet's shots, in order: the file each one plays. */
   drawn?: string[];
+  /** A game snippet with the game's screen over it: what's on the radio in it. */
+  radio?: string;
   /** Pieces switched outside the app, by their file. */
   byHand?: string[];
 }

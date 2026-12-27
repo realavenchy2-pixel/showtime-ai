@@ -196,6 +196,26 @@ describe('the director on a call', () => {
     expect(sent.tools[0].name).toBe('change_video');
   });
 
+  it('knows a song can be a video game or anime when this studio makes them, and never on set', async () => {
+    const heard = async (input, noCamera = true) => {
+      const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Say less.']) });
+      await listen(talk({ apiKey: 'ak', fetch, noCamera }, input));
+      return JSON.stringify(fetch.calls[0].body.messages);
+    };
+    const asked = { project: { title: 'Windy City' }, text: 'can we make it like a video game' };
+    const told = await heard(asked);
+    // Where it is, that it can't be made from the call, and that it's never a game that exists.
+    for (const bit of [/on a mission from their lyrics/, /on the home screen/, /never say you did/, /in a world of their own/]) expect(told).toMatch(bit);
+    expect(await heard({ text: asked.text })).toMatch(/on a mission from their lyrics/);
+    expect(await heard(asked, false)).not.toMatch(/video game \(/);
+    expect(await heard({ ...asked, project: { title: 'Windy City', onSet: { scene: 1 } } })).not.toMatch(/video game \(/);
+    expect(await heard({ ...asked, kind: 'open' })).not.toMatch(/video game \(/);
+    // In the chat it's the same. The plan and the edit are about the video that's there.
+    const written = fakeFetch({ 'POST /v1/messages': jsonAnswer({ reply: 'Bet.', commands: [] }) });
+    for (const task of ['chat', 'plan', 'edit']) await direct({ apiKey: 'ak', fetch: written, noCamera: true }, { project: {}, text: 'yo', task });
+    expect(written.calls.map((c) => /on a mission from their lyrics/.test(JSON.stringify(c.body.messages)))).toEqual([true, false, false]);
+  });
+
   it('knows who it is, sees the camera, hears the call so far, and never says a line the same way twice', async () => {
     const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Run it back.']) });
     const ask = async (input) => {

@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { relineAnime, startAnime } from '@/engine/anime';
 import { PRICE } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import type { AnimeStyleId, Song } from '@/engine/types';
+import type { AnimePlan, AnimeStyleId, GameCityId, Song } from '@/engine/types';
 import { owed, refreshAccount } from '@/live/account';
 import { bringAnime, redoShot, redoTheHero, rewriteShot, writeStoryboard, type AnimeOutcome } from '@/live/anime';
 import type { ServerConfig } from '@/live/client';
@@ -58,11 +58,21 @@ export const redoAnimeShot = (projectId: string, shotId: string, what: 'art' | '
 export const rewriteAnimeShot = (projectId: string, shotId: string, said?: string) => run(projectId, (cfg) => rewriteShot(host, cfg, projectId, shotId, said));
 export const redoAnimeHero = (projectId: string, said?: string) => run(projectId, (cfg) => redoTheHero(host, cfg, projectId, said));
 
+/** The names they've put on the radio already, so each is typed once: theirs from the last one, the song's from the last one of it. */
+function radioNames(songId: string): AnimePlan['radio'] {
+  const { order, projects } = useApp.getState();
+  const all = order.map((id) => projects[id]).filter((p) => p?.anime?.radio);
+  const artist = all.find((p) => p.anime!.radio!.artist)?.anime!.radio!.artist;
+  const song = all.find((p) => p.song?.id === songId && p.anime!.radio!.song)?.anime!.radio!.song;
+  return artist || song ? { artist, song } : undefined;
+}
+
 /** A new anime or game snippet of this song. Returns its page. */
-export function newAnime(song: Song, input: { from?: number; seconds?: number; style?: AnimeStyleId } = {}): string {
+export function newAnime(song: Song, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId } = {}): string {
   const app = useApp.getState();
+  const radio = radioNames(song.id);
   const id = app.createProject({ song, formats: ['9:16'], path: 'vision', approveEachStep: false });
-  app.apply(id, (p) => startAnime(p, input));
+  app.apply(id, (p) => startAnime(p, { ...input, radio }));
   goLive(id);
   hearSong(id);
   app.apply(id, relineAnime);

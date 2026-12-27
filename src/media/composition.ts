@@ -5,6 +5,7 @@ import { overHand } from '@/engine/byHand';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { readyFills } from '@/engine/fill';
 import { cameraLook, lookGrade } from '@/engine/cameraLooks';
+import { gameScreen, type GameScreen } from '@/engine/game';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
 import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Take, TakeAngle } from '@/engine/types';
 
@@ -73,6 +74,8 @@ export interface Composition {
   rawUntil?: number;
   /** The last moment belongs to whoever directed it. */
   credit?: Credit;
+  /** The screen of a game snippet, over the picture: the map, the mission, the money. */
+  game?: GameScreen;
 }
 
 /** "Directed by", over the end of the video, the way a music video signs off. */
@@ -148,7 +151,7 @@ export type Picture = Pick<Project, (typeof PICTURE_PARTS)[number]>;
 export function samePicture(a: Picture, b: Picture): boolean {
   const back = (p: Picture) => p.shots.map((s) => `${s.status[0]}${s.renderUrl ? 1 : 0}`).join('');
   // The same for anime: what's being made comes and goes, what's drawn is what shows.
-  const drawn = (p: Picture) => p.anime?.shots.map((s) => [s.start, s.end, s.beat, s.art?.mediaId, s.clip?.mediaId].join()).join('|');
+  const drawn = (p: Picture) => p.anime && [p.anime.style, p.anime.title, p.anime.hud, p.anime.radio?.song, p.anime.radio?.artist, ...p.anime.shots.map((s) => [s.start, s.end, s.beat, s.art?.mediaId, s.clip?.mediaId, ...Object.values(s.play ?? {})].join())].join('|');
   return PICTURE_PARTS.every((part) => a[part] === b[part] || (part === 'shots' && back(a) === back(b)) || (part === 'anime' && drawn(a) === drawn(b)));
 }
 
@@ -353,6 +356,7 @@ function animeComposition(p: Picture, song: NonNullable<Project['song']>, opts: 
     letterbox: false,
     lyrics: lyricsIn(song.lyrics, range),
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
+    game: effects ? gameScreen(p) : undefined,
     // A game moves like a game; only drawings move on twos.
     ...(p.anime?.style === 'game' ? {} : { stepFps: ANIME_FPS }),
     sfx: [],

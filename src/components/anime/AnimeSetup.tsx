@@ -6,8 +6,9 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { videoRange } from '@/engine/actions';
 import { ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeTalk, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
+import { GAME_CITIES } from '@/engine/game';
 import { useApp } from '@/engine/store';
-import type { Project } from '@/engine/types';
+import type { GameCityId, Project } from '@/engine/types';
 import { writeAnime } from '@/lib/animeRun';
 import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
@@ -31,7 +32,7 @@ import { DirectorSays } from './DirectorSays';
 
 /** Somewhere to start, for a quick post: a tap fills the box and they can change it. */
 const IDEAS = ['Rooftop chase in a storm', 'Me against a giant', 'From nothing to the throne', 'Racing the sun home'];
-const MISSIONS = ['Low rider cruise, then a chase under the train tracks', 'From the bus stop to the yacht', 'Street race at midnight, the whole block watching', 'One last run, then the penthouse'];
+const MISSIONS = ['Low rider cruise, then a chase under the train tracks', 'From the bus stop to the penthouse', 'Street race at midnight, the whole block watching', 'One last run, then the yacht'];
 
 /**
  * Before the storyboard: how it's drawn, who's in it, what happens, which part of the song and its words.
@@ -79,6 +80,44 @@ export function AnimeSetup({ project }: { project: Project }) {
     void writeAnime(project.id);
   };
 
+  // First for somebody who came to pick a look. Last for somebody who came for the game: they've picked it.
+  const styleRow = (
+    <View style={styles.block}>
+      <SectionTitle>{first === 'game' ? 'Rather have it drawn?' : 'How it looks'}</SectionTitle>
+      <View style={styles.styles} accessibilityRole="radiogroup" accessibilityLabel="Style">
+        {looks.map((s) => {
+          const on = a.style === s.id;
+          return (
+            <Press
+              key={s.id}
+              onPress={() => {
+                haptic.select();
+                set({ style: s.id });
+              }}
+              style={[styles.style, on && styles.styleOn]}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${s.name}. ${s.feel}`}>
+              <Image source={ANIME_PICTURE[s.id]} style={StyleSheet.absoluteFill} contentFit="cover" />
+              <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.86)']} style={styles.shade} />
+              <View style={styles.styleText}>
+                <T v="label">{s.name}</T>
+                <T v="caption" numberOfLines={2}>
+                  {s.feel}
+                </T>
+              </View>
+              {on ? (
+                <View style={styles.tick}>
+                  <Check size={14} color={color.stage} strokeWidth={3} />
+                </View>
+              ) : null}
+            </Press>
+          );
+        })}
+      </View>
+    </View>
+  );
+
   return (
     <Screen
       header={<Header kicker={talk.name} title={project.title} fallback="/" />}
@@ -91,42 +130,16 @@ export function AnimeSetup({ project }: { project: Project }) {
           </T>
         </>
       }>
-      <DirectorSays line={a.error ?? (game ? "No camera on this one. I turn your lyrics into missions in an open world, build every scene and cut it on the beat. Change anything here, or just tell me to write it." : "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it.")} />
+      <DirectorSays line={a.error ?? (game ? "I turn your lyrics into a mission: the job, the chase, the payday. There's a map, the heat's on you, and your song is on the radio. Change anything here, or just tell me to write it." : "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it.")} />
 
-      <View style={styles.block}>
-        <SectionTitle>How it looks</SectionTitle>
-        <View style={styles.styles} accessibilityRole="radiogroup" accessibilityLabel="Style">
-          {looks.map((s) => {
-            const on = a.style === s.id;
-            return (
-              <Press
-                key={s.id}
-                onPress={() => {
-                  haptic.select();
-                  set({ style: s.id });
-                }}
-                style={[styles.style, on && styles.styleOn]}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={`${s.name}. ${s.feel}`}>
-                <Image source={ANIME_PICTURE[s.id]} style={StyleSheet.absoluteFill} contentFit="cover" />
-                <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.86)']} style={styles.shade} />
-                <View style={styles.styleText}>
-                  <T v="label">{s.name}</T>
-                  <T v="caption" numberOfLines={2}>
-                    {s.feel}
-                  </T>
-                </View>
-                {on ? (
-                  <View style={styles.tick}>
-                    <Check size={14} color={color.stage} strokeWidth={3} />
-                  </View>
-                ) : null}
-              </Press>
-            );
-          })}
+      {first === 'game' ? null : styleRow}
+
+      {game ? (
+        <View style={styles.block}>
+          <SectionTitle>The city</SectionTitle>
+          <Chips<GameCityId> label="City" value={a.city ?? 'song'} onChange={(city) => set({ city })} options={GAME_CITIES.map((c) => ({ value: c.id, label: c.name, detail: c.feel }))} />
         </View>
-      </View>
+      ) : null}
 
       <View style={styles.block}>
         <SectionTitle>Who&apos;s the hero</SectionTitle>
@@ -261,6 +274,8 @@ export function AnimeSetup({ project }: { project: Project }) {
           />
         )}
       </View>
+
+      {first === 'game' ? styleRow : null}
     </Screen>
   );
 }

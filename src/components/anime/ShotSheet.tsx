@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { videoRange } from '@/engine/actions';
 import { animeTalk, holdShot, swapShot } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
+import { playsOf } from '@/engine/game';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
 import { redoAnimeHero, redoAnimeShot, rewriteAnimeShot } from '@/lib/animeRun';
@@ -16,6 +17,7 @@ import { ArrowUp, Brush, RefreshCcw, Undo, X } from '../icons';
 import { MediaImage } from '../MediaImage';
 import { Press } from '../Press';
 import { T } from '../T';
+import { PlayLine } from './PlayLine';
 import { ShotMedia } from './ShotMedia';
 
 /** One shot up close, and everything they can do to it. `shotId` can be the hero. */
@@ -30,6 +32,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
   const i = a.shots.findIndex((s) => s.id === shotId);
   const shot = a.shots[i];
   if (!hero && !shot) return null;
+  const play = shot && a.style === 'game' ? playsOf(project)[i] : undefined;
   const at = shot ? shot.start - videoRange(project).start : 0;
   const tall = project.formats[0] !== '16:9';
   const busy = hero ? !!a.hero.making || a.shots.some((s) => s.making) : !!shot.making;
@@ -68,7 +71,13 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
               </T>
             ) : (
               <View style={styles.words}>
+                {play ? <PlayLine play={play} /> : null}
                 <T v="body">{shot.beat}</T>
+                {play?.task ? (
+                  <T v="callout" c="accentText">
+                    {play.task}
+                  </T>
+                ) : null}
                 {shot.line ? <T v="caption" c="smoke">{`“${shot.line}”`}</T> : null}
               </View>
             )}

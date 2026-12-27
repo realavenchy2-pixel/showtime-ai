@@ -18,7 +18,6 @@ import {
   animeWriteFailed,
   animeWriting,
   boardAsk,
-  energyIn,
   heroDrawn,
   heroFailed,
   heroMaking,
@@ -42,6 +41,7 @@ import {
   swapShot,
   wordsIn,
 } from '../anime';
+import { energyIn } from '../energy';
 import { videoPrice } from '../pricing';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project, Song } from '../types';
@@ -257,7 +257,7 @@ describe('drawing it and bringing it to life', () => {
       .flatMap((p) => [animeLine(p), animeSays(p)])
       .join(' ');
     expect(said).not.toMatch(/anime|draw/i);
-    for (const word of [/Game snippet/, /Building it/, /Built\./, /game scene/]) expect(said).toMatch(word);
+    for (const word of [/Video game/, /Building it/, /Built\./, /Your mission/]) expect(said).toMatch(word);
   });
 
   it('is a finished edit the moment the last shot lands, and exports like any other', () => {

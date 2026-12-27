@@ -5,7 +5,7 @@ import { Pencil } from '@/components/icons';
 import { color, radius, space, type } from '@/theme/tokens';
 
 /** A name they can change right where it stands: tap it, type, done. Emptied, it goes back to what it was. */
-export function TitleField({ value, onChange, label }: { value: string; onChange: (title: string) => void; label: string }) {
+export function TitleField({ value, onChange, label, placeholder }: { value: string; onChange: (title: string) => void; label: string; placeholder?: string }) {
   const [draft, setDraft] = useState<string>();
   const done = () => {
     if (draft !== undefined && draft.trim() !== value) onChange(draft);
@@ -24,6 +24,8 @@ export function TitleField({ value, onChange, label }: { value: string; onChange
         maxLength={60}
         returnKeyType="done"
         style={styles.input}
+        placeholder={placeholder}
+        placeholderTextColor={color.ash}
         accessibilityLabel={label}
       />
       <Pencil size={16} color={typing ? color.chalk : color.smoke} />

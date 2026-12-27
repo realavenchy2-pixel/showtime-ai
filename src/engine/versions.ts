@@ -42,6 +42,7 @@ export function recipeOf(p: Project): VersionRecipe {
     cutSeed: p.cut.seed,
     ...(p.handSwitches?.length ? { byHand: p.handSwitches.map((h) => h.mediaId) } : {}),
     ...(p.anime ? { drawn: p.anime.shots.map((s) => s.clip?.mediaId ?? s.art?.mediaId ?? '') } : {}),
+    ...(p.anime?.style === 'game' && p.anime.hud !== false ? { radio: `${p.anime.radio?.song ?? ''}|${p.anime.radio?.artist ?? ''}` } : {}),
   };
 }
 
@@ -91,8 +92,10 @@ export function describeChanges(p: Project, before: Version | undefined, now: Ve
   else if (removed.length > 1) out.push(`Took out ${removed.length} b-roll clips`);
 
   const redrawn = (now.drawn ?? []).flatMap((id, i) => (prev.drawn && prev.drawn[i] !== id ? [i + 1] : []));
-  if (redrawn.length) out.push(redrawn.length === now.drawn!.length ? 'Drawn again' : `New ${redrawn.length === 1 ? 'shot' : 'shots'} ${list(redrawn.map(String))}`);
+  if (redrawn.length) out.push(redrawn.length === now.drawn!.length ? (p.anime?.style === 'game' ? 'Built again' : 'Drawn again') : `New ${redrawn.length === 1 ? 'shot' : 'shots'} ${list(redrawn.map(String))}`);
 
+  if (now.radio === undefined !== (prev.radio === undefined)) out.push(now.radio === undefined ? 'No game screen' : 'Game screen on');
+  else if (now.radio !== prev.radio) out.push('New names on the radio');
   if (now.fx !== prev.fx && p.anime) out.push(p.fx.effects.kineticLyrics ? 'Words on screen' : 'No words on screen');
   else if (now.fx !== prev.fx) {
     const pack = FX_PACKS.find((x) => x.id === p.fx.pack)?.title;

@@ -2,7 +2,7 @@ import type { AgentCommand } from '@/engine/agent';
 import type { PlanNotes } from '@/engine/planTalk';
 import type { VideoKind } from '@/engine/pricing';
 import { SWITCHX } from '@/engine/switchx';
-import type { BrollModel, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
+import type { BrollModel, GamePlay, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
 
 import type { SetCall } from './setCalls';
 
@@ -273,7 +273,8 @@ export interface AnimeBoard {
   hero: string;
   world: string;
   note: string;
-  shots: { beat: string; frame: string; motion: string; camera: string }[];
+  /** `play`: only in a game, what's being played in it. */
+  shots: { beat: string; frame: string; motion: string; camera: string; play?: GamePlay }[];
   /** The photo couldn't be used, and what to send instead. The hero is a made-up one. */
   photoProblem?: string;
 }
