@@ -8,16 +8,20 @@ import { DirectorLoop } from '@/components/director/DirectorFace';
 import { GoogleButton } from '@/components/GoogleButton';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
+import { cameFromGoogle, onPhone } from '@/lib/googleWay';
 import { firstName } from '@/lib/names';
 import { inApp } from '@/lib/paying';
-import { finishEmailSignIn, finishGoogleSignIn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
+import { finishEmailSignIn, finishGoogleSignIn, googleReturn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
 import { useDirector } from '@/live/cast';
+import { useUnsaved } from '@/media/unsaved';
 import { color, radius, space, type } from '@/theme/tokens';
 
 // Sign in with an email link or Google. No passwords. The link opens this screen again with its
-// token, in whatever tab the email app opens, and lands the artist where they were headed.
+// token, in whatever tab the email app opens, and lands the artist where they were headed. On a phone Google
+// does the same (`by=google`): it's gone to and come back from in this tab.
 
 const NEXT = 'showtime:next';
+const GOOGLE_PROBLEM = 'Google sign-in didn’t go through. Try again.';
 
 function remember(next: string | undefined) {
   try {
@@ -39,16 +43,17 @@ function destination(): string {
 }
 
 export default function SignInScreen() {
-  const { token, next } = useLocalSearchParams<{ token?: string; next?: string }>();
+  const { token, next, by, problem } = useLocalSearchParams<{ token?: string; next?: string; by?: string; problem?: string }>();
   const options = useAccount((a) => a.options);
   const status = useAccount((a) => a.status);
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<string | undefined>(problem ? GOOGLE_PROBLEM : undefined);
   const [width, setWidth] = useState(320);
   const verifying = useRef(false);
   const director = useDirector();
+  const loose = useUnsaved((s) => s.items.length > 0);
   // Their face takes what's left over, so the button is on screen without scrolling.
   const faceHeight = Math.max(160, Math.min(width, useWindowDimensions().height - 400));
 
@@ -59,14 +64,16 @@ export default function SignInScreen() {
 
   const done = () => router.replace(destination() as never);
 
-  // The link from the email.
+  // The link from the email, or the one Google's way back ends in.
   useEffect(() => {
     if (!token || verifying.current) return;
     verifying.current = true;
-    finishEmailSignIn(token)
+    const google = by === 'google';
+    // Back from Google: only if it was this phone that went.
+    (google && !cameFromGoogle() ? Promise.reject(new Error(GOOGLE_PROBLEM)) : finishEmailSignIn(token))
       .then(done)
-      .catch((err) => setError(err instanceof Error ? err.message : 'That link didn’t work. Ask for a new one.'));
-  }, [token]);
+      .catch((err) => setError(google ? GOOGLE_PROBLEM : err instanceof Error ? err.message : 'That link didn’t work. Ask for a new one.'));
+  }, [token, by]);
 
   const send = async () => {
     setBusy(true);
@@ -104,6 +111,8 @@ export default function SignInScreen() {
     );
 
   const unavailable = status === 'none';
+  // One tab on a phone. Not with footage that's only in this one: leaving would lose it.
+  const backTo = options?.signIn.sameTab && onPhone() && !loose ? googleReturn() : undefined;
   // The director's here too. If they were about to talk, or about to lock a plan, it picks up right there.
   const host = !sent && !unavailable ? director : undefined;
   const name = host ? firstName(host.name) : undefined;
@@ -179,7 +188,7 @@ export default function SignInScreen() {
                   or
                 </T>
               ) : null}
-              <GoogleButton clientId={options.signIn.google} onCredential={(c) => void google(c)} width={width} />
+              <GoogleButton clientId={options.signIn.google} onCredential={(c) => void google(c)} width={width} backTo={backTo} />
             </>
           ) : null}
         </View>

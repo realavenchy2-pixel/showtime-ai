@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { View } from 'react-native';
 
 import { T } from '@/components/T';
+import { leaveForGoogle } from '@/lib/googleWay';
 import { insideApp } from '@/lib/insideApp';
 
 // Google's own sign-in button (Google Identity Services). It hands back an ID token, which the
@@ -10,7 +11,7 @@ import { insideApp } from '@/lib/insideApp';
 interface GoogleId {
   accounts: {
     id: {
-      initialize: (o: { client_id: string; callback: (r: { credential?: string }) => void; ux_mode?: string }) => void;
+      initialize: (o: { client_id: string; callback?: (r: { credential?: string }) => void; ux_mode?: 'popup' | 'redirect'; login_uri?: string }) => void;
       renderButton: (el: HTMLElement, o: Record<string, unknown>) => void;
     };
   };
@@ -36,7 +37,8 @@ function loadGoogle(): Promise<GoogleId> {
   return loading;
 }
 
-export function GoogleButton({ clientId, onCredential, width }: { clientId: string; onCredential: (credential: string) => void; width: number }) {
+/** `backTo`: go to Google in this tab and have it bring them back there, instead of a window that hands the sign-in over. */
+export function GoogleButton({ clientId, onCredential, width, backTo }: { clientId: string; onCredential: (credential: string) => void; width: number; backTo?: string }) {
   const host = useRef<ComponentRef<typeof View>>(null);
   const [failed, setFailed] = useState(false);
   const latest = useRef(onCredential);
@@ -50,14 +52,16 @@ export function GoogleButton({ clientId, onCredential, width }: { clientId: stri
       .then((g) => {
         const el = host.current as unknown as HTMLElement | null;
         if (!live || !el) return;
-        g.accounts.id.initialize({ client_id: clientId, callback: (r) => r.credential && latest.current(r.credential) });
-        g.accounts.id.renderButton(el, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: Math.min(400, Math.round(width)) });
+        g.accounts.id.initialize(backTo ? { client_id: clientId, ux_mode: 'redirect', login_uri: backTo } : { client_id: clientId, callback: (r) => r.credential && latest.current(r.credential) });
+        g.accounts.id.renderButton(el, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'continue_with', width: Math.min(400, Math.round(width)), ...(backTo ? { click_listener: leaveForGoogle } : {}) });
+        // Said here too: the page can be gone before a tap is heard.
+        if (backTo) leaveForGoogle();
       })
       .catch(() => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [clientId, width]);
+  }, [backTo, clientId, width]);
 
   if (failed)
     return (

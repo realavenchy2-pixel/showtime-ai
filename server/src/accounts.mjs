@@ -13,6 +13,7 @@ import { LOADS, MAKING_SHARE, minutesOf, PRICES, SIZE_SEC, TALKING_SHARE } from 
 
 const DAY = 24 * 60 * 60 * 1000;
 const SESSION_DAYS = 60;
+const MINUTE = 60 * 1000;
 const LINK_MINUTES = 20;
 const LINKS_PER_HOUR = 5;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[a-z]{2,}$/i;
@@ -120,6 +121,9 @@ function cleanProject(projectId) {
   return project;
 }
 
+/** Where Google brings a phone back to, in the same tab. The whole address has to be on the sign-in client's list. */
+export const GOOGLE_RETURN = '/v1/auth/google/return';
+
 /** What the app is told about an artist: never ids or payment details. */
 export function publicUser(u) {
   return { email: u.email ?? undefined, balance: num(u.credits) };
@@ -178,6 +182,45 @@ export function createAccounts(cfg) {
     const token = newToken();
     await q('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [await hashToken(token), user.id, new Date(now() + SESSION_DAYS * DAY).toISOString()]);
     return { session: token, user: await describe(user) };
+  }
+
+  /** Who an ID token says they are: Google checks it, this server checks it's for this app. */
+  async function googleUser(input) {
+    if (!env.GOOGLE_CLIENT_ID) throw new ProviderError('Google sign-in is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+    const res = await doFetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(input?.credential ?? ''))}`);
+    const info = await res.json().catch(() => undefined);
+    const fresh = Number(info?.exp) * 1000 > now();
+    const issuer = ['accounts.google.com', 'https://accounts.google.com'].includes(info?.iss);
+    const email = cleanEmail(info?.email);
+    if (!res.ok || info?.aud !== env.GOOGLE_CLIENT_ID || !issuer || !fresh || String(info?.email_verified) !== 'true' || !email || !info?.sub)
+      throw new ProviderError('Google sign-in didn’t go through. Try again.', 401, 'GOOGLE_FAILED');
+    return userForEmail(email, String(info.sub));
+  }
+
+  /** What Google said about each address, and when. */
+  const asked = new Map();
+
+  /**
+   * Whether Google will bring somebody back to this app in the same tab. It only does that for an address on the
+   * sign-in client's list (Google Cloud, Clients, Authorized redirect URIs), and it says so before anyone signs in: an
+   * address that isn't there goes to its error page. So the day it's added, phones start using it, with no deploy.
+   */
+  async function bringsBack(app) {
+    const known = asked.get(app);
+    if (known && now() - known.at < (known.ok ? DAY : MINUTE)) return known.ok;
+    const ask = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    const about = { client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${app}/api${GOOGLE_RETURN}`, response_type: 'id_token', response_mode: 'form_post', scope: 'openid email profile', nonce: 'only-asking' };
+    for (const [key, value] of Object.entries(about)) ask.searchParams.set(key, value);
+    const ok = await doFetch(ask.toString(), { redirect: 'manual', signal: AbortSignal.timeout(1500) }).then(
+      (res) => {
+        const to = res.headers.get('location') ?? '';
+        return res.status >= 300 && res.status < 400 && to.startsWith('https://accounts.google.com/') && !to.includes('/error');
+      },
+      // Google didn't say: whatever it said last.
+      () => !!known?.ok,
+    );
+    asked.set(app, { at: now(), ok });
+    return ok;
   }
 
   const isOwner = (user) => !!user?.email && ownerEmails.has(user.email.toLowerCase());
@@ -443,8 +486,9 @@ export function createAccounts(cfg) {
     },
 
     /** How sign-in works on this server, for the app's sign-in screen. Nothing secret. */
-    signInOptions() {
-      return { email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), google: env.GOOGLE_CLIENT_ID || undefined };
+    async signInOptions(app) {
+      const google = env.GOOGLE_CLIENT_ID || undefined;
+      return { email: !!(env.RESEND_API_KEY && env.EMAIL_FROM), google, ...(google && (await bringsBack(app)) ? { sameTab: true } : {}) };
     },
 
     /** Emails a one-time sign-in link to the app at `appUrl`. */
@@ -470,17 +514,17 @@ export function createAccounts(cfg) {
       return newSession(await userForEmail(rows[0].email));
     },
 
-    /** Google's sign-in button gave the app an ID token: Google checks it, this server checks it's for this app. */
+    /** Google's sign-in button gave the app an ID token. */
     async google(input) {
-      if (!env.GOOGLE_CLIENT_ID) throw new ProviderError('Google sign-in is not set up on this server yet.', 501, 'NOT_CONFIGURED');
-      const res = await doFetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(String(input?.credential ?? ''))}`);
-      const info = await res.json().catch(() => undefined);
-      const fresh = Number(info?.exp) * 1000 > now();
-      const issuer = ['accounts.google.com', 'https://accounts.google.com'].includes(info?.iss);
-      const email = cleanEmail(info?.email);
-      if (!res.ok || info?.aud !== env.GOOGLE_CLIENT_ID || !issuer || !fresh || String(info?.email_verified) !== 'true' || !email || !info?.sub)
-        throw new ProviderError('Google sign-in didn’t go through. Try again.', 401, 'GOOGLE_FAILED');
-      return newSession(await userForEmail(email, String(info.sub)));
+      return newSession(await googleUser(input));
+    },
+
+    /** The same, when Google brought them back in the same tab: a token for the app to trade in, once, within two minutes. */
+    async googleLink(input) {
+      const { email } = await googleUser(input);
+      const token = newToken();
+      await q('INSERT INTO sign_in_links (token_hash, email, expires_at) VALUES ($1, $2, $3)', [await hashToken(token), email, new Date(now() + 2 * MINUTE).toISOString()]);
+      return token;
     },
 
     /** The signed-in artist for a session token, or undefined. */

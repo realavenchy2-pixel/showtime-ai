@@ -43,7 +43,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `STRIPE_SECRET_KEY` | Stripe secret key (Developers, API keys). `sk_test_...` while testing, `sk_live_...` at launch. | For payments |
 | `STRIPE_WEBHOOK_SECRET` | The `whsec_` signing secret of the Stripe webhook to `https://<your domain>/api/v1/stripe/webhook`. | For payments |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Resend key and the sender, like `Showtime AI <hello@showtimeai.app>`. Email sign-in links. | For email sign-in |
-| `GOOGLE_CLIENT_ID` | Google OAuth web client ID. Not a secret. | For Google sign-in |
+| `GOOGLE_CLIENT_ID` | Google OAuth web client ID. Not a secret. On that client, `https://www.showtimeai.app` goes under Authorized JavaScript origins, and `https://www.showtimeai.app/api/v1/auth/google/return` under Authorized redirect URIs: phones can't sign in reliably without the second one. | For Google sign-in |
 | `APP_URL` | Where sign-in links and Stripe send people back. Defaults to `https://www.showtimeai.app`. | Optional |
 
 Never paste a key into chat or commit one. They live only in the host's settings.
