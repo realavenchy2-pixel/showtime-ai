@@ -10,6 +10,11 @@ export async function songUrl(song: Song): Promise<string | undefined> {
   return song.source === 'demo' ? demoAudioUrl(song.audioId) : mediaUrl(song.audioId);
 }
 
+/** Finding the beat again runs in the web app too. */
+export async function mapAgain(_song: Song): Promise<Pick<Song, 'bpm' | 'downbeatSec'> | undefined> {
+  return undefined;
+}
+
 export async function songPeaks(song: Song): Promise<number[]> {
   return song.peaks ?? [];
 }

@@ -58,6 +58,8 @@ export interface Song {
   audioId?: string;
   /** Loudness peaks for drawing the waveform, 0 to 1. */
   peaks?: number[];
+  /** Which beat finder mapped it (`BEAT_FINDER`). A song an older one mapped gets mapped again for its next video. */
+  mappedBy?: number;
 }
 
 /** A song that sounds like the artist's, and what its video does. Inspiration for the plan, never a template. */

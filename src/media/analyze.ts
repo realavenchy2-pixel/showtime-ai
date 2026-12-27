@@ -11,6 +11,10 @@ export interface Envelopes {
   onset: Float32Array;
   /** Onset strength of the low end only: kicks and 808s. */
   low: Float32Array;
+  /** Of the claps and snares, where voices and melodies are quietest. */
+  clap: Float32Array;
+  /** Of the hats. */
+  hat: Float32Array;
   /** Loudness per frame, linear. */
   level: Float32Array;
   rate: number;
@@ -37,24 +41,39 @@ export function mixToMono(channels: Float32Array[]): Float32Array {
   return out;
 }
 
-/** Splits the signal into low, mid and high bands with one-pole filters and tracks how each one jumps. */
+/** Splits the signal into bands with one-pole filters and tracks how each one jumps: the kick, the clap, the hats and all of it. */
 export function envelopes(mono: Float32Array, sampleRate: number, rate = ENV_RATE): Envelopes {
   const hop = sampleRate / rate;
   const frames = Math.floor(mono.length / hop);
   const eLow = new Float32Array(frames);
   const eMid = new Float32Array(frames);
   const eHigh = new Float32Array(frames);
+  const eClap = new Float32Array(frames);
+  const eHat = new Float32Array(frames);
   const level = new Float32Array(frames);
-  const aLow = 1 - Math.exp((-2 * Math.PI * 150) / sampleRate);
-  const aHigh = 1 - Math.exp((-2 * Math.PI * 2500) / sampleRate);
+  const pole = (hz: number) => 1 - Math.exp((-2 * Math.PI * hz) / sampleRate);
+  const aLow = pole(150);
+  const aHigh = pole(2500);
+  const aClapFrom = pole(1100);
+  const aClapTo = pole(4500);
+  const aHat = pole(6000);
   let lp1 = 0;
   let lp2 = 0;
+  // Two poles each way for the clap and the hats, so the voice stays out of them.
+  let c1 = 0;
+  let c2 = 0;
+  let c3 = 0;
+  let c4 = 0;
+  let h1 = 0;
+  let h2 = 0;
   for (let f = 0; f < frames; f++) {
     const from = Math.floor(f * hop);
     const to = Math.min(mono.length, Math.floor((f + 1) * hop));
     let sl = 0;
     let sm = 0;
     let sh = 0;
+    let sc = 0;
+    let st = 0;
     let sa = 0;
     for (let i = from; i < to; i++) {
       const x = mono[i];
@@ -62,6 +81,15 @@ export function envelopes(mono: Float32Array, sampleRate: number, rate = ENV_RAT
       lp2 += aHigh * (x - lp2);
       const high = x - lp2;
       const mid = lp2 - lp1;
+      c1 += aClapFrom * (x - c1);
+      c2 += aClapFrom * (x - c1 - c2);
+      c3 += aClapTo * (x - c1 - c2 - c3);
+      c4 += aClapTo * (c3 - c4);
+      h1 += aHat * (x - h1);
+      h2 += aHat * (x - h1 - h2);
+      const hat = x - h1 - h2;
+      sc += c4 * c4;
+      st += hat * hat;
       sl += lp1 * lp1;
       sm += mid * mid;
       sh += high * high;
@@ -71,13 +99,15 @@ export function envelopes(mono: Float32Array, sampleRate: number, rate = ENV_RAT
     eLow[f] = sl / n;
     eMid[f] = sm / n;
     eHigh[f] = sh / n;
+    eClap[f] = sc / n;
+    eHat[f] = st / n;
     level[f] = Math.sqrt(sa / n);
   }
-  const flux = (e: Float32Array) => {
+  const flux = (e: Float32Array, gain = 1000) => {
     const out = new Float32Array(frames);
-    let prev = Math.log1p(e[0] * 1000);
+    let prev = Math.log1p(e[0] * gain);
     for (let f = 1; f < frames; f++) {
-      const cur = Math.log1p(e[f] * 1000);
+      const cur = Math.log1p(e[f] * gain);
       out[f] = Math.max(0, cur - prev);
       prev = cur;
     }
@@ -88,7 +118,8 @@ export function envelopes(mono: Float32Array, sampleRate: number, rate = ENV_RAT
   const high = flux(eHigh);
   const onset = new Float32Array(frames);
   for (let f = 0; f < frames; f++) onset[f] = low[f] + mid[f] + high[f] * 0.6;
-  return { onset, low, level, rate };
+  // These two bands are thin, so they're turned up before they're compared.
+  return { onset, low, clap: flux(eClap, 20000), hat: flux(eHat, 20000), level, rate };
 }
 
 function sampleAt(env: Float32Array, pos: number): number {
@@ -113,54 +144,84 @@ function combScore(env: Float32Array, period: number): { score: number; phase: n
   return { score: best, phase: bestPhase };
 }
 
-/** Tempo in the range artists count in: half-time trap comes back as 140, not 70. */
-export function estimateTempo(env: Float32Array, rate = ENV_RATE): { bpm: number; confidence: number } {
-  const n = env.length;
-  if (n < rate * 4) return { bpm: 120, confidence: 0 };
-  let mean = 0;
-  for (let i = 0; i < n; i++) mean += env[i];
-  mean /= n;
-  const limit = Math.min(n, rate * 100); // the first 100 seconds are plenty
+/** How much a song looks like itself a while later, for every lag up to `most`. 1 is exactly the same. */
+function repeats(env: Float32Array, limit: number, most: number): Float32Array {
   const x = new Float32Array(limit);
-  for (let i = 0; i < limit; i++) x[i] = env[i] - mean;
-
-  // Autocorrelation out to two bars of the slowest tempo.
-  const minBpm = 60;
-  const maxBpm = 200;
-  const maxLag = Math.min(limit - rate, Math.ceil(((rate * 60) / minBpm) * 8) + 2);
-  const ac = new Float32Array(maxLag + 2);
-  for (let lag = 1; lag <= maxLag; lag++) {
+  let mean = 0;
+  for (let i = 0; i < limit; i++) {
+    // A hair of blur: nobody's hits are all on the same frame.
+    x[i] = 0.25 * (env[i - 1] ?? 0) + 0.5 * env[i] + 0.25 * (env[i + 1] ?? 0);
+    mean += x[i];
+  }
+  mean /= limit;
+  let energy = 0;
+  for (let i = 0; i < limit; i++) {
+    x[i] -= mean;
+    energy += x[i] * x[i];
+  }
+  energy = Math.max(1e-12, energy / limit);
+  const out = new Float32Array(most + 2);
+  for (let lag = 1; lag <= most; lag++) {
     let sum = 0;
     for (let i = 0; i + lag < limit; i++) sum += x[i] * x[i + lag];
-    ac[lag] = sum / (limit - lag);
+    out[lag] = sum / (limit - lag) / energy;
   }
-  let energy = 0;
-  for (let i = 0; i < limit; i++) energy += x[i] * x[i];
-  energy = Math.max(1e-12, energy / limit);
-  const at = (lag: number) => {
-    const i = Math.floor(lag);
-    if (i + 1 > maxLag) return 0;
-    const f = lag - i;
-    return (ac[i] * (1 - f) + ac[i + 1] * f) / energy;
-  };
+  return out;
+}
 
-  // Loop-based music repeats every bar. Score each tempo by how well the song matches itself one and
-  // two bars later (a wrong tempo's "bar" lands mid-pattern), then lean toward 85 to 165 BPM.
+const SLOWEST = 60;
+const FASTEST = 200;
+/** Artists count in this range: half-time trap is 140, not 70, and boom bap is 92, not 184. */
+const COUNT_FROM = 82;
+
+/**
+ * Tempo. A beat repeats itself every bar and every two bars, and a wrong tempo's "bar" lands in the middle of the
+ * pattern, so each one is scored by how well the song matches itself 4, 8 and 16 beats later, with the kick, the
+ * clap and the hats each heard on their own. The beats in between count for little: on a dotted pattern (kicks on
+ * 1, 4 and 7 of 16) they point at the wrong tempo.
+ */
+export function estimateTempo(env: Envelopes): { bpm: number; confidence: number } {
+  const { rate, onset } = env;
+  const n = onset.length;
+  if (n < rate * 4) return { bpm: 120, confidence: 0 };
+  const limit = Math.min(n, rate * 120); // the first two minutes are plenty
+  const most = Math.min(limit - rate * 2, Math.ceil(((rate * 60) / SLOWEST) * 16) + 2);
+  const bands: [number, Float32Array][] = [
+    [1, repeats(env.low, limit, most)],
+    [1, repeats(env.clap, limit, most)],
+    [0.35, repeats(env.hat, limit, most)],
+    [0.8, repeats(onset, limit, most)],
+  ];
   let best = { bpm: 120, score: -Infinity, raw: 0 };
-  for (let bpm = minBpm; bpm <= maxBpm; bpm += 0.5) {
+  for (let bpm = SLOWEST; bpm <= FASTEST; bpm += 0.5) {
     const beat = (rate * 60) / bpm;
-    const raw = at(beat * 4) + 0.8 * at(beat * 8) + 0.5 * at(beat * 2) + 0.5 * at(beat);
-    const prior = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 118) / 0.5, 2));
-    const score = raw * prior;
+    let raw = 0;
+    let weight = 0;
+    for (const [w, ac] of bands) {
+      // Undefined when the song is too short to say.
+      const after = (beats: number): number | undefined => {
+        const i = Math.floor(beat * beats);
+        const f = beat * beats - i;
+        return i + 1 > most ? undefined : ac[i] * (1 - f) + ac[i + 1] * f;
+      };
+      const four = after(4) ?? 0;
+      const eight = after(8) ?? four;
+      const sixteen = after(16) ?? eight;
+      raw += w * (0.2 * (after(1) ?? 0) + 0.3 * (after(2) ?? 0) + 0.7 * four + 1.2 * eight + 0.4 * sixteen + 0.5 * Math.max(four, eight, sixteen));
+      weight += w * 3.3;
+    }
+    raw /= weight;
+    // A light lean toward the middle, only enough to settle a tie.
+    const score = raw * Math.exp(-0.5 * Math.pow(Math.log2(bpm / 116) / 1.1, 2));
     if (score > best.score) best = { bpm, score, raw };
   }
 
   // Refine the beat period to a fraction of a frame: over a whole song a 1% tempo error drifts by seconds.
   const coarse = (rate * 60) / best.bpm;
   let period = coarse;
-  let bestComb = combScore(env, period).score;
+  let bestComb = combScore(onset, period).score;
   for (let p = coarse * 0.99; p <= coarse * 1.01; p += 0.005) {
-    const s = combScore(env, p).score;
+    const s = combScore(onset, p).score;
     if (s > bestComb) {
       bestComb = s;
       period = p;
@@ -169,36 +230,78 @@ export function estimateTempo(env: Float32Array, rate = ENV_RATE): { bpm: number
   let bpm = (rate * 60) / period;
   // Released music is almost always on a whole (or half) BPM. Snap when it costs nothing.
   for (const snapped of [Math.round(bpm), Math.round(bpm * 2) / 2]) {
-    if (Math.abs(snapped - bpm) < 0.3 && combScore(env, (rate * 60) / snapped).score >= bestComb * 0.985) {
+    if (Math.abs(snapped - bpm) < 0.3 && combScore(onset, (rate * 60) / snapped).score >= bestComb * 0.985) {
       bpm = snapped;
       break;
     }
   }
   if (Math.abs(bpm - Math.round(bpm)) < 0.06) bpm = Math.round(bpm);
-  const confidence = Math.max(0, Math.min(1, best.raw / 2.8));
+  while (bpm < COUNT_FROM) bpm *= 2;
+  while (bpm >= COUNT_FROM * 2) bpm /= 2;
+  const confidence = Math.max(0, Math.min(1, best.raw / 0.7));
   return { bpm: Math.round(bpm * 100) / 100, confidence: Math.round(confidence * 100) / 100 };
 }
 
-/** Where bar lines fall. Bars start where the low end hits hardest. */
+/** The pattern is read in sixteen steps: one bar of a slow beat, two of a fast one. */
+const STEPS = 16;
+const FAST_BPM = 125;
+/** The first bar line of a song nearly always is the start of the file: that's how beats get bounced. In frames, with what an MP3 adds. */
+const STARTS_ON_IT = 6;
+
+/**
+ * Where bar lines fall. The song is folded onto one pattern of sixteen steps, and the bar starts where a pattern
+ * does: a kick on it, no clap on it, and the claps a quarter and three quarters of the way through.
+ */
 export function estimateDownbeat(env: Envelopes, bpm: number): number {
   const beat = (env.rate * 60) / bpm;
-  const { phase } = combScore(env.onset, beat);
-  // Four candidates for "beat one". Score each by low-end hits on it, minus hits on beat three.
-  let best = 0;
-  let bestScore = -Infinity;
-  for (let m = 0; m < 4; m++) {
-    let score = 0;
-    for (let pos = phase + m * beat; pos < env.low.length - 1; pos += beat * 4) {
-      score += windowMax(env.low, pos, 3) - 0.5 * windowMax(env.low, pos + 2 * beat, 3);
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      best = m;
+  const fast = bpm >= FAST_BPM;
+  const step = beat / (fast ? 2 : 4);
+  const n = env.onset.length;
+
+  // Where the grid itself sits: the moment every step has the most hits on it, whoever's they are.
+  const mix = new Float32Array(n);
+  for (const band of [env.low, env.clap, env.hat]) {
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += band[i];
+    mean = mean / n || 1;
+    for (let i = 0; i < n; i++) mix[i] += band[i] / mean;
+  }
+  let phase = 0;
+  let most = -1;
+  for (let at = 0; at < step; at += 0.5) {
+    let sum = 0;
+    for (let pos = at; pos < n - 1; pos += step) sum += sampleAt(mix, pos);
+    if (sum > most) {
+      most = sum;
+      phase = at;
     }
   }
+  // A hair before the first frame is the first frame.
+  if (phase > step - 3) phase -= step;
+
+  const fold = (band: Float32Array): number[] => {
+    const sum = new Array<number>(STEPS).fill(0);
+    const count = new Array<number>(STEPS).fill(0);
+    for (let k = 0; phase + k * step < n - 1; k++) {
+      sum[k % STEPS] += windowMax(band, phase + k * step, 3);
+      count[k % STEPS] += 1;
+    }
+    const mean = sum.map((v, i) => v / Math.max(1, count[i]));
+    const low = Math.min(...mean);
+    const span = Math.max(1e-9, Math.max(...mean) - low);
+    return mean.map((v) => (v - low) / span);
+  };
+  const kick = fold(env.low);
+  const clap = fold(env.clap);
+  const both = (a: number[], i: number, j: number) => (a[i % STEPS] + a[j % STEPS]) / 2;
+  let score = Array.from({ length: STEPS }, (_, i) => kick[i] + both(clap, i + 4, i + 12) - 0.5 * both(clap, i, i + 8) - 0.3 * both(kick, i + 4, i + 12));
+  // Fast ones have two bars in the pattern, and either one's start will do: the better of the two, a little of the other.
+  if (fast) score = score.slice(0, STEPS / 2).map((v, i) => (Math.max(v, score[i + STEPS / 2]) + 0.3 * Math.min(v, score[i + STEPS / 2])) / 1.3);
+  if (phase <= STARTS_ON_IT) score[0] += 0.5;
+
   const bar = beat * 4;
-  let first = phase + best * beat;
-  while (first - bar >= -0.5) first -= bar;
+  let first = phase + score.indexOf(Math.max(...score)) * step;
+  while (first - bar >= -5) first -= bar;
   return Math.max(0, Math.round((first / env.rate) * 1000) / 1000);
 }
 
@@ -308,7 +411,7 @@ export function peaks(mono: Float32Array, count = 240): number[] {
 export function analyzeTrack(mono: Float32Array, sampleRate: number): Analysis {
   const durationSec = mono.length / sampleRate;
   const env = envelopes(mono, sampleRate);
-  const { bpm, confidence } = estimateTempo(env.onset, env.rate);
+  const { bpm, confidence } = estimateTempo(env);
   const downbeatSec = estimateDownbeat(env, bpm);
   const sections = guessSections(barLevels(env, bpm, downbeatSec), bpm, downbeatSec, durationSec);
   return { bpm, downbeatSec, durationSec: round(durationSec), sections, peaks: peaks(mono), confidence };
