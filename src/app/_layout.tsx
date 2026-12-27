@@ -8,6 +8,7 @@ import { DingHost } from '@/components/director/DingHost';
 import { DirectorStage } from '@/components/director/DirectorStage';
 import { ToastHost } from '@/components/Toast';
 import { useApp } from '@/engine/store';
+import { bootOver } from '@/lib/boot';
 import { rescueTake } from '@/lib/rescue';
 import { refreshAccount } from '@/live/account';
 import { loadCast } from '@/live/cast';
@@ -51,7 +52,9 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (fontsReady) SplashScreen.hideAsync().catch(() => {});
+    if (!fontsReady) return;
+    SplashScreen.hideAsync().catch(() => {});
+    bootOver();
   }, [fontsReady]);
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: color.stage }} />;

@@ -200,8 +200,19 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
   - Tempos are counted from 82 to 164, so half-time trap is 140. `beats.ts` in the media tests makes the beats
   - `BEAT_FINDER` goes up when it gets better, and a song an older one mapped is mapped again when it's picked for a new video. Videos already made keep the beat they were cut on
 - [x] The director is named the same way everywhere: "Nova, your director", or whoever they picked
+- [x] The front door (Dec 26, 2026, `components/FrontDoor.tsx`), from a sixth outside review that said what the last four did: the first screen was her face, and so was the page every "Directed by" link opens on
+  - Now it's a take the way the phone saw it, a flash, and the finished video, over and over (`Flash`), with the director in the corner the way they sit on a call: tap them to pick somebody else, Hear Nova under it. One button, Shoot my hook. Talking takes an account, so signed out it's a quiet link; signed in it's a full button
+  - `/nova` is that same screen at once, on its own address, instead of an empty page and then a jump. Nova's still ships with the app; anybody else's corner fills in when the lineup lands
+  - The clip is a stand-in: two one-second bits of Avery's own bedroom takes (the raw side of the wipes in `assets/examples`), cut by hand and drawn by `compositor.web.ts` with the Double-X look, so everything after the flash is what the app makes of it. His first real hook replaces it: `scripts/make-first-flash.py raw-to-finished.mp4 --flash <seconds>` makes the loop, the half-and-half still and the link picture (`public/icons/share.jpg`), then set `FIRST_FLASH.rawSec`
+  - The still shows while the app loads, before it plays, on a phone that won't play it by itself, and for anyone who asked for less motion
+- [x] The first load (Dec 26, 2026). On a normal phone connection there's a picture at about half a second and nothing goes black or jumps after it (it was the logo for about two seconds, a flash of the tab bar, then a button with no words on it)
+  - Web fonts are cut down to the letters the app shows (`scripts/make-web-fonts.py`): 137 KB for six instead of 1.2 MB, and they come with the page instead of after the app
+  - `scripts/postbuild-web.mjs` puts the first screen's picture up for somebody new (`data-door`), and the app takes it down when it's drawn (`lib/boot.web.ts`). The logo files went from 330 KB to 24
+  - Left: the app itself is 930 KB. About 240 KB of it unpacked is worklet source only phones use (`omitNativeOnlyData` in the worklets plugin drops it, but the Expo preset has no switch for it)
+- [x] The reveal opens on the take's last frame instead of half a second of black while the footage loads
+- [x] The finish screen has one thing next, the next part of the song. Anime and the video game are one card at the end of it
 - [ ] Before the switch opens: the per-video limit doesn't count switched footage (its price covers it). Look at the real cost of redos in the first week
 - [ ] Payments are in Stripe's test mode. Live: swap `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` for the live ones and add the live webhook at `https://www.showtimeai.app/api/v1/stripe/webhook` (with `www`: the bare domain redirects and Stripe doesn't follow it)
-- [ ] Google sign-in is in Testing, for listed accounts only. Publish it in Google Cloud once the terms and privacy pages are live
+- [ ] Google sign-in is in Testing, for listed accounts only, so a stranger can shoot a hook and not save it. The terms and privacy pages are live now: publish it in Google Cloud
 - [ ] Anam is on the free plan: 30 minutes a month, 3-minute calls, one at a time, with a watermark. Explorer is the smallest that fits a beta
 - [ ] Credits back when a paid step fails for good (switched shots). Bigger sizes already do this
