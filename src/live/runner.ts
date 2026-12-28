@@ -35,6 +35,23 @@ export async function pool<T>(items: T[], size: number, work: (item: T) => Promi
   );
 }
 
+/** Lets `size` pieces of work through at once, in the order they asked, whoever's asking. */
+export function gate(size: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let free = size;
+  const line: (() => void)[] = [];
+  return async (work) => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((go) => line.push(go));
+    try {
+      return await work();
+    } finally {
+      const next = line.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
+
 /** Asks for a job's status until it is ready or failed. A few dropped answers in a row are tolerated. */
 export async function waitFor(read: () => Promise<RemoteJob>, alive: () => boolean, onProgress: (fraction: number) => void, pollMs: number): Promise<RemoteJob | undefined> {
   let misses = 0;

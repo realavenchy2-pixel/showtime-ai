@@ -6,6 +6,7 @@ import { DEMO_TRACKS, songFromDemo, withScenes } from '@/engine/samples';
 import type { Project } from '@/engine/types';
 
 import { bringAnime, redoShot, redoTheHero, resumeAnime, rewriteShot, writeStoryboard } from '../anime';
+import { gate } from '../runner';
 
 // The maker of anime snippets against a pretend studio: what it asks for, in what order, what it never asks
 // for twice, and what's left standing when something goes wrong.
@@ -121,6 +122,21 @@ describe('from the song to a finished snippet', () => {
     expect(asked).toHaveLength(before);
   });
 
+  it('each one moves as soon as it is drawn, with the rest still on their way', async () => {
+    const steps = new Set<string>();
+    const apply = host.apply;
+    host.apply = (id, fn) => {
+      apply(id, fn);
+      if (project.anime?.goal === 'clip') steps.add(step());
+    };
+    expect(await run('clip')).toBe('done');
+    host.apply = apply;
+    const paths = asked.map((a) => a.path);
+    expect(paths.indexOf('/v1/anime/move')).toBeLessThan(paths.lastIndexOf('/v1/anime/draw'));
+    // One thing to them, not a back and forth between drawing and moving.
+    expect(steps).toEqual(new Set(['board', 'moving', 'ready']));
+  });
+
   it("sends the artist's photo for the storyboard and the hero, and nowhere else", async () => {
     files.kept.set('selfie', 'selfie');
     project = setAnimeSetup(project, { who: 'me', photoId: 'selfie' });
@@ -146,6 +162,30 @@ describe('from the song to a finished snippet', () => {
     await Promise.all([bringAnime(host, cfg, 'p', 'art', { pollMs: 1 }), bringAnime(host, cfg, 'p', 'art', { pollMs: 1 })]);
     expect(of('/v1/anime/draw')).toHaveLength(project.anime!.shots.length + 1);
     expect(new Set(of('/v1/anime/draw').map((d) => d.body.jobId)).size).toBe(of('/v1/anime/draw').length);
+  });
+});
+
+describe('a few at a time', () => {
+  it('lets so many through at once, in order, and one that breaks makes room like any other', async () => {
+    const through = gate(2);
+    let now = 0;
+    let peak = 0;
+    const order: number[] = [];
+    const out = await Promise.allSettled(
+      [1, 2, 3, 4, 5].map((n) =>
+        through(async () => {
+          order.push(n);
+          peak = Math.max(peak, (now += 1));
+          await new Promise((r) => setTimeout(r, 3));
+          now -= 1;
+          if (n === 2) throw new Error('no');
+          return n;
+        }),
+      ),
+    );
+    expect(peak).toBe(2);
+    expect(order).toEqual([1, 2, 3, 4, 5]);
+    expect(out.map((x) => x.status)).toEqual(['fulfilled', 'rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
   });
 });
 

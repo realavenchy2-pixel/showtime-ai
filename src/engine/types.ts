@@ -431,6 +431,8 @@ export interface AnimePlan {
   world?: string;
   /** In a game snippet: the city it's in. Without one, it's whatever fits the song. */
   city?: GameCityId;
+  /** In a game snippet: what they drive in it, in their words. */
+  ride?: string;
   /** In a game snippet: the game's screen over it, with the map, the mission and the money. On unless this is false. */
   hud?: boolean;
   /** In a game snippet: how the song reads on the radio in it. Without this it's the name of the file they uploaded. */
@@ -442,6 +444,8 @@ export interface AnimePlan {
   begun?: boolean;
   /** What they asked for and are waiting on, so it carries on by itself if the page closes in the middle. */
   goal?: 'board' | 'art' | 'clip';
+  /** They want to see every picture before any of them moves. Without it, each one moves as soon as it's in. */
+  picturesFirst?: boolean;
   /** Storyboards it's had. Asked for again after one's in, it's a new one. */
   boards?: number;
   /** The storyboard is being written. */

@@ -26,13 +26,14 @@ async function fetchFake(url, init = {}) {
   if (u.includes('generativelanguage')) {
     if (broken.has('google')) return Response.json({ error: { message: 'Gemini is overloaded' } }, { status: 503 });
     const b = JSON.parse(init.body);
-    drawn.push({ by: 'google', prompt: b.input[0].text, pictures: b.input.slice(1).map((x) => atob(x.data)), aspect: b.response_format.aspect_ratio });
+    drawn.push({ by: 'google', model: b.model, prompt: b.input[0].text, pictures: b.input.slice(1).map((x) => atob(x.data)), aspect: b.response_format.aspect_ratio });
     return Response.json({ steps: [{ content: [{ type: 'image', data: PNG, mime_type: 'image/png' }] }] });
   }
   if (u.includes('api.openai.com/v1/images')) {
     if (broken.has('openai')) return Response.json({ error: { message: 'no' } }, { status: 500 });
     const f = init.body;
-    drawn.push({ by: 'openai', prompt: typeof f === 'string' ? JSON.parse(f).prompt : f.get('prompt'), pictures: typeof f === 'string' ? [] : f.getAll('image[]').length });
+    const said = typeof f === 'string' ? JSON.parse(f) : Object.fromEntries(['prompt', 'model', 'size', 'quality'].map((k) => [k, f.get(k)]));
+    drawn.push({ by: 'openai', prompt: said.prompt, model: said.model, size: said.size, quality: said.quality, pictures: typeof f === 'string' ? [] : f.getAll('image[]').length });
     return Response.json({ data: [{ b64_json: PNG }] });
   }
   if (u.includes('/storage/upload/initiate')) return Response.json({ upload_url: `https://up.fal.test/${stored.length}`, file_url: `https://v3.fal.media/stills/${stored.length}.jpg` });
@@ -299,18 +300,24 @@ describe('the video game', () => {
     for (const mode of MODE_IDS) expect(brief).toContain(`  ${mode}: `);
     expect(JSON.stringify(asked[0].messages)).toMatch(/Nothing from a game that exists/);
     await drawHero(session, { style: 'game', photo: JPEG });
-    expect(drawn[0].prompt).toMatch(/playable character of an original video game/);
-    expect(drawn[0].prompt).toMatch(/Draw them as a video game character/);
+    expect(drawn[0].prompt).toMatch(/^A real screenshot from the character viewer of an original open-world city video game/);
+    expect(drawn[0].prompt).toMatch(/scanned into the game\. Anyone who knows them has to know them here/);
     // They're seen from behind most of the time, so that's drawn too.
     expect(drawn[0].prompt).toMatch(/the full body from behind/);
-    expect(drawn[0].prompt).not.toMatch(/anime hero|anime character|traffic/);
     await drawShot(session, 1, { style: 'game', mode: 'scene' });
-    expect(drawn[1].prompt).toMatch(/cutscene in an original open-world video game/);
-    // No menus or maps on it, and never somebody else's game.
-    expect(drawn[1].prompt).toMatch(/no menus, maps, health bars/);
-    expect(drawn[1].prompt).toMatch(/Nothing from any existing anime, manga, game/);
+    expect(drawn[1].prompt).toMatch(/captured in the game's own engine during a story scene/);
+    expect(drawn[1].prompt).toMatch(/nobody is armed or hurt/);
+    await drawShot(session, 2, { style: 'game', mode: 'drive' });
+    // Never somebody else's game, and nothing that sounds like a drawing: saying it is how you get one.
+    expect(drawn[2].prompt).toMatch(/nothing from a game, film or show that exists, no real brand and no famous person/);
+    for (const d of drawn) {
+      expect(d.prompt).toMatch(/grown adult and fully dressed/);
+      expect(d.prompt).not.toMatch(/anime|manga|comic|speech bubble|Draw them/i);
+    }
+    // No menus or maps on the ones a screen goes over.
+    for (const d of drawn.slice(1)) expect(d.prompt).toMatch(/no menus, maps, health bars/);
     await move(session, 1, { style: 'game' });
-    expect(moved[0].prompt).toMatch(/weighty physics/);
+    expect(moved[0].prompt).toMatch(/real gameplay footage/);
     expect(moved[0].prompt).not.toMatch(/Hand-drawn|stays 2D/);
     // It costs what an anime one does.
     expect((await me(session)).balance).toBe(21);
@@ -359,12 +366,13 @@ describe('the video game', () => {
       expect(prompt).toMatch(/Camera: .{60,}\. Low and wide, push in\.\n/);
       if (mode === 'scene') {
         expect(prompt).not.toMatch(/top quarter|gameplay/);
-        expect(moved[0].prompt).toMatch(/video game cutscene/);
+        expect(moved[0].prompt).toMatch(/A story scene in an original open-world video game/);
       } else {
         // The corners the screen sits in stay simple, and it isn't told why: a painter told there's a map draws one.
-        expect(prompt).toMatch(/One finished frame of gameplay/);
+        expect(prompt).toMatch(/^A real screenshot of gameplay/);
+        expect(prompt).toMatch(/everything in focus/);
         expect(prompt).toMatch(/The top quarter is only sky/);
-        expect(moved[0].prompt).toMatch(/video game, gameplay/);
+        expect(moved[0].prompt).toMatch(/real gameplay footage/);
       }
       expect(`${prompt} ${moved[0].prompt}`).not.toMatch(/undefined|\[object|\.\./);
     }
@@ -372,6 +380,51 @@ describe('the video game', () => {
     drawn.length = 0;
     await drawShot(session, 2, { style: 'game', mode: 'toString', jobId: 's-old' });
     expect(drawn[0].prompt).toMatch(/Camera: Low and wide, push in\.\n/);
+  });
+
+  it('goes to the painter that gives it a screenshot and the engine with real speed, and the others cover', async () => {
+    const session = await signIn('g@example.com', 40);
+    await drawHero(session, { style: 'game' });
+    await drawShot(session, 1, { style: 'game', mode: 'drive' });
+    // In the shape of the video, so nothing gets cropped off before it moves.
+    expect(drawn[0]).toMatchObject({ by: 'openai', model: 'gpt-image-2.5-sunburst', size: '1792x1008', quality: 'xhigh' });
+    expect(drawn[1]).toMatchObject({ by: 'openai', size: '1008x1792', pictures: 1 });
+    await drawShot(session, 1, { style: 'game', mode: 'drive', redo: true, jobId: 'again' });
+    expect(drawn[2]).toMatchObject({ by: 'google', model: 'gemini-nano-banana-3' });
+    const held = async () => Number((await db(`SELECT usd FROM budgets WHERE key LIKE 'video:%'`))[0].usd);
+    const before = await held();
+    await move(session, 1, { style: 'game', mode: 'drive' });
+    expect(moved[0]).toMatchObject({ model: 'muse', duration: 4, resolution: '720p', aspect_ratio: '9:16' });
+    expect((await held()) - before).toBeCloseTo(4 * 0.08, 4);
+    await move(session, 2, { style: 'game', mode: 'drive', backup: true });
+    expect(moved[1].model).toBe('kling');
+    broken.add('muse');
+    await move(session, 3, { style: 'game', mode: 'drive' });
+    expect(moved[2].model).toBe('kling');
+  });
+
+  it('puts them in the ride they asked for, and only a game has one', async () => {
+    const session = await signIn('g@example.com', 40);
+    mission([played(1), played(2), played(3)]);
+    await write(session, { style: 'game', ride: 'Candy red box on 26s' });
+    expect(JSON.stringify(asked[0].messages)).toContain('What they drive: \\"Candy red box on 26s\\"');
+    expect(asked[0].system[0].text).toMatch(/only looks like its kind, with no badge and no brand/);
+    board = () => ({ title: 'T', hero: 'Somebody with hair', world: 'w', shots: [1, 2, 3].map(shot), note: 'n', photoProblem: '' });
+    await write(session, { style: 'ink', ride: 'Candy red box on 26s' });
+    expect(JSON.stringify(asked[1].messages)).not.toContain('Candy red');
+    // Drawn or played, every shot has to be the words sung over it.
+    for (const a of asked) expect(a.system[0].text).toMatch(/it has to be those words/);
+  });
+
+  it('a cutscene takes its place from the shot next to it, not from a paragraph about it', async () => {
+    const session = await signIn('g@example.com', 40);
+    await drawShot(session, 1, { style: 'game', mode: 'scene' });
+    expect(drawn[0].prompt).toMatch(/The world: A city of bridges/);
+    await drawShot(session, 2, { style: 'game', mode: 'scene', seen: JPEG });
+    expect(drawn[1].prompt).not.toMatch(/The world:/);
+    expect(drawn[1].prompt).toMatch(/second picture is another moment from the same game/);
+    await drawShot(session, 3, { style: 'game', mode: 'drive', seen: JPEG });
+    expect(drawn[2].prompt).toMatch(/The world: A city of bridges/);
   });
 
   it('is in the city they picked, or one that fits the song', async () => {

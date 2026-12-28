@@ -171,6 +171,13 @@ describe('a game snippet from the setup on', () => {
     const p = setAnimeSetup(started(), { city: 'lake' });
     expect(boardAsk(p)).toMatchObject({ style: 'game', city: 'lake' });
     expect(boardAsk(setAnimeSetup(p, { style: 'ink' })).city).toBeUndefined();
+    // Their ride goes along, in a game only, and into the next one from the same song.
+    const mine = setAnimeSetup(p, { ride: `  Candy red box on 26s ${'x'.repeat(400)}` });
+    expect(boardAsk(mine).ride).toMatch(/^Candy red box on 26s x+$/);
+    expect(boardAsk(mine).ride!.length).toBeLessThanOrEqual(160);
+    expect(boardAsk(setAnimeSetup(mine, { style: 'ink' })).ride).toBeUndefined();
+    expect(boardAsk(setAnimeSetup(mine, { ride: ' ' })).ride).toBeUndefined();
+    expect(setAnimeSetup(mine, { seconds: 30 }).anime!.ride).toBe(mine.anime!.ride);
     // Moving the part or the length keeps it.
     expect(setAnimeSetup(p, { seconds: 30 }).anime!.city).toBe('lake');
     expect(new Set(GAME_CITIES.map((c) => c.id)).size).toBe(GAME_CITIES.length);

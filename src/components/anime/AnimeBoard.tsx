@@ -8,7 +8,7 @@ import { playsOf } from '@/engine/game';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimeShot, GamePlay, Project } from '@/engine/types';
-import { drawAnime, rewriteAnimeShot, toSignIn } from '@/lib/animeRun';
+import { makeAnime, rewriteAnimeShot, toSignIn } from '@/lib/animeRun';
 import { haptic } from '@/lib/haptics';
 import { useExportPrice, useNeedsAccount } from '@/live/account';
 import { color, radius, space, type } from '@/theme/tokens';
@@ -45,10 +45,11 @@ export function AnimeBoard({ project }: { project: Project }) {
             label={price.state === 'checking' && !needsAccount ? 'Checking the price' : price.state === 'failed' ? 'Check the price again' : label}
             busy={price.state === 'checking' && !needsAccount}
             disabled={changing}
-            onPress={() => (needsAccount ? toSignIn(project.id) : price.state === 'failed' ? price.again() : void drawAnime(project.id))}
+            onPress={() => (needsAccount ? toSignIn(project.id) : price.state === 'failed' ? price.again() : void makeAnime(project.id, false))}
           />
+          {needsAccount || price.state !== 'ready' ? null : <Button label="Just the pictures first" variant="quiet" disabled={changing} onPress={() => void makeAnime(project.id, true)} />}
           <T v="caption" c="ash" style={styles.center}>
-            {due ? `That covers every ${talk.picture}, the motion and redos.` : `About two minutes. You see every ${talk.picture} before it moves.`}
+            {due ? `Real moving video, shot by shot. That covers all of it, redos too.` : `Real moving video, shot by shot. It takes a few minutes, and I ding you when it's done.`}
           </T>
         </>
       }>
@@ -78,7 +79,7 @@ export function AnimeBoard({ project }: { project: Project }) {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail={game ? "Cut on the beat. The pink line is what the game tells you to do. Don't like one? Say what happens instead." : "Cut on the beat of your song. Don't like one? Say what happens instead."}>{game ? 'The mission' : `${a.shots.length} shots`}</SectionTitle>
+        <SectionTitle detail={`Every shot is made for the line over it, and cut on the beat.${game ? ' The pink one is what the game tells you to do.' : ''} Don't like one? Say what happens instead.`}>{game ? 'The mission' : `${a.shots.length} shots`}</SectionTitle>
         {a.shots.map((s, i) => (
           <BoardRow key={s.id} shot={s} play={plays[i]} n={i + 1} at={s.start - from} disabled={changing} onChange={(said) => void rewriteAnimeShot(project.id, s.id, said)} />
         ))}
@@ -118,17 +119,17 @@ function BoardRow({ shot, play, n, at, disabled, onChange }: { shot: AnimeShot; 
         </View>
         <View style={styles.flex}>
           {play ? <PlayLine play={play} /> : null}
-          <T v="body" c={writing ? 'ash' : 'chalk'}>
+          {shot.line ? (
+            <T v="label" c={writing ? 'ash' : 'chalk'} numberOfLines={3}>
+              {`“${shot.line}”`}
+            </T>
+          ) : null}
+          <T v="body" c={writing ? 'ash' : shot.line ? 'smoke' : 'chalk'}>
             {shot.beat}
           </T>
           {play?.task ? (
             <T v="callout" c="accentText">
               {play.task}
-            </T>
-          ) : null}
-          {shot.line ? (
-            <T v="caption" c="smoke" numberOfLines={2}>
-              {`“${shot.line}”`}
             </T>
           ) : null}
           {shot.error ? (

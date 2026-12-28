@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import { relineAnime, startAnime } from '@/engine/anime';
+import { relineAnime, seePicturesFirst, startAnime } from '@/engine/anime';
 import { PRICE } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimePlan, AnimeStyleId, GameCityId, Song } from '@/engine/types';
@@ -43,14 +43,20 @@ async function run(projectId: string, step: (cfg: ServerConfig) => Promise<Anime
 
 export const writeAnime = (projectId: string) => run(projectId, (cfg) => writeStoryboard(host, cfg, projectId));
 
-/** Draws the hero and every shot. Short of what it costs, it says so before anything starts. */
-export async function drawAnime(projectId: string): Promise<AnimeOutcome> {
-  const due = owed(useApp.getState().projects[projectId]);
+/**
+ * Makes all of it: the hero, every shot, and the motion on each one as it lands. `picturesFirst` stops at the
+ * pictures, to look them over before any of them moves. Short of what it costs, it says so before anything starts.
+ */
+export async function makeAnime(projectId: string, picturesFirst?: boolean): Promise<AnimeOutcome> {
+  const app = useApp.getState();
+  const due = owed(app.projects[projectId]);
   if (due) {
     openPaywall({ back: pageOf(projectId), doing: 'anime', due });
     return 'unpaid';
   }
-  return run(projectId, (cfg) => bringAnime(host, cfg, projectId, 'art'));
+  if (picturesFirst !== undefined) app.apply(projectId, (p) => seePicturesFirst(p, picturesFirst));
+  const goal = useApp.getState().projects[projectId]?.anime?.picturesFirst ? 'art' : 'clip';
+  return run(projectId, (cfg) => bringAnime(host, cfg, projectId, goal));
 }
 
 export const moveAnime = (projectId: string) => run(projectId, (cfg) => bringAnime(host, cfg, projectId, 'clip'));
@@ -68,7 +74,7 @@ function radioNames(songId: string): AnimePlan['radio'] {
 }
 
 /** A new anime or game snippet of this song. Returns its page. */
-export function newAnime(song: Song, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId } = {}): string {
+export function newAnime(song: Song, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; ride?: string } = {}): string {
   const app = useApp.getState();
   const radio = radioNames(song.id);
   const id = app.createProject({ song, formats: ['9:16'], path: 'vision', approveEachStep: false });

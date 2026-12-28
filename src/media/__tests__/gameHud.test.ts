@@ -146,9 +146,12 @@ describe("the game's screen, drawn", () => {
     expect(end.map((x) => x.text)).toEqual(['Big Keefing', 'Mission complete', '+$275,000', 'Directed by Nova', 'showtimeai.app/nova']);
     end.slice(1).forEach((x, i) => expect(x.y).toBeGreaterThan(end[i].y));
     for (const x of end) expect(side(x)[1]).toBeLessThan(1080);
-    // Over by where the lyrics are.
-    expect(end.at(-1)!.y).toBeLessThan(1920 * 0.6);
-    expect(said(last.end - 0.1).map((x) => x.text)).not.toContain('Directed by Nova');
+    // It leaves the face alone, up top, and it's over by where the lyrics are. They're gone once it's signed.
+    const plain = said(last.end - 0.1);
+    expect(plain.map((x) => x.text)).not.toContain('Directed by Nova');
+    expect(plain[0].y).toBeGreaterThan(1920 * 0.46);
+    expect(plain.at(-1)!.y).toBeLessThan(1920 * 0.64);
+    expect(end.at(-1)!.y).toBeLessThan(1920 * 0.76);
   });
 
   it('only draws the big page again when something on it changes', () => {

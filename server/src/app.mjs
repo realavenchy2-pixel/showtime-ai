@@ -60,7 +60,7 @@
 import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
-import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, movePrompt, picture } from './anime.mjs';
+import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, painterFor, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
@@ -249,15 +249,23 @@ export function createApp(env, deps = {}) {
     google: env.GEMINI_API_KEY ? { model: env.GEMINI_IMAGE_MODEL || 'gemini-3-pro-image', size: env.GEMINI_IMAGE_SIZE || '2K' } : undefined,
   };
 
+  /**
+   * Drawings made from other pictures (the hero in every shot) have painters of their own: the two that do
+   * that best, checked on arena.ai's multi-image edits on 2026-12-28. `usd` is what one costs us, about.
+   */
+  const drawers = {
+    openai: env.OPENAI_API_KEY ? { model: env.OPENAI_DRAW_MODEL || 'gpt-image-2.5-sunburst', quality: env.OPENAI_DRAW_QUALITY || 'xhigh', tall: '1008x1792', wide: '1792x1008', usd: 0.12 } : undefined,
+    google: env.GEMINI_API_KEY ? { model: env.GEMINI_DRAW_MODEL || 'gemini-nano-banana-3', size: '1K', usd: 0.04 } : undefined,
+  };
+
   /** As JPEG: a big PNG in base64 can run past the 4.5 MB one answer may carry here. */
   const OPENAI_FILE = { output_format: 'jpeg', output_compression: 92 };
 
-  async function paintOpenAI(prompt, aspect, signal) {
-    const cfg = painters.openai;
+  async function paintOpenAI(prompt, aspect, signal, cfg = painters.openai) {
     const res = await doFetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
       headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: cfg.model, prompt, size: aspect === '9:16' ? '1024x1536' : '1536x1024', quality: cfg.quality, n: 1, ...OPENAI_FILE }),
+      body: JSON.stringify({ model: cfg.model, prompt, size: aspect === '9:16' ? (cfg.tall ?? '1024x1536') : (cfg.wide ?? '1536x1024'), quality: cfg.quality, n: 1, ...OPENAI_FILE }),
       signal,
     });
     const data = await res.json().catch(() => undefined);
@@ -315,9 +323,9 @@ export function createApp(env, deps = {}) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: painters.google.model,
+        model: drawers.google.model,
         input: [{ type: 'text', text: prompt }, ...pictures.map((x) => ({ type: 'image', data: x.b64, mime_type: x.mime }))],
-        response_format: { type: 'image', aspect_ratio: aspect, image_size: '1K' },
+        response_format: { type: 'image', aspect_ratio: aspect, image_size: drawers.google.size },
       }),
       signal,
     });
@@ -329,12 +337,13 @@ export function createApp(env, deps = {}) {
   }
 
   async function drawOpenAI(prompt, pictures, aspect, signal) {
-    if (!pictures.length) return paintOpenAI(prompt, aspect, signal);
+    const cfg = drawers.openai;
+    if (!pictures.length) return paintOpenAI(prompt, aspect, signal, cfg);
     const form = new FormData();
-    form.append('model', painters.openai.model);
+    form.append('model', cfg.model);
     form.append('prompt', prompt);
-    form.append('size', aspect === '9:16' ? '1024x1536' : '1536x1024');
-    form.append('quality', painters.openai.quality);
+    form.append('size', aspect === '9:16' ? cfg.tall : cfg.wide);
+    form.append('quality', cfg.quality);
     for (const [k, v] of Object.entries(OPENAI_FILE)) form.append(k, String(v));
     pictures.forEach((x, i) => form.append('image[]', new Blob([Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0))], { type: x.mime }), `picture-${i + 1}.${/jpeg/.test(x.mime) ? 'jpg' : 'png'}`));
     const res = await doFetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal });
@@ -345,15 +354,16 @@ export function createApp(env, deps = {}) {
     return { b64, mime: 'image/jpeg' };
   }
 
-  /** One drawing. Google's model goes first: it's the best at keeping a character the same. The other covers, and goes first on a redo. */
-  async function draw(prompt, pictures, aspect, redo) {
-    const order = (redo ? ['openai', 'google'] : ['google', 'openai']).filter((name) => painters[name]);
+  /** One drawing, and what it cost. `first` is the painter that suits it; the other covers, and goes first on a redo. */
+  async function draw(prompt, pictures, aspect, { redo = false, first = 'google' } = {}) {
+    const order = ((first === 'openai') !== redo ? ['openai', 'google'] : ['google', 'openai']).filter((name) => drawers[name]);
     let last;
     for (let i = 0; i < order.length; i++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), i === 0 && order.length > 1 ? 150_000 : 120_000);
       try {
-        return await (order[i] === 'google' ? drawGoogle : drawOpenAI)(prompt, pictures, aspect, controller.signal);
+        const made = await (order[i] === 'google' ? drawGoogle : drawOpenAI)(prompt, pictures, aspect, controller.signal);
+        return { ...made, usd: drawers[order[i]].usd };
       } catch (err) {
         last = err;
         console.error(`anime: ${order[i]} would not draw it`, err instanceof Error ? err.message : err);
@@ -748,8 +758,8 @@ export function createApp(env, deps = {}) {
         const photo = picture(input.photo);
         if (!photo || !String(input.words ?? '').trim()) throw new ProviderError('It needs a frame of the take and the new place.', 400);
         if (!painters.openai && !painters.google) throw new ProviderError('Pictures are not set up on this server yet.', 501, 'NOT_CONFIGURED');
-        const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', input.redo === true));
-        await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: DRAW_USD });
+        const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', { redo: input.redo === true }));
+        await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });
         return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
       }
 
@@ -775,10 +785,11 @@ export function createApp(env, deps = {}) {
           const given = [input.photo, input.heroArt, input.seen].map(picture);
           const [photo, heroArt, seen] = given;
           if (!hero && !heroArt) throw new ProviderError('Draw the hero first, so every shot has the same one.', 400, 'NO_HERO');
+          const how = { redo: input.redo === true, first: painterFor(input.style) };
           const made = await work('anime-art', input, DRAW_USD, () =>
-            hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', input.redo === true) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, input.redo === true),
+            hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', how) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, how),
           );
-          await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: DRAW_USD });
+          await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });
           return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
         }
 
@@ -786,9 +797,7 @@ export function createApp(env, deps = {}) {
           const still = picture(input.still);
           if (!still || !String(input.motion ?? '').trim()) throw new ProviderError('A shot needs its drawing and what happens in it.', 400);
           const seconds = Math.max(2, Math.min(10, Number(input.seconds) || 3));
-          // Three seconds is the least it makes, however short the shot.
-          const usd = Math.max(3, Math.ceil(seconds)) * MOVE_USD.kling;
-          const started = await work('anime', input, usd, async () => broll.animate({ stillUrl: await upscale.putPicture(still), prompt: movePrompt(input), seconds, aspect, backup: input.backup === true }));
+          const started = await work('anime', input, moveUsd({ style: input.style, backup: input.backup === true }, seconds), async () => broll.animate({ stillUrl: await upscale.putPicture(still), prompt: movePrompt(input), seconds, aspect, first: moverFor(input.style), backup: input.backup === true }));
           await meter({ ref: `anime:${started.id}`, provider: started.model, units: started.seconds, usd: started.seconds * (MOVE_USD[started.model] ?? MOVE_USD.kling) });
           return json(request, { id: started.id, status: started.status, seconds: started.seconds });
         }

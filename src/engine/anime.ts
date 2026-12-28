@@ -103,7 +103,7 @@ function layOut(p: Project): AnimeShot[] {
 }
 
 /** Turns a new project into an anime snippet of the part they picked, or the strongest one. */
-export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; radio?: AnimePlan['radio'] } = {}): Project {
+export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; ride?: string; radio?: AnimePlan['radio'] } = {}): Project {
   const song = p.song;
   if (!song || p.takes.length || p.clips.length) return p;
   const seconds = input.seconds ?? ANIME_SECONDS[0];
@@ -117,7 +117,7 @@ export function startAnime(p: Project, input: { from?: number; seconds?: number;
     cameraLook: 'natural',
     fx: ANIME_FX,
     broll: { ideas: [], approved: false },
-    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
+    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, ride: input.ride ?? p.anime?.ride, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
   };
   return { ...next, anime: { ...next.anime!, shots: layOut(next) } };
 }
@@ -132,8 +132,9 @@ export const animeWritten = (a: AnimePlan): boolean => a.shots.length > 0 && a.s
 /** This one's ready to be seen: it moves, or they kept it still. */
 export const shotDone = (s: AnimeShot): boolean => !!s.clip || (!!s.held && !!s.art);
 
+const RIDE_MAX = 160;
 /** Style, length, hero and idea: open until something's been drawn from them. */
-export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
+export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; ride?: string; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
   const a = p.anime;
   if (!a || !p.song || a.writing || animeStarted(a)) return p;
   const moved = patch.seconds !== undefined || patch.from !== undefined;
@@ -147,7 +148,7 @@ export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: 
     // Another photo is another promise.
     mine: patch.photoId !== undefined ? undefined : (patch.mine ?? a.hero.mine),
   };
-  return edit(next, { style: patch.style ?? a.style, city: patch.city ?? a.city, idea: patch.idea !== undefined ? patch.idea.slice(0, 600) : a.idea, hero });
+  return edit(next, { style: patch.style ?? a.style, city: patch.city ?? a.city, ride: patch.ride !== undefined ? patch.ride.slice(0, RIDE_MAX) : a.ride, idea: patch.idea !== undefined ? patch.idea.slice(0, 600) : a.idea, hero });
 }
 
 /** What's still missing before it can be written, in their words. The rest is up to the director. */
@@ -250,6 +251,7 @@ export function boardAsk(p: Project) {
   return {
     style: a.style,
     city: a.style === 'game' ? a.city : undefined,
+    ride: (a.style === 'game' && a.ride?.trim()) || undefined,
     idea: a.idea?.trim() || undefined,
     heroAsk: a.hero.asked?.trim() || undefined,
     song: {
@@ -266,6 +268,8 @@ export function boardAsk(p: Project) {
 
 export const animeWriting = (p: Project): Project => edit(p, { writing: true, goal: 'board', error: undefined });
 export const animeWriteFailed = (p: Project, why: string): Project => edit(p, { writing: undefined, goal: undefined, error: why });
+/** See the pictures first, or have each one move as soon as it's in. */
+export const seePicturesFirst = (p: Project, on: boolean): Project => (p.anime && !!p.anime.picturesFirst !== on ? edit(p, { picturesFirst: on || undefined }) : p);
 /** What they're waiting on now, or nothing. */
 export const animeAims = (p: Project, goal: AnimePlan['goal']): Project => (p.anime && p.anime.goal !== goal ? edit(p, { goal }) : p);
 
@@ -391,8 +395,11 @@ export type AnimeStep = 'setup' | 'writing' | 'board' | 'drawing' | 'drawn' | 'm
 export function animeStep(a: AnimePlan): AnimeStep {
   if (a.writing) return 'writing';
   if (!animeWritten(a)) return 'setup';
-  if (a.hero.making || a.shots.some((s) => s.making === 'art' || s.making === 'words')) return 'drawing';
-  if (a.shots.some((s) => s.making === 'clip')) return 'moving';
+  const drawing = a.hero.making || a.shots.some((s) => s.making === 'art' || s.making === 'words');
+  const moving = a.shots.some((s) => s.making === 'clip');
+  // On the way to moving, some are still being drawn while others move already.
+  if (moving || (drawing && a.goal === 'clip')) return 'moving';
+  if (drawing) return 'drawing';
   if (a.shots.every(shotDone)) return 'ready';
   return a.shots.every((s) => s.art) ? 'drawn' : 'board';
 }
@@ -401,6 +408,21 @@ export function animeStep(a: AnimePlan): AnimeStep {
 export const animeBusy = (a: AnimePlan): boolean => ['writing', 'drawing', 'moving'].includes(animeStep(a));
 
 const count = (a: AnimePlan, has: (s: AnimeShot) => boolean) => a.shots.filter(has).length;
+
+/**
+ * How far along it is: what's happening, how many are there, and how full the bar is. Every shot is drawn and then
+ * moves, so the bar runs through both and never goes back.
+ */
+export function animeProgress(a: AnimePlan): { label: string; done: number; of: number; share: number } {
+  const talk = animeTalk(a.style);
+  const of = a.shots.length;
+  const drawn = count(a, (s) => !!s.art);
+  const moved = count(a, shotDone);
+  const moves = a.goal === 'clip' || a.shots.some((s) => s.making === 'clip');
+  const share = Math.max(0.03, (drawn + (moves ? moved : 0)) / Math.max(1, moves ? of * 2 : of));
+  if (a.hero.making || !a.hero.art) return { label: `${talk.making} the hero`, done: drawn, of, share };
+  return drawn < of || !moves ? { label: `${talk.making} it`, done: drawn, of, share } : { label: 'Making it move', done: moved, of, share };
+}
 
 /** How much of it's done, for a line on the home screen. */
 export function animeLine(p: Project): string {
@@ -418,9 +440,9 @@ export function animeLine(p: Project): string {
     case 'drawing':
       return `${talk.making} it, ${drawn} of ${n}`;
     case 'drawn':
-      return `${talk.made.replace(/^./, (c) => c.toUpperCase())}. Bring it to life`;
+      return `${talk.made.replace(/^./, (c) => c.toUpperCase())}. Make it move`;
     case 'moving':
-      return `Bringing it to life, ${count(a, shotDone)} of ${n}`;
+      return drawn < n ? `${talk.making} it, ${drawn} of ${n}` : `Making it move, ${count(a, shotDone)} of ${n}`;
     default:
       return p.job?.stage === 'export' ? `Saving it, ${Math.round(p.job.progress * 100)}%` : p.exportState.done ? 'Ready to post' : 'Ready to watch';
   }
@@ -441,9 +463,9 @@ export function animeSays(p: Project): string {
     case 'drawing':
       return `I'm ${talk.making.toLowerCase()} it. Go chill, I'll ding you.`;
     case 'drawn':
-      return stuck ? "One of them didn't come out right. Come look." : `It's ${talk.made}. Play it with the song, then I bring it to life.`;
+      return stuck ? "One of them didn't come out right. Come look." : `It's ${talk.made}. Play it with the song, then I make it move.`;
     case 'moving':
-      return "It's coming to life. Go chill, I'll ding you.";
+      return "Your shots are coming to life. Go chill, I'll ding you.";
     default:
       return p.exportState.done ? `Your ${talk.short} is saved. Post it, or we make another one.` : `Your ${talk.short} is ready. Come watch it.`;
   }

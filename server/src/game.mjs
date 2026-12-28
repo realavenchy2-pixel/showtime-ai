@@ -5,12 +5,29 @@
 // in those terms, the pictures are framed the way a game frames them, and the app puts the screen on top
 // (src/engine/game.ts, src/media/gameHud.ts). The game, its city and its screen are always our own.
 
+const NO_SCREEN = 'Only the world itself, no menus, maps, health bars, icons or any other interface.';
+/**
+ * Every picture is asked for as a screenshot. "Video game" by itself gets the art on the box, a painting, and a
+ * face asked for as a photo comes back drawn, so it's what an engine puts on the screen, down to the skin.
+ */
+const PERSON = 'Photorealistic real-time rendering: scanned skin with visible pores, stubble and sweat, separate strands of hair, wet reflective eyes, cloth with a visible weave, ray-traced light. Natural color, clean and crisp.';
+/** What each picture is, first thing in its prompt. */
+export const SCREENSHOT = {
+  played: "A real screenshot of gameplay from an original open-world city video game on the newest console, captured in the game's own engine",
+  scene: "A real screenshot from an original open-world city video game on the newest console, captured in the game's own engine during a story scene",
+  hero: "A real screenshot from the character viewer of an original open-world city video game on the newest console, captured in the game's own engine",
+};
 /** How somebody in it looks, on their own. */
-export const GAME_CHARACTER = 'An original open-world city video game on the newest console: realistic real-time 3D rendering, a detailed character with real skin, hair and cloth.';
-/** What all of it looks like, whatever city it's in. The last line keeps the painters from drawing a screen: ours goes on after. */
+export const GAME_CHARACTER = `${PERSON} Soft, even light, sharp from head to shoes.`;
+/** What it looks like while it's played, whatever city it's in. The last line keeps the painters from drawing a screen: ours goes on after. */
 export const GAME_LOOK =
-  'An original open-world city video game on the newest console: realistic real-time 3D rendering, detailed characters with real skin, hair and cloth, glossy cars, wet asphalt and reflections, warm haze and long shadows, traffic and people living their own lives in the back. ' +
-  'Only the world itself, no menus, maps, health bars, icons or any other interface.';
+  'Photorealistic real-time rendering, everything in it a fully modeled 3D object: realistic people with real skin, hair and cloth, cars with real paint, glass and chrome, streets thick with detail, traffic and people living their own lives in the back. ' +
+  'Light the way an engine does it: one real sun or real street lamps, crisp shadows, ray-traced reflections, bounced light in the shade, haze that builds with distance. Natural color, clean and crisp. ' +
+  `Not a painting, a drawing, concept art or a poster: no outlines, no brush strokes, no film grain, no vignette. ${NO_SCREEN}`;
+/** What a cutscene looks like, where the face is. */
+export const CUTSCENE_LOOK = `${PERSON} ${NO_SCREEN}`;
+/** While it's played nothing's out of focus: a game's camera isn't a film camera. */
+const PLAYED = 'A slightly wide game camera with everything in focus, from the hero to the far end of the street.';
 
 /** The cities the app offers by name (`GAME_CITIES` in src/engine/game.ts). Invented, all of them. */
 const CITIES = {
@@ -27,22 +44,22 @@ export const cityOf = (id) => (Object.hasOwn(CITIES, String(id)) ? CITIES[id] : 
 const PLAYS = {
   foot: {
     means: 'you walk, run, climb, cut through a crowd',
-    frame: 'Third-person gameplay camera, right behind the hero and a little above one shoulder: their back from the knees up, low in the middle of the picture, and past them the whole street they are heading into.',
-    move: 'The camera stays right behind them at the same distance as they go, with a small sway.',
+    frame: 'Third-person gameplay camera, three steps behind the hero and just above their head: all of them from the back, head to shoes, a little left of the middle and about half the picture tall, and past them the whole street they are heading into.',
+    move: 'The camera follows right behind them at the same distance as they go, with a small sway.',
   },
   drive: {
     means: 'you have the wheel of anything: a low rider, a coupe, a bike, a boat',
-    frame: 'Driving gameplay camera, low and close behind the ride: all of its back end low in the middle of the picture, and past it the road and the city coming at us.',
-    move: 'The camera stays low behind the ride at the same distance and falls back a little when it speeds up. Wheels spin, lights streak past.',
+    frame: 'Driving gameplay camera, a car length behind the ride and a little above its roof, looking ahead over it: the whole back of it, roof to tires, in the lower middle of the picture, and past it the road, the traffic and the city coming at us.',
+    move: 'The camera follows behind and a little above the ride at the same distance and falls back a little when it speeds up. Wheels spin, the road rushes under it, everything beside it flies past.',
   },
   chase: {
     means: "they're after you, in a ride or running, and we see them",
-    frame: "Chase gameplay camera, low behind the hero and tilted by the speed. The ones after them are in the picture, coming in from the side and up ahead, flashing lights on every wall, smoke off the tires.",
+    frame: "Chase gameplay camera, right behind the hero or their ride and a little above, leaning into the turn. The ones after them are in the picture, cutting in from the side and up ahead with their lights flashing, smoke coming off the tires.",
     move: 'Fast. The camera fights to keep up, swings out on the turn and shakes. Cars slide and sparks fly, and nobody gets hurt.',
   },
   stunt: {
     means: 'the one move everybody remembers: the jump, the drift under the truck, the leap between roofs, the parachute',
-    frame: 'The top of a stunt, from the side and a little below: the hero or their ride in the air, big, halfway down the picture, with open sky over it and the landing ahead of it.',
+    frame: 'The top of a stunt, from the side and a little below: the hero or their ride in the air, big, halfway down the picture, with open sky over it, the drop under it and the landing ahead of it.',
     move: 'Slow motion at the top, everything floating, then full speed into the landing.',
   },
   sky: {
@@ -52,7 +69,7 @@ const PLAYS = {
   },
   scene: {
     means: 'a cutscene: the game takes over for a moment and we see the face',
-    frame: 'A cutscene, shot like a film: close enough to read the face, the city soft behind it.',
+    frame: 'Close enough to read the face, which sits in the upper half of the picture, through a longer lens, the city a little soft behind it.',
     move: 'One slow, smooth camera move, like a film.',
   },
 };
@@ -60,7 +77,7 @@ export const MODE_IDS = Object.keys(PLAYS);
 const MOST_HEAT = 5;
 
 /** The camera for what's being played. Nothing when the app didn't say. */
-export const playFrame = (mode) => (Object.hasOwn(PLAYS, String(mode)) ? PLAYS[mode].frame : '');
+export const playFrame = (mode) => (Object.hasOwn(PLAYS, String(mode)) ? [PLAYS[mode].frame, isPlayed(mode) ? PLAYED : ''].filter(Boolean).join(' ') : '');
 export const playMove = (mode) => (Object.hasOwn(PLAYS, String(mode)) ? PLAYS[mode].move : '');
 /** The app's screen is up over this one, so the corners it sits in stay simple. */
 export const isPlayed = (mode) => Object.hasOwn(PLAYS, String(mode)) && mode !== 'scene';
@@ -105,6 +122,9 @@ How you work:
 - Follow the words. Show what the line means as something you'd play, not a picture of each noun. A come-up is from the bus stop to the penthouse. A flex is the car, the block coming outside to see it. A loss is the walk home in the rain. A threat is a stare across the light before the race. A love line is who's in the passenger seat. Lyrics about real guns, drugs, crime or sex become the race, the stunt, the rooftop jump, money raining down, the view from the top: never a weapon, a deal, a robbery or somebody getting hurt. It's a city, so no magic and no monsters. Never shame the lyric.
 - Each shot is one frame brought to life for a few seconds, so it's one clear action that can happen in that time. Change the mode, the size or the direction every shot: never two alike in a row, and at least three different modes in the mission.
 - Make the city move: people jumping back, phones coming out, a train overhead, weather turning.
+- Make it fun. Somewhere in it there's one thing people rewind for: the train that clears the trunk by an inch, the whole block losing it, cash that won't stop falling.
+- Show the city off. It's a bright day, or low sun with long shadows, unless the song is dark or lives at night: then it's night with everything lit, neon and headlights and windows. One time of day from the first shot to the last, or let the sun go down once as the mission goes on.
+- When the artist says what they drive, that's the ride in every shot that has one, and you describe it the same way in world. If they name a real make or model, it's one that only looks like its kind, with no badge and no brand.
 ${rules}
 
 What you write:

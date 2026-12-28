@@ -72,13 +72,15 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
             ) : (
               <View style={styles.words}>
                 {play ? <PlayLine play={play} /> : null}
-                <T v="body">{shot.beat}</T>
+                {shot.line ? <T v="label">{`“${shot.line}”`}</T> : null}
+                <T v="body" c={shot.line ? 'smoke' : 'chalk'}>
+                  {shot.beat}
+                </T>
                 {play?.task ? (
                   <T v="callout" c="accentText">
                     {play.task}
                   </T>
                 ) : null}
-                {shot.line ? <T v="caption" c="smoke">{`“${shot.line}”`}</T> : null}
               </View>
             )}
             {(hero ? a.hero.error : shot.error) ? (
@@ -111,7 +113,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
               <>
                 <Button label={`${talk.make} again`} icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'art'))} />
                 {shot.clip || shot.held || (shot.art && shot.error) ? (
-                  <Button label={shot.clip ? `Same ${talk.picture}, move it another way` : 'Bring it to life'} icon={RefreshCcw} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'clip'))} />
+                  <Button label={shot.clip ? `Same ${talk.picture}, move it another way` : 'Make it move'} icon={RefreshCcw} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'clip'))} />
                 ) : null}
                 {shot.art && !shot.clip && !shot.held && shot.error ? <Button label="Leave it still" variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => holdShot(p, shot.id)))} /> : null}
                 {shot.before ? <Button label="Go back to the one before" icon={Undo} variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => swapShot(p, shot.id)))} /> : null}

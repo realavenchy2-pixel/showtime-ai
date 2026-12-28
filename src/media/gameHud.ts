@@ -394,10 +394,10 @@ export function drawHud(g: G, game: GameScreen, map: GameMap, t: number, w: numb
   const right = w - at.x;
   const m = momentAt(game, t);
   g.clearRect(0, 0, w, Math.ceil(deep));
-  // A little shade behind it, so it reads over a bright sky.
+  // Just enough shade to read it over a bright sky. The words have their own edge, and more than this turns day into evening.
   const shade = g.createLinearGradient(0, 0, 0, deep);
-  shade.addColorStop(0, dark(0.5));
-  shade.addColorStop(0.6, dark(0.24));
+  shade.addColorStop(0, dark(0.24));
+  shade.addColorStop(0.6, dark(0.14));
   shade.addColorStop(1, dark(0));
   g.fillStyle = shade;
   g.fillRect(0, 0, w, deep);
@@ -465,7 +465,8 @@ export function drawDone(g: G, game: GameScreen, t: number, w: number, h: number
   const u = easeOut(since / 0.24);
   const wide = w * 0.86;
   const mid = w / 2;
-  const y = h * (tall ? 0.37 : 0.4);
+  // Under their face, which is the picture to screenshot, and over the lyrics.
+  const y = h * (tall ? 0.54 : 0.46);
 
   // Dark behind the words, and all over once it's signed.
   const band = g.createLinearGradient(0, y - s * 0.34, 0, y + s * 0.4);

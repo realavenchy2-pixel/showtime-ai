@@ -32,6 +32,8 @@ import { DirectorSays } from './DirectorSays';
 
 /** Somewhere to start, for a quick post: a tap fills the box and they can change it. */
 const IDEAS = ['Rooftop chase in a storm', 'Me against a giant', 'From nothing to the throne', 'Racing the sun home'];
+/** Kinds of ride, never a make: what they'd call it on the block. */
+const RIDES = ['Old school box on big rims', 'Candy red drop top', 'Blacked out truck', 'Low exotic, loud', 'Street bike'];
 const MISSIONS = ['Low rider cruise, then a chase under the train tracks', 'From the bus stop to the penthouse', 'Street race at midnight, the whole block watching', 'One last run, then the yacht'];
 
 /**
@@ -141,6 +143,22 @@ export function AnimeSetup({ project }: { project: Project }) {
         </View>
       ) : null}
 
+      {game ? (
+        <View style={styles.block}>
+          <SectionTitle detail="It's the same one in every shot. Leave it blank and I pick one that fits the song.">Your ride</SectionTitle>
+          <TextInput
+            value={a.ride ?? ''}
+            onChangeText={(ride) => set({ ride })}
+            placeholder="What are you driving? Say the color too"
+            placeholderTextColor={color.ash}
+            style={styles.input}
+            maxLength={160}
+            accessibilityLabel="What you drive in the game"
+          />
+          <Ideas from={RIDES} onPick={(ride) => set({ ride })} />
+        </View>
+      ) : null}
+
       <View style={styles.block}>
         <SectionTitle>Who&apos;s the hero</SectionTitle>
         <Chips<'made' | 'me'>
@@ -209,20 +227,7 @@ export function AnimeSetup({ project }: { project: Project }) {
           maxLength={600}
           accessibilityLabel="What happens in it"
         />
-        <View style={styles.ideas}>
-          {(game ? MISSIONS : IDEAS).map((idea) => (
-            <Press
-              key={idea}
-              onPress={() => {
-                haptic.select();
-                set({ idea });
-              }}
-              style={styles.idea}
-              accessibilityLabel={`Use this idea: ${idea}`}>
-              <T v="caption">{idea}</T>
-            </Press>
-          ))}
-        </View>
+        <Ideas from={game ? MISSIONS : IDEAS} onPick={(idea) => set({ idea })} />
       </View>
 
       <View style={styles.block}>
@@ -277,6 +282,26 @@ export function AnimeSetup({ project }: { project: Project }) {
 
       {first === 'game' ? styleRow : null}
     </Screen>
+  );
+}
+
+/** Something to start from under a box: a tap fills it in. */
+function Ideas({ from, onPick }: { from: string[]; onPick: (idea: string) => void }) {
+  return (
+    <View style={styles.ideas}>
+      {from.map((idea) => (
+        <Press
+          key={idea}
+          onPress={() => {
+            haptic.select();
+            onPick(idea);
+          }}
+          style={styles.idea}
+          accessibilityLabel={`Use this: ${idea}`}>
+          <T v="caption">{idea}</T>
+        </Press>
+      ))}
+    </View>
   );
 }
 

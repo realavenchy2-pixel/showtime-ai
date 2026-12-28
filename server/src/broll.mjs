@@ -148,10 +148,10 @@ export function createBroll(cfg) {
     },
 
     /**
-     * One anime shot: `stillUrl` is its first frame, on fal's storage. Asked about like any cutaway (`status`).
-     * If the first engine won't take it, the backup gets it right away; `backup` starts there, for a shot
-     * the first one couldn't finish.
-     * @param {{ stillUrl: string, prompt: string, seconds: number, aspect: string, backup?: boolean }} job
+     * One anime or game shot: `stillUrl` is its first frame, on fal's storage. Asked about like any cutaway
+     * (`status`). `first` is the engine that suits it. If that one won't take it, the other gets it right away;
+     * `backup` starts there, for a shot the first one couldn't finish.
+     * @param {{ stillUrl: string, prompt: string, seconds: number, aspect: string, first?: 'kling' | 'muse', backup?: boolean }} job
      */
     async animate(job) {
       if (!cfg.falKey) throw new ProviderError('Anime is not set up on this server.', 501, 'NO_ANIME');
@@ -160,7 +160,7 @@ export function createBroll(cfg) {
         kling: () => fal('POST', FAL_QUEUE + (cfg.falAnimeModel || 'fal-ai/kling-video/v4/image-to-video'), { start_image_url: job.stillUrl, prompt: job.prompt, duration: clamp(seconds, 3, 10), resolution: '720p' }),
         muse: () => fal('POST', FAL_QUEUE + (cfg.falAnimeBackupModel || 'meta/muse-video-2/image-to-video'), { image_url: job.stillUrl, prompt: job.prompt, duration: clamp(seconds, 4, 10), resolution: '720p', aspect_ratio: job.aspect === '16:9' ? '16:9' : '9:16' }),
       };
-      const order = job.backup ? ['muse', 'kling'] : ['kling', 'muse'];
+      const order = (job.first === 'muse') !== !!job.backup ? ['muse', 'kling'] : ['kling', 'muse'];
       let last;
       for (const model of order) {
         try {

@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { createProject, exportVideo, settle, videoRange } from '../actions';
 import { runAgent } from '../agent';
 import {
+  animeAims,
   animeBusy,
   animeCues,
   animeLine,
   animeMedia,
   animeNeeds,
   animePart,
+  animeProgress,
   animeSays,
   animeSlots,
   animeStarted,
@@ -26,6 +28,7 @@ import {
   redoShotOf,
   relineAnime,
   rethinkAnime,
+  seePicturesFirst,
   setAnimeBoard,
   setAnimeLyrics,
   setAnimeSetup,
@@ -247,6 +250,35 @@ describe('drawing it and bringing it to life', () => {
       expect(animeSays(p).length).toBeGreaterThan(10);
       expect(`${animeLine(p)} ${animeSays(p)}`).not.toMatch(/undefined|NaN/);
     }
+  });
+
+  it('has a bar that runs through the drawing and the moving, and never goes back', () => {
+    const [b, d] = [boarded(), drawn()];
+    const ids = d.anime!.shots.map((s) => s.id);
+    const on = (p: Project) => animeAims(p, 'clip');
+    // The first ones move while the last ones are still being drawn.
+    const half = b.anime!.shots.slice(0, 3).reduce((p, s, i) => shotDrawn(p, s.id, { mediaId: `a${i}` }), heroDrawn(b, { mediaId: 'h' }));
+    const first = shotMoved(half, half.anime!.shots[0].id, { mediaId: 'c0' });
+    const some = shotMoved(shotMaking(d, ids[1], 'clip'), ids[0], { mediaId: 'c' });
+    const bars = [heroMaking(b), half, first, d, some, alive()].map((p) => animeProgress(on(p).anime!));
+    expect(bars.map((x) => x.share)).toEqual(bars.map((x) => x.share).toSorted((x, y) => x - y));
+    expect(bars[0].share).toBeGreaterThan(0);
+    expect(bars.at(-1)!.share).toBe(1);
+    expect(bars.map((x) => x.label)).toEqual(['Drawing the hero', 'Drawing it', 'Drawing it', 'Making it move', 'Making it move', 'Making it move']);
+    expect(bars[4]).toMatchObject({ done: 1, of: ids.length });
+    // All of that is one step to them.
+    for (const p of [heroMaking(b), shotMaking(half, half.anime!.shots[4].id, 'art')]) expect(animeStep(on(p).anime!)).toBe('moving');
+    expect(animeLine(on(shotMaking(half, half.anime!.shots[4].id, 'art')))).toBe(`Drawing it, 3 of ${ids.length}`);
+    // Only the pictures were asked for: the bar's full when they're in.
+    expect(animeProgress(animeAims(d, 'art').anime!)).toMatchObject({ label: 'Drawing it', done: ids.length, share: 1 });
+  });
+
+  it('remembers they wanted the pictures first', () => {
+    const p = seePicturesFirst(boarded(), true);
+    expect(p.anime!.picturesFirst).toBe(true);
+    expect(seePicturesFirst(p, true)).toBe(p);
+    expect(seePicturesFirst(p, false).anime!.picturesFirst).toBeUndefined();
+    expect(seePicturesFirst({ ...boarded(), anime: undefined }, true).anime).toBeUndefined();
   });
 
   it('is talked about as a game when that is the look, and never as a drawing', () => {
