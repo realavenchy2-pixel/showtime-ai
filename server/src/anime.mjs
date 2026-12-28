@@ -14,6 +14,7 @@
 
 import { ProviderError } from './beeble.mjs';
 import { callJson, DEFAULT_SMART_MODEL, imageBlocks } from './claude.mjs';
+import { cityOf, GAME_CHARACTER, GAME_LOOK, gameSystem, isPlayed, playFrame, PLAY_FIELDS, playMove, playOf } from './game.mjs';
 
 /** What a drawing costs us, about, and a second of motion on each engine. */
 export const DRAW_USD = 0.14;
@@ -25,7 +26,7 @@ const STYLES = {
   cel: 'Hand-painted cel animation look from a late-1980s to 1990s action film: confident ink lines that swell and taper, hard two-tone shadows, painted gouache backgrounds, airbrushed glows, warm film grain, a tight palette with one hot accent color.',
   gloss: 'Modern big-budget anime film look: razor-clean line art, rich gradient shading, volumetric light, glowing particles and energy, deep painted backgrounds full of detail, dramatic lens light.',
   ink: 'Ink anime look: black and white, heavy brush strokes, screen tone, speed lines and splattered ink, bold empty white space, and a single red accent. No other color. Skin is shown in true shades of gray: dark skin is drawn dark, with screen tone and light on it, never left white.',
-  game: 'Cutscene from an original open-world city video game: realistic real-time 3D rendering, detailed characters with real skin, hair and cloth, glossy cars, wet asphalt, warm haze and long shadows, in a big invented city that fits the song: lakefront towers and elevated trains, or boulevards and beaches, at golden hour or at neon night, an over-the-shoulder game camera. Shot like gameplay and cutscenes, but no menus, maps, health bars, icons or any other interface.',
+  game: GAME_LOOK,
   neon: 'Night-city anime look: rain, wet streets and reflections, magenta and cyan rim light on sharp silhouettes, glowing signs too blurred to read, haze between tall buildings.',
 };
 export const STYLE_IDS = Object.keys(STYLES);
@@ -38,24 +39,29 @@ const ORIGINAL =
   "Original character and original world. Nothing from any existing anime, manga, game, film, mascot or brand, not in any known studio's or artist's own style, and no famous person. " +
   'No words, letters, numbers, logos, watermarks, speech bubbles or panel borders anywhere. Everyone is a grown adult and fully dressed, nothing sexual. No blood, no gore, no real guns, no drugs, no gang signs, no hate symbols.';
 
-const boardSystem = (game) => `${game ? "You are the cinematics director of an original open-world city video game. You storyboard short trailers for songs" : 'You are an anime action director. You storyboard short original anime for songs'}: 15 to 30 seconds an artist posts to TikTok and Reels. People should stop scrolling in the first half second, watch it to the end and watch it again.
+/** What holds for every storyboard, drawn or built like a game. */
+const RULES = `- It's all original. Never name, describe or hint at an existing character, show, game, film, studio, artist or brand. If the artist asks for one, keep the feeling they're after, design something new, and say so in one friendly line in note.
+- Everyone is a grown adult and fully dressed. Nothing sexual, no blood or gore, no real guns or drugs, no hate, no real people except the artist from their own photo.
+- No words, signs or letters in any picture. The app puts the lyrics on.`;
+
+const BOARD_SYSTEM = `You are an anime action director. You storyboard short original anime for songs: 15 to 30 seconds an artist posts to TikTok and Reels. People should stop scrolling in the first half second, watch it to the end and watch it again.
 
 How you work:
 - One hero, one world, one small story told in order: what they want, what's in the way, the turn, the hit. The first shot starts in the middle of something. The last shot is the picture people screenshot.
 - You get the shots already cut to the beat: how long each one is, the words sung over it, and how hard the song hits there (energy, 0 to 1). The biggest moments go on the highest energy. Quiet ones breathe: a stare, wind, a hand closing.
-- Follow the words. Show what the line means as action, not a picture of each noun. A flex, a loss, a come-up, a threat, a love line: find the move that feels like it. ${game ? "Lyrics about real guns, drugs, crime or sex become the race, the stunt, the rooftop jump, money raining down, the view from the top: never a weapon, a deal or somebody getting hurt. It's a city, so no magic and no monsters." : 'Lyrics about real guns, drugs, crime or sex become fantasy: blades of light, storms, spirit beasts, giant machines, a race across rooftops, a throne in the sky.'} Never shame the lyric.
-- Each shot is one ${game ? 'frame' : 'drawing'} brought to life for a few seconds, so it's one clear action that can happen in that time. Change the size, the angle and the direction every shot: never two alike in a row. ${game ? 'Use what games do best: over the shoulder, low behind the car, the drone over the city, speed, crowds and weather, the slow-motion beat right before the landing.' : 'Use what anime does best: extreme foreshortening, speed, scale, a silhouette against the light, the held beat right before the hit.'}
-- It's all original. Never name, describe or hint at an existing character, show, game, film, studio, artist or brand. If the artist asks for one, keep the feeling they're after, design something new, and say so in one friendly line in note.
-- Everyone is a grown adult and fully dressed. Nothing sexual, no blood or gore, no real guns or drugs, no hate, no real people except the artist from their own photo.
-- No words, signs or letters in any drawing. The app puts the lyrics on.
+- Follow the words. Show what the line means as action, not a picture of each noun. A flex, a loss, a come-up, a threat, a love line: find the move that feels like it. Lyrics about real guns, drugs, crime or sex become fantasy: blades of light, storms, spirit beasts, giant machines, a race across rooftops, a throne in the sky. Never shame the lyric.
+- Each shot is one drawing brought to life for a few seconds, so it's one clear action that can happen in that time. Change the size, the angle and the direction every shot: never two alike in a row. Use what anime does best: extreme foreshortening, speed, scale, a silhouette against the light, the held beat right before the hit.
+${RULES}
 
 What you write:
 - hero: how the hero looks, for a character designer: hair, face, skin tone, build, outfit, colors, and one thing you'd know them by from far away. Two or three sentences.
 - world: where it happens, the time of day, the light and the palette, and what's strange about it. Two sentences.
-- frame: what's ${game ? 'on screen' : 'drawn'} the instant the shot starts. Where "the hero" is in the picture and how big, the pose caught mid-motion, what's around them, where the light comes from. One or two sentences. Don't describe their looks or outfit again.
+- frame: what's drawn the instant the shot starts. Where "the hero" is in the picture and how big, the pose caught mid-motion, what's around them, where the light comes from. One or two sentences. Don't describe their looks or outfit again.
 - motion: what happens from there in those seconds, in order: the move, the effect, what the hair and cloth do. One or two sentences.
 - camera: the size of the shot, the angle and the one camera move. A short phrase.
 - beat: the same shot in one short plain line for the artist to read, like you're telling a friend.`;
+
+const boardSystem = (game) => (game ? gameSystem(RULES) : BOARD_SYSTEM);
 
 const SHOT = {
   type: 'object',
@@ -64,7 +70,11 @@ const SHOT = {
   properties: { beat: { type: 'string' }, frame: { type: 'string' }, motion: { type: 'string' }, camera: { type: 'string' } },
 };
 
-const BOARD_SCHEMA = {
+/** In a game it says what's being played first, then how it looks. */
+const GAME_SHOT = { ...SHOT, required: [...Object.keys(PLAY_FIELDS), ...SHOT.required], properties: { ...PLAY_FIELDS, ...SHOT.properties } };
+const shotShape = (game) => (game ? GAME_SHOT : SHOT);
+
+const boardShape = (game) => ({
   type: 'object',
   additionalProperties: false,
   required: ['title', 'hero', 'world', 'shots', 'note', 'photoProblem'],
@@ -72,19 +82,29 @@ const BOARD_SCHEMA = {
     title: { type: 'string', description: 'What this one is called, 2 to 4 words.' },
     hero: { type: 'string' },
     world: { type: 'string' },
-    shots: { type: 'array', items: SHOT, description: 'One for every shot you were given, in the same order.' },
+    shots: { type: 'array', items: shotShape(game), description: 'One for every shot you were given, in the same order.' },
     note: { type: 'string', description: 'What you say to the artist about it: the idea in one or two short spoken sentences.' },
     photoProblem: { type: 'string', description: "Empty, unless there's a photo that can't be used: it doesn't clearly show one grown-up's face, or whoever is in it looks younger than 18. Then one friendly sentence saying what photo to use instead, and the hero is one you made up." },
   },
+});
+
+const againShape = (game) => {
+  const shape = shotShape(game);
+  return { ...shape, required: [...shape.required, 'note'], properties: { ...shape.properties, note: { type: 'string', description: 'One short spoken line back to the artist about the change.' } } };
 };
 
-const SHOT_SCHEMA = { ...SHOT, required: [...SHOT.required, 'note'], properties: { ...SHOT.properties, note: { type: 'string', description: 'One short spoken line back to the artist about the change.' } } };
-
 const text = (value, most) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, most);
+/** The director's camera, as a sentence of its own. */
+const cameraText = (value) => text(value, 160).replace(/([^.!?])$/, '$1.');
 /** Something the artist typed, kept from closing the tag it sits in. */
 const said = (value, most) => text(value, most).replace(/</g, '\u2039');
 
 const cleanShot = (s) => ({ beat: text(s?.beat, 160), frame: text(s?.frame, 600), motion: text(s?.motion, 500), camera: text(s?.camera, 160) });
+/** The same, with what's being played in it when it's a game. */
+const cleanOne = (s, game) => {
+  const play = game ? playOf(s) : undefined;
+  return { ...cleanShot(s), ...(play ? { play } : {}) };
+};
 const whole = (s) => !!(s.beat && s.frame && s.motion);
 
 function songText(song = {}) {
@@ -104,22 +124,23 @@ export async function animeBoard(cfg, input) {
   const slots = (Array.isArray(input.shots) ? input.shots : []).slice(0, MOST_SHOTS);
   if (!slots.length) throw new ProviderError('Pick a part of the song first.', 400, 'NO_SHOTS');
   const style = STYLES[input.style] ? input.style : 'gloss';
+  const game = isGame(style);
   const photo = input.photo ? imageBlocks([input.photo], 1) : [];
   const model = cfg.smartModel || DEFAULT_SMART_MODEL;
   const cut = slots
     .map((s, i) => `Shot ${i + 1}: ${Math.max(0.5, Math.min(12, Number(s.seconds) || 3)).toFixed(1)} seconds, energy ${Math.max(0, Math.min(1, Number(s.energy) || 0)).toFixed(2)}. Words: ${s.line ? `"${said(s.line, 300)}"` : 'none here, go by the energy'}`)
     .join('\n');
-  const look = isGame(style)
-    ? `The game looks like this: ${STYLES[style]}\nThe hero is the character you play. Tell it like missions: the drive, the chase, the jump, the crew, the penthouse. Cars, bikes, boats, crowds, weather. Nothing from a game that exists: not its places, characters, story or name.`
+  const look = game
+    ? `The game looks like this: ${STYLES[style]}\nThe city: ${cityOf(input.city)}.\nNothing from a game that exists: not its cities, streets, characters, story, name or the way its screen looks.`
     : `Drawn like this: ${STYLES[style]}`;
 
   if (input.change) {
     const n = Math.max(1, Math.min(slots.length, Math.round(Number(input.change.n)) || 1));
-    const board = { hero: said(input.hero, 700), world: said(input.world, 500), shots: (Array.isArray(input.board) ? input.board : []).slice(0, MOST_SHOTS).map(cleanShot) };
+    const board = { hero: said(input.hero, 700), world: said(input.world, 500), shots: (Array.isArray(input.board) ? input.board : []).slice(0, MOST_SHOTS).map((s) => ({ ...(game ? playOf(s) : {}), ...cleanShot(s) })) };
     const ask = said(input.change.said, 400);
     const content = [{ type: 'text', text: `${songText(input.song)}\n${look}\n\nThe cut:\n${cut}\n\nThe storyboard so far:\n<board>\n${JSON.stringify(board).replace(/</g, '\\u003c')}\n</board>\n\nWrite shot ${n} again. ${ask ? `The artist says: "${ask}"` : 'They want a different idea for it, nothing like the one there.'} It still has to follow the shot before it and lead into the next one. Only that shot.` }];
-    const { out, usage } = await callJson(cfg, { model, content, schema: SHOT_SCHEMA, maxTokens: 3000, effort: 'medium', system: boardSystem(isGame(style)) });
-    const shot = cleanShot(out);
+    const { out, usage } = await callJson(cfg, { model, content, schema: againShape(game), maxTokens: 3000, effort: 'medium', system: boardSystem(game) });
+    const shot = cleanOne(out, game);
     if (!whole(shot)) throw new ProviderError("That one didn't come out. Say it another way.", 502, 'NO_ANSWER');
     return { shot, note: text(out.note, 240), model, usage };
   }
@@ -133,8 +154,8 @@ export async function animeBoard(cfg, input) {
     ...photo,
     { type: 'text', text: `${songText(input.song)}\n${look}\n\n${hero}\n${asked ? `What the artist sees when they hear it: "${asked}"\n` : ''}\nThe cut, ${slots.length} shots:\n${cut}\n\nWrite the storyboard, all ${slots.length} shots.` },
   ];
-  const { out, usage } = await callJson(cfg, { model, content, schema: BOARD_SCHEMA, maxTokens: 9000, effort: 'medium', system: boardSystem(isGame(style)) });
-  const shots = (Array.isArray(out?.shots) ? out.shots : []).map(cleanShot);
+  const { out, usage } = await callJson(cfg, { model, content, schema: boardShape(game), maxTokens: 9000, effort: 'medium', system: boardSystem(game) });
+  const shots = (Array.isArray(out?.shots) ? out.shots : []).map((s) => cleanOne(s, game));
   if (!out || shots.length < slots.length || !shots.slice(0, slots.length).every(whole) || !text(out.hero, 10)) throw new ProviderError("The storyboard didn't come out that time. Try it once more.", 502, 'NO_ANSWER');
   const problem = photo.length ? text(out.photoProblem, 240) : '';
   return { title: text(out.title, 48), hero: text(out.hero, 700), world: text(out.world, 500), shots: shots.slice(0, slots.length), note: text(out.note, 400), ...(problem ? { photoProblem: problem } : {}), model, usage };
@@ -144,10 +165,10 @@ const frameOf = (aspect) => (aspect === '16:9' ? 'wide 16:9' : 'tall 9:16');
 
 /** The character drawing every shot is drawn from. `photo`: it's the artist. */
 export function heroPrompt(input, photo) {
-  const style = STYLES[input.style] ?? STYLES.gloss;
   const game = isGame(input.style);
+  const style = game ? GAME_CHARACTER : (STYLES[input.style] ?? STYLES.gloss);
   return [
-    game ? 'Character model sheet for the playable character of an original video game, on one plain light gray background: on the left the full body, standing, head to shoes; on the right the face up close, three-quarter view. The same person in both, the same outfit.' : 'Character design for one anime hero, on one plain light gray background: on the left the full body, standing, head to shoes; on the right the face up close, three-quarter view. The same person in both, the same outfit.',
+    game ? 'Character model sheet for the playable character of an original video game, on one plain light gray background, side by side: the full body from the front, standing, head to shoes; the full body from behind, the same way; and the face up close, three-quarter view. The same person in all three, the same outfit, front and back.' : 'Character design for one anime hero, on one plain light gray background: on the left the full body, standing, head to shoes; on the right the face up close, three-quarter view. The same person in both, the same outfit.',
     photo ? `The person in the photo is the hero. Draw them as ${game ? 'a video game character' : 'an anime character'} anyone who knows them would recognize: the same face shape, hair, facial hair, skin tone, build and glasses. Keep their skin tone exactly as it is. The outfit is new.` : '',
     `The hero: ${text(input.hero, 700)}`,
     `Style: ${style}`,
@@ -158,15 +179,20 @@ export function heroPrompt(input, photo) {
 /** One shot's first frame. The first picture is the hero; a second one is the look of this world so far. */
 export function framePrompt(input, seen) {
   const style = STYLES[input.style] ?? STYLES.gloss;
+  const game = isGame(input.style);
+  const played = game && isPlayed(input.mode);
+  const camera = [game ? playFrame(input.mode) : '', cameraText(input.camera)].filter(Boolean).join(' ');
   return [
-    `One finished frame from ${isGame(input.style) ? 'a cutscene in an original open-world video game' : 'an anime music video'}, ${frameOf(input.aspect)}, filling the whole picture edge to edge.`,
+    `One finished frame ${game ? (played ? 'of gameplay from an original open-world video game' : 'from a cutscene in an original open-world video game') : 'from an anime music video'}, ${frameOf(input.aspect)}, filling the whole picture edge to edge.`,
     'The hero is the character in the first picture: the same face, hair, skin tone, build and outfit, every time. Draw them inside this scene, never as a character sheet.',
-    seen ? `The second picture is another shot from the same video: keep its world, colors and ${isGame(input.style) ? 'light' : 'line work'}, but a new composition.` : '',
+    seen ? `The second picture is another shot from the same video: keep its world, colors and ${game ? 'light' : 'line work'}, but a new composition.` : '',
     `The shot: ${text(input.frame, 600)}`,
-    input.camera ? `Camera: ${text(input.camera, 160)}` : '',
+    camera ? `Camera: ${camera}` : '',
     `The world: ${text(input.world, 500)}`,
     `Style: ${style}`,
     'Caught mid-motion, a strong clear silhouette, real depth between front, middle and back. Keep the bottom fifth calm: the lyrics go there.',
+    // The app's screen sits in the top corners. Say so, and a painter draws one there.
+    played ? 'The top quarter is only sky, roofs, lights or shade, with nobody in it.' : '',
     ORIGINAL,
   ].filter(Boolean).join('\n');
 }
@@ -174,14 +200,15 @@ export function framePrompt(input, seen) {
 /** What happens from that frame on. */
 export function movePrompt(input) {
   if (isGame(input.style)) {
+    const camera = [playMove(input.mode), cameraText(input.camera)].filter(Boolean).join(' ');
     return [
-      `${text(input.motion, 500)}${input.camera ? ` Camera: ${text(input.camera, 160)}.` : ''}`,
-      'Original open-world video game cutscene: real-time 3D, weighty physics, tires, dust, reflections and cloth reacting, a smooth game camera that follows the action. It starts moving right away.',
-      'The same 3D look, face, build and outfit as the first frame. One continuous shot, no cuts, nobody new, no words, letters, menus or interface, no blood.',
+      `${text(input.motion, 500)}${camera ? ` Camera: ${camera}` : ''}`,
+      `Original open-world video game${isPlayed(input.mode) ? ', gameplay' : ' cutscene'}: real-time 3D, weighty physics, tires, dust, reflections and cloth reacting, a smooth game camera that follows the action. It starts moving right away.`,
+      'The same 3D look, face, build, outfit and ride as the first frame. One continuous shot, no cuts, nobody new, no words, letters, menus or interface, no blood.',
     ].join(' ');
   }
   return [
-    `${text(input.motion, 500)}${input.camera ? ` Camera: ${text(input.camera, 160)}.` : ''}`,
+    `${text(input.motion, 500)}${input.camera ? ` Camera: ${cameraText(input.camera)}` : ''}`,
     'Hand-drawn anime action: snappy key poses, a held beat before the hit, then fast; speed lines, smears, hair and cloth following through. It starts moving right away.',
     "The drawing never changes: the same line work, flat colors, shading, face and outfit as the first frame. It stays 2D. One continuous shot, no cuts, nobody new, no words or letters, no blood.",
   ].join(' ');

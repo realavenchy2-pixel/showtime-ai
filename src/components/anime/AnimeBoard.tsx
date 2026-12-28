@@ -4,9 +4,10 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { videoRange } from '@/engine/actions';
 import { animeTalk, rethinkAnime } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
+import { playsOf } from '@/engine/game';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import type { AnimeShot, Project } from '@/engine/types';
+import type { AnimeShot, GamePlay, Project } from '@/engine/types';
 import { drawAnime, rewriteAnimeShot, toSignIn } from '@/lib/animeRun';
 import { haptic } from '@/lib/haptics';
 import { useExportPrice, useNeedsAccount } from '@/live/account';
@@ -19,6 +20,7 @@ import { Header, Screen, SectionTitle } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
 import { DirectorSays } from './DirectorSays';
+import { PlayLine } from './PlayLine';
 
 /** The storyboard, before anything's drawn or paid for: every shot in a line, and any of them can be another idea. */
 export function AnimeBoard({ project }: { project: Project }) {
@@ -30,6 +32,8 @@ export function AnimeBoard({ project }: { project: Project }) {
   const due = price.price?.video;
   const changing = a.shots.some((s) => s.making === 'words');
   const talk = animeTalk(a.style);
+  const game = a.style === 'game';
+  const plays = game ? playsOf(project) : [];
   const label = needsAccount ? `Sign in to ${talk.make.toLowerCase()}` : due ? `${talk.make}, ${usd(due)}` : talk.make;
 
   return (
@@ -74,9 +78,9 @@ export function AnimeBoard({ project }: { project: Project }) {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail="Cut on the beat of your song. Don't like one? Say what happens instead.">{`${a.shots.length} shots`}</SectionTitle>
+        <SectionTitle detail={game ? "Cut on the beat. The pink line is what the game tells you to do. Don't like one? Say what happens instead." : "Cut on the beat of your song. Don't like one? Say what happens instead."}>{game ? 'The mission' : `${a.shots.length} shots`}</SectionTitle>
         {a.shots.map((s, i) => (
-          <BoardRow key={s.id} shot={s} n={i + 1} at={s.start - from} disabled={changing} onChange={(said) => void rewriteAnimeShot(project.id, s.id, said)} />
+          <BoardRow key={s.id} shot={s} play={plays[i]} n={i + 1} at={s.start - from} disabled={changing} onChange={(said) => void rewriteAnimeShot(project.id, s.id, said)} />
         ))}
       </View>
 
@@ -93,7 +97,7 @@ export function AnimeBoard({ project }: { project: Project }) {
   );
 }
 
-function BoardRow({ shot, n, at, disabled, onChange }: { shot: AnimeShot; n: number; at: number; disabled: boolean; onChange: (said: string | undefined) => void }) {
+function BoardRow({ shot, play, n, at, disabled, onChange }: { shot: AnimeShot; play?: GamePlay; n: number; at: number; disabled: boolean; onChange: (said: string | undefined) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const writing = shot.making === 'words';
@@ -113,9 +117,15 @@ function BoardRow({ shot, n, at, disabled, onChange }: { shot: AnimeShot; n: num
           </T>
         </View>
         <View style={styles.flex}>
+          {play ? <PlayLine play={play} /> : null}
           <T v="body" c={writing ? 'ash' : 'chalk'}>
             {shot.beat}
           </T>
+          {play?.task ? (
+            <T v="callout" c="accentText">
+              {play.task}
+            </T>
+          ) : null}
           {shot.line ? (
             <T v="caption" c="smoke" numberOfLines={2}>
               {`“${shot.line}”`}

@@ -2,8 +2,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AnimeCard } from '@/components/anime/AnimeCard';
 import { DirectorSays } from '@/components/anime/DirectorSays';
+import { SnippetDoors } from '@/components/anime/SnippetDoors';
 import { Button } from '@/components/Button';
 import { Chips } from '@/components/Chips';
 import { DirectorCard } from '@/components/director/DirectorCard';
@@ -52,7 +52,7 @@ export default function NewVideoScreen() {
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const opens = useSwitchOpens();
-  // Came here for an anime snippet: the song is all it takes.
+  // Came here for a video game or an anime: the song is all it takes.
   const anime = useAnimeOn();
   const make = useLocalSearchParams<{ make?: string }>().make;
   const game = make === 'game';
@@ -144,10 +144,10 @@ export default function NewVideoScreen() {
   const price = (dollars: number) => (owner ? undefined : freeVideo ? 'Free' : usd(dollars));
 
   return (
-    <Screen header={<Header title={drawn ? (game ? 'New game snippet' : 'Anime or video game') : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={() => drawIt(game ? 'game' : undefined)} /> : undefined}>
+    <Screen header={<Header title={drawn ? (game ? 'Make it a video game' : 'Make it anime') : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={() => drawIt(game ? 'game' : undefined)} /> : undefined}>
       {stuck ? <InsideApp app={stuck} card /> : null}
       {drawn ? (
-        song ? null : <DirectorSays line={game ? 'Bring me the song. I turn your lyrics into missions in an open world, cut on the beat. No camera.' : 'Bring me the song. I turn your lyrics into anime or a video game, cut on the beat. No camera.'} />
+        song ? null : <DirectorSays line={game ? 'Bring me the song. I turn your lyrics into a mission in an open world city, cut on the beat. No camera.' : 'Bring me the song. I turn your lyrics into anime, cut on the beat. No camera.'} />
       ) : (
         <DirectorCard line={song ? "That's the part that hits. Give me one take of it, or let's talk about the whole thing." : 'Bring me the song. I listen to it first, then we shoot.'} quiet={!!song} />
       )}
@@ -185,18 +185,17 @@ export default function NewVideoScreen() {
             accessibilityState={{ expanded: more }}
             accessibilityLabel="More ways to make it">
             <T v="callout" c="smoke">
-              More ways: live band, anime, video game
+              More ways: video game, anime, live band
             </T>
             {more ? <ChevronUp size={18} color={color.smoke} /> : <ChevronDown size={18} color={color.smoke} />}
           </Press>
           {more ? (
             <View style={styles.list}>
+              {anime ? <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={(make) => drawIt(make === 'game' ? 'game' : undefined)} /> : null}
               <Door title="Live band" detail={opens ? `You on the mic, your band behind you, one take. No band? I put one behind you from ${opens}.` : "You on the mic, a band behind you playing what's in your song. One take."} price={price(PRICE.video)} onPress={liveBand} />
               <Door title="Plan it for me" detail={`${QUICK_SECONDS} seconds in a few scenes, right where you are. Nothing to answer.`} price={price(PRICE.video)} onPress={() => planForMe('real')} />
               <Door title="Put me somewhere new" detail={opens ? `Rooftops, stages, anywhere, from any room. Opens in ${opens}.` : 'Shoot in any room. I switch you into rooftops, stages, anywhere.'} price={opens ? 'Soon' : owner ? undefined : usd(PRICE.minute)} disabled={!!opens} onPress={() => planForMe('new')} />
               <Door title="I'll plan it myself" detail="Your vision, scene by scene. You type it, I lay it out." price={price(PRICE.video)} onPress={planMyself} />
-              {anime ? <AnimeCard title="Make it anime" line="No camera. I draw original action to your lyrics, cut on the beat." price={owner ? undefined : usd(PRICE.anime)} onPress={() => drawIt()} /> : null}
-              {anime ? <AnimeCard title="Make it a video game" line="No camera. You in an open world city: chases, low riders and missions from your lyrics." picture="game" price={owner ? undefined : usd(PRICE.anime)} onPress={() => drawIt('game')} /> : null}
             </View>
           ) : null}
           <T v="caption" c="ash">

@@ -65,8 +65,8 @@ The server asks Beeble what the key can do. If the account has SwitchX 3.0 on th
 
 On when `ANTHROPIC_API_KEY`, `FAL_KEY` and one of `GEMINI_API_KEY` or `OPENAI_API_KEY` are set (`anime` in the capabilities and in `/v1/account/options`).
 
-- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. Before paying, 8 a day.
-- `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). The first drawing of a video takes its $19.
+- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. Before paying, 8 a day. For a video game (`style: "game"`, with the `city` they picked) every shot comes with `play`: what's played (`mode`), the `task` on the screen, the `heat` and the `cash`.
+- `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). In a game, `mode` puts the camera where a game has it, here and in the next one. The first drawing of a video takes its $19.
 - `POST /v1/anime/move` starts a drawing moving and answers with a job id, read at `GET /v1/broll/:id` like a cutaway.
 
 Each request carries a `jobId`. Asked for twice by the same name, it's done and paid for once. 15 seconds costs the studio about $4.50 and 30 about $7.50, so `SPEND_STUDIO_DAY_USD` (60) is around ten a day: raise it before you promote it.

@@ -1,7 +1,9 @@
 import { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { GAME_CITIES, GAME_MODES } from '../../src/engine/game.ts';
 import { createApp } from '../src/app.mjs';
+import { CITY_IDS, isPlayed, MODE_IDS } from '../src/game.mjs';
 
 // Anime snippets: the storyboard, one hero in every drawing, the motion, and what all of it costs.
 
@@ -281,19 +283,28 @@ describe('what this server can do', () => {
   });
 });
 
-describe('the open world game look', () => {
-  it('gets a game director, a game character and game motion, and nothing about anime', async () => {
+describe('the video game', () => {
+  const played = (n, more = {}) => ({ ...shot(n), mode: 'drive', task: 'Get to the block', heat: 0, cash: 0, ...more });
+  const mission = (shots) => (board = (req) => (req.output_config.format.schema.properties.shots ? { title: 'Big Keefing', hero: 'Red jacket, a white stripe across the back', world: 'A lakefront city', shots, note: 'n', photoProblem: '' } : { ...shots[0], note: 'New one.' }));
+
+  it('gets a mission director, a game character and game motion, and nothing about anime', async () => {
     const session = await signIn('g@example.com', 40);
+    mission([played(1), played(2), played(3)]);
     expect((await write(session, { style: 'game' })).status).toBe(200);
-    expect(asked[0].system[0].text).toMatch(/cinematics director of an original open-world city video game/);
-    expect(asked[0].system[0].text).not.toMatch(/anime action director|spirit beasts/);
-    const text = JSON.stringify(asked[0].messages);
-    expect(text).toMatch(/Nothing from a game that exists/);
+    const brief = asked[0].system[0].text;
+    expect(brief).toMatch(/mission director of an original open-world city video game/);
+    expect(brief).not.toMatch(/anime|spirit beasts|undefined|\[object/);
+    // It knows how one of these goes: the job, the trouble, the way out, the money. And it's never a crime.
+    for (const bit of [/There's a job/, /They come after you/, /you get paid/, /never an order to hurt, rob or sell/, /no real guns or drugs/, /The first shot is played/, /show us their face twice/]) expect(brief).toMatch(bit);
+    for (const mode of MODE_IDS) expect(brief).toContain(`  ${mode}: `);
+    expect(JSON.stringify(asked[0].messages)).toMatch(/Nothing from a game that exists/);
     await drawHero(session, { style: 'game', photo: JPEG });
     expect(drawn[0].prompt).toMatch(/playable character of an original video game/);
     expect(drawn[0].prompt).toMatch(/Draw them as a video game character/);
-    expect(drawn[0].prompt).not.toMatch(/anime hero|anime character/);
-    await drawShot(session, 1, { style: 'game' });
+    // They're seen from behind most of the time, so that's drawn too.
+    expect(drawn[0].prompt).toMatch(/the full body from behind/);
+    expect(drawn[0].prompt).not.toMatch(/anime hero|anime character|traffic/);
+    await drawShot(session, 1, { style: 'game', mode: 'scene' });
     expect(drawn[1].prompt).toMatch(/cutscene in an original open-world video game/);
     // No menus or maps on it, and never somebody else's game.
     expect(drawn[1].prompt).toMatch(/no menus, maps, health bars/);
@@ -303,6 +314,79 @@ describe('the open world game look', () => {
     expect(moved[0].prompt).not.toMatch(/Hand-drawn|stays 2D/);
     // It costs what an anime one does.
     expect((await me(session)).balance).toBe(21);
+  });
+
+  it('says what is played in every shot, kept to what the screen can show', async () => {
+    const session = await signIn('g@example.com', 40);
+    mission([played(1, { task: '  Get to   the block. ' }), played(2, { mode: 'chase', task: 'Lose them', heat: 44, cash: -5 }), played(3, { mode: 'fly', cash: 250000 })]);
+    const out = await (await write(session, { style: 'game' })).json();
+    expect(out.shots[0]).toEqual({ ...shot(1), play: { mode: 'drive', task: 'Get to the block', heat: 0, cash: 0 } });
+    expect(out.shots[1].play).toEqual({ mode: 'chase', task: 'Lose them', heat: 5, cash: 0 });
+    // Not something you can play: the app works that one out from its words.
+    expect(out.shots[2]).toEqual(shot(3));
+    const shape = asked[0].output_config.format.schema.properties.shots.items;
+    expect(shape.required.slice(0, 4)).toEqual(['mode', 'task', 'heat', 'cash']);
+    expect(shape.properties.heat.enum).toEqual([0, 1, 2, 3, 4, 5]);
+    // A drawn one isn't asked, and doesn't say.
+    board = () => ({ title: 'T', hero: 'Somebody with hair', world: 'w', shots: [1, 2, 3].map((n) => played(n)), note: 'n', photoProblem: '' });
+    const anime = await (await write(session, { style: 'ink' })).json();
+    expect(anime.shots[0]).toEqual(shot(1));
+    expect(asked[1].output_config.format.schema.properties.shots.items.properties).not.toHaveProperty('mode');
+    expect(asked[1].system[0].text).toMatch(/anime action director/);
+  });
+
+  it('knows the mission so far when one shot is written again', async () => {
+    const session = await signIn('g@example.com', 40);
+    mission([played(9, { mode: 'stunt', task: 'Make the jump', heat: 3 })]);
+    const so = [1, 2, 3].map((n) => ({ ...shot(n), play: { mode: 'foot', task: `Task ${n}`, heat: n, cash: n * 100 } }));
+    const out = await (await write(session, { style: 'game', board: so, hero: 'x', world: 'y', change: { n: 2, said: 'jump the bridge' } })).json();
+    expect(out.shot).toMatchObject({ beat: 'Beat 9', play: { mode: 'stunt', task: 'Make the jump', heat: 3 } });
+    const text = asked[0].messages[0].content[0].text;
+    for (const bit of ['"task":"Task 2"', '"heat":3', '"mode":"foot"', 'jump the bridge']) expect(text).toContain(bit);
+    expect(asked[0].output_config.format.schema.required).toEqual(expect.arrayContaining(['mode', 'task', 'heat', 'cash', 'note']));
+  });
+
+  it('puts the camera where a game has it, for the picture and for the motion', async () => {
+    const session = await signIn('g@example.com', 40);
+    await drawHero(session, { style: 'game' });
+    for (const mode of MODE_IDS) {
+      drawn.length = 0;
+      moved.length = 0;
+      await drawShot(session, 1, { style: 'game', mode, jobId: `s-${mode}` });
+      await move(session, 1, { style: 'game', mode, jobId: `m-${mode}` });
+      const [{ prompt }] = drawn;
+      // Ours first, then what the director said about this one, each a sentence.
+      expect(prompt).toMatch(/Camera: .{60,}\. Low and wide, push in\.\n/);
+      if (mode === 'scene') {
+        expect(prompt).not.toMatch(/top quarter|gameplay/);
+        expect(moved[0].prompt).toMatch(/video game cutscene/);
+      } else {
+        // The corners the screen sits in stay simple, and it isn't told why: a painter told there's a map draws one.
+        expect(prompt).toMatch(/One finished frame of gameplay/);
+        expect(prompt).toMatch(/The top quarter is only sky/);
+        expect(moved[0].prompt).toMatch(/video game, gameplay/);
+      }
+      expect(`${prompt} ${moved[0].prompt}`).not.toMatch(/undefined|\[object|\.\./);
+    }
+    // One written before there were modes is drawn the way it was.
+    drawn.length = 0;
+    await drawShot(session, 2, { style: 'game', mode: 'toString', jobId: 's-old' });
+    expect(drawn[0].prompt).toMatch(/Camera: Low and wide, push in\.\n/);
+  });
+
+  it('is in the city they picked, or one that fits the song', async () => {
+    const session = await signIn('g@example.com', 40);
+    mission([played(1), played(2), played(3)]);
+    const city = async (id) => (await write(session, { style: 'game', city: id }), JSON.stringify(asked.at(-1).messages));
+    expect(await city('lake')).toMatch(/lakefront city: towers of glass and stone, elevated train tracks/);
+    expect(await city('beach')).toMatch(/palms, long bridges/);
+    for (const id of ['song', undefined, 'constructor']) expect(await city(id)).toMatch(/a big invented city that fits the song/);
+  });
+
+  it('plays the same things and offers the same cities as the app', () => {
+    expect(MODE_IDS.toSorted()).toEqual(Object.keys(GAME_MODES).toSorted());
+    expect(CITY_IDS.toSorted()).toEqual(GAME_CITIES.map((c) => c.id).toSorted());
+    for (const mode of MODE_IDS) expect(isPlayed(mode)).toBe(GAME_MODES[mode].played);
   });
 });
 

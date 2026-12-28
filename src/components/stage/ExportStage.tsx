@@ -28,7 +28,7 @@ import { canExport, prepareExportAudio } from '@/media/exporter';
 import { canMakeClips } from '@/media/reveal';
 import { color, radius, space } from '@/theme/tokens';
 
-import { AnimeCard } from '../anime/AnimeCard';
+import { SnippetDoors } from '../anime/SnippetDoors';
 import { Button } from '../Button';
 import { Chips } from '../Chips';
 import { PlayerView } from '../player/PlayerView';
@@ -212,7 +212,12 @@ export function ExportStage({ project }: { project: Project }) {
           {owner ? <SwitchByHand project={project} /> : null}
           {project.isSample ? null : <TouchUpCard project={project} />}
           {/* One thing comes next, and that's the next part of the song. This is for when they're done shooting. */}
-          {anime ? <AnimeCard title="Same song, no camera" line="In anime, or as a video game. Pick the look and go." price={owner ? undefined : usd(PRICE.anime)} onPress={() => router.push(newAnime(project.song!, { from: project.range?.start }) as never)} /> : null}
+          {anime ? (
+            <View style={stageStyles.block}>
+              <SectionTitle>Same song, no camera</SectionTitle>
+              <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={(make) => router.push(newAnime(project.song!, { from: project.range?.start, style: make === 'game' ? 'game' : undefined }) as never)} />
+            </View>
+          ) : null}
           <VersionsList project={project} skipLatest={!!latest} />
         </>
       ) : (

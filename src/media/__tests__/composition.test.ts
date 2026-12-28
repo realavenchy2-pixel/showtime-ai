@@ -72,6 +72,19 @@ describe('an anime snippet', () => {
     expect(setAnimeSetup(startAnime(createProject({ song, formats: ['9:16'], path: 'vision' }), {}), { style: 'game' }).anime!.style).toBe('game');
   });
 
+  it("puts the game's screen over a game and nothing over a drawing, and draws again when it changes", () => {
+    const p = started();
+    expect(buildComposition(p)!.game).toBeUndefined();
+    const game: Project = { ...p, anime: { ...p.anime!, style: 'game' } };
+    expect(buildComposition(game)!.game).toMatchObject({ title: 't', song: song.title });
+    // Footage to look through has nothing on it.
+    expect(buildComposition(game, { effects: false })!.game).toBeUndefined();
+    const other: Project = { ...game, anime: { ...game.anime!, shots: game.anime!.shots.map((s, i) => (i ? s : { ...s, play: { mode: 'drive', task: 'Get to the block', heat: 0, cash: 0 } })) } };
+    expect(samePicture(game, other)).toBe(false);
+    expect(samePicture(other, { ...other, anime: { ...other.anime!, hud: false } })).toBe(false);
+    expect(samePicture(other, { ...other, anime: { ...other.anime!, note: 'New note' } })).toBe(true);
+  });
+
   it('never opens on words from before the part', () => {
     const p = startAnime(createProject({ song, formats: ['9:16'], path: 'vision' }), { seconds: 15, from: 21 });
     const comp = buildComposition(p)!;

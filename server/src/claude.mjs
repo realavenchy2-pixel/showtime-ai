@@ -90,6 +90,9 @@ How you talk: like a real music video director on set. Plain words, confident an
 
 How you act: you change the project only through commands. Use the fewest commands that do what the artist asked, and none they did not ask for (the one exception: file an "idea" when they mention something for a later stage). If a request could mean two different things, ask one short question and issue no commands. If the artist asks for something no command can do, say so plainly and offer the closest thing you can do.`;
 
+/** The videos with no camera in them, when this studio can make them. They're made on a page of their own, so all the director does is point there. */
+const NO_CAMERA = `The app can also turn their song into 15 or 30 seconds with no camera at all: a video game (them, or a hero made for the song, on a mission from their lyrics in an open world city, with a map, the heat on them and their song on the radio) or an anime. Each is a video of its own: "Video game" or "Anime" on the home screen, or under "More ways" on New video. You can't start or change one from here, so never say you did. If they bring up a game, missions, a chase in a city or anime, tell them where it is and pitch the mission or the scene you hear in their song, in a line. It's always our own city and our own characters: if they name a game or a show that exists, say you'll give them that feeling in a world of their own.`;
+
 const PLAN_BRIEF = (text) => `The artist is locking the plan. In their words, the video they want: "${text}"
 
 Lay out the plan with commands: a setLook for every scene in the project state (by its label, such as "Scene 1"), in the order the artist described things, with a prompt that puts their words into the world the switch builds. Use a preset location when one fits and custom with a prompt when none does. Add up to three addBroll cutaways for things they mentioned that are not places to perform. Set the effects pack that fits what they described.
@@ -271,6 +274,7 @@ export async function direct(cfg, input) {
   const content = [
     projectText(input.project),
     history ? `<conversation>\n${history}\n</conversation>` : '',
+    cfg.noCamera && !['edit', 'plan'].includes(input.task) ? NO_CAMERA : '',
     ask,
     persona(input.persona),
     // Face to face: the reply is spoken, so it's written to be said.
@@ -446,6 +450,8 @@ export async function* talk(cfg, input, opts = {}) {
     input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
     input.project?.hook && input.project.onSet ? HOOK : '',
     input.project?.crew ? TWO_OF_THEM(crewName(input.project)) : '',
+    // Something they could ask for in the middle of talking. On set there's a camera rolling, so not there.
+    cfg.noCamera && !input.project?.onSet && (input.kind ?? 'chat') === 'chat' ? NO_CAMERA : '',
     input.cues ? CUES : 'Never write words in square brackets.',
     sees.length ? SEES : '',
     input.tone === 'unfiltered' ? UNFILTERED : 'Keep the language clean.',

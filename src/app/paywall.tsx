@@ -12,7 +12,7 @@ import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { buys, LOADS, PRICE, usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import { ANIME_PICTURE } from '@/lib/animeStyles';
+import { ANIME_PICTURE, GAME_SCENE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
 import { amountToPay, keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
 import { pay, refreshAccount, useAccount, useAnimeOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
@@ -99,6 +99,7 @@ export default function PaywallScreen() {
   const working = (payment: Payment) => !!busy && same(busy, payment);
 
   const drawing = way.doing === 'anime' && !owner;
+  const snippet = useApp((s) => s.projects[/^\/project\/([^/?]+)/.exec(way.back ?? '')?.[1] ?? '']?.anime?.style);
   const offers = short ? LOAD_OFFERS : [...SINGLES, ...LOAD_OFFERS];
   const spare = short ? exact.amount - (due - balance) : 0;
   const under = [
@@ -123,7 +124,7 @@ export default function PaywallScreen() {
       <SaveBanner inset />
       {drawing ? (
         <View style={styles.waiting}>
-          <Image source={ANIME_PICTURE.gloss} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={{ top: '12%', left: '50%' }} />
+          <Image source={snippet === 'game' ? GAME_SCENE : ANIME_PICTURE.gloss} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={{ top: '12%', left: '50%' }} />
           <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
           <View style={styles.waitingText}>
             <T v="title">Your storyboard is saved</T>
