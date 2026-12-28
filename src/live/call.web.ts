@@ -101,10 +101,12 @@ const ROLL_CALL_SEC = 6;
 const JUST_SAID_MS = 15_000;
 /** Where the talk left off is remembered this long after a call. */
 const MEMORY_MS = 45 * 60 * 1000;
-/** With the camera pointed at a video: a moment this often, two frames apart enough to see a move, and how many is plenty. */
+/** With the camera pointed at a video: a moment this often, two frames apart enough to see a move, and half a minute is plenty. */
 const MOMENT_MS = 1700;
 const MOMENT_GAP_MS = 330;
-const MOST_MOMENTS = 8;
+const MOST_MOMENTS = 18;
+/** As many of them as get looked at as stills, spread over all of it. */
+const STILL_MOMENTS = 8;
 
 let run = 0;
 let client: AnamClient | undefined;
@@ -174,6 +176,8 @@ let justWatched = false;
 /** Frames off the camera while they point it at a video. */
 let reel: string[] = [];
 let filming: ReturnType<typeof setInterval> | undefined;
+/** The same thing, moving and with its sound. */
+let film: Film | undefined;
 
 /** What to come back to after the recorder closes. */
 let resumeTo: Omit<CallOptions, 'resume'> | undefined;
@@ -932,6 +936,8 @@ function teardown(): number {
   justWatched = false;
   clearInterval(filming);
   filming = undefined;
+  void film?.end();
+  film = undefined;
   reel = [];
   cutAt = 0;
   cuts = 0;
@@ -1335,7 +1341,48 @@ export async function startFilming(): Promise<void> {
   if (inHand && s.facing === 'user') await flipCamera();
   else await setCamera(true);
   if (mine !== run || !useCall.getState().filming || filming) return;
+  film = filmIt();
   filming = setInterval(() => void glance(), MOMENT_MS);
+}
+
+/** What the camera's pointed at, recorded with the sound in the room, so it's watched and not just looked at. */
+interface Film {
+  since: number;
+  /** Stops, and hands back what there is. */
+  end: () => Promise<Blob | undefined>;
+}
+
+function filmIt(): Film | undefined {
+  const eyes = useCall.getState().me?.getVideoTracks()[0];
+  if (!eyes || typeof MediaRecorder === 'undefined') return undefined;
+  try {
+    const mimeType = ['video/mp4', 'video/webm'].find((x) => MediaRecorder.isTypeSupported(x));
+    const recorder = new MediaRecorder(new MediaStream([eyes, ...(mic ? [mic] : [])]), { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 2_000_000 });
+    const parts: Blob[] = [];
+    const whole = new Promise<Blob | undefined>((resolve) => {
+      recorder.addEventListener('dataavailable', (e) => e.data.size && parts.push(e.data));
+      recorder.addEventListener('stop', () => resolve(parts.length ? new Blob(parts, { type: recorder.mimeType || mimeType || 'video/mp4' }) : undefined));
+      recorder.addEventListener('error', () => resolve(undefined));
+    });
+    recorder.start(1000);
+    return {
+      since: Date.now(),
+      end: () => {
+        if (recorder.state !== 'inactive') recorder.stop();
+        // A recorder that never says it stopped doesn't hold up the stills.
+        return Promise.race([whole, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000))]);
+      },
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The moments that get looked at as stills: all of them, or as many as fit spread over the whole of it. */
+function spread(frames: string[]): string[] {
+  const moments = Math.floor(frames.length / 2);
+  if (moments <= STILL_MOMENTS) return frames;
+  return Array.from({ length: STILL_MOMENTS }, (_, i) => Math.floor((i * moments) / STILL_MOMENTS)).flatMap((m) => [frames[m * 2], frames[m * 2 + 1]]);
 }
 
 /** One moment of what the camera's pointed at. */
@@ -1355,8 +1402,12 @@ export function stopFilming(keep = true): void {
   if (!on) return;
   clearInterval(filming);
   filming = undefined;
-  const [frames, said] = [reel, walkaround.join(' ').trim()];
+  const [frames, said, taped] = [spread(reel), walkaround.join(' ').trim() || undefined, film];
+  const seconds = taped && Math.round((Date.now() - taped.since) / 100) / 10;
+  film = undefined;
   reel = [];
+  // It has to be off the camera before the camera turns back around.
+  const whole = taped?.end();
   walkaround = [];
   touched();
   useCall.setState({ filming: false, scouting: false, big: 'director' });
@@ -1365,7 +1416,9 @@ export function stopFilming(keep = true): void {
     setLens(undefined);
     void setCamera(true);
   }
-  if (keep && projectId) void showDirector(projectId, { frames, said: said || undefined });
+  if (!keep || !projectId) return;
+  if (whole) void whole.then((it) => showDirector(projectId, { frames, said, film: it, seconds }));
+  else void showDirector(projectId, { frames, said });
 }
 
 /** The video a call without one was about just got made: the talk moves over to it. */

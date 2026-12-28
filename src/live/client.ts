@@ -44,8 +44,8 @@ export interface ServerCaps {
   fill?: boolean;
   /** Previews of the artist switched into a scene's background. Missing on older servers. */
   preview?: boolean;
-  /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. watches: a clip they show it. links: a link too. Missing on older servers. */
-  director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean; watches?: boolean; links?: boolean } | null;
+  /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. watches: a clip they show it. links: a link too. moving: a clip is watched as the video it is, not as stills. Missing on older servers. */
+  director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean; watches?: boolean; links?: boolean; moving?: boolean } | null;
   references: boolean;
   /** Topaz looks the server can upscale 1440p and 4K with. Missing on servers from before the upscale. */
   upscale?: UpscaleLook[];
@@ -355,10 +355,15 @@ export function reviewTakeLive(
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
-/** A video the artist shows them: a link, or frames of a clip in pairs. What works in it, and what they could take. */
+/** A signed slot for a clip the artist shows their director. Storage lets go of it within the hour. */
+export function clipUpload(cfg: ServerConfig, input: { filename: string; contentType: string }): Promise<{ uploadUrl: string; fileUrl: string }> {
+  return call(cfg, 'POST', '/v1/director/watch/upload', input);
+}
+
+/** A video the artist shows them: a link, a clip that's been put up, or stills of one in pairs. What works in it, and what they could take. `filmed`: it's off another screen. */
 export function watchVideo(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; url?: string; images?: string[]; seconds?: number; said?: string },
+  input: { project: Record<string, unknown>; url?: string; clipUrl?: string; mime?: string; filmed?: boolean; images?: string[]; seconds?: number; said?: string },
 ): Promise<Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks'>> {
   return call(cfg, 'POST', '/v1/director/watch', input, 200000);
 }

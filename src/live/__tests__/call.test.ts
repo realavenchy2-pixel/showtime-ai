@@ -448,6 +448,54 @@ describe('showing them a video', () => {
     expect(kinds()).toEqual(['chat']);
   });
 
+  it('films it too where the browser can, so it is watched moving and with its sound', async () => {
+    videoWidth = 640;
+    const made: { tracks: string[]; state: string; bits?: number }[] = [];
+    class Recorder extends EventTarget {
+      static isTypeSupported = (x: string) => x === 'video/mp4';
+      state = 'inactive';
+      mimeType = 'video/mp4';
+      constructor(stream: MediaStream, opts: { videoBitsPerSecond?: number }) {
+        super();
+        made.push(Object.defineProperty({ tracks: stream.getTracks().map((t) => t.kind), state: '', bits: opts.videoBitsPerSecond }, 'state', { get: () => this.state }));
+      }
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['moving']) }));
+        this.dispatchEvent(new Event('stop'));
+      }
+    }
+    vi.stubGlobal('MediaRecorder', Recorder);
+    const p = planning();
+    await onTheLine(p.id);
+    void startFilming();
+    await wait(50);
+    // What the camera sees and what the room hears.
+    expect(made).toMatchObject([{ tracks: ['video', 'audio'], state: 'recording' }]);
+    await wait(10_000);
+    stopFilming();
+    await wait(10);
+    const [, what] = rig.shown[0] as [string, { frames: string[]; film?: Blob; seconds?: number }];
+    expect(await what.film!.text()).toBe('moving');
+    expect(what.film!.type).toBe('video/mp4');
+    expect(what.seconds).toBeCloseTo(10, 0);
+    expect(what.frames.length).toBeGreaterThanOrEqual(4);
+    // Never mind, or hanging up in the middle: it stops, and goes nowhere.
+    void startFilming();
+    await wait(2000);
+    stopFilming(false);
+    void startFilming();
+    await wait(2000);
+    endCall();
+    await wait(10);
+    expect(made.map((x) => x.state)).toEqual(['inactive', 'inactive', 'inactive']);
+    expect(rig.shown).toHaveLength(1);
+    vi.stubGlobal('MediaRecorder', undefined);
+  });
+
   it('stops by itself with enough of it, and never mind means never mind', async () => {
     videoWidth = 640;
     const p = planning();

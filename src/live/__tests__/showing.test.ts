@@ -5,6 +5,7 @@ import { DEMO_TRACKS, songFromDemo } from '@/engine/samples';
 import { useApp } from '@/engine/store';
 
 import { StudioError } from '../client';
+import { useServer } from '../session';
 import { clipOf, showDirector, useClip } from '../showing';
 
 // Showing the director a video, against a pretend studio: what gets sent, what lands on the project, and what
@@ -15,6 +16,9 @@ const rig = vi.hoisted(() => ({
   asked: [] as Record<string, unknown>[],
   answer: (async () => ({ title: 'Night Drive', plays: true, saw: ['One take'], hits: 'Nobody cuts away.', picks: [{ label: 'One take', why: 'Your hallway.' }] })) as (n: number) => Promise<unknown>,
   look: undefined as { wide: boolean } | undefined,
+  /** What went up, and what stops it. */
+  up: [] as { name: string; type: string; size: number }[],
+  noUp: undefined as Error | undefined,
   /** What the project said about it while it was only just open. */
   early: undefined as unknown,
 }));
@@ -25,6 +29,12 @@ vi.mock('../session', async () => {
 vi.mock('../client', async (original) => ({
   ...(await original<typeof import('../client')>()),
   watchVideo: async (_: unknown, input: Record<string, unknown>) => (rig.asked.push(input), rig.answer(rig.asked.length)),
+  clipUpload: async (_: unknown, { filename, contentType }: { filename: string; contentType: string }) => {
+    if (rig.noUp) throw rig.noUp;
+    rig.up.push({ name: filename, type: contentType, size: 0 });
+    return { uploadUrl: 'https://up', fileUrl: 'https://v3.fal.media/files/clip' };
+  },
+  putFile: async (_: unknown, __: string, blob: Blob) => void (rig.up.at(-1)!.size = blob.size),
 }));
 vi.mock('@/media/frames', () => ({
   lookOver: async (_: unknown, onOpen?: (wide: boolean) => void) => {
@@ -43,9 +53,12 @@ beforeEach(() => {
   const p = createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai' });
   id = p.id;
   useApp.setState({ projects: { [id]: p }, order: [id] });
-  Object.assign(rig, { connected: true, asked: [], answer: OUT, early: undefined, look: { frames: ['a', 'b', 'c', 'd'], seconds: 31, wide: false, thumb: 'small' } });
+  Object.assign(rig, { connected: true, asked: [], up: [], noUp: undefined, answer: OUT, early: undefined, look: { frames: ['a', 'b', 'c', 'd'], seconds: 31, wide: false, thumb: 'small' } });
   useClip.setState({ id: undefined, uri: undefined });
+  useServer.setState({ caps: { director: { watches: true, links: true, moving: false } } } as never);
 });
+/** A studio that watches a clip as the video it is. */
+const moving = () => useServer.setState({ caps: { director: { watches: true, links: true, moving: true } } } as never);
 
 describe('showing the director a video', () => {
   it('sends a link as its one plain address, with a picture of it to look at meanwhile', async () => {
@@ -74,6 +87,50 @@ describe('showing the director a video', () => {
     await showDirector(id, { link: 'https://youtu.be/dQw4w9WgXcQ' });
     expect(clipOf(shown()!.id, useClip.getState())).toBeUndefined();
     expect(clipOf(old, useClip.getState())).toBeUndefined();
+  });
+
+  it('puts a clip up whole where it can be watched moving, with its sound', async () => {
+    moving();
+    const mov = { clip: { blob: new Blob(['a real clip'], { type: 'video/quicktime' }), uri: 'blob:two' } };
+    expect(await showDirector(id, mov)).toBe(true);
+    expect(rig.up).toEqual([{ name: 'clip.mov', type: 'video/quicktime', size: 11 }]);
+    expect(rig.asked).toHaveLength(1);
+    expect(rig.asked[0]).toMatchObject({ clipUrl: 'https://v3.fal.media/files/clip', mime: 'video/quicktime', seconds: 31 });
+    expect(rig.asked[0]).not.toHaveProperty('images');
+    expect(rig.asked[0]).not.toHaveProperty('filmed');
+    // Off another screen, the watcher knows to look past the glare.
+    const film = new Blob(['filmed'], { type: 'video/webm;codecs=vp9,opus' });
+    expect(await showDirector(id, { frames: ['a', 'b', 'c', 'd'], said: 'the light', film, seconds: 12.4 })).toBe(true);
+    expect(rig.up[1]).toEqual({ name: 'clip.webm', type: 'video/webm', size: 6 });
+    expect(rig.asked[1]).toMatchObject({ clipUrl: 'https://v3.fal.media/files/clip', mime: 'video/webm', filmed: true, said: 'the light', seconds: 12.4 });
+  });
+
+  it("sends the stills when the clip can't go up or can't be watched, and stops when that wouldn't help", async () => {
+    moving();
+    rig.noUp = new Error('offline');
+    expect(await showDirector(id, CLIP)).toBe(true);
+    expect(rig.asked).toEqual([expect.objectContaining({ images: ['a', 'b', 'c', 'd'], seconds: 31 })]);
+    rig.noUp = undefined;
+    rig.asked = [];
+    rig.answer = (n) => (n === 1 ? Promise.reject(new StudioError('That clip could not be opened.', 502)) : OUT(n));
+    expect(await showDirector(id, CLIP)).toBe(true);
+    expect(rig.asked.map((x) => Object.keys(x).filter((k) => k === 'clipUrl' || k === 'images'))).toEqual([['clipUrl'], ['images']]);
+    // Out of time with the director: asking again another way costs them the same.
+    rig.asked = [];
+    rig.answer = async () => {
+      throw new StudioError('You two are out of time for today.', 402);
+    };
+    expect(await showDirector(id, CLIP)).toBe(false);
+    expect(rig.asked).toHaveLength(1);
+    expect(shown()!.error).toMatch(/out of time/);
+    // Too big to go up in the time it takes to care.
+    rig.asked = [];
+    rig.up = [];
+    rig.answer = OUT;
+    const big = { clip: { blob: Object.defineProperty(new Blob(['x'], { type: 'video/mp4' }), 'size', { value: 200 * 1024 * 1024 }), uri: 'blob:big' } };
+    expect(await showDirector(id, big)).toBe(true);
+    expect(rig.up).toEqual([]);
+    expect(rig.asked[0]).toHaveProperty('images');
   });
 
   it('sends what the camera caught with what they said, unless it was only a second of it', async () => {

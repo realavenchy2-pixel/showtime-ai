@@ -156,7 +156,7 @@ export function CallScreen() {
               <View style={styles.over} accessibilityLiveRegion="polite">
                 <T v="heading">{`${firstName(name)}'s watching`}</T>
                 <T v="body" c="smoke" style={styles.center}>
-                  {s.facing === 'environment' ? 'Point it at the screen and let it play. Say what you like about it.' : 'Hold it up to your camera and let it play. Say what you like about it.'}
+                  {`${s.facing === 'environment' ? 'Point it at the screen' : 'Hold it up to your camera'} and let it play, up to 30 seconds. Say what you like about it.`}
                 </T>
               </View>
             ) : live ? (

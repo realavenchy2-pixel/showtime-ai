@@ -17,7 +17,8 @@
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
 //   POST /v1/director/review        a take just landed: Claude looks at frames of it, keep it or run it back
-//   POST /v1/director/watch         a video the artist shows them (a YouTube link, or frames of a clip): what works in it, and what to take
+//   POST /v1/director/watch         a video the artist shows them (a YouTube link, a clip, or stills of one): what works in it, and what to take
+//   POST /v1/director/watch/upload  a signed slot in fal storage for that clip, which is gone within the hour
 //   POST /v1/director/live          one turn of a call, streamed line by line so the director talks right away
 //   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
@@ -153,7 +154,7 @@ export function createApp(env, deps = {}) {
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
   const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
-  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
+  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
@@ -480,8 +481,9 @@ export function createApp(env, deps = {}) {
       fill: broll.canFill(),
       // A look at them somewhere else before it's switched, so only once there's a switch.
       preview: switchOn && !!(painters.google || painters.openai),
-      // eyes: it can look at the walkaround and the takes; face: it can talk face to face; watches: a clip they show it; links: a link too.
-      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar, watches: true, links: !!songRead.caps() } : null,
+      // eyes: it can look at the walkaround and the takes; face: it can talk face to face; watches: a clip they show it; links: a link too;
+      // moving: a clip is watched as the video it is, not as stills of it.
+      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar, watches: true, links: !!songRead.caps(), moving: !!songRead.caps() && !!upscale.looks().length } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
       // Original anime drawn to a part of the song: it needs the director, a painter and the motion.
@@ -911,6 +913,8 @@ export function createApp(env, deps = {}) {
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}), ...(out.face ? { face: out.face } : {}) });
       }
 
+      if (method === 'POST' && path === '/v1/director/watch/upload') return json(request, await upscale.uploadClip(await body(request)));
+
       if (method === 'POST' && path === '/v1/director/watch') {
         const input = await body(request);
         const project = input.project && typeof input.project === 'object' ? input.project : undefined;
@@ -919,6 +923,16 @@ export function createApp(env, deps = {}) {
           if (!seen) throw new ProviderError("I couldn't make out enough of that one. Try another, or show me a different part of it.", 502, 'NO_ANSWER');
           return json(request, { ...about, saw: seen.saw.map(plainWords), hits: plainWords(seen.hits), picks: seen.picks.map((x) => ({ label: plainWords(x.label), why: plainWords(x.why) })) });
         };
+        if (input.clipUrl !== undefined) {
+          const set = await light('watch');
+          try {
+            const seen = await songRead.seeClip({ url: input.clipUrl, mime: input.mime, seconds: input.seconds }, watchBrief(project, { said: input.said, filmed: input.filmed === true }));
+            return answer(seen);
+          } catch (err) {
+            await took(set);
+            throw err;
+          }
+        }
         if (input.url === undefined) {
           const brain = need(claude, 'The director');
           const { out } = await thinking('watch', () => watchClip(brain, { project, images: input.images, seconds: input.seconds, said: input.said }));

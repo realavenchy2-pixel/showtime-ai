@@ -6,7 +6,7 @@ import { summarize } from '@/engine/summary';
 import { plainWords } from '@/engine/whitelabel';
 import { lookOver } from '@/media/frames';
 
-import { StudioError, watchVideo } from './client';
+import { clipUpload, putFile, StudioError, watchVideo, type ServerConfig } from './client';
 import { studioFor, useServer } from './session';
 
 // Showing the director a video while you plan. It's put on the project, watched on the studio, and what came
@@ -22,6 +22,36 @@ function holdClip(id: string | undefined, uri: string | undefined): void {
   useClip.setState({ id, uri });
 }
 
+/** The biggest clip that goes up whole. Mirrors `MAX_CLIP` in server/src/songread.mjs. */
+const MOST_CLIP_MB = 100;
+/** On a slow line, stills now beat the whole thing in two minutes. */
+const GO_UP_MS = 60_000;
+/** What a clip's file is called, by what's in it. */
+const ENDINGS: Record<string, string> = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp' };
+
+/** Puts a clip up, so it can be watched moving and with its sound. Nothing when it can't: the stills go instead. */
+async function putUp(cfg: ServerConfig, clip: Blob | undefined): Promise<{ clipUrl: string; mime: string } | undefined> {
+  if (!clip?.size || clip.size > MOST_CLIP_MB * 1024 * 1024 || !useServer.getState().caps?.director?.moving) return undefined;
+  const named = clip.type.split(';')[0].toLowerCase();
+  const mime = ENDINGS[named] ? named : 'video/mp4';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const up = clipUpload(cfg, { filename: `clip.${ENDINGS[mime]}`, contentType: mime }).then(async (slot) => {
+      await putFile(cfg, slot.uploadUrl, clip, mime);
+      return { clipUrl: slot.fileUrl, mime };
+    });
+    up.catch(() => undefined);
+    return await Promise.race([up, new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), GO_UP_MS)))]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Nothing the stills would do any better: not signed in, out of time, or the studio's done for today. */
+const settled = (err: unknown) => err instanceof StudioError && [401, 402, 403, 429].includes(err.status);
+
 /** What the director here can watch: a clip, and a link too. */
 export function useWatches(): { clips: boolean; links: boolean } {
   const clips = useServer((s) => s.status === 'on' && !!s.caps?.director?.watches);
@@ -29,7 +59,8 @@ export function useWatches(): { clips: boolean; links: boolean } {
   return { clips, links };
 }
 
-export type ToShow = { link: string } | { clip: { blob: Blob; uri: string } } | { frames: string[]; said?: string };
+/** `frames`: what the camera caught, two a moment. `film` is the same thing moving, with its sound, where the browser can record it. */
+export type ToShow = { link: string } | { clip: { blob: Blob; uri: string } } | { frames: string[]; said?: string; film?: Blob; seconds?: number };
 
 const COULDNT = "I couldn't get that one to play. Try it again, or show me another.";
 const TOO_SHORT = 'I only caught a second of that. Let it play a little longer while I watch.';
@@ -63,7 +94,9 @@ export async function showDirector(projectId: string, what: ToShow): Promise<boo
   try {
     if ('frames' in what && what.frames.length < FEWEST_FRAMES) throw new Error(TOO_SHORT);
     let images = 'frames' in what ? what.frames : undefined;
-    let seconds: number | undefined;
+    let seconds = 'frames' in what ? what.seconds : undefined;
+    // On its way up while it's being looked at here: the stills are there if it doesn't make it.
+    const going = putUp(cfg, 'clip' in what ? what.clip.blob : 'frames' in what ? what.film : undefined);
     if ('clip' in what) {
       const look = await lookOver(what.clip.blob, (wide) => useApp.getState().apply(projectId, (p) => videoOpened(p, id, { wide })));
       if (!look) throw new Error(COULDNT);
@@ -73,7 +106,17 @@ export async function showDirector(projectId: string, what: ToShow): Promise<boo
     }
     const project = useApp.getState().projects[projectId];
     if (!project || !still()) return false;
-    const out = await watchVideo(cfg, { project: summarize(project), ...(url ? { url } : { images, seconds }), said: 'said' in what ? what.said : undefined });
+    const about = { project: summarize(project), said: 'said' in what ? what.said : undefined };
+    const up = url ? undefined : await going;
+    if (!still()) return false;
+    const out = url
+      ? await watchVideo(cfg, { ...about, url })
+      : up
+        ? await watchVideo(cfg, { ...about, ...up, seconds, ...('frames' in what ? { filmed: true } : {}) }).catch((err) => {
+            if (settled(err) || !still()) throw err;
+            return watchVideo(cfg, { ...about, images, seconds });
+          })
+        : await watchVideo(cfg, { ...about, images, seconds });
     useApp.getState().apply(projectId, (p) => videoWatched(p, id, out));
     return still();
   } catch (err) {

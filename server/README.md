@@ -19,7 +19,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
 | `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, the lineup artists pick from, and the faces and voices they make their own from. Brain stays Claude. | For the talking director |
 | `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, anime shots coming to life, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes, anime and 1440p/4K |
-| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, watching a YouTube link the artist shows their director, anime drawings (and the backup for video game pictures), and Omni as the b-roll backup. | For backgrounds, previews and anime |
+| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, watching the video an artist shows their director, anime drawings (and the backup for video game pictures), and Omni as the b-roll backup. | For backgrounds, previews and anime |
 | `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst), video game pictures, and the backup for previews and anime drawings. | For backgrounds and video games |
 | `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-6`. | Optional |
 | `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
@@ -76,7 +76,7 @@ Each request carries a `jobId`. Asked for twice by the same name, it's done and 
 
 ## Showing the director a video
 
-`POST /v1/director/watch` takes a YouTube link (`url`) or frames of a clip (`images`, two for each moment, with `seconds`), the `project`, and what the artist said about it (`said`). It answers with what's in it (`saw`), why it works (`hits`) and up to four things to take from it (`picks`). A link is watched by address and never downloaded, and needs `GEMINI_API_KEY`; frames need `ANTHROPIC_API_KEY`. Other sites' links come back as a 415 (`CANT_WATCH`) that says to save the video and pick it. It comes out of the artist's talking money, not a video.
+`POST /v1/director/watch` takes a YouTube link (`url`), a clip in storage (`clipUrl`, with its `mime` and `seconds`, and `filmed` when it's off another screen) or stills of one (`images`, two for each moment, with `seconds`), the `project`, and what the artist said about it (`said`). `POST /v1/director/watch/upload` hands out the slot the clip goes to; storage lets go of it within the hour. It answers with what's in it (`saw`), why it works (`hits`) and up to four things to take from it (`picks`). A link is watched by address and never downloaded, and needs `GEMINI_API_KEY`; a clip needs `FAL_KEY` too; stills need `ANTHROPIC_API_KEY`. Other sites' links come back as a 415 (`CANT_WATCH`) that says to save the video and pick it. It comes out of the artist's talking money, not a video.
 
 ## Switching by hand
 

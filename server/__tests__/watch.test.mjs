@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app.mjs';
 import { cleanPlan, talk, toolsFor } from '../src/claude.mjs';
-import { cleanWatch, MOST_FRAMES, watchLink } from '../src/watch.mjs';
+import { cleanWatch, looksFor, MOST_FRAMES, watchLink } from '../src/watch.mjs';
 
 // A video the artist shows their director: a link watched where it is, or frames of a clip. What gets asked,
 // what comes back to the app, and what the director does with it on a call.
@@ -22,12 +22,19 @@ const SEEN = {
 };
 const PROJECT = { title: 'Mine', song: { title: 'Broke Lil B' }, songRead: { genres: ['Drill'], moods: ['dark'], themes: ['Coming up from nothing'] }, backgrounds: 'real', scout: { spots: [{ name: 'Basement' }, { name: 'Back porch' }] } };
 
-let app, watched, looked, oembed, gemini, claude;
+let app, watched, looked, oembed, gemini, claude, stored, slots, files;
+const CLIP = 'https://v3.fal.media/files/a/clip.mp4';
 
 async function fetchFake(url, init = {}) {
   const u = String(url);
   if (u.startsWith('https://oauth2.googleapis.com/')) return Response.json({ aud: 'gid', iss: 'accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 600), email: 'a@example.com', email_verified: 'true', sub: 'a' });
   if (u.includes('youtube.com/oembed')) return oembed(u);
+  if (u.includes('/storage/upload/initiate')) {
+    slots.push({ headers: init.headers, body: JSON.parse(init.body) });
+    return Response.json({ upload_url: 'https://up.fal.media/slot', file_url: CLIP });
+  }
+  if (u.startsWith('https://v3.fal.media/')) return stored();
+  if (u.includes('generativelanguage') && u.includes('/files')) return files(u, init);
   if (u.includes('generativelanguage')) {
     watched.push({ model: /models\/([^:]+):/.exec(u)[1], ...JSON.parse(init.body) });
     return gemini(watched.length);
@@ -43,7 +50,9 @@ const watch = (body, who = { 'x-showtime-key': 'owner-code' }) =>
   app(new Request('https://x.app/api/v1/director/watch', { method: 'POST', headers: { 'content-type': 'application/json', ...who }, body: JSON.stringify({ project: PROJECT, ...body }) }));
 
 beforeEach(() => {
-  [watched, looked] = [[], []];
+  [watched, looked, slots] = [[], [], []];
+  stored = () => new Response('a small clip', { headers: { 'content-type': 'video/quicktime' } });
+  files = () => new Response('no', { status: 500 });
   oembed = () => Response.json({ title: 'Night Drive (Official Video)', author_name: 'Somebody' });
   gemini = () => said(SEEN);
   claude = () => SEEN;
@@ -63,7 +72,7 @@ describe('a link', () => {
       picks: [SEEN.picks[0], SEEN.picks[2]].map((x) => ({ ...x, label: x.label.replace(/\.$/, '') })),
     });
     const [{ contents, generationConfig }] = watched;
-    expect(contents[0].parts[0]).toEqual({ file_data: { file_uri: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, video_metadata: { start_offset: '0s', end_offset: '240s' } });
+    expect(contents[0].parts[0]).toEqual({ file_data: { file_uri: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, video_metadata: { start_offset: '0s', end_offset: '240s', fps: 2 } });
     expect(generationConfig).toMatchObject({ responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
     const brief = contents[0].parts[1].text;
     for (const bit of ['Broke Lil B', 'Coming up from nothing', 'Basement, Back porch', 'I love how nobody cuts', 'Never its story, its exact shots', 'never repeat its lyrics']) expect(brief).toContain(bit);
@@ -111,7 +120,76 @@ describe('a link', () => {
   });
 });
 
-describe('a clip', () => {
+describe('a clip that went up whole', () => {
+  const big = () => new Response(Buffer.alloc(14 * 1024 * 1024), { headers: { 'content-type': 'video/mp4' } });
+  beforeEach(() => {
+    app = createApp({ ...ENV, FAL_KEY: 'f' }, { fetch: fetchFake });
+  });
+
+  it('gets a slot of its own in storage that is gone within the hour', async () => {
+    const ask = (body) => app(new Request('https://x.app/api/v1/director/watch/upload', { method: 'POST', headers: { 'content-type': 'application/json', 'x-showtime-key': 'owner-code' }, body: JSON.stringify(body) }));
+    expect(await (await ask({ filename: 'clip.mov', contentType: 'video/quicktime' })).json()).toEqual({ uploadUrl: 'https://up.fal.media/slot', fileUrl: CLIP });
+    expect(slots[0].body).toMatchObject({ content_type: 'video/quicktime' });
+    expect(JSON.parse(slots[0].headers['x-fal-object-lifecycle'])).toEqual({ expiration_duration_seconds: 3600 });
+    expect((await ask({ filename: 'clip.exe', contentType: 'video/mp4' })).status).toBe(400);
+  });
+
+  it('is watched moving, with its sound, a few looks a second', async () => {
+    const res = await watch({ clipUrl: CLIP, mime: 'video/quicktime', seconds: 31, said: 'the light' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ saw: SEEN.saw, hits: SEEN.hits });
+    const [part, brief] = watched[0].contents[0].parts;
+    expect(part.inline_data).toEqual({ mime_type: 'video/quicktime', data: Buffer.from('a small clip').toString('base64') });
+    expect(part.video_metadata).toEqual({ fps: 4 });
+    expect(watched[0].generationConfig.mediaResolution).toBe('MEDIA_RESOLUTION_LOW');
+    // It's the video itself: it can say how it sounds, and nothing about stills.
+    expect(brief.text).toMatch(/listen to how it moves with the music/);
+    expect(brief.text).toMatch(/they said: "the light"/);
+    expect(brief.text).not.toMatch(/frames of it|glare/);
+    expect(looked).toHaveLength(0);
+    // Off another screen, it looks past the glare. A long one is only watched for as long as a link is.
+    await watch({ clipUrl: CLIP, seconds: 900, filmed: true });
+    expect(watched[1].contents[0].parts[1].text).toMatch(/filmed it off another screen/);
+    expect(watched[1].contents[0].parts[0].video_metadata).toEqual({ fps: 2, start_offset: '0s', end_offset: '240s' });
+    expect(looksFor(undefined)).toBe(2);
+  });
+
+  it('too big for one request, it goes over as a file, and that is taken down whatever happens', async () => {
+    stored = big;
+    const steps = [];
+    let looks = 0;
+    files = (u, init) => {
+      steps.push(`${init.method ?? 'GET'} ${new URL(u).pathname}`);
+      expect(u).not.toContain('key=');
+      if (init.headers['x-goog-upload-command'] === 'start') return new Response('{}', { headers: { 'x-goog-upload-url': 'https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=1' } });
+      if (init.headers['x-goog-upload-command']) return Response.json({ file: { name: 'files/abc', uri: 'https://generativelanguage.googleapis.com/v1beta/files/abc', state: 'PROCESSING' } });
+      if (init.method === 'DELETE') return new Response('{}');
+      return Response.json({ name: 'files/abc', state: ++looks > 1 ? 'ACTIVE' : 'PROCESSING' });
+    };
+    app = createApp({ ...ENV, FAL_KEY: 'f', WATCH_POLL_MS: '1' }, { fetch: fetchFake });
+    expect((await watch({ clipUrl: CLIP, mime: 'video/mp4', seconds: 40 })).status).toBe(200);
+    expect(watched[0].contents[0].parts[0].file_data).toEqual({ mime_type: 'video/mp4', file_uri: 'https://generativelanguage.googleapis.com/v1beta/files/abc' });
+    expect(steps).toEqual(['POST /upload/v1beta/files', 'POST /upload/v1beta/files', 'GET /v1beta/files/abc', 'GET /v1beta/files/abc', 'DELETE /v1beta/files/abc']);
+    steps.length = 0;
+    gemini = () => Response.json({ error: { message: 'no' } }, { status: 500 });
+    expect((await watch({ clipUrl: CLIP, seconds: 40 })).status).toBe(500);
+    expect(steps.at(-1)).toBe('DELETE /v1beta/files/abc');
+  });
+
+  it('only opens what the app put up, and says when it is too big', async () => {
+    const from = async (clipUrl) => (await watch({ clipUrl })).status;
+    expect(await from('https://evil.example.com/clip.mp4')).toBe(400);
+    expect(await from('http://169.254.169.254/latest')).toBe(400);
+    expect(await from('not a link')).toBe(400);
+    stored = () => new Response('x', { headers: { 'content-length': String(101 * 1024 * 1024) } });
+    const res = await watch({ clipUrl: CLIP });
+    expect(res.status).toBe(413);
+    expect((await res.json()).error.message).toMatch(/too big to watch/);
+    expect(watched).toHaveLength(0);
+  });
+});
+
+describe('a clip that came as stills', () => {
   it('is looked at in pairs of frames, with no word about how it sounds', async () => {
     const res = await watch({ images: Array(MOST_FRAMES + 4).fill(JPEG), seconds: 31.4 });
     expect(res.status).toBe(200);
@@ -152,7 +230,9 @@ describe('a clip', () => {
 describe('what this studio can watch', () => {
   it('is a clip wherever there is a director, and a link where somebody can go in', async () => {
     const caps = async () => (await (await app(new Request('https://x.app/api/v1/capabilities', { headers: { 'x-showtime-key': 'owner-code' } }))).json()).director;
-    expect(await caps()).toMatchObject({ watches: true, links: true });
+    expect(await caps()).toMatchObject({ watches: true, links: true, moving: false });
+    app = createApp({ ...ENV, FAL_KEY: 'f' }, { fetch: fetchFake });
+    expect(await caps()).toMatchObject({ moving: true });
     app = createApp({ ...ENV, GEMINI_API_KEY: undefined }, { fetch: fetchFake });
     expect(await caps()).toMatchObject({ watches: true, links: false });
     expect((await watch({ url: LINK })).status).toBe(501);

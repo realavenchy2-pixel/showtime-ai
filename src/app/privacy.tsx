@@ -21,14 +21,14 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'What gets sent to make your video',
     body: [
-      'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, a photo of you when you ask to be drawn, the drawings so they can move, and a render when you ask for a bigger size or a change to it.',
+      'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, a photo of you when you ask to be drawn, the drawings so they can move, a video you show your director so they can watch it, and a render when you ask for a bigger size or a change to it.',
       'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them delete them on their own schedules.',
     ],
   },
   {
     title: 'Calls with your director',
     body: [
-      'Your director is an AI. On a call, your voice is turned into words and still frames from your camera are looked at so it can answer you. We do not record calls. You can turn your camera or mic off any time, type instead of talking, or turn talking off for good in Account. If you make your own director, their name, what they call you and anything else you wrote about them are kept in your browser and sent along when you talk, so they know who to be.',
+      'Your director is an AI. On a call, your voice is turned into words and still frames from your camera are looked at so it can answer you. We do not record calls. If you point your camera at a video for them to watch, up to half a minute of what it sees and hears is sent so they can watch it, and it is deleted from storage within the hour, like a clip you show them. You can turn your camera or mic off any time, type instead of talking, or turn talking off for good in Account. If you make your own director, their name, what they call you and anything else you wrote about them are kept in your browser and sent along when you talk, so they know who to be.',
       "While you are on a call, your browser keeps the last minute of it in this device's memory, so you can save a moment right after it happens. It is gone once you close the call, unless you save a clip. When you roll a take from a call, the few seconds before it are saved on this device with your video, so you can make a behind the scenes clip. We never get any of it. It only goes somewhere if you share it.",
     ],
   },
@@ -47,5 +47,5 @@ const SECTIONS: LegalSection[] = [
 ];
 
 export default function PrivacyScreen() {
-  return <LegalPage title="Privacy" updated="December 25, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
+  return <LegalPage title="Privacy" updated="December 28, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
 }
