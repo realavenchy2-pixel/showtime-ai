@@ -68,7 +68,7 @@ const PLAYS = {
     move: 'The camera glides forward over the roofs and sinks toward them.',
   },
   scene: {
-    // Checked on 2026-12-28 with six close-ups: with fire or smoke behind it, a face came back drawn every time. Without, it was real.
+    // Checked on 2026-12-28: the three close-ups with fire or smoke behind the face came back drawn, and the three without were real.
     means: 'a cutscene: the game takes over for a moment and we see the face. The face and the light on it, with no fire, smoke or wreck behind it: whatever blows up goes in the shot before or after',
     frame: 'Close enough to read the face, which sits in the upper half of the picture, through a longer lens, the city a little soft behind it.',
     move: 'One slow, smooth camera move, like a film.',

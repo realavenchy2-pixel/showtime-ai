@@ -631,7 +631,7 @@ export function PlanBrief({
 
           <T v="heading">References</T>
           <T v="caption" c="smoke">
-            Photos of places, looks or moments you want, and a link to a video
+            Photos of places, looks or moments you want, and a video
             you love. Optional.
           </T>
           <View style={styles.refs}>
