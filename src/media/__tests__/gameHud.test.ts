@@ -74,6 +74,31 @@ describe("the game's screen, drawn", () => {
     }
   });
 
+  it.each(SHAPES)('counts the combo in nonstop action, clear of everything else: %d by %d', (w, h) => {
+    const wild = { ...game, combo: true };
+    for (let t = game.openUntil; t < game.done.at; t += 1 / 12) {
+      const { g, words } = page();
+      drawHud(g, wild, map, t, w, h);
+      const at = words.findIndex((x) => /^x\d+$/.test(x.text));
+      expect(words[at]).toBeDefined();
+      expect(words[at + 1].text).toBe('Combo');
+      const [left] = side(words[at]);
+      const box = (x: (typeof words)[number]) => [x.y - x.px * 0.75, x.y];
+      for (const [i, word] of words.entries()) {
+        expect(word.y).toBeLessThan(h * hudShare(w, h));
+        if (i === at || i === at + 1) continue;
+        // Next to it, or above or below it, never under it.
+        const beside = side(word)[1] <= left;
+        const [top, bottom] = box(word);
+        const [comboTop, comboBottom] = [box(words[at])[0], words[at + 1].y];
+        expect(beside || bottom <= comboTop || top >= comboBottom).toBe(true);
+      }
+    }
+    const { g, words } = page();
+    drawHud(g, game, map, game.openUntil + 1, w, h);
+    expect(words.map((x) => x.text)).not.toContain('Combo');
+  });
+
   it("upright, it's clear of the top where the apps put their own words, and of the lyrics", () => {
     const { g, words } = page();
     drawHud(g, game, map, first.start + 1, 1080, 1920);
@@ -146,9 +171,12 @@ describe("the game's screen, drawn", () => {
     expect(end.map((x) => x.text)).toEqual(['Big Keefing', 'Mission complete', '+$275,000', 'Directed by Nova', 'showtimeai.app/nova']);
     end.slice(1).forEach((x, i) => expect(x.y).toBeGreaterThan(end[i].y));
     for (const x of end) expect(side(x)[1]).toBeLessThan(1080);
-    // Over by where the lyrics are.
-    expect(end.at(-1)!.y).toBeLessThan(1920 * 0.6);
-    expect(said(last.end - 0.1).map((x) => x.text)).not.toContain('Directed by Nova');
+    // It leaves the face alone, up top, and it's over by where the lyrics are. They're gone once it's signed.
+    const plain = said(last.end - 0.1);
+    expect(plain.map((x) => x.text)).not.toContain('Directed by Nova');
+    expect(plain[0].y).toBeGreaterThan(1920 * 0.46);
+    expect(plain.at(-1)!.y).toBeLessThan(1920 * 0.64);
+    expect(end.at(-1)!.y).toBeLessThan(1920 * 0.76);
   });
 
   it('only draws the big page again when something on it changes', () => {

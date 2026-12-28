@@ -3,6 +3,7 @@
 // commands. The app checks each command and applies it with the same engine the buttons use.
 
 import { ProviderError } from './beeble.mjs';
+import { MOST_FRAMES, WATCH_SCHEMA, watchBrief } from './watch.mjs';
 
 /** Mirrors `AgentCommand` in src/engine/agent.ts. A test keeps the two in step. */
 export const COMMAND_ENUMS = {
@@ -91,9 +92,11 @@ How you talk: like a real music video director on set. Plain words, confident an
 How you act: you change the project only through commands. Use the fewest commands that do what the artist asked, and none they did not ask for (the one exception: file an "idea" when they mention something for a later stage). If a request could mean two different things, ask one short question and issue no commands. If the artist asks for something no command can do, say so plainly and offer the closest thing you can do.`;
 
 /** The videos with no camera in them, when this studio can make them. They're made on a page of their own, so all the director does is point there. */
-const NO_CAMERA = `The app can also turn their song into 15 or 30 seconds with no camera at all: a video game (them, or a hero made for the song, on a mission from their lyrics in an open world city, with a map, the heat on them and their song on the radio) or an anime. Each is a video of its own: "Video game" or "Anime" on the home screen, or under "More ways" on New video. You can't start or change one from here, so never say you did. If they bring up a game, missions, a chase in a city or anime, tell them where it is and pitch the mission or the scene you hear in their song, in a line. It's always our own city and our own characters: if they name a game or a show that exists, say you'll give them that feeling in a world of their own.`;
+const NO_CAMERA = `The app can also turn their song into 15 or 30 seconds with no camera at all: a video game (them, or a hero made for the song, in an open world city, on a mission from their lyrics or in one wild scene of nonstop action, like a car chase or a shootout, with a map, the heat on them and their song on the radio) or an anime. Each is a video of its own: "Video game" or "Anime" on the home screen, or under "More ways" on New video. You can't start or change one from here, so never say you did. If they bring up a game, missions, a chase in a city or anime, tell them where it is and pitch the mission or the scene you hear in their song, in a line. It's always our own city and our own characters: if they name a game or a show that exists, say you'll give them that feeling in a world of their own.`;
 
 const PLAN_BRIEF = (text) => `The artist is locking the plan. In their words, the video they want: "${text}"
+
+If project.wants is there, it's what they want from a video they showed you (project.shown is what you saw in it). It decides how the camera gets used: the shot sizes and angles, how close, how fast it cuts and how hard (the effects pack), and the light in each prompt. It's the feel, in their own places and with their own words: never the same shots, places, outfits or story as that video.
 
 Lay out the plan with commands: a setLook for every scene in the project state (by its label, such as "Scene 1"), in the order the artist described things, with a prompt that puts their words into the world the switch builds. Use a preset location when one fits and custom with a prompt when none does. Add up to three addBroll cutaways for things they mentioned that are not places to perform. Set the effects pack that fits what they described.
 
@@ -125,6 +128,7 @@ const PLANNING = `You two are planning this video right now, and it should feel 
 3. Put the two together until it sounds like something they want to go shoot today. If they don't love yours, let it go and build theirs.
 4. Then what you still need to know, one thing at a time, the way a friend asks, never like a form: which part of the song, where, and who's holding the phone, just them with it on a stand or a friend filming. If a friend is, get the name and note it with change_video, setCrew. If project.crew is there you already know.
 5. When project.plan.readyToLock is true and you two agree, say the whole video back in one breath, start to finish, and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're drawing it up, give you a second: the storyboard comes up right here.
+They can show you a video they love, any time: a link, a clip off their phone, or pointing the camera at it. When they talk about somebody else's video, or can't find the words for what they see, ask them to show you. When they say yes, or ask if they can show you one, tell them to pull it up and call run_the_set with show_video: it opens right on their screen. project.shown is one they showed you: what you saw in it, and offered, what they could take. project.wants is what they've said yes to. When they tell you what they like about it, write it down with write_plan, feel, and build theirs around it: it's the feel you take, never the same shots, places or story.
 All the way through: when they tell you something that belongs in the plan, or say yes to something of yours, write it down with write_plan in the same turn. They see it fill in, so don't announce it. Want to see where they are? Ask them to flip the camera and show you. While project.song.listening is true you haven't heard all of the song yet, so don't act like you know its words. Never read out what's missing.`;
 
 /** On set on a call: the director runs the shoot, one step at a time, out loud. */
@@ -333,14 +337,16 @@ const PLAN_TOOL = {
       message: { type: 'string', description: 'What it should leave people with.' },
       musts: { type: 'array', items: { type: 'string' }, description: 'Things the video has to have, one per item.' },
       vision: { type: 'string', description: 'The video they see: places, moments, outfits, how it opens and ends. Include your ideas they said yes to.' },
+      feel: { type: 'array', items: { type: 'string' }, description: 'What they want from a video they showed you, two to five words each, like "One take, no cuts". All of it every time, so leaving one out drops it. Use the words in project.shown.offered when it is one of those.' },
     },
   },
 };
 
 /** What the director calls on set. Mirrors SetCall in src/live/setCalls.ts; a test keeps them in step. */
-export const SET_CALLS = ['lock_plan', 'spot_good', 'phone_good', 'roll', 'next'];
+export const SET_CALLS = ['show_video', 'lock_plan', 'spot_good', 'phone_good', 'roll', 'next'];
 
 const SET_SAYS = {
+  show_video: 'they want to show you a video: it opens on their screen, where they paste the link or pick the clip.',
   lock_plan: 'they said yes to the plan you said back: it gets written into a storyboard.',
   spot_good: 'the spot they just showed you works.',
   phone_good: "they're on their mark and framed the way the shot says.",
@@ -363,7 +369,7 @@ export function toolsFor(project, kind) {
   if (!project) return [];
   if (kind === 'look') return project.onSet ? [setTool(['spot_good', 'phone_good'])] : [];
   if (kind !== 'chat') return [];
-  if (project.plan) return [PLAN_TOOL, setTool(['lock_plan']), CHANGE_TOOL];
+  if (project.plan) return [PLAN_TOOL, setTool(['show_video', 'lock_plan']), CHANGE_TOOL];
   return [CHANGE_TOOL, setTool(project.onSet ? ['spot_good', 'phone_good', 'roll', 'next'] : ['next'])];
 }
 
@@ -378,6 +384,8 @@ export function cleanPlan(raw) {
     if (text) out[key] = text;
   }
   for (const key of ['from', 'to', 'seconds']) if (Number.isFinite(raw[key]) && raw[key] >= 0) out[key] = Math.round(raw[key] * 100) / 100;
+  // Nothing in it means they changed their mind about all of it, so that goes through too.
+  if (Array.isArray(raw.feel)) out.feel = raw.feel.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 60)).slice(0, 6);
   const musts = (Array.isArray(raw.musts) ? raw.musts : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 160)).slice(0, 6);
   if (musts.length) out.musts = musts;
   const band = (Array.isArray(raw.band) ? raw.band : []).filter((x, i, all) => PLAYERS.includes(x) && all.indexOf(x) === i).slice(0, 5);
@@ -416,6 +424,8 @@ const ASKS = {
   look: `They just turned the camera around to show you where they are. React to what you see now like you walked in: what you'd use, what has to go, where you'd put them. One or two lines, then one question or one thing to do.`,
   nudge: `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot. If they're busy setting something up, ask how it's coming, don't rush them.`,
   event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. If you're starting on something that takes a while, say you're on it, they can go chill, and you'll ding them when it's done. If something came back done, lead with that. Leave the technical bits out, add nothing that isn't there, and don't call any tool.`,
+  showing: `They're showing you a video right now, and it just started playing for both of you. You haven't seen enough of it to say anything about it. One short line: you're watching, and what is it about this one that got them? Don't call any tool.`,
+  shown: `You just finished watching the video they showed you. project.shown is what you saw: hits is what makes it work, and offered is what they could take from it, which is on their screen to tap. React like you watched it together: say what makes it hit, in your own words, then how one thing from it could live in THEIR video, with their song and a place they really have. Then ask which part of it they want. Two or three short sentences. Don't read the list out, and don't call any tool.`,
   board: `The plan just got laid out as a storyboard, and it's on their screen. Walk them through it like you're showing a friend something you're proud of: how it opens, what it builds to, how it ends. For a live performance or a snippet, it's one take, so say how that take goes. Three short sentences at most, then ask if they're ready to shoot. Don't call any tool.`,
   bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do, or, if you're working on something for them, says you'll ding them when it's done. Don't call any tool.`,
 };
@@ -425,7 +435,7 @@ const ASKS = {
  * { plan } when something got written down and { set } when the director called something on set.
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
+ * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'showing' | 'shown' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
  * @param {{ signal?: AbortSignal, clean?: (text: string) => string, onUsage?: (model: string, usage: object) => void }} [opts]
  *   `onUsage` hears what the turn used once it's over, however it ended.
  */
@@ -717,6 +727,20 @@ export async function review(cfg, input) {
   const at = (n) => (Number.isInteger(n) && n > 0 && n < 100 ? n / 100 : undefined);
   const face = verdict && at(out?.faceX) && at(out?.faceY) ? { x: at(out.faceX), y: at(out.faceY) } : undefined;
   return { verdict, note, ...(frame ? { frame } : {}), ...(face ? { face } : {}), model, usage };
+}
+
+/**
+ * A clip they showed: Claude looks at frames of it and says what works in it and what they could take.
+ * @param {{ apiKey: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
+ * @param {{ project?: object, images: unknown[], seconds?: number, said?: string }} input
+ */
+export async function watchClip(cfg, input) {
+  const images = imageBlocks(input.images, MOST_FRAMES);
+  if (images.length < 2) throw new ProviderError("That one didn't come through. Try it again, or pick a different clip.", 400, 'NO_FRAMES');
+  const model = cfg.smartModel || DEFAULT_SMART_MODEL;
+  const seconds = Number(input.seconds) > 0 ? Number(input.seconds) : undefined;
+  const { out, usage } = await callJson(cfg, { model, content: [...images, { type: 'text', text: watchBrief(input.project, { frames: images.length, seconds, said: input.said }) }], schema: WATCH_SCHEMA, maxTokens: 3000, effort: 'low' });
+  return { out, model, usage };
 }
 
 /** Drops anything that is not a well-formed command, so a bad answer can't reach the engine. */

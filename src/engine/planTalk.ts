@@ -4,6 +4,7 @@ import { formatTime } from './director';
 import { cleanBand } from './band';
 import { MODES, modeOf, presetOf, PRESETS } from './formats';
 import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
+import { setWants } from './shown';
 import type { BandPlayer, Project, VideoLength, VideoMode } from './types';
 
 // Planning the video by talking it through with the director. The director writes down what the artist
@@ -33,6 +34,8 @@ export interface PlanNotes {
   musts?: string[];
   /** The video they see, scene by scene, in their words. */
   vision?: string;
+  /** What they want from a video they showed the director, all of it every time. */
+  feel?: string[];
 }
 
 const SETUP_IDS = PRESETS.map((x) => x.id);
@@ -80,10 +83,11 @@ export function writePlan(p: Project, notes: PlanNotes): Project {
   if (notes.about?.trim() || notes.message?.trim()) next = setSongAbout(next, notes.about?.trim() || (next.songAbout ?? ''), notes.message?.trim() || (next.songMessage ?? ''));
   if (notes.musts?.length) next = setMustHaves(next, notes.musts.map((x) => x.trim()).filter(Boolean).join('\n'));
   if (notes.vision?.trim()) next = setBrief(next, notes.vision.trim());
+  if (notes.feel) next = setWants(next, notes.feel);
   return next;
 }
 
-export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'musts' | 'crew';
+export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'feel' | 'musts' | 'crew';
 
 export interface PlanItem {
   id: PlanItemId;
@@ -137,6 +141,8 @@ export function planSoFar(p: Project): PlanItem[] {
     },
     { id: 'about', label: 'The song', value: short(p.songAbout), ask: 'what the song is about', needed: !p.brief?.trim() },
     { id: 'vision', label: 'You see', value: short(p.brief), ask: 'what they see when they hear it: places, moments, the outfit', needed: false },
+    // Only once there's a video to want something from.
+    ...(p.wants?.length || p.shown?.saw ? [{ id: 'feel' as const, label: 'From the video', value: short(p.wants?.join(', '), 80), ask: 'which part of the video they showed you they want', needed: false }] : []),
     { id: 'crew', label: 'Filming', value: !p.crew ? undefined : friendFilms(p) ? friendName(p) : 'Just you', ask: "who's filming: just them with the phone on a stand, or a friend, and the friend's name", needed: false },
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];
@@ -152,7 +158,7 @@ export function planNotesFor(p: Project): Record<string, unknown> | undefined {
   if (p.planApproved || !p.song?.analyzed) return undefined;
   const items = planSoFar(p);
   return {
-    has: Object.fromEntries(items.filter((x) => x.value).map((x) => [x.id, x.id === 'about' ? p.songAbout?.slice(0, 400) : x.id === 'vision' ? p.brief?.slice(0, 600) : x.id === 'musts' ? mustHaveList(p) : x.value])),
+    has: Object.fromEntries(items.filter((x) => x.value).map((x) => [x.id, x.id === 'about' ? p.songAbout?.slice(0, 400) : x.id === 'vision' ? p.brief?.slice(0, 600) : x.id === 'musts' ? mustHaveList(p) : x.id === 'feel' ? p.wants : x.value])),
     message: p.songMessage?.trim() ? p.songMessage.trim().slice(0, 240) : undefined,
     stillToAsk: items.filter((x) => !x.value).map((x) => (x.needed ? x.ask : `${x.ask} (nice to have)`)),
     readyToLock: planReady(p),

@@ -62,6 +62,31 @@ export interface Song {
   mappedBy?: number;
 }
 
+/** A video the artist showed their director while planning. Nothing of it is kept, only what the director saw in it. */
+export interface ShownVideo {
+  id: string;
+  /** A link, a clip off their phone, or something they pointed the camera at. */
+  from: 'link' | 'clip' | 'camera';
+  url?: string;
+  /** A small still of it. */
+  thumb?: string;
+  /** It's wider than it's tall. */
+  wide?: boolean;
+  /** Being watched right now. */
+  watching?: boolean;
+  /** Why it couldn't be. */
+  error?: string;
+  title?: string;
+  by?: string;
+  /** The link can play inside the app. */
+  plays?: boolean;
+  /** How it's shot, a line each, and the one thing that makes it work. */
+  saw?: string[];
+  hits?: string;
+  /** Things in it they could have in theirs, and how. */
+  picks?: { label: string; why: string }[];
+}
+
 /** A song that sounds like the artist's, and what its video does. Inspiration for the plan, never a template. */
 export interface SongRef {
   title: string;
@@ -357,7 +382,10 @@ export type AnimeStyleId = 'cel' | 'gloss' | 'ink' | 'neon' | 'game';
 export type GameCityId = 'song' | 'lake' | 'beach' | 'hills' | 'bridges' | 'south';
 
 /** What you're doing in a shot of a game snippet. It decides where the camera is and what's on the game's screen. */
-export type GameMode = 'scene' | 'sky' | 'foot' | 'drive' | 'chase' | 'stunt';
+export type GameMode = 'scene' | 'sky' | 'foot' | 'drive' | 'chase' | 'stunt' | 'fight';
+
+/** The one wild scene a game snippet can be from start to finish, when it doesn't follow the words. `any`: the director picks. */
+export type GameActionId = 'any' | 'chase' | 'shootout' | 'rampage' | 'getaway' | 'race' | 'roofs' | 'air';
 
 /** A shot of a game snippet in the game's own terms. */
 export interface GamePlay {
@@ -431,6 +459,10 @@ export interface AnimePlan {
   world?: string;
   /** In a game snippet: the city it's in. Without one, it's whatever fits the song. */
   city?: GameCityId;
+  /** In a game snippet: what they drive in it, in their words. */
+  ride?: string;
+  /** In a game snippet: nonstop action, and what kind. Without it, every shot follows the words sung over it. */
+  action?: GameActionId;
   /** In a game snippet: the game's screen over it, with the map, the mission and the money. On unless this is false. */
   hud?: boolean;
   /** In a game snippet: how the song reads on the radio in it. Without this it's the name of the file they uploaded. */
@@ -442,6 +474,8 @@ export interface AnimePlan {
   begun?: boolean;
   /** What they asked for and are waiting on, so it carries on by itself if the page closes in the middle. */
   goal?: 'board' | 'art' | 'clip';
+  /** They want to see every picture before any of them moves. Without it, each one moves as soon as it's in. */
+  picturesFirst?: boolean;
   /** Storyboards it's had. Asked for again after one's in, it's a new one. */
   boards?: number;
   /** The storyboard is being written. */
@@ -878,6 +912,10 @@ export interface Project {
   planIdeas?: PlanIdea[];
   /** A link to a video the artist wants it to feel like. */
   inspiration?: string;
+  /** The video they showed their director, and what the director saw in it (shown.ts). */
+  shown?: ShownVideo;
+  /** What they want from videos they showed, a few words each. */
+  wants?: string[];
   /** The part of the song was picked in the plan, so the first take doesn't place the video. */
   partPicked?: boolean;
   /** What the song is about and its message, in the artist's words. Explicit is fine. */

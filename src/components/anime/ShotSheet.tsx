@@ -3,7 +3,7 @@ import { Modal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } f
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { videoRange } from '@/engine/actions';
-import { animeTalk, holdShot, swapShot } from '@/engine/anime';
+import { actionOf, animeTalk, holdShot, swapShot } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { playsOf } from '@/engine/game';
 import { useApp } from '@/engine/store';
@@ -19,6 +19,7 @@ import { Press } from '../Press';
 import { T } from '../T';
 import { PlayLine } from './PlayLine';
 import { ShotMedia } from './ShotMedia';
+import { ShotWords } from './ShotWords';
 
 /** One shot up close, and everything they can do to it. `shotId` can be the hero. */
 export function ShotSheet({ project, shotId, onClose }: { project: Project; shotId: string | 'hero'; onClose: () => void }) {
@@ -72,13 +73,12 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
             ) : (
               <View style={styles.words}>
                 {play ? <PlayLine play={play} /> : null}
-                <T v="body">{shot.beat}</T>
+                <ShotWords line={shot.line} beat={shot.beat} wild={!!actionOf(a)} />
                 {play?.task ? (
                   <T v="callout" c="accentText">
                     {play.task}
                   </T>
                 ) : null}
-                {shot.line ? <T v="caption" c="smoke">{`“${shot.line}”`}</T> : null}
               </View>
             )}
             {(hero ? a.hero.error : shot.error) ? (
@@ -111,7 +111,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
               <>
                 <Button label={`${talk.make} again`} icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'art'))} />
                 {shot.clip || shot.held || (shot.art && shot.error) ? (
-                  <Button label={shot.clip ? `Same ${talk.picture}, move it another way` : 'Bring it to life'} icon={RefreshCcw} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'clip'))} />
+                  <Button label={shot.clip ? `Same ${talk.picture}, move it another way` : 'Make it move'} icon={RefreshCcw} variant="secondary" disabled={busy} onPress={then(() => redoAnimeShot(project.id, shot.id, 'clip'))} />
                 ) : null}
                 {shot.art && !shot.clip && !shot.held && shot.error ? <Button label="Leave it still" variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => holdShot(p, shot.id)))} /> : null}
                 {shot.before ? <Button label="Go back to the one before" icon={Undo} variant="quiet" disabled={busy} onPress={then(() => apply(project.id, (p) => swapShot(p, shot.id)))} /> : null}

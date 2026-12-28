@@ -26,10 +26,10 @@ import { keepPicture, pictureData } from '@/media/pictures';
 
 import { brollStatus, drawPicture, fetchRender, rewriteBoardShot, startMotion, StudioError, writeBoard, type ServerConfig } from './client';
 import { JobFailed, jobName, startOnce } from './jobs';
-import { POLL_MS, pool, waitFor, words, type RunnerHost } from './runner';
+import { gate, POLL_MS, waitFor, words, type RunnerHost } from './runner';
 
 // Makes an anime snippet on the studio: the storyboard, the hero, a drawing for each shot with that hero in
-// it, then the motion. It lives outside any screen, so it carries on while the artist is somewhere else, and
+// it, and the motion, which starts on each one as soon as it's drawn. It lives outside any screen, so it carries on while the artist is somewhere else, and
 // a shot that was already moving when the page closed is picked back up, never paid for twice.
 
 /** Drawings at once. The painters allow a few a minute, and the wait is a minute either way. */
@@ -246,11 +246,18 @@ async function bring(host: RunnerHost, cfg: ServerConfig, id: string, goal: 'art
   if (!todo(goal).length) return 'done';
   try {
     await drawHero(host, cfg, id);
+    const drawing = gate(DRAWING);
+    const moving = gate(MOVING);
     // One goes first: the rest are drawn to look like they're from the same place.
     const first = todo('art')[0];
     if (first && !host.project(id)?.anime?.shots.some((s) => s.art)) await one(first.id, 'art');
-    await pool(todo('art').map((s) => s.id), DRAWING, (shotId) => one(shotId, 'art'));
-    if (goal === 'clip') await pool(todo('clip').filter((s) => s.art).map((s) => s.id), MOVING, (shotId) => one(shotId, 'clip'));
+    // Nobody waits for the others: each one moves as soon as it's drawn, so there's something to watch while the rest are made.
+    await Promise.all(
+      todo(goal).map(async ({ id: shotId }) => {
+        if (!shotOf(host, id, shotId)?.art) await drawing(() => one(shotId, 'art'));
+        if (goal === 'clip' && shotOf(host, id, shotId)?.art) await moving(() => one(shotId, 'clip'));
+      }),
+    );
   } catch (err) {
     if (!stop(err)) failed = true;
   }

@@ -1,4 +1,4 @@
-import { cashAt, chance, counted, dollars, GAME_MODES, momentAt, MOST_HEAT, whereAt, type GameMap, type GameMoment, type GameScreen } from '@/engine/game';
+import { cashAt, chance, comboAt, counted, dollars, GAME_MODES, momentAt, MOST_HEAT, whereAt, type GameMap, type GameMoment, type GameScreen } from '@/engine/game';
 import type { GameMode } from '@/engine/types';
 import { color } from '@/theme/tokens';
 
@@ -80,7 +80,7 @@ function diamond(g: G, x: number, y: number, r: number): void {
 // ---------- The map ----------
 
 /** Blocks across: the faster they go, the farther it sees. */
-const VIEW: Record<GameMode, number> = { scene: 3.8, foot: 3.6, drive: 4.4, stunt: 4.8, chase: 5, sky: 5.4 };
+const VIEW: Record<GameMode, number> = { scene: 3.8, foot: 3.6, drive: 4.4, stunt: 4.8, chase: 5, sky: 5.4, fight: 3.2 };
 /** How far out there's anything to draw, in blocks: the corner of the widest map, whichever way it's turned. */
 const REACH = 4.4;
 
@@ -328,6 +328,20 @@ function drawHeat(g: G, m: GameMoment, t: number, beat: number, right: number, y
   return start - s * 0.012 - g.measureText('Heat').width;
 }
 
+/** Every beat it doesn't let up, counted out loud: the number jumps with the song, and it's the first thing people read. */
+function drawCombo(g: G, game: GameScreen, t: number, right: number, y: number, s: number): void {
+  const { count, since } = comboAt(game, t);
+  const hit = 1 - easeOut(since / 0.2);
+  const px = s * 0.092;
+  g.save();
+  g.translate(right, y);
+  // It leans the way the heat does, and lands on the beat.
+  g.scale(1 + 0.16 * hit, 1 + 0.16 * hit);
+  say(g, `x${count}`, 0, 0, sora(800, px), px, hit > 0.35 ? color.accentText : color.chalk, 'right');
+  say(g, 'Combo', 0, s * 0.036, sora(700, s * 0.028), s * 0.028, light(0.86), 'right');
+  g.restore();
+}
+
 function drawRadio(g: G, game: GameScreen, t: number, right: number, y: number, s: number, wide: number): void {
   const { at, until, car } = game.radio;
   if (t < at || t >= until) return;
@@ -394,10 +408,10 @@ export function drawHud(g: G, game: GameScreen, map: GameMap, t: number, w: numb
   const right = w - at.x;
   const m = momentAt(game, t);
   g.clearRect(0, 0, w, Math.ceil(deep));
-  // A little shade behind it, so it reads over a bright sky.
+  // Just enough shade to read it over a bright sky. The words have their own edge, and more than this turns day into evening.
   const shade = g.createLinearGradient(0, 0, 0, deep);
-  shade.addColorStop(0, dark(0.5));
-  shade.addColorStop(0.6, dark(0.24));
+  shade.addColorStop(0, dark(0.24));
+  shade.addColorStop(0.6, dark(0.14));
   shade.addColorStop(1, dark(0));
   g.fillStyle = shade;
   g.fillRect(0, 0, w, deep);
@@ -405,12 +419,13 @@ export function drawHud(g: G, game: GameScreen, map: GameMap, t: number, w: numb
   drawMap(g, game, map, t, at.x, at.y, size);
   // What to do waits for the mission's name to go.
   const from = m.fresh ? Math.max(m.start, game.openUntil) : game.openUntil > m.start ? game.openUntil : -Infinity;
-  if (t >= game.openUntil) drawTask(g, m, t - from, at.x, at.y + size + s * 0.068, s, tall ? w * 0.86 : w * 0.4);
+  if (t >= game.openUntil) drawTask(g, m, t - from, at.x, at.y + size + s * 0.068, s, tall ? w * (game.combo ? 0.6 : 0.86) : w * 0.4);
 
   drawMoney(g, m, t, beat, right, at.y + s * 0.05, s);
   const heat = drawHeat(g, m, t, beat, right, at.y + s * 0.084, s);
   drawPlus(g, m, t, beat, heat === right ? right : heat - s * 0.03, at.y + s * 0.116, s);
   drawRadio(g, game, t, right, at.y + s * 0.152, s, Math.min(s * 0.62, w - at.x * 2 - size - s * 0.05));
+  if (game.combo && t >= game.openUntil) drawCombo(g, game, t, right, at.y + s * 0.345, s);
 }
 
 // ---------- The start and the end ----------
@@ -465,7 +480,8 @@ export function drawDone(g: G, game: GameScreen, t: number, w: number, h: number
   const u = easeOut(since / 0.24);
   const wide = w * 0.86;
   const mid = w / 2;
-  const y = h * (tall ? 0.37 : 0.4);
+  // Under their face, which is the picture to screenshot, and over the lyrics.
+  const y = h * (tall ? 0.54 : 0.46);
 
   // Dark behind the words, and all over once it's signed.
   const band = g.createLinearGradient(0, y - s * 0.34, 0, y + s * 0.4);

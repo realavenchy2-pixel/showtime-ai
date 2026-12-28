@@ -128,7 +128,7 @@ export default function PaywallScreen() {
           <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
           <View style={styles.waitingText}>
             <T v="title">Your storyboard is saved</T>
-            <T v="body">{`${usd(PRICE.anime)} makes it and brings it to life, redos included.`}</T>
+            <T v="body">{`${usd(PRICE.anime)} makes all of it, every shot moving, redos included.`}</T>
           </View>
         </View>
       ) : short ? (

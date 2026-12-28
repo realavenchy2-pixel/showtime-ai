@@ -6,7 +6,7 @@ import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
 import { planReady } from '@/engine/planTalk';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
-import { setView, useCall } from '@/live/call';
+import { setShowing, setView, useCall } from '@/live/call';
 import type { SetCall } from '@/live/setCalls';
 
 import { haptic } from './haptics';
@@ -63,6 +63,8 @@ export function nextStep(projectId: string): void {
 export function runSet(call: SetCall, projectId: string): void {
   const { apply } = useApp.getState();
   switch (call) {
+    case 'show_video':
+      return setShowing(true);
     case 'lock_plan':
       return void lockPlanNow(projectId, { spoken: true });
     case 'spot_good':

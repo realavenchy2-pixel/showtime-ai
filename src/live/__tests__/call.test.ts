@@ -7,6 +7,7 @@ import { approvePhone, onSet } from '@/engine/onSet';
 import { writePlan } from '@/engine/planTalk';
 import { composeBrief, lockScene, scenesOf } from '@/engine/production';
 import { DEMO_TRACKS, songFromDemo } from '@/engine/samples';
+import { showVideo, videoMissed, videoWatched } from '@/engine/shown';
 import { useApp } from '@/engine/store';
 import { markBoardSeen } from '@/engine/storyboard';
 import type { Project } from '@/engine/types';
@@ -28,8 +29,10 @@ const { rig, Events } = vi.hoisted(() => ({
     taped: false,
     kept: [] as unknown[],
     removed: [] as string[],
+    /** What the director was handed to watch off the camera. */
+    shown: [] as [string, unknown][],
     /** What the director answers, by kind of turn. */
-    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; commands?: unknown[] },
+    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; plan?: unknown; commands?: unknown[] },
   },
 }));
 
@@ -81,9 +84,9 @@ vi.mock('../client', async (original) => ({
   endDirectorCall: () => {},
   directorLive: async function* (_cfg: unknown, input: LiveTurnInput) {
     rig.turns.push({ kind: input.kind, text: input.text });
-    const { text, set, commands } = rig.answer(input);
+    const { text, set, plan, commands } = rig.answer(input);
     if (text) yield { text };
-    yield { commands: commands ?? [], ...(set ? { set } : {}) };
+    yield { commands: commands ?? [], ...(set ? { set } : {}), ...(plan ? { plan } : {}) };
   },
 }));
 vi.mock('@/media/audio.web', () => ({
@@ -102,8 +105,10 @@ vi.mock('@/media/callTape.web', () => ({
 let files = 0;
 vi.mock('@/media/library', () => ({ saveMedia: async () => `call-${++files}`, removeMedia: async (id: string) => void rig.removed.push(id) }));
 vi.mock('@/media/takeAudio.web', () => ({ readyTakePlayer: () => {} }));
+vi.mock('@/media/frames', () => ({ frameOf: () => `frame-${++files}` }));
+vi.mock('../showing', () => ({ showDirector: async (id: string, what: unknown) => (rig.shown.push([id, what]), true) }));
 
-const { endCall, holdToTalk, pauseCall, resumeCall, setMuted, setTyping, startCall, say, stillTyping, useCall } = callModule;
+const { endCall, holdToTalk, onErrand, pauseCall, resumeCall, setMuted, setShowing, setTogether, setTyping, setView, startCall, startFilming, stopFilming, say, stillTyping, useCall } = callModule;
 
 const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, onended: null, stop: vi.fn() });
 let blocked = false;
@@ -176,7 +181,7 @@ beforeEach(() => {
   taps = [];
   blocked = false;
   videoWidth = 0;
-  Object.assign(rig, { taped: false, kept: [], removed: [] });
+  Object.assign(rig, { taped: false, kept: [], removed: [], shown: [] });
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
@@ -292,6 +297,240 @@ describe('rolling', () => {
     await wait(40_000);
     expect(rig.turns.map((t) => t.kind)).toEqual(expect.arrayContaining(['event', 'nudge']));
     expect(done).toEqual([]);
+  });
+});
+
+describe('showing them a video', () => {
+  const OUT = { title: 'Night Drive', plays: true, saw: ['One take'], hits: 'Nobody cuts away.', picks: [{ label: 'One take, no cuts', why: 'Your hallway.' }] };
+  /** Planning, song in, nothing locked. */
+  const planning = (): Project => {
+    const p = settle(createProject({ song: { ...songFromDemo(DEMO_TRACKS[0]), analyzed: true }, formats: ['9:16'], path: 'ai' }));
+    useApp.setState({ projects: { [p.id]: p }, order: [p.id] });
+    return p;
+  };
+  const apply = (id: string, fn: (p: Project) => Project) => useApp.getState().apply(id, fn);
+  const kinds = () => rig.turns.map((t) => t.kind);
+
+  it('goes on the screen with a word from the director while it plays, then what they saw', async () => {
+    const p = planning();
+    await onTheLine(p.id);
+    apply(p.id, (x) => showVideo(x, { from: 'link', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }));
+    expect(useCall.getState().together).toBe(true);
+    await voice(600);
+    await wait(1500);
+    expect(kinds()).toEqual(['showing']);
+    // It takes a while to watch. That's no quiet spell, so nobody nudges anybody.
+    await wait(120_000);
+    expect(kinds()).toEqual(['showing']);
+    apply(p.id, (x) => videoWatched(x, x.shown!.id, OUT));
+    await voice(600);
+    await wait(1500);
+    expect(kinds()).toEqual(['showing', 'shown']);
+    // Still up to talk over, and nothing is said about it twice.
+    expect(useCall.getState().together).toBe(true);
+    apply(p.id, (x) => writePlan(x, { feel: ['One take, no cuts'] }));
+    await wait(1500);
+    expect(kinds()).toEqual(['showing', 'shown']);
+    setTogether(false);
+    expect(useCall.getState()).toMatchObject({ together: false, status: 'live' });
+  });
+
+  it('watched before they had a word to say, they go straight to what they saw', async () => {
+    const p = planning();
+    await onTheLine(p.id);
+    artist('hold on let me find it');
+    apply(p.id, (x) => showVideo(x, { from: 'clip' }));
+    apply(p.id, (x) => videoWatched(x, x.shown!.id, OUT));
+    await voice(600);
+    await wait(3000);
+    expect(kinds()).toEqual(['chat', 'shown']);
+  });
+
+  it("one that won't open comes off the screen, and they say so", async () => {
+    const p = planning();
+    await onTheLine(p.id);
+    apply(p.id, (x) => showVideo(x, { from: 'link', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }));
+    apply(p.id, (x) => videoMissed(x, x.shown!.id, "That one's private or gone."));
+    expect(useCall.getState().together).toBe(false);
+    await voice(300);
+    await wait(1500);
+    expect(rig.turns).toEqual([expect.objectContaining({ kind: 'event', text: expect.stringContaining("That one's private or gone.") })]);
+  });
+
+  it('one from before the call is no news, and the screen is theirs again once the plan is locked', async () => {
+    const p = planning();
+    apply(p.id, (x) => showVideo(x, { from: 'clip' }));
+    apply(p.id, (x) => videoWatched(x, x.shown!.id, OUT));
+    await onTheLine(p.id);
+    await wait(1500);
+    expect(kinds()).toEqual([]);
+    apply(p.id, (x) => showVideo(x, { from: 'clip' }));
+    expect(useCall.getState().together).toBe(true);
+    apply(p.id, (x) => {
+      const ready = writePlan(x, { make: 'music', where: 'real', part: 'snippet', seconds: 20, about: 'Coming up' });
+      return lockPlan(ready, { brief: composeBrief(ready), length: 'snippet' });
+    });
+    expect(useCall.getState().together).toBe(false);
+  });
+
+  it('steps aside once they have what they wanted from it and the talk moves on', async () => {
+    const p = planning();
+    await onTheLine(p.id);
+    apply(p.id, (x) => showVideo(x, { from: 'clip' }));
+    apply(p.id, (x) => videoWatched(x, x.shown!.id, OUT));
+    await voice(600);
+    await wait(3000);
+    // The part of the song comes up before they've said what they like about the video: it stays.
+    rig.answer = () => ({ text: "The hook, then. What's it about that one?", plan: { part: 'snippet', from: 30, to: 45 } });
+    artist('I want the hook');
+    await wait(1500);
+    expect(useCall.getState().together).toBe(true);
+    rig.answer = () => ({ text: 'One take it is.', plan: { feel: ['One take, no cuts'], vision: 'One walk down the hallway.' } });
+    artist('I love that it is one take');
+    await voice(600);
+    await wait(2500);
+    expect(useCall.getState().together).toBe(true);
+    rig.answer = () => ({ text: 'Got it.', plan: { musts: ['My chain'] } });
+    artist('and my chain has to be in it');
+    await voice(600);
+    await wait(2500);
+    expect(useApp.getState().projects[p.id]?.mustHaves).toContain('My chain');
+    expect(useCall.getState().together).toBe(false);
+  });
+
+  it('opens when they ask to show one, over the whole call, and waits while they go copy the link', async () => {
+    const p = planning();
+    const away: (() => void)[] = [];
+    const doc = document as unknown as { visibilityState: string; addEventListener: (e: string, fn: () => void) => void };
+    doc.addEventListener = (e, fn) => void (e === 'visibilitychange' && away.push(fn));
+    await onTheLine(p.id);
+    const stop = onSetCall((call: SetCall) => call === 'show_video' && setShowing(true));
+    setView('mini');
+    rig.answer = () => ({ text: 'Yeah, pull it up.', set: 'show_video' });
+    artist('can I show you a video');
+    await voice(300);
+    await wait(1500);
+    expect(useCall.getState()).toMatchObject({ showing: true, view: 'full' });
+    doc.visibilityState = 'hidden';
+    for (const fn of away) fn();
+    await wait(60_000);
+    expect(useCall.getState().status).toBe('live');
+    doc.visibilityState = 'visible';
+    for (const fn of away) fn();
+    setShowing(false);
+    expect(useCall.getState()).toMatchObject({ showing: false, status: 'live' });
+    stop();
+  });
+
+  it('off the camera: they watch without answering, and what was said while it played goes along', async () => {
+    videoWidth = 640;
+    const p = planning();
+    await onTheLine(p.id);
+    void startFilming();
+    await wait(50);
+    expect(useCall.getState()).toMatchObject({ filming: true, scouting: true, big: 'me' });
+    await wait(4000);
+    artist('look how it never cuts');
+    await wait(1000);
+    expect(kinds()).toEqual([]);
+    stopFilming();
+    expect(rig.shown).toHaveLength(1);
+    const [id, what] = rig.shown[0] as [string, { frames: string[]; said?: string }];
+    expect(id).toBe(p.id);
+    expect(what.said).toBe('look how it never cuts');
+    // Two frames a moment.
+    expect(what.frames.length).toBeGreaterThanOrEqual(2);
+    expect(what.frames.length % 2).toBe(0);
+    expect(useCall.getState()).toMatchObject({ filming: false, scouting: false, big: 'director' });
+    // They're back to answering.
+    artist('you see that');
+    await wait(100);
+    expect(kinds()).toEqual(['chat']);
+  });
+
+  it('films it too where the browser can, so it is watched moving and with its sound', async () => {
+    videoWidth = 640;
+    const made: { tracks: string[]; state: string; bits?: number }[] = [];
+    class Recorder extends EventTarget {
+      static isTypeSupported = (x: string) => x === 'video/mp4';
+      state = 'inactive';
+      mimeType = 'video/mp4';
+      constructor(stream: MediaStream, opts: { videoBitsPerSecond?: number }) {
+        super();
+        made.push(Object.defineProperty({ tracks: stream.getTracks().map((t) => t.kind), state: '', bits: opts.videoBitsPerSecond }, 'state', { get: () => this.state }));
+      }
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['moving']) }));
+        this.dispatchEvent(new Event('stop'));
+      }
+    }
+    vi.stubGlobal('MediaRecorder', Recorder);
+    const p = planning();
+    await onTheLine(p.id);
+    void startFilming();
+    await wait(50);
+    // What the camera sees and what the room hears.
+    expect(made).toMatchObject([{ tracks: ['video', 'audio'], state: 'recording' }]);
+    await wait(10_000);
+    stopFilming();
+    await wait(10);
+    const [, what] = rig.shown[0] as [string, { frames: string[]; film?: Blob; seconds?: number }];
+    expect(await what.film!.text()).toBe('moving');
+    expect(what.film!.type).toBe('video/mp4');
+    expect(what.seconds).toBeCloseTo(10, 0);
+    expect(what.frames.length).toBeGreaterThanOrEqual(4);
+    // Never mind, or hanging up in the middle: it stops, and goes nowhere.
+    void startFilming();
+    await wait(2000);
+    stopFilming(false);
+    void startFilming();
+    await wait(2000);
+    endCall();
+    await wait(10);
+    expect(made.map((x) => x.state)).toEqual(['inactive', 'inactive', 'inactive']);
+    expect(rig.shown).toHaveLength(1);
+    vi.stubGlobal('MediaRecorder', undefined);
+  });
+
+  it('stops by itself with enough of it, and never mind means never mind', async () => {
+    videoWidth = 640;
+    const p = planning();
+    await onTheLine(p.id);
+    void startFilming();
+    await wait(60_000);
+    expect(useCall.getState().filming).toBe(false);
+    expect((rig.shown[0][1] as { frames: string[] }).frames).toHaveLength(16);
+    void startFilming();
+    await wait(4000);
+    stopFilming(false);
+    expect(rig.shown).toHaveLength(1);
+  });
+
+  it('waits for them while they are off picking a file, and not for good', async () => {
+    const p = planning();
+    const away: (() => void)[] = [];
+    const doc = document as unknown as { visibilityState: string; addEventListener: (e: string, fn: () => void) => void };
+    doc.addEventListener = (e, fn) => void (e === 'visibilitychange' && away.push(fn));
+    await onTheLine(p.id);
+    const leave = () => {
+      doc.visibilityState = 'hidden';
+      for (const fn of away) fn();
+    };
+    onErrand(true);
+    leave();
+    await wait(60_000);
+    expect(useCall.getState().status).toBe('live');
+    doc.visibilityState = 'visible';
+    for (const fn of away) fn();
+    onErrand(false);
+    await wait(1000);
+    leave();
+    await wait(25_000);
+    expect(useCall.getState().status).toBe('ended');
   });
 });
 

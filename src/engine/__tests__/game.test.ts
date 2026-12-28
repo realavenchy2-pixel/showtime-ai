@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { createProject, exportVideo, settle } from '../actions';
-import { animeStarted, boardAsk, heroDrawn, redoShotOf, setAnimeBoard, setAnimeSetup, setGameRadio, setGameScreen, shotDrawn, shotMoved, shotWritten, startAnime, swapShot } from '../anime';
-import { cashAt, chance, cleanPlay, counted, dollars, GAME_CITIES, GAME_MODES, gameMap, gameScreen, momentAt, playsOf, whereAt, type GameScreen } from '../game';
+import { actionOf, animeStarted, boardAsk, heroDrawn, redoShotOf, setAnimeBoard, setAnimeSetup, setGameRadio, setGameScreen, shotDrawn, shotMoved, shotWritten, startAnime, swapShot } from '../anime';
+import { cashAt, chance, cleanPlay, comboAt, counted, dollars, GAME_ACTIONS, GAME_CITIES, GAME_MODES, gameMap, gameScreen, momentAt, playsOf, whereAt, type GameScreen } from '../game';
 import { withScenes } from '../samples';
 import type { AnimeStyleId, GamePlay, Project, Song } from '../types';
 
@@ -171,10 +171,45 @@ describe('a game snippet from the setup on', () => {
     const p = setAnimeSetup(started(), { city: 'lake' });
     expect(boardAsk(p)).toMatchObject({ style: 'game', city: 'lake' });
     expect(boardAsk(setAnimeSetup(p, { style: 'ink' })).city).toBeUndefined();
+    // Their ride goes along, in a game only, and into the next one from the same song.
+    const mine = setAnimeSetup(p, { ride: `  Candy red box on 26s ${'x'.repeat(400)}` });
+    expect(boardAsk(mine).ride).toMatch(/^Candy red box on 26s x+$/);
+    expect(boardAsk(mine).ride!.length).toBeLessThanOrEqual(160);
+    expect(boardAsk(setAnimeSetup(mine, { style: 'ink' })).ride).toBeUndefined();
+    expect(boardAsk(setAnimeSetup(mine, { ride: ' ' })).ride).toBeUndefined();
+    expect(setAnimeSetup(mine, { seconds: 30 }).anime!.ride).toBe(mine.anime!.ride);
     // Moving the part or the length keeps it.
     expect(setAnimeSetup(p, { seconds: 30 }).anime!.city).toBe('lake');
     expect(new Set(GAME_CITIES.map((c) => c.id)).size).toBe(GAME_CITIES.length);
     for (const m of Object.values(GAME_MODES)) expect(m.name.length).toBeGreaterThan(3);
+  });
+
+  it('goes nonstop instead of by the words when they say so, in a game only', () => {
+    const p = setAnimeSetup(started(), { action: 'chase' });
+    expect(boardAsk(p).action).toBe('chase');
+    expect(actionOf(p.anime!)).toBe('chase');
+    // It stays through another length, a different city and a new idea.
+    expect(actionOf(setAnimeSetup(setAnimeSetup(p, { seconds: 30 }), { city: 'hills', idea: 'a tank' }).anime!)).toBe('chase');
+    expect(boardAsk(setAnimeSetup(p, { style: 'ink' })).action).toBeUndefined();
+    // Trying another look and coming back, it's still what they picked.
+    expect(actionOf(setAnimeSetup(setAnimeSetup(p, { style: 'ink' }), { style: 'game' }).anime!)).toBe('chase');
+    expect(boardAsk(setAnimeSetup(p, { action: null })).action).toBeUndefined();
+    expect(boardAsk(started()).action).toBeUndefined();
+    expect(new Set(GAME_ACTIONS.map((x) => x.id)).size).toBe(GAME_ACTIONS.length);
+  });
+
+  it('counts every beat it does not let up, and only then', () => {
+    expect(screen().combo).toBe(false);
+    const g = screen(boarded(setAnimeSetup(started(), { action: 'rampage' })));
+    expect(g.combo).toBe(true);
+    const from = g.moments[0].start;
+    const beat = g.bar / 4;
+    expect(comboAt(g, from).count).toBe(1);
+    expect(comboAt(g, from + beat * 0.98).count).toBe(1);
+    // Right on the beat it goes up, and that's when it lands.
+    for (const n of [1, 7, 20]) expect(comboAt(g, from + beat * n)).toMatchObject({ count: n + 1 });
+    expect(comboAt(g, from + beat * 7).since).toBeLessThan(0.01);
+    expect(comboAt(g, from + beat * 7.5).since).toBeCloseTo(beat / 2, 1);
   });
 
   it('keeps what is played with its shot, and drops it when the look is drawn', () => {

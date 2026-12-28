@@ -15,6 +15,7 @@
 import { ProviderError } from './beeble.mjs';
 import { videoSeconds } from './duration.mjs';
 import { falError, falResult } from './falresult.mjs';
+import { CLIP_TYPES } from './watch.mjs';
 
 const FAL_QUEUE = 'https://queue.fal.run/';
 
@@ -40,10 +41,10 @@ export function createUpscale(cfg) {
     detail: cfg.detailModel || 'topaz/upscale/video/generative',
   };
 
-  async function fal(method, url, body) {
+  async function fal(method, url, body, headers) {
     const res = await doFetch(url, {
       method,
-      headers: { Authorization: `Key ${cfg.falKey}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { Authorization: `Key ${cfg.falKey}`, ...(body ? { 'content-type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await res.json().catch(() => undefined);
@@ -92,6 +93,21 @@ export function createUpscale(cfg) {
       if (!/\.(mp3|m4a|aac|wav|ogg|flac)$/i.test(name)) throw new ProviderError('Send a filename ending in .mp3, .m4a, .aac, .wav, .ogg or .flac.', 400);
       const type = /^audio\/[\w.+-]+$/.test(String(input.contentType)) ? input.contentType : 'audio/mpeg';
       const slot = await fal('POST', `${rest}/storage/upload/initiate?storage_type=fal-cdn-v3`, { content_type: type, file_name: name });
+      if (!slot?.upload_url || !slot?.file_url) throw new ProviderError('fal did not hand out an upload slot.', 502);
+      return { uploadUrl: slot.upload_url, fileUrl: slot.file_url };
+    },
+
+    /**
+     * A signed slot for a clip the artist shows their director. It's somebody else's video as often as not, and
+     * nobody needs it after it's been watched, so storage lets go of it within the hour (the header is the one
+     * fal's own client sends, @fal-ai/client 1.11).
+     */
+    async uploadClip(input) {
+      need();
+      const name = String(input.filename ?? '').slice(-120);
+      if (!/\.(mp4|m4v|mov|webm|3gp)$/i.test(name)) throw new ProviderError('Send a filename ending in .mp4, .m4v, .mov, .webm or .3gp.', 400);
+      const type = CLIP_TYPES.includes(input.contentType) ? input.contentType : 'video/mp4';
+      const slot = await fal('POST', `${rest}/storage/upload/initiate?storage_type=fal-cdn-v3`, { content_type: type, file_name: name }, { 'x-fal-object-lifecycle': JSON.stringify({ expiration_duration_seconds: 3600 }) });
       if (!slot?.upload_url || !slot?.file_url) throw new ProviderError('fal did not hand out an upload slot.', 502);
       return { uploadUrl: slot.upload_url, fileUrl: slot.file_url };
     },

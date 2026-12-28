@@ -73,3 +73,17 @@ export function stopScouting(): string {
 }
 
 export function moveCallTo(_projectId: string): void {}
+
+/** The way to show the director a video opens on top of the call, or closes. */
+export function setShowing(_on: boolean): void {}
+
+/** The video they showed goes on the big part of the call, or back off it. */
+export function setTogether(_on: boolean): void {}
+
+/** They're off picking a file: the call waits for them longer than it would for somebody who left. */
+export function onErrand(_on: boolean): void {}
+
+/** They point the camera at a video, and the director watches it. */
+export async function startFilming(): Promise<void> {}
+
+export function stopFilming(_keep = true): void {}

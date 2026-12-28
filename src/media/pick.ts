@@ -66,6 +66,11 @@ export async function pickVideos(_song: Song | undefined, onEach?: (done: number
   return { videos, failed };
 }
 
+/** One video to look at, not to keep. The director can't look at one from the phone app yet (frames.ts). */
+export async function pickClip(): Promise<{ blob: Blob; uri: string } | null> {
+  return null;
+}
+
 export async function pickImage(): Promise<{ mediaId: string; uri: string; name: string } | null> {
   const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
   if (res.canceled || !res.assets.length) return null;

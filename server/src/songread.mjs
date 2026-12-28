@@ -14,13 +14,21 @@
 
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
+import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_FILES = 'https://generativelanguage.googleapis.com/v1beta';
+const GEMINI_UPLOAD = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
 /** Video searches one song read can use. */
 const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
+/** The biggest clip that gets watched. The app keeps to it too (`MOST_CLIP_MB` in src/live/showing.ts). */
+export const MAX_CLIP = 100 * 1024 * 1024;
+/** Past this a clip goes up as a file of its own: a request can be 20 MB, and what's in it grows by a third on the way. */
+const CLIP_IN_REQUEST = 13 * 1024 * 1024;
 const MOODS = ['aggressive', 'energetic', 'uplifting', 'dark', 'sad', 'romantic', 'chill', 'sexy', 'scary'];
-const AUDIO_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
+/** Where the app's uploads go. Nothing else is fetched from here. */
+const UPLOAD_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
 
 const LISTEN = `You are a music video director listening to an artist's song before planning the video.
 Answer only with JSON in exactly this shape:
@@ -120,13 +128,13 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, model?: string, backupModel?: string, fetch?: typeof fetch }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, model?: string, backupModel?: string, fetch?: typeof fetch, pollMs?: number }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
   const models = [cfg.model || 'gemini-3.8-flash', cfg.backupModel || 'gemini-3.6-flash'];
 
-  async function gemini(parts, timeoutMs) {
+  async function gemini(parts, timeoutMs, config) {
     let last;
     for (const model of models) {
       const controller = new AbortController();
@@ -135,7 +143,7 @@ export function createSongRead(cfg) {
         const res = await doFetch(`${GEMINI}/${model}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+          body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', ...config } }),
           signal: controller.signal,
         });
         const data = await res.json().catch(() => undefined);
@@ -173,10 +181,95 @@ export function createSongRead(cfg) {
     return (Array.isArray(out?.takeaways) ? out.takeaways : []).map((t) => String(t).slice(0, 120)).filter(Boolean).slice(0, 3);
   }
 
+  /** Hands a big clip over as a file, asks about it, and takes the file down again, however that went. */
+  async function withFile(bytes, mime, use) {
+    const auth = { 'x-goog-api-key': cfg.geminiKey };
+    const start = await doFetch(GEMINI_UPLOAD, {
+      method: 'POST',
+      headers: { ...auth, 'content-type': 'application/json', 'x-goog-upload-protocol': 'resumable', 'x-goog-upload-command': 'start', 'x-goog-upload-header-content-length': String(bytes.length), 'x-goog-upload-header-content-type': mime },
+      body: JSON.stringify({ file: { display_name: 'clip' } }),
+    });
+    const to = start.headers.get('x-goog-upload-url');
+    if (!start.ok || !to) throw new ProviderError(`The clip could not be handed over (${start.status}).`, 502);
+    const put = await doFetch(to, { method: 'POST', headers: { 'x-goog-upload-offset': '0', 'x-goog-upload-command': 'upload, finalize' }, body: bytes });
+    let file = (await put.json().catch(() => undefined))?.file;
+    if (!put.ok || !file?.name) throw new ProviderError(`The clip could not be handed over (${put.status}).`, 502);
+    try {
+      // It gets gone through first: a few seconds for a short one.
+      for (let i = 0; file.state === 'PROCESSING' && i < 40; i++) {
+        await new Promise((r) => setTimeout(r, cfg.pollMs ?? 1500));
+        const res = await doFetch(`${GEMINI_FILES}/${file.name}`, { headers: auth });
+        file = { ...file, ...(await res.json().catch(() => undefined)) };
+      }
+      if (file.state === 'FAILED' || file.state === 'PROCESSING') throw new ProviderError('That clip could not be opened.', 502);
+      return await use(file.uri);
+    } finally {
+      await doFetch(`${GEMINI_FILES}/${file.name}`, { method: 'DELETE', headers: auth }).catch(() => undefined);
+    }
+  }
+
+  /** A file the app put in storage, in memory, unless it's too big to be one. */
+  async function fetched(url, most, tooBig, what) {
+    let host = '';
+    try {
+      host = new URL(String(url)).hostname;
+    } catch {
+      // checked below
+    }
+    if (!UPLOAD_HOSTS.test(host)) throw new ProviderError(`Send the ${what} as an uploaded file.`, 400);
+    const res = await doFetch(url);
+    if (!res.ok) throw new ProviderError(`The uploaded ${what} could not be read.`, 502);
+    // Too big is said before it's all in memory, not after.
+    if (Number(res.headers.get('content-length')) > most) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new ProviderError(tooBig, 413);
+    }
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > most) throw new ProviderError(tooBig, 413);
+    return { bytes, type: res.headers.get('content-type') || '' };
+  }
+
   return {
     /** What this server can do: listen (Gemini), and find and watch the videos too (YouTube). */
     caps() {
       return cfg.geminiKey ? { listen: true, videos: !!cfg.youtubeKey } : null;
+    },
+
+    /**
+     * Watches one video by its address and answers `brief`, as JSON: the first few minutes, at the size that
+     * reads fastest. Asked in a way it doesn't take, it watches the whole thing.
+     */
+    async see(url, brief) {
+      if (!cfg.geminiKey) throw new ProviderError('Watching a link is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      const file_data = { file_uri: url };
+      try {
+        return await gemini([{ file_data, video_metadata: { start_offset: '0s', end_offset: `${WATCH_SEC}s`, fps: looksFor(WATCH_SEC) } }, { text: brief }], 100_000, { mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+      } catch (err) {
+        if (err?.status !== 400) throw err;
+        return gemini([{ file_data }, { text: brief }], 120_000);
+      }
+    },
+
+    /**
+     * Watches a clip the app put in storage and answers `brief`, as JSON: all of it, moving, with its sound.
+     * @param {{ url: string, mime?: string, seconds?: number }} clip
+     */
+    async seeClip(clip, brief) {
+      if (!cfg.geminiKey) throw new ProviderError('Watching a clip is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      const { bytes, type } = await fetched(clip.url, MAX_CLIP, 'That clip is too big to watch. Trim it, or show me a shorter one.', 'clip');
+      const mime = [clip.mime, type].map((x) => String(x ?? '').split(';')[0].trim().toLowerCase()).find((x) => CLIP_TYPES.includes(x)) ?? 'video/mp4';
+      const seconds = Number(clip.seconds) > 0 ? Number(clip.seconds) : undefined;
+      const video_metadata = { fps: looksFor(seconds), ...(seconds > WATCH_SEC ? { start_offset: '0s', end_offset: `${WATCH_SEC}s` } : {}) };
+      const ask = async (part) => {
+        try {
+          return await gemini([{ ...part, video_metadata }, { text: brief }], 100_000, { mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+        } catch (err) {
+          if (err?.status !== 400) throw err;
+          return gemini([part, { text: brief }], 100_000);
+        }
+      };
+      if (bytes.length <= CLIP_IN_REQUEST) return ask({ inline_data: { mime_type: mime, data: bytes.toString('base64') } });
+      return withFile(bytes, mime, (uri) => ask({ file_data: { mime_type: mime, file_uri: uri } }));
     },
 
     /**
@@ -186,23 +279,8 @@ export function createSongRead(cfg) {
      */
     async read(input) {
       if (!cfg.geminiKey) throw new ProviderError('The song read is not set up on this server yet.', 501, 'NOT_CONFIGURED');
-      let host = '';
-      try {
-        host = new URL(String(input.audioUrl)).hostname;
-      } catch {
-        // checked below
-      }
-      if (!AUDIO_HOSTS.test(host)) throw new ProviderError('Send the song as an uploaded file.', 400);
-      const audio = await doFetch(input.audioUrl);
-      if (!audio.ok) throw new ProviderError('The uploaded song could not be read.', 502);
-      // Too big is said before it's all in memory, not after.
-      if (Number(audio.headers.get('content-length')) > MAX_AUDIO) {
-        await audio.body?.cancel().catch(() => undefined);
-        throw new ProviderError('That song file is too big to read. Try an MP3.', 413);
-      }
-      const bytes = Buffer.from(await audio.arrayBuffer());
-      if (bytes.length > MAX_AUDIO) throw new ProviderError('That song file is too big to read. Try an MP3.', 413);
-      const mime = /^audio\//.test(String(input.mime)) ? input.mime : audio.headers.get('content-type') || 'audio/mpeg';
+      const { bytes, type } = await fetched(input.audioUrl, MAX_AUDIO, 'That song file is too big to read. Try an MP3.', 'song');
+      const mime = /^audio\//.test(String(input.mime)) ? input.mime : type || 'audio/mpeg';
 
       const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data: bytes.toString('base64') } }, { text: LISTEN }], 120_000));
 

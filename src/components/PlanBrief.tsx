@@ -32,12 +32,14 @@ import { haptic } from "@/lib/haptics";
 import { lockPlanNow } from "@/lib/planLock";
 import { hearSong } from "@/lib/hear";
 import { directorCanSee, useServer } from "@/live/session";
+import { useWatches } from "@/live/showing";
 import { pickImage } from "@/media/pick";
 import { useSongPreview } from "@/media/preview";
 import { color, radius, space } from "@/theme/tokens";
 
 import { Button } from "./Button";
 import { CameraLookPicker } from "./camera/CameraLookPicker";
+import { ShownCard } from "./director/ShownCard";
 import { FormatPick } from "./FormatPick";
 import { Press } from "./Press";
 import { RangeBar } from "./RangeBar";
@@ -145,6 +147,7 @@ export function PlanBrief({
   const [musts, setMusts] = useState(project.mustHaves ?? "");
   const [vision, setVision] = useState(project.brief ?? "");
   const [link, setLink] = useState(project.inspiration ?? "");
+  const { clips: watches } = useWatches();
   if (!song) return null;
   const busy = project.planApproved || !!project.job || thinking;
   const isVision = project.path === "vision";
@@ -211,7 +214,7 @@ export function PlanBrief({
   const saveMusts = () => {
     apply(project.id, (p) => {
       let next = setMustHaves(p, musts);
-      next = setInspiration(next, link);
+      if (!watches) next = setInspiration(next, link);
       if (isVision) next = { ...next, brief: vision.slice(0, 1200) };
       return next;
     });
@@ -628,7 +631,7 @@ export function PlanBrief({
 
           <T v="heading">References</T>
           <T v="caption" c="smoke">
-            Photos of places, looks or moments you want, and a link to a video
+            Photos of places, looks or moments you want, and a video
             you love. Optional.
           </T>
           <View style={styles.refs}>
@@ -674,17 +677,22 @@ export function PlanBrief({
               <ImagePlus size={20} color={color.smoke} />
             </Press>
           </View>
-          <TextInput
-            value={link}
-            onChangeText={setLink}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="Link to a video for inspiration"
-            placeholderTextColor={color.ash}
-            style={[styles.box, styles.linkBox]}
-            accessibilityLabel="Link to a video for inspiration"
-          />
+          {/* With no studio to watch it on, a link is only kept with the plan. */}
+          {watches ? (
+            <ShownCard project={project} />
+          ) : (
+            <TextInput
+              value={link}
+              onChangeText={setLink}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder="Link to a video for inspiration"
+              placeholderTextColor={color.ash}
+              style={[styles.box, styles.linkBox]}
+              accessibilityLabel="Link to a video for inspiration"
+            />
+          )}
 
           <Button
             label="Next"

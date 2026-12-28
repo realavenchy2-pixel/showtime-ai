@@ -75,6 +75,12 @@ export interface CallState {
   clips: CallClip[];
   /** The walkaround is running: what the artist says is kept for it instead of answered. */
   scouting: boolean;
+  /** The way to show the director a video is open on top of the call. */
+  showing: boolean;
+  /** The video they're showing is on the screen, with the director under it, watching too. */
+  together: boolean;
+  /** They're pointing the camera at a video, and the director's watching that. */
+  filming: boolean;
   error?: string;
   /** What to do about the error, when it isn't trying again. */
   fix?: 'signin' | 'pay' | 'tomorrow';
@@ -107,6 +113,9 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   end: undefined,
   canClip: false,
   scouting: false,
+  showing: false,
+  together: false,
+  filming: false,
   error: undefined,
   fix: undefined,
 };

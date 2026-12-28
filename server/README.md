@@ -19,8 +19,8 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
 | `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, the lineup artists pick from, and the faces and voices they make their own from. Brain stays Claude. | For the talking director |
 | `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, anime shots coming to life, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes, anime and 1440p/4K |
-| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, anime drawings, and Omni as the b-roll backup. | For backgrounds, previews and anime |
-| `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst) and the backup for previews and anime drawings. | For backgrounds |
+| `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, watching the video an artist shows their director, anime drawings (and the backup for video game pictures), and Omni as the b-roll backup. | For backgrounds, previews and anime |
+| `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst), video game pictures, and the backup for previews and anime drawings. | For backgrounds and video games |
 | `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-6`. | Optional |
 | `CLAUDE_VOICE_MODEL` | The model that talks on a call. Defaults to `CLAUDE_MODEL`. `claude-haiku-5-5` answers a little faster. | Optional |
 | `DIRECTOR_CAST` | Leave it out and the lineup is Showtime's own eight directors (`src/directors.mjs`), after any you built and named yourself on your Anam account. To change what one of ours wears, make an avatar on that account and name it after them (`Sol`, `Rafa`): the lineup picks it up within half an hour, with no deploy. To pick everyone by hand, a JSON list of persona ids (`["persona-uuid"]`) or of `{"name":"Dre","avatarId":"…","voiceId":"…"}`. Each of those can carry `personality` (`hype`, `blunt`, `funny`, `wild`, `cool`, `vision`, `coach` or `dayone`), or its own `brief` (how they talk) and `line` (the one under their face). | Optional |
@@ -33,7 +33,8 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
-| `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings an anime drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and what takes over when it can't (`meta/muse-video-2/image-to-video`). `kling/v4/flash/image-to-video` takes the same request for $0.094 a second. | Optional |
+| `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings a drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and the other one (`meta/muse-video-2/image-to-video`, $0.08 a second). An anime starts with the first, a video game with the second, and each takes over when the other can't. `kling/v4/flash/image-to-video` takes the same request as the first for $0.094 a second. | Optional |
+| `OPENAI_DRAW_MODEL`, `OPENAI_DRAW_QUALITY`, `GEMINI_DRAW_MODEL` | Who paints the shots of a snippet: `gpt-image-2.5-sunburst` at `xhigh` (about 12 cents, first for a video game) and `gemini-nano-banana-3` (about 4 cents, first for an anime). | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |
 | `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-6`. | Optional |
@@ -65,13 +66,17 @@ The server asks Beeble what the key can do. If the account has SwitchX 3.0 on th
 
 On when `ANTHROPIC_API_KEY`, `FAL_KEY` and one of `GEMINI_API_KEY` or `OPENAI_API_KEY` are set (`anime` in the capabilities and in `/v1/account/options`).
 
-- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. Before paying, 8 a day. For a video game (`style: "game"`, with the `city` they picked) every shot comes with `play`: what's played (`mode`), the `task` on the screen, the `heat` and the `cash`.
+- `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. Before paying, 8 a day. For a video game (`style: "game"`, with the `city` they picked and the `ride` they drive) every shot comes with `play`: what's played (`mode`), the `task` on the screen, the `heat` and the `cash`. With `action` (`chase`, `shootout`, `rampage`, `getaway`, `race`, `roofs`, `air` or `any`) it's one wild scene start to finish instead of the words.
 - `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). In a game, `mode` puts the camera where a game has it, here and in the next one. The first drawing of a video takes its $19.
 - `POST /v1/anime/move` starts a drawing moving and answers with a job id, read at `GET /v1/broll/:id` like a cutaway.
 
-Each request carries a `jobId`. Asked for twice by the same name, it's done and paid for once. 15 seconds costs the studio about $4.50 and 30 about $7.50, so `SPEND_STUDIO_DAY_USD` (60) is around ten a day: raise it before you promote it.
+Each request carries a `jobId`. Asked for twice by the same name, it's done and paid for once. A video game costs the studio about $2.80 for 15 seconds and $5.40 for 30, an anime about $3.10 and $6.20, so `SPEND_STUDIO_DAY_USD` (60) is ten to twenty a day: raise it before you promote it.
 
 `style: "game"` is the open world video game look: the same three steps and the same price, with a game director, a character model sheet and game motion in place of the drawn ones. It never uses a game that exists.
+
+## Showing the director a video
+
+`POST /v1/director/watch` takes a YouTube link (`url`), a clip in storage (`clipUrl`, with its `mime` and `seconds`, and `filmed` when it's off another screen) or stills of one (`images`, two for each moment, with `seconds`), the `project`, and what the artist said about it (`said`). `POST /v1/director/watch/upload` hands out the slot the clip goes to; storage lets go of it within the hour. It answers with what's in it (`saw`), why it works (`hits`) and up to four things to take from it (`picks`). A link is watched by address and never downloaded, and needs `GEMINI_API_KEY`; a clip needs `FAL_KEY` too; stills need `ANTHROPIC_API_KEY`. Other sites' links come back as a 415 (`CANT_WATCH`) that says to save the video and pick it. It comes out of the artist's talking money, not a video.
 
 ## Switching by hand
 

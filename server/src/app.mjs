@@ -17,6 +17,8 @@
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
 //   POST /v1/director/review        a take just landed: Claude looks at frames of it, keep it or run it back
+//   POST /v1/director/watch         a video the artist shows them (a YouTube link, a clip, or stills of one): what works in it, and what to take
+//   POST /v1/director/watch/upload  a signed slot in fal storage for that clip, which is gone within the hour
 //   POST /v1/director/live          one turn of a call, streamed line by line so the director talks right away
 //   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
@@ -60,16 +62,17 @@
 import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
-import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, movePrompt, picture } from './anime.mjs';
+import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, painterFor, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
-import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd } from './claude.mjs';
+import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
 import { lookPrompt } from './look.mjs';
 import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
+import { aboutLink, CANT_OPEN, cleanWatch, watchBrief, watchLink } from './watch.mjs';
 
 const RESULT_HOSTS = /(^|\.)(beeble\.ai|higgsfield\.ai|amazonaws\.com|googleapis\.com|googleusercontent\.com|cloudfront\.net|fal\.media|fal\.run|r2\.cloudflarestorage\.com|blob\.core\.windows\.net)$/i;
 
@@ -126,7 +129,7 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
 /** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
-const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12 };
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12, watch: 0.08 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
@@ -151,7 +154,7 @@ export function createApp(env, deps = {}) {
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
   const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
-  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, fetch: doFetch });
+  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
@@ -249,15 +252,23 @@ export function createApp(env, deps = {}) {
     google: env.GEMINI_API_KEY ? { model: env.GEMINI_IMAGE_MODEL || 'gemini-3-pro-image', size: env.GEMINI_IMAGE_SIZE || '2K' } : undefined,
   };
 
+  /**
+   * Drawings made from other pictures (the hero in every shot) have painters of their own: the two that do
+   * that best, checked on arena.ai's multi-image edits on 2026-12-28. `usd` is what one costs us, about.
+   */
+  const drawers = {
+    openai: env.OPENAI_API_KEY ? { model: env.OPENAI_DRAW_MODEL || 'gpt-image-2.5-sunburst', quality: env.OPENAI_DRAW_QUALITY || 'xhigh', tall: '1008x1792', wide: '1792x1008', usd: 0.12 } : undefined,
+    google: env.GEMINI_API_KEY ? { model: env.GEMINI_DRAW_MODEL || 'gemini-nano-banana-3', size: '1K', usd: 0.04 } : undefined,
+  };
+
   /** As JPEG: a big PNG in base64 can run past the 4.5 MB one answer may carry here. */
   const OPENAI_FILE = { output_format: 'jpeg', output_compression: 92 };
 
-  async function paintOpenAI(prompt, aspect, signal) {
-    const cfg = painters.openai;
+  async function paintOpenAI(prompt, aspect, signal, cfg = painters.openai) {
     const res = await doFetch('https://api.openai.com/v1/images/generations', {
       method: 'POST',
       headers: { authorization: `Bearer ${env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: cfg.model, prompt, size: aspect === '9:16' ? '1024x1536' : '1536x1024', quality: cfg.quality, n: 1, ...OPENAI_FILE }),
+      body: JSON.stringify({ model: cfg.model, prompt, size: aspect === '9:16' ? (cfg.tall ?? '1024x1536') : (cfg.wide ?? '1536x1024'), quality: cfg.quality, n: 1, ...OPENAI_FILE }),
       signal,
     });
     const data = await res.json().catch(() => undefined);
@@ -315,9 +326,9 @@ export function createApp(env, deps = {}) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: painters.google.model,
+        model: drawers.google.model,
         input: [{ type: 'text', text: prompt }, ...pictures.map((x) => ({ type: 'image', data: x.b64, mime_type: x.mime }))],
-        response_format: { type: 'image', aspect_ratio: aspect, image_size: '1K' },
+        response_format: { type: 'image', aspect_ratio: aspect, image_size: drawers.google.size },
       }),
       signal,
     });
@@ -329,12 +340,13 @@ export function createApp(env, deps = {}) {
   }
 
   async function drawOpenAI(prompt, pictures, aspect, signal) {
-    if (!pictures.length) return paintOpenAI(prompt, aspect, signal);
+    const cfg = drawers.openai;
+    if (!pictures.length) return paintOpenAI(prompt, aspect, signal, cfg);
     const form = new FormData();
-    form.append('model', painters.openai.model);
+    form.append('model', cfg.model);
     form.append('prompt', prompt);
-    form.append('size', aspect === '9:16' ? '1024x1536' : '1536x1024');
-    form.append('quality', painters.openai.quality);
+    form.append('size', aspect === '9:16' ? cfg.tall : cfg.wide);
+    form.append('quality', cfg.quality);
     for (const [k, v] of Object.entries(OPENAI_FILE)) form.append(k, String(v));
     pictures.forEach((x, i) => form.append('image[]', new Blob([Uint8Array.from(atob(x.b64), (c) => c.charCodeAt(0))], { type: x.mime }), `picture-${i + 1}.${/jpeg/.test(x.mime) ? 'jpg' : 'png'}`));
     const res = await doFetch('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { authorization: `Bearer ${env.OPENAI_API_KEY}` }, body: form, signal });
@@ -345,15 +357,16 @@ export function createApp(env, deps = {}) {
     return { b64, mime: 'image/jpeg' };
   }
 
-  /** One drawing. Google's model goes first: it's the best at keeping a character the same. The other covers, and goes first on a redo. */
-  async function draw(prompt, pictures, aspect, redo) {
-    const order = (redo ? ['openai', 'google'] : ['google', 'openai']).filter((name) => painters[name]);
+  /** One drawing, and what it cost. `first` is the painter that suits it; the other covers, and goes first on a redo. */
+  async function draw(prompt, pictures, aspect, { redo = false, first = 'google' } = {}) {
+    const order = ((first === 'openai') !== redo ? ['openai', 'google'] : ['google', 'openai']).filter((name) => drawers[name]);
     let last;
     for (let i = 0; i < order.length; i++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), i === 0 && order.length > 1 ? 150_000 : 120_000);
       try {
-        return await (order[i] === 'google' ? drawGoogle : drawOpenAI)(prompt, pictures, aspect, controller.signal);
+        const made = await (order[i] === 'google' ? drawGoogle : drawOpenAI)(prompt, pictures, aspect, controller.signal);
+        return { ...made, usd: drawers[order[i]].usd };
       } catch (err) {
         last = err;
         console.error(`anime: ${order[i]} would not draw it`, err instanceof Error ? err.message : err);
@@ -468,8 +481,9 @@ export function createApp(env, deps = {}) {
       fill: broll.canFill(),
       // A look at them somewhere else before it's switched, so only once there's a switch.
       preview: switchOn && !!(painters.google || painters.openai),
-      // eyes: it can look at the walkaround and the takes; face: it can talk face to face.
-      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
+      // eyes: it can look at the walkaround and the takes; face: it can talk face to face; watches: a clip they show it; links: a link too;
+      // moving: a clip is watched as the video it is, not as stills of it.
+      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar, watches: true, links: !!songRead.caps(), moving: !!songRead.caps() && !!upscale.looks().length } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
       // Original anime drawn to a part of the song: it needs the director, a painter and the motion.
@@ -748,8 +762,8 @@ export function createApp(env, deps = {}) {
         const photo = picture(input.photo);
         if (!photo || !String(input.words ?? '').trim()) throw new ProviderError('It needs a frame of the take and the new place.', 400);
         if (!painters.openai && !painters.google) throw new ProviderError('Pictures are not set up on this server yet.', 501, 'NOT_CONFIGURED');
-        const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', input.redo === true));
-        await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: DRAW_USD });
+        const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', { redo: input.redo === true }));
+        await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });
         return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
       }
 
@@ -775,10 +789,11 @@ export function createApp(env, deps = {}) {
           const given = [input.photo, input.heroArt, input.seen].map(picture);
           const [photo, heroArt, seen] = given;
           if (!hero && !heroArt) throw new ProviderError('Draw the hero first, so every shot has the same one.', 400, 'NO_HERO');
+          const how = { redo: input.redo === true, first: painterFor(input.style) };
           const made = await work('anime-art', input, DRAW_USD, () =>
-            hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', input.redo === true) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, input.redo === true),
+            hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', how) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, how),
           );
-          await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: DRAW_USD });
+          await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });
           return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
         }
 
@@ -786,9 +801,7 @@ export function createApp(env, deps = {}) {
           const still = picture(input.still);
           if (!still || !String(input.motion ?? '').trim()) throw new ProviderError('A shot needs its drawing and what happens in it.', 400);
           const seconds = Math.max(2, Math.min(10, Number(input.seconds) || 3));
-          // Three seconds is the least it makes, however short the shot.
-          const usd = Math.max(3, Math.ceil(seconds)) * MOVE_USD.kling;
-          const started = await work('anime', input, usd, async () => broll.animate({ stillUrl: await upscale.putPicture(still), prompt: movePrompt(input), seconds, aspect, backup: input.backup === true }));
+          const started = await work('anime', input, moveUsd({ style: input.style, backup: input.backup === true }, seconds), async () => broll.animate({ stillUrl: await upscale.putPicture(still), prompt: movePrompt(input), seconds, aspect, first: moverFor(input.style), backup: input.backup === true }));
           await meter({ ref: `anime:${started.id}`, provider: started.model, units: started.seconds, usd: started.seconds * (MOVE_USD[started.model] ?? MOVE_USD.kling) });
           return json(request, { id: started.id, status: started.status, seconds: started.seconds });
         }
@@ -900,6 +913,43 @@ export function createApp(env, deps = {}) {
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}), ...(out.face ? { face: out.face } : {}) });
       }
 
+      if (method === 'POST' && path === '/v1/director/watch/upload') return json(request, await upscale.uploadClip(await body(request)));
+
+      if (method === 'POST' && path === '/v1/director/watch') {
+        const input = await body(request);
+        const project = input.project && typeof input.project === 'object' ? input.project : undefined;
+        const answer = (raw, about = {}) => {
+          const seen = cleanWatch(raw);
+          if (!seen) throw new ProviderError("I couldn't make out enough of that one. Try another, or show me a different part of it.", 502, 'NO_ANSWER');
+          return json(request, { ...about, saw: seen.saw.map(plainWords), hits: plainWords(seen.hits), picks: seen.picks.map((x) => ({ label: plainWords(x.label), why: plainWords(x.why) })) });
+        };
+        if (input.clipUrl !== undefined) {
+          const set = await light('watch');
+          try {
+            const seen = await songRead.seeClip({ url: input.clipUrl, mime: input.mime, seconds: input.seconds }, watchBrief(project, { said: input.said, filmed: input.filmed === true }));
+            return answer(seen);
+          } catch (err) {
+            await took(set);
+            throw err;
+          }
+        }
+        if (input.url === undefined) {
+          const brain = need(claude, 'The director');
+          const { out } = await thinking('watch', () => watchClip(brain, { project, images: input.images, seconds: input.seconds, said: input.said }));
+          return answer(out);
+        }
+        const link = watchLink(input.url);
+        if (!link) throw new ProviderError(CANT_OPEN, 415, 'CANT_WATCH');
+        const about = await aboutLink(doFetch, link);
+        const set = await light('watch');
+        try {
+          return answer(await songRead.see(link.url, watchBrief(project, { said: input.said })), about);
+        } catch (err) {
+          await took(set);
+          throw err;
+        }
+      }
+
       if (method === 'POST' && path === '/v1/director/live') {
         const input = await body(request);
         // Checked while the line is being thought up, so it never slows the talk down.
@@ -916,7 +966,7 @@ export function createApp(env, deps = {}) {
             project: input.project && typeof input.project === 'object' ? input.project : undefined,
             history: Array.isArray(input.history) ? input.history : [],
             text: input.text,
-            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'heard', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
+            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'heard', 'showing', 'shown', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
             tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
             persona: await personaFor(input),
             cues: input.cues === true,

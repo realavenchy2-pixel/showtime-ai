@@ -4,11 +4,11 @@ import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { videoRange } from '@/engine/actions';
-import { ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeTalk, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
+import { actionOf, ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeTalk, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
-import { GAME_CITIES } from '@/engine/game';
+import { GAME_ACTIONS, GAME_CITIES } from '@/engine/game';
 import { useApp } from '@/engine/store';
-import type { GameCityId, Project } from '@/engine/types';
+import type { GameActionId, GameCityId, Project } from '@/engine/types';
 import { writeAnime } from '@/lib/animeRun';
 import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
@@ -32,6 +32,10 @@ import { DirectorSays } from './DirectorSays';
 
 /** Somewhere to start, for a quick post: a tap fills the box and they can change it. */
 const IDEAS = ['Rooftop chase in a storm', 'Me against a giant', 'From nothing to the throne', 'Racing the sun home'];
+/** Kinds of ride, never a make: what they'd call it on the block. */
+const RIDES = ['Old school box on big rims', 'Candy red drop top', 'Blacked out truck', 'Low exotic, loud', 'Street bike'];
+/** What it has to have in it, when it's all action. */
+const WILD = ['Jump a bridge while it opens', 'Straight through a glass mall', 'A tank in downtown traffic', 'Off a roof and into a drop top'];
 const MISSIONS = ['Low rider cruise, then a chase under the train tracks', 'From the bus stop to the penthouse', 'Street race at midnight, the whole block watching', 'One last run, then the yacht'];
 
 /**
@@ -43,6 +47,7 @@ export function AnimeSetup({ project }: { project: Project }) {
   const a = project.anime!;
   const talk = animeTalk(a.style);
   const game = a.style === 'game';
+  const action = actionOf(a);
   // What they came for is the first one they see. It stays put when they try the others.
   const [first] = useState(a.style);
   const looks = [...ANIME_STYLES].sort((x, y) => Number(y.id === first) - Number(x.id === first));
@@ -130,14 +135,53 @@ export function AnimeSetup({ project }: { project: Project }) {
           </T>
         </>
       }>
-      <DirectorSays line={a.error ?? (game ? "I turn your lyrics into a mission: the job, the chase, the payday. There's a map, the heat's on you, and your song is on the radio. Change anything here, or just tell me to write it." : "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it.")} />
+      <DirectorSays line={a.error ?? (action ? "One wild scene, start to finish, and it never lets up. The biggest hits land on your biggest beats, and the combo counts every one. Change anything here, or just tell me to write it." : game ? "I turn your lyrics into a mission: the job, the chase, the payday. There's a map, the heat's on you, and your song is on the radio. Change anything here, or just tell me to write it." : "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it.")} />
 
       {first === 'game' ? null : styleRow}
 
       {game ? (
         <View style={styles.block}>
+          <SectionTitle>What it&apos;s about</SectionTitle>
+          <Chips<'words' | 'action'>
+            label="What it's about"
+            value={action ? 'action' : 'words'}
+            onChange={(to) => set({ action: to === 'action' ? 'chase' : null })}
+            options={[
+              { value: 'words', label: 'My lyrics', detail: 'Every shot is the line' },
+              { value: 'action', label: 'Nonstop action', detail: 'One wild scene' },
+            ]}
+          />
+          {action ? (
+            <>
+              <T v="caption" c="smoke">
+                Pick the scene. It runs the whole way through.
+              </T>
+              <Chips<GameActionId> label="The scene" value={action} onChange={(to) => set({ action: to })} options={GAME_ACTIONS.map((x) => ({ value: x.id, label: x.name, detail: x.feel }))} />
+            </>
+          ) : null}
+        </View>
+      ) : null}
+
+      {game ? (
+        <View style={styles.block}>
           <SectionTitle>The city</SectionTitle>
           <Chips<GameCityId> label="City" value={a.city ?? 'song'} onChange={(city) => set({ city })} options={GAME_CITIES.map((c) => ({ value: c.id, label: c.name, detail: c.feel }))} />
+        </View>
+      ) : null}
+
+      {game ? (
+        <View style={styles.block}>
+          <SectionTitle detail="It's the same one in every shot. Leave it blank and I pick one that fits the song.">Your ride</SectionTitle>
+          <TextInput
+            value={a.ride ?? ''}
+            onChangeText={(ride) => set({ ride })}
+            placeholder="What are you driving? Say the color too"
+            placeholderTextColor={color.ash}
+            style={styles.input}
+            maxLength={160}
+            accessibilityLabel="What you drive in the game"
+          />
+          <Ideas from={RIDES} onPick={(ride) => set({ ride })} />
         </View>
       ) : null}
 
@@ -198,31 +242,18 @@ export function AnimeSetup({ project }: { project: Project }) {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail="Leave it blank and I take it from your lyrics.">What happens</SectionTitle>
+        <SectionTitle detail={action ? 'Leave it blank and I go as big as the song does.' : 'Leave it blank and I take it from your lyrics.'}>{action ? 'Anything it has to have' : 'What happens'}</SectionTitle>
         <TextInput
           value={a.idea ?? ''}
           onChangeText={(idea) => set({ idea })}
-          placeholder="What do you see when you hear it?"
+          placeholder={action ? 'The part people rewind for' : 'What do you see when you hear it?'}
           placeholderTextColor={color.ash}
           style={[styles.input, styles.tall]}
           multiline
           maxLength={600}
           accessibilityLabel="What happens in it"
         />
-        <View style={styles.ideas}>
-          {(game ? MISSIONS : IDEAS).map((idea) => (
-            <Press
-              key={idea}
-              onPress={() => {
-                haptic.select();
-                set({ idea });
-              }}
-              style={styles.idea}
-              accessibilityLabel={`Use this idea: ${idea}`}>
-              <T v="caption">{idea}</T>
-            </Press>
-          ))}
-        </View>
+        <Ideas from={action ? WILD : game ? MISSIONS : IDEAS} onPick={(idea) => set({ idea })} />
       </View>
 
       <View style={styles.block}>
@@ -252,7 +283,7 @@ export function AnimeSetup({ project }: { project: Project }) {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail={listening ? undefined : words ? "Fix any I heard wrong. They steer the story and go on screen." : "I couldn't make these out. Type them, a line at a time, and I match the action to them."}>The words in it</SectionTitle>
+        <SectionTitle detail={listening ? undefined : words ? `Fix any I heard wrong. They ${action ? '' : 'steer the story and '}go on screen.` : `I couldn't make these out. Type them, a line at a time, and ${action ? 'they go on screen' : 'I match the action to them'}.`}>The words in it</SectionTitle>
         {listening ? (
           <View style={styles.listening}>
             <StageGlyph status="working" size={18} />
@@ -277,6 +308,26 @@ export function AnimeSetup({ project }: { project: Project }) {
 
       {first === 'game' ? styleRow : null}
     </Screen>
+  );
+}
+
+/** Something to start from under a box: a tap fills it in. */
+function Ideas({ from, onPick }: { from: string[]; onPick: (idea: string) => void }) {
+  return (
+    <View style={styles.ideas}>
+      {from.map((idea) => (
+        <Press
+          key={idea}
+          onPress={() => {
+            haptic.select();
+            onPick(idea);
+          }}
+          style={styles.idea}
+          accessibilityLabel={`Use this: ${idea}`}>
+          <T v="caption">{idea}</T>
+        </Press>
+      ))}
+    </View>
   );
 }
 
