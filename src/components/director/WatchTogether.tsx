@@ -32,7 +32,9 @@ export function WatchTogether({ shown, name, floor }: { shown: ShownVideo; name:
   const clip = clipOf(shown.id, useClip());
   const [box, setBox] = useState<{ width: number; height: number }>();
   const who = firstName(name);
-  const at = box && watchLayout(box, { desk, tall: shown.wide === false, edge: space.l, gap: space.m });
+  // A clip says which way up it is the moment it's open. Until then there's nothing to lay out around.
+  const shaped = shown.wide !== undefined || shown.from !== 'clip' || !shown.watching;
+  const at = box && shaped && watchLayout(box, { desk, tall: shown.wide === false, edge: space.l, gap: space.m });
   return (
     <View style={[StyleSheet.absoluteFill, styles.page]}>
       <View style={[styles.room, { top: insets.top + TOP, bottom: floor + space.m }]} onLayout={(e) => setBox({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}>

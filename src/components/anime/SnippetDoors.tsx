@@ -12,7 +12,7 @@ import { T } from '../T';
 type Make = 'game' | 'anime';
 
 const DOORS: { make: Make; picture: AnimeStyleId; title: string; line: string }[] = [
-  { make: 'game', picture: 'game', title: 'Video game', line: 'You in an open world city, on a mission from your lyrics' },
+  { make: 'game', picture: 'game', title: 'Video game', line: 'You in an open world city: a mission from your lyrics, or nonstop action' },
   { make: 'anime', picture: 'gloss', title: 'Anime', line: 'Original action, drawn to your words' },
 ];
 

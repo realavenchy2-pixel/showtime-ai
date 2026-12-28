@@ -1,6 +1,6 @@
 import { energyIn } from './energy';
 import { barSec } from './samples';
-import type { AnimeShot, GameCityId, GameMode, GamePlay, Project, Song } from './types';
+import type { AnimeShot, GameActionId, GameCityId, GameMode, GamePlay, Project, Song } from './types';
 
 // A game snippet plays like a mission in an open world city, because that's what makes it look like somebody's
 // playing it and not like a film about a city: you get a job, you go do it, it goes wrong, they come after you, you
@@ -18,6 +18,7 @@ export const GAME_MODES: Record<GameMode, { name: string; played: boolean; block
   drive: { name: 'Driving', played: true, blocks: 2 },
   chase: { name: 'Chase', played: true, blocks: 3 },
   stunt: { name: 'Stunt', played: true, blocks: 2 },
+  fight: { name: 'Shootout', played: true, blocks: 1 },
 };
 
 /** Cities to play in. Made up, all of them: the names say what they feel like, not where they are. */
@@ -28,6 +29,21 @@ export const GAME_CITIES: { id: GameCityId; name: string; feel: string }[] = [
   { id: 'hills', name: 'Hills', feel: 'Pools, sunsets' },
   { id: 'bridges', name: 'Bridges', feel: 'Rooftops' },
   { id: 'south', name: 'Down south', feel: 'Big cars' },
+];
+
+/**
+ * Nonstop action, for when it doesn't have to follow the words: one wild scene from the first frame to the last. The
+ * song still runs it, so the biggest hits land on the biggest beats.
+ */
+export const GAME_ACTIONS: { id: GameActionId; name: string; feel: string }[] = [
+  { id: 'chase', name: 'Car chase', feel: 'City behind you' },
+  { id: 'shootout', name: 'Shootout', feel: 'Sparks, glass' },
+  { id: 'rampage', name: 'Rampage', feel: 'You against all' },
+  { id: 'getaway', name: 'Getaway', feel: 'Cash flying out' },
+  { id: 'race', name: 'Street race', feel: 'No rules' },
+  { id: 'roofs', name: 'Rooftop run', feel: 'Jump after jump' },
+  { id: 'air', name: 'Helicopter', feel: 'Hanging off it' },
+  { id: 'any', name: 'Surprise me', feel: 'I pick it' },
 ];
 
 export const MOST_HEAT = 5;
@@ -51,7 +67,7 @@ const SIGNS: [GameMode, RegExp][] = [
   ['sky', /\b(drone|skyline|from above|aerial|bird'?s.eye|over the city)\b/i],
   ['scene', /\b(close-?up|stares?|eyes|balcony|penthouse|throne|smiles?|sits?)\b/i],
 ];
-const TASKS: Record<GameMode, string> = { scene: '', sky: '', foot: 'Get across town', drive: 'Get to the spot', chase: 'Lose them', stunt: 'Make the jump' };
+const TASKS: Record<GameMode, string> = { scene: '', sky: '', foot: 'Get across town', drive: 'Get to the spot', chase: 'Lose them', stunt: 'Make the jump', fight: 'Break through' };
 
 /** What a shot looks like it is, from its own words: for a storyboard written before there was a screen to fill in. */
 function guess(shot: AnimeShot, energy: number, i: number, n: number): GamePlay {
@@ -109,6 +125,8 @@ export interface GameScreen {
   radio: { at: number; until: number; car: boolean };
   /** Mission complete, and what it paid. */
   done: { at: number; paid: number };
+  /** Nonstop action counts itself: one more on every beat it doesn't let up. */
+  combo: boolean;
 }
 
 /** How long the mission's name and the radio are up, about. */
@@ -157,7 +175,16 @@ export function gameScreen(p: Pick<Project, 'song' | 'title' | 'anime'>): GameSc
     openUntil: Math.min(first.end, first.start + Math.max(3, Math.floor(OPEN_SEC / beat)) * beat),
     radio: { at: radioAt, until: Math.min(doneAt, radioAt + RADIO_SEC), car: !!inCar },
     done: { at: doneAt, paid: last.cashTo },
+    combo: !!a.action,
   };
+}
+
+/** How many beats in a row it hasn't let up, and how long ago the last one landed. */
+export function comboAt(game: GameScreen, t: number): { count: number; since: number } {
+  const beat = game.bar / 4;
+  // A hair early still counts as on the beat.
+  const along = Math.max(0, (t - game.moments[0].start) / beat + 0.001);
+  return { count: Math.floor(along) + 1, since: (along % 1) * beat };
 }
 
 export function momentAt(game: GameScreen, t: number): GameMoment {

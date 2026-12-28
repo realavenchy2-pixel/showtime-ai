@@ -147,7 +147,7 @@ export default function NewVideoScreen() {
     <Screen header={<Header title={drawn ? (game ? 'Make it a video game' : 'Make it anime') : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={() => drawIt(game ? 'game' : undefined)} /> : undefined}>
       {stuck ? <InsideApp app={stuck} card /> : null}
       {drawn ? (
-        song ? null : <DirectorSays line={game ? 'Bring me the song. I turn your lyrics into a mission in an open world city, cut on the beat. No camera.' : 'Bring me the song. I turn your lyrics into anime, cut on the beat. No camera.'} />
+        song ? null : <DirectorSays line={game ? 'Bring me the song. I turn your lyrics into a mission in an open world city, or go all out: chases, shootouts, nonstop. Cut on the beat, no camera.' : 'Bring me the song. I turn your lyrics into anime, cut on the beat. No camera.'} />
       ) : (
         <DirectorCard line={song ? "That's the part that hits. Give me one take of it, or let's talk about the whole thing." : 'Bring me the song. I listen to it first, then we shoot.'} quiet={!!song} />
       )}

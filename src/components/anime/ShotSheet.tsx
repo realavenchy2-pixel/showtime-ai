@@ -3,7 +3,7 @@ import { Modal, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } f
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { videoRange } from '@/engine/actions';
-import { animeTalk, holdShot, swapShot } from '@/engine/anime';
+import { actionOf, animeTalk, holdShot, swapShot } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { playsOf } from '@/engine/game';
 import { useApp } from '@/engine/store';
@@ -19,6 +19,7 @@ import { Press } from '../Press';
 import { T } from '../T';
 import { PlayLine } from './PlayLine';
 import { ShotMedia } from './ShotMedia';
+import { ShotWords } from './ShotWords';
 
 /** One shot up close, and everything they can do to it. `shotId` can be the hero. */
 export function ShotSheet({ project, shotId, onClose }: { project: Project; shotId: string | 'hero'; onClose: () => void }) {
@@ -72,10 +73,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
             ) : (
               <View style={styles.words}>
                 {play ? <PlayLine play={play} /> : null}
-                {shot.line ? <T v="label">{`“${shot.line}”`}</T> : null}
-                <T v="body" c={shot.line ? 'smoke' : 'chalk'}>
-                  {shot.beat}
-                </T>
+                <ShotWords line={shot.line} beat={shot.beat} wild={!!actionOf(a)} />
                 {play?.task ? (
                   <T v="callout" c="accentText">
                     {play.task}

@@ -59,9 +59,12 @@ export function CallScreen() {
   // A video they're showing takes the big part of the call, with the director watching under it.
   const together = live && s.together ? project?.shown : undefined;
   // With room at the side, what you're working on goes there and leaves their face alone.
-  const side = useWindowDimensions().width >= 900;
+  const { width, height } = useWindowDimensions();
+  const side = width >= 900;
   // How much of the bottom is taken, so a video gets the rest.
   const [under, setUnder] = useState({ bottom: 0, side: 0 });
+  // On a short phone there's not always room for all of it: the artist's own picture gives.
+  const cramped = !side && height - under.bottom < insets.top + 72 + ME.height + space.s + 40;
   // On a phone the setup in 3D takes the room your camera was in, until it's closed.
   const setup = useSetup(project);
   const name = s.name ?? member?.name ?? 'Your director';
@@ -111,8 +114,8 @@ export function CallScreen() {
       </View>
 
       {live && !together && (side || !setup.open) ? (
-        <View style={[styles.corner, { top: insets.top + 72 }]}>
-          <View style={styles.me}>
+        <View style={[styles.corner, { top: insets.top + 72 }, cramped && styles.cornerRow]}>
+          <View style={[styles.me, cramped && styles.meSmall]}>
             {s.camera ? (
               <Press onPress={() => setBig(mine ? 'director' : 'me')} style={StyleSheet.absoluteFill} accessibilityLabel={mine ? `Make ${firstName(name)} big again` : 'Make your camera big'}>
                 {mine ? <DirectorFace style={StyleSheet.absoluteFill} /> : <MyCamera style={StyleSheet.absoluteFill} />}
@@ -120,9 +123,11 @@ export function CallScreen() {
             ) : (
               <Press onPress={() => void setCamera(true)} style={styles.meOff} accessibilityLabel="Turn your camera on so your director can see you">
                 <VideoOff size={20} color={color.smoke} />
-                <T v="caption" c="smoke" style={styles.center}>
-                  {"They can't see you"}
-                </T>
+                {cramped ? null : (
+                  <T v="caption" c="smoke" style={styles.center}>
+                    {"They can't see you"}
+                  </T>
+                )}
               </Press>
             )}
           </View>
@@ -148,7 +153,7 @@ export function CallScreen() {
             <SaveBanner inset />
             {!side && project && (live || back) && !s.filming ? <CallWork project={project} setup={setup} /> : null}
             {s.filming ? (
-              <View style={styles.getting} accessibilityLiveRegion="polite">
+              <View style={styles.over} accessibilityLiveRegion="polite">
                 <T v="heading">{`${firstName(name)}'s watching`}</T>
                 <T v="body" c="smoke" style={styles.center}>
                   {s.facing === 'environment' ? 'Point it at the screen and let it play. Say what you like about it.' : 'Hold it up to your camera and let it play. Say what you like about it.'}
@@ -300,6 +305,9 @@ function useTimeLeft(until: number | undefined): number | undefined {
   return until ? Math.max(0, Math.round((until - now) / 1000)) : undefined;
 }
 
+/** The artist's own picture, in the corner. */
+const ME = { width: 104, height: 146 };
+
 const styles = StyleSheet.create({
   page: { ...StyleSheet.absoluteFill, backgroundColor: '#000', zIndex: 60 },
   waiting: { opacity: 0.55 },
@@ -311,11 +319,15 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: color.scrim },
   corner: { position: 'absolute', right: space.l, alignItems: 'flex-end', gap: space.s },
-  me: { width: 104, height: 146, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
+  cornerRow: { flexDirection: 'row-reverse', alignItems: 'flex-start' },
+  meSmall: { width: 64, height: 88 },
+  me: { ...ME, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   meOff: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.s, padding: space.s },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.l, gap: space.m, width: '100%', maxWidth: 560, alignSelf: 'center', marginHorizontal: 'auto' },
   side: { position: 'absolute', left: space.l, width: 380, paddingHorizontal: space.l, overflow: 'hidden' },
   getting: { alignItems: 'center', gap: space.m, paddingBottom: space.l },
+  // Over whatever the camera's pointed at, which can be a bright screen.
+  over: { alignItems: 'center', gap: space.xs, padding: space.m, borderRadius: radius.m, backgroundColor: color.scrim },
   center: { textAlign: 'center' },
   controls: { flexDirection: 'row', justifyContent: 'space-evenly' },
   control: { alignItems: 'center', gap: 6, minWidth: 60 },

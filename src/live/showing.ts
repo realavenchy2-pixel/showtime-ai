@@ -65,7 +65,7 @@ export async function showDirector(projectId: string, what: ToShow): Promise<boo
     let images = 'frames' in what ? what.frames : undefined;
     let seconds: number | undefined;
     if ('clip' in what) {
-      const look = await lookOver(what.clip.blob);
+      const look = await lookOver(what.clip.blob, (wide) => useApp.getState().apply(projectId, (p) => videoOpened(p, id, { wide })));
       if (!look) throw new Error(COULDNT);
       images = look.frames;
       seconds = look.seconds;

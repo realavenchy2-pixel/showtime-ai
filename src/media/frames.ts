@@ -17,7 +17,7 @@ export interface ClipLook {
   thumb?: string;
 }
 
-export async function lookOver(_blob: Blob, _moments = 8): Promise<ClipLook | undefined> {
+export async function lookOver(_blob: Blob, _onOpen?: (wide: boolean) => void, _moments = 8): Promise<ClipLook | undefined> {
   return undefined;
 }
 

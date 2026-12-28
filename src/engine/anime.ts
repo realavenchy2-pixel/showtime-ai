@@ -4,7 +4,7 @@ import { buildCues } from './fx';
 import { cleanPlay } from './game';
 import { quickPart } from './quickstart';
 import { barSec } from './samples';
-import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, GameCityId, LyricLine, Project, Song } from './types';
+import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, GameActionId, GameCityId, LyricLine, Project, Song } from './types';
 
 // Anime snippets: a part of the song, original action drawn to its words, cut on the beat. No camera. The
 // director writes it, the studio draws one hero and a frame for each shot, and each frame moves for as long
@@ -103,7 +103,7 @@ function layOut(p: Project): AnimeShot[] {
 }
 
 /** Turns a new project into an anime snippet of the part they picked, or the strongest one. */
-export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; ride?: string; radio?: AnimePlan['radio'] } = {}): Project {
+export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; ride?: string; action?: GameActionId; radio?: AnimePlan['radio'] } = {}): Project {
   const song = p.song;
   if (!song || p.takes.length || p.clips.length) return p;
   const seconds = input.seconds ?? ANIME_SECONDS[0];
@@ -117,7 +117,7 @@ export function startAnime(p: Project, input: { from?: number; seconds?: number;
     cameraLook: 'natural',
     fx: ANIME_FX,
     broll: { ideas: [], approved: false },
-    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, ride: input.ride ?? p.anime?.ride, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
+    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, ride: input.ride ?? p.anime?.ride, action: input.action ?? p.anime?.action, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
   };
   return { ...next, anime: { ...next.anime!, shots: layOut(next) } };
 }
@@ -133,8 +133,8 @@ export const animeWritten = (a: AnimePlan): boolean => a.shots.length > 0 && a.s
 export const shotDone = (s: AnimeShot): boolean => !!s.clip || (!!s.held && !!s.art);
 
 const RIDE_MAX = 160;
-/** Style, length, hero and idea: open until something's been drawn from them. */
-export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; ride?: string; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
+/** Style, length, hero and idea: open until something's been drawn from them. `action` is nonstop action of that kind, and `null` goes by the words again. */
+export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; ride?: string; action?: GameActionId | null; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
   const a = p.anime;
   if (!a || !p.song || a.writing || animeStarted(a)) return p;
   const moved = patch.seconds !== undefined || patch.from !== undefined;
@@ -148,7 +148,7 @@ export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: 
     // Another photo is another promise.
     mine: patch.photoId !== undefined ? undefined : (patch.mine ?? a.hero.mine),
   };
-  return edit(next, { style: patch.style ?? a.style, city: patch.city ?? a.city, ride: patch.ride !== undefined ? patch.ride.slice(0, RIDE_MAX) : a.ride, idea: patch.idea !== undefined ? patch.idea.slice(0, 600) : a.idea, hero });
+  return edit(next, { style: patch.style ?? a.style, city: patch.city ?? a.city, ride: patch.ride !== undefined ? patch.ride.slice(0, RIDE_MAX) : a.ride, action: patch.action === null ? undefined : (patch.action ?? a.action), idea: patch.idea !== undefined ? patch.idea.slice(0, 600) : a.idea, hero });
 }
 
 /** What's still missing before it can be written, in their words. The rest is up to the director. */
@@ -243,6 +243,9 @@ type Written = Pick<AnimeShot, 'beat' | 'frame' | 'motion' | 'camera' | 'play'>;
 /** A shot the way the director wrote it. In a game it comes with what's being played. */
 const asWritten = (a: AnimePlan, { beat, frame, motion, camera, play }: Written): Written => ({ beat, frame, motion, camera, play: a.style === 'game' ? cleanPlay(play) : undefined });
 
+/** Nonstop action instead of a story from the words. Only a game has it. */
+export const actionOf = (a: AnimePlan): GameActionId | undefined => (a.style === 'game' ? a.action : undefined);
+
 /** What the director writes from. */
 export function boardAsk(p: Project) {
   const a = p.anime!;
@@ -252,6 +255,7 @@ export function boardAsk(p: Project) {
     style: a.style,
     city: a.style === 'game' ? a.city : undefined,
     ride: (a.style === 'game' && a.ride?.trim()) || undefined,
+    action: actionOf(a),
     idea: a.idea?.trim() || undefined,
     heroAsk: a.hero.asked?.trim() || undefined,
     song: {

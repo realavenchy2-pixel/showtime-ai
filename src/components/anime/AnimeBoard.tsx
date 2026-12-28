@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { videoRange } from '@/engine/actions';
-import { animeTalk, rethinkAnime } from '@/engine/anime';
+import { actionOf, animeTalk, rethinkAnime } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { playsOf } from '@/engine/game';
 import { usd } from '@/engine/pricing';
@@ -21,6 +21,7 @@ import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
 import { DirectorSays } from './DirectorSays';
 import { PlayLine } from './PlayLine';
+import { ShotWords } from './ShotWords';
 
 /** The storyboard, before anything's drawn or paid for: every shot in a line, and any of them can be another idea. */
 export function AnimeBoard({ project }: { project: Project }) {
@@ -34,6 +35,7 @@ export function AnimeBoard({ project }: { project: Project }) {
   const talk = animeTalk(a.style);
   const game = a.style === 'game';
   const plays = game ? playsOf(project) : [];
+  const wild = !!actionOf(a);
   const label = needsAccount ? `Sign in to ${talk.make.toLowerCase()}` : due ? `${talk.make}, ${usd(due)}` : talk.make;
 
   return (
@@ -69,20 +71,20 @@ export function AnimeBoard({ project }: { project: Project }) {
       ) : null}
 
       <View style={styles.block}>
-        <SectionTitle>The hero</SectionTitle>
+        <SectionTitle detail={`${wild ? 'One wild scene, cut on the beat.' : 'Every shot is made for the line over it, and cut on the beat.'}${game ? ' The pink one is what the game tells you to do.' : ''} Don't like one? Say what happens instead.`}>{game ? 'The mission' : `${a.shots.length} shots`}</SectionTitle>
+        {a.shots.map((s, i) => (
+          <BoardRow key={s.id} shot={s} play={plays[i]} wild={wild} n={i + 1} at={s.start - from} disabled={changing} onChange={(said) => void rewriteAnimeShot(project.id, s.id, said)} />
+        ))}
+      </View>
+
+      <View style={styles.block}>
+        <SectionTitle>The hero and the world</SectionTitle>
         <T v="body" c="smoke">
           {a.hero.look}
         </T>
         <T v="body" c="smoke">
           {a.world}
         </T>
-      </View>
-
-      <View style={styles.block}>
-        <SectionTitle detail={`Every shot is made for the line over it, and cut on the beat.${game ? ' The pink one is what the game tells you to do.' : ''} Don't like one? Say what happens instead.`}>{game ? 'The mission' : `${a.shots.length} shots`}</SectionTitle>
-        {a.shots.map((s, i) => (
-          <BoardRow key={s.id} shot={s} play={plays[i]} n={i + 1} at={s.start - from} disabled={changing} onChange={(said) => void rewriteAnimeShot(project.id, s.id, said)} />
-        ))}
       </View>
 
       <Button
@@ -98,7 +100,8 @@ export function AnimeBoard({ project }: { project: Project }) {
   );
 }
 
-function BoardRow({ shot, play, n, at, disabled, onChange }: { shot: AnimeShot; play?: GamePlay; n: number; at: number; disabled: boolean; onChange: (said: string | undefined) => void }) {
+/** `wild`: it's what happens that counts, not the line over it. */
+function BoardRow({ shot, play, wild, n, at, disabled, onChange }: { shot: AnimeShot; play?: GamePlay; wild: boolean; n: number; at: number; disabled: boolean; onChange: (said: string | undefined) => void }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const writing = shot.making === 'words';
@@ -119,14 +122,7 @@ function BoardRow({ shot, play, n, at, disabled, onChange }: { shot: AnimeShot; 
         </View>
         <View style={styles.flex}>
           {play ? <PlayLine play={play} /> : null}
-          {shot.line ? (
-            <T v="label" c={writing ? 'ash' : 'chalk'} numberOfLines={3}>
-              {`“${shot.line}”`}
-            </T>
-          ) : null}
-          <T v="body" c={writing ? 'ash' : shot.line ? 'smoke' : 'chalk'}>
-            {shot.beat}
-          </T>
+          <ShotWords line={shot.line} beat={shot.beat} wild={wild} dim={writing} />
           {play?.task ? (
             <T v="callout" c="accentText">
               {play.task}

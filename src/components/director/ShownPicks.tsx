@@ -54,7 +54,7 @@ export function ShownPicks({ project, onCall, onAnother }: { project: Project; o
   });
   return (
     <View style={styles.wrap}>
-      <T v="micro" c="smoke">
+      <T v="micro" c={onCall ? 'chalk' : 'smoke'} style={onCall && styles.overThem}>
         What do you want from it?
       </T>
       {onCall ? (
@@ -77,6 +77,8 @@ export function ShownPicks({ project, onCall, onAnother }: { project: Project; o
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   wrap: { gap: space.s },
+  // It can sit on the director's own picture.
+  overThem: { textShadowColor: color.stage, textShadowRadius: 8, textShadowOffset: { width: 0, height: 0 } },
   bleed: { flexGrow: 0, marginHorizontal: -space.l },
   chips: { gap: space.s, paddingHorizontal: space.l },
   chip: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.l, borderRadius: radius.pill, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },

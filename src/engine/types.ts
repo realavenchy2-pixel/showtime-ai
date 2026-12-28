@@ -382,7 +382,10 @@ export type AnimeStyleId = 'cel' | 'gloss' | 'ink' | 'neon' | 'game';
 export type GameCityId = 'song' | 'lake' | 'beach' | 'hills' | 'bridges' | 'south';
 
 /** What you're doing in a shot of a game snippet. It decides where the camera is and what's on the game's screen. */
-export type GameMode = 'scene' | 'sky' | 'foot' | 'drive' | 'chase' | 'stunt';
+export type GameMode = 'scene' | 'sky' | 'foot' | 'drive' | 'chase' | 'stunt' | 'fight';
+
+/** The one wild scene a game snippet can be from start to finish, when it doesn't follow the words. `any`: the director picks. */
+export type GameActionId = 'any' | 'chase' | 'shootout' | 'rampage' | 'getaway' | 'race' | 'roofs' | 'air';
 
 /** A shot of a game snippet in the game's own terms. */
 export interface GamePlay {
@@ -458,6 +461,8 @@ export interface AnimePlan {
   city?: GameCityId;
   /** In a game snippet: what they drive in it, in their words. */
   ride?: string;
+  /** In a game snippet: nonstop action, and what kind. Without it, every shot follows the words sung over it. */
+  action?: GameActionId;
   /** In a game snippet: the game's screen over it, with the map, the mission and the money. On unless this is false. */
   hud?: boolean;
   /** In a game snippet: how the song reads on the radio in it. Without this it's the name of the file they uploaded. */

@@ -15,7 +15,7 @@
 
 import { ProviderError } from './beeble.mjs';
 import { callJson, DEFAULT_SMART_MODEL, imageBlocks } from './claude.mjs';
-import { cityOf, CUTSCENE_LOOK, GAME_CHARACTER, GAME_LOOK, gameSystem, isPlayed, playFrame, PLAY_FIELDS, playMove, playOf, SCREENSHOT } from './game.mjs';
+import { actionOf, cityOf, CUTSCENE_LOOK, GAME_CHARACTER, GAME_LOOK, gameSystem, isPlayed, playFields, playFrame, playMove, playOf, SCREENSHOT } from './game.mjs';
 
 /** What's set aside for a drawing (they come to less), and what a second of motion costs on each engine. */
 export const DRAW_USD = 0.14;
@@ -55,9 +55,11 @@ const INVENTED = `Everyone and everything in it is made up: nothing from a game,
 /** Up close, a long list of what not to show turns a face into a cartoon of one. What a face could have around it, in one line. */
 const INVENTED_SHORT = 'Everyone is made up, a grown adult and fully dressed, and nobody is armed or hurt. No signs, no writing, no logos.';
 
+/** What makes it theirs: every shot is the line over it. Nonstop action is the one that doesn't go by this. */
+const EACH_LINE = `- The artist reads each shot next to the words sung over it, and it has to be those words. If a line has a move, a place, a thing or a number in it, that's what's on screen, in that shot and not the one after. A line that's only a feeling gets the moment that would give it to somebody. When the words don't make sense they were heard wrong: go by what the song is about.`;
+
 /** What holds for every storyboard, drawn or built like a game. */
-const RULES = `- The artist reads each shot next to the words sung over it, and it has to be those words. If a line has a move, a place, a thing or a number in it, that's what's on screen, in that shot and not the one after. A line that's only a feeling gets the moment that would give it to somebody. When the words don't make sense they were heard wrong: go by what the song is about.
-- It's all original. Never name, describe or hint at an existing character, show, game, film, studio, artist or brand. If the artist asks for one, keep the feeling they're after, design something new, and say so in one friendly line in note.
+const RULES = `- It's all original. Never name, describe or hint at an existing character, show, game, film, studio, artist or brand. If the artist asks for one, keep the feeling they're after, design something new, and say so in one friendly line in note.
 - Everyone is a grown adult and fully dressed. Nothing sexual, no blood or gore, no real guns or drugs, no hate, no real people except the artist from their own photo.
 - No words, signs or letters in any picture. The app puts the lyrics on.`;
 
@@ -68,6 +70,7 @@ How you work:
 - You get the shots already cut to the beat: how long each one is, the words sung over it, and how hard the song hits there (energy, 0 to 1). The biggest moments go on the highest energy. Quiet ones breathe: a stare, wind, a hand closing.
 - Follow the words. Show what the line means as action, not a picture of each noun. A flex, a loss, a come-up, a threat, a love line: find the move that feels like it. Lyrics about real guns, drugs, crime or sex become fantasy: blades of light, storms, spirit beasts, giant machines, a race across rooftops, a throne in the sky. Never shame the lyric.
 - Each shot is one drawing brought to life for a few seconds, so it's one clear action that can happen in that time. Change the size, the angle and the direction every shot: never two alike in a row. Use what anime does best: extreme foreshortening, speed, scale, a silhouette against the light, the held beat right before the hit.
+${EACH_LINE}
 ${RULES}
 
 What you write:
@@ -78,7 +81,8 @@ What you write:
 - camera: the size of the shot, the angle and the one camera move. A short phrase.
 - beat: the same shot in one short plain line for the artist to read, like you're telling a friend.`;
 
-const boardSystem = (game) => (game ? gameSystem(RULES) : BOARD_SYSTEM);
+/** `action`: a game's one wild scene, when it doesn't follow the words. */
+const boardSystem = (game, action) => (game ? gameSystem(action ? RULES : `${EACH_LINE}\n${RULES}`, action) : BOARD_SYSTEM);
 
 const SHOT = {
   type: 'object',
@@ -88,10 +92,13 @@ const SHOT = {
 };
 
 /** In a game it says what's being played first, then how it looks. */
-const GAME_SHOT = { ...SHOT, required: [...Object.keys(PLAY_FIELDS), ...SHOT.required], properties: { ...PLAY_FIELDS, ...SHOT.properties } };
-const shotShape = (game) => (game ? GAME_SHOT : SHOT);
+function shotShape(game, action) {
+  if (!game) return SHOT;
+  const play = playFields(action);
+  return { ...SHOT, required: [...Object.keys(play), ...SHOT.required], properties: { ...play, ...SHOT.properties } };
+}
 
-const boardShape = (game) => ({
+const boardShape = (game, action) => ({
   type: 'object',
   additionalProperties: false,
   required: ['title', 'hero', 'world', 'shots', 'note', 'photoProblem'],
@@ -99,14 +106,14 @@ const boardShape = (game) => ({
     title: { type: 'string', description: 'What this one is called, 2 to 4 words.' },
     hero: { type: 'string' },
     world: { type: 'string' },
-    shots: { type: 'array', items: shotShape(game), description: 'One for every shot you were given, in the same order.' },
+    shots: { type: 'array', items: shotShape(game, action), description: 'One for every shot you were given, in the same order.' },
     note: { type: 'string', description: 'What you say to the artist about it: the idea in one or two short spoken sentences.' },
     photoProblem: { type: 'string', description: "Empty, unless there's a photo that can't be used: it doesn't clearly show one grown-up's face, or whoever is in it looks younger than 18. Then one friendly sentence saying what photo to use instead, and the hero is one you made up." },
   },
 });
 
-const againShape = (game) => {
-  const shape = shotShape(game);
+const againShape = (game, action) => {
+  const shape = shotShape(game, action);
   return { ...shape, required: [...shape.required, 'note'], properties: { ...shape.properties, note: { type: 'string', description: 'One short spoken line back to the artist about the change.' } } };
 };
 
@@ -142,6 +149,7 @@ export async function animeBoard(cfg, input) {
   if (!slots.length) throw new ProviderError('Pick a part of the song first.', 400, 'NO_SHOTS');
   const style = STYLES[input.style] ? input.style : 'gloss';
   const game = isGame(style);
+  const action = game ? actionOf(input.action) : undefined;
   const photo = input.photo ? imageBlocks([input.photo], 1) : [];
   const model = cfg.smartModel || DEFAULT_SMART_MODEL;
   const cut = slots
@@ -156,7 +164,7 @@ export async function animeBoard(cfg, input) {
     const board = { hero: said(input.hero, 700), world: said(input.world, 500), shots: (Array.isArray(input.board) ? input.board : []).slice(0, MOST_SHOTS).map((s) => ({ ...(game ? playOf(s) : {}), ...cleanShot(s) })) };
     const ask = said(input.change.said, 400);
     const content = [{ type: 'text', text: `${songText(input.song)}\n${look}\n\nThe cut:\n${cut}\n\nThe storyboard so far:\n<board>\n${JSON.stringify(board).replace(/</g, '\\u003c')}\n</board>\n\nWrite shot ${n} again. ${ask ? `The artist says: "${ask}"` : 'They want a different idea for it, nothing like the one there.'} It still has to follow the shot before it and lead into the next one. Only that shot.` }];
-    const { out, usage } = await callJson(cfg, { model, content, schema: againShape(game), maxTokens: 3000, effort: 'medium', system: boardSystem(game) });
+    const { out, usage } = await callJson(cfg, { model, content, schema: againShape(game, action), maxTokens: 3000, effort: 'medium', system: boardSystem(game, action) });
     const shot = cleanOne(out, game);
     if (!whole(shot)) throw new ProviderError("That one didn't come out. Say it another way.", 502, 'NO_ANSWER');
     return { shot, note: text(out.note, 240), model, usage };
@@ -170,9 +178,9 @@ export async function animeBoard(cfg, input) {
     : `Make up the hero.${them ? ` The artist wants: "${them}"` : ' Someone who belongs to this song.'}`;
   const content = [
     ...photo,
-    { type: 'text', text: `${songText(input.song)}\n${look}\n\n${hero}\n${ride ? `What they drive: "${ride}"\n` : ''}${asked ? `What the artist sees when they hear it: "${asked}"\n` : ''}\nThe cut, ${slots.length} shots:\n${cut}\n\nWrite the storyboard, all ${slots.length} shots.` },
+    { type: 'text', text: `${songText(input.song)}\n${look}\n\n${hero}\n${ride ? `What they drive: "${ride}"\n` : ''}${asked ? `${action ? 'What the artist wants in it' : 'What the artist sees when they hear it'}: "${asked}"\n` : ''}\nThe cut, ${slots.length} shots:\n${cut}\n\nWrite the storyboard, all ${slots.length} shots.` },
   ];
-  const { out, usage } = await callJson(cfg, { model, content, schema: boardShape(game), maxTokens: 9000, effort: 'medium', system: boardSystem(game) });
+  const { out, usage } = await callJson(cfg, { model, content, schema: boardShape(game, action), maxTokens: 9000, effort: 'medium', system: boardSystem(game, action) });
   const shots = (Array.isArray(out?.shots) ? out.shots : []).map((s) => cleanOne(s, game));
   if (!out || shots.length < slots.length || !shots.slice(0, slots.length).every(whole) || !text(out.hero, 10)) throw new ProviderError("The storyboard didn't come out that time. Try it once more.", 502, 'NO_ANSWER');
   const problem = photo.length ? text(out.photoProblem, 240) : '';
@@ -253,7 +261,7 @@ export function movePrompt(input) {
       input.mode !== 'scene'
         ? "Smooth, real gameplay footage from an original open-world video game: somebody is playing this. Everything has weight: tires grip and slip, the body leans, feet land, dust and cloth follow. Traffic and people keep living their lives around it. It's already moving in the first frame and never stops."
         : 'A story scene in an original open-world video game, acted by a real person: breath, eyes, small shifts of weight, cloth and hair in the wind, the city alive behind them. It starts moving right away.',
-      'The same rendering, light, face, build, outfit and ride from the first frame to the last. One continuous shot, no cuts, nobody new up close, no words, letters, menus or interface, no weapons and no blood.',
+      'The same rendering, light, face, build, outfit and ride from the first frame to the last. One continuous shot, no cuts, nobody new up close, no words, letters, menus or interface, ' + (input.mode === 'fight' ? 'no real guns and no blood.' : 'no weapons and no blood.'),
     ].join(' ');
   }
   return [

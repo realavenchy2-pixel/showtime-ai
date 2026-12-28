@@ -1,9 +1,9 @@
 import { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { GAME_CITIES, GAME_MODES } from '../../src/engine/game.ts';
+import { GAME_ACTIONS, GAME_CITIES, GAME_MODES } from '../../src/engine/game.ts';
 import { createApp } from '../src/app.mjs';
-import { CITY_IDS, isPlayed, MODE_IDS } from '../src/game.mjs';
+import { ACTION_IDS, CITY_IDS, isPlayed, MODE_IDS } from '../src/game.mjs';
 
 // Anime snippets: the storyboard, one hero in every drawing, the motion, and what all of it costs.
 
@@ -297,7 +297,11 @@ describe('the video game', () => {
     expect(brief).not.toMatch(/anime|spirit beasts|undefined|\[object/);
     // It knows how one of these goes: the job, the trouble, the way out, the money. And it's never a crime.
     for (const bit of [/There's a job/, /They come after you/, /you get paid/, /never an order to hurt, rob or sell/, /no real guns or drugs/, /The first shot is played/, /show us their face twice/]) expect(brief).toMatch(bit);
-    for (const mode of MODE_IDS) expect(brief).toContain(`  ${mode}: `);
+    for (const mode of MODE_IDS.filter((x) => x !== 'fight')) expect(brief).toContain(`  ${mode}: `);
+    // The words run it, and nothing in them turns into a fight.
+    expect(brief).toMatch(/it has to be those words/);
+    expect(brief).toMatch(/never a weapon, a deal, a robbery or somebody getting hurt/);
+    expect(brief).not.toContain('  fight: ');
     expect(JSON.stringify(asked[0].messages)).toMatch(/Nothing from a game that exists/);
     await drawHero(session, { style: 'game', photo: JPEG });
     expect(drawn[0].prompt).toMatch(/^A real screenshot from the character viewer of an original open-world city video game/);
@@ -436,7 +440,53 @@ describe('the video game', () => {
     for (const id of ['song', undefined, 'constructor']) expect(await city(id)).toMatch(/a big invented city that fits the song/);
   });
 
-  it('plays the same things and offers the same cities as the app', () => {
+  it('goes nonstop when they ask for it: one wild scene that never lets up, and nobody bleeds', async () => {
+    const session = await signIn('g@example.com', 40);
+    mission([played(1, { mode: 'chase', task: 'Lose them', heat: 3 }), played(2, { mode: 'fight', task: 'Break through', heat: 5 }), played(3, { mode: 'scene', cash: 900000 })]);
+    const out = await (await write(session, { style: 'game', action: 'shootout', idea: 'a tank' })).json();
+    expect(out.shots[1].play).toEqual({ mode: 'fight', task: 'Break through', heat: 5, cash: 0 });
+    const [{ system, messages, output_config }] = asked;
+    const brief = system[0].text;
+    expect(brief).toMatch(/doesn't follow the words\. The artist wants one wild scene, nonstop\. A shootout\./);
+    expect(brief).toContain('  fight: ');
+    // None of what makes a mission out of the words, or slows it down.
+    expect(brief).not.toMatch(/it has to be those words|Follow the words|Quiet ones breathe|0 for most/);
+    // As wild as an action movie, and no wilder: nobody real, nobody hurt, nothing that looks like a real gun.
+    for (const bit of [/Nobody gets shot, nobody dies, nobody bleeds/, /Never police, never somebody from the street, and never anybody real/, /leave them out of it and say so/, /Never a real gun, and never one that looks like it/, /no real guns or drugs/, /never an order to hurt, rob or sell/]) expect(brief).toMatch(bit);
+    expect(brief).not.toMatch(/undefined|\[object/);
+    expect(output_config.format.schema.properties.shots.items.properties.mode.enum).toContain('fight');
+    expect(JSON.stringify(messages)).toMatch(/What the artist wants in it: \\"a tank/);
+    // One shot of it again is still that scene.
+    await write(session, { style: 'game', action: 'shootout', board: out.shots, hero: 'x', world: 'y', change: { n: 2 } });
+    expect(asked[1].system[0].text).toMatch(/A shootout\./);
+    // Every kind there is has a scene behind it, and they're all different.
+    const scenes = [];
+    for (const { id } of GAME_ACTIONS) scenes.push((await write(session, { style: 'game', action: id }), /one wild scene, nonstop\. (.*)/.exec(asked.at(-1).system[0].text)[1]));
+    expect(new Set(scenes).size).toBe(GAME_ACTIONS.length);
+    // Something that isn't one, or a look that isn't a game, goes by the words.
+    await write(session, { style: 'game', action: 'constructor' });
+    expect(asked.at(-1).system[0].text).toMatch(/Follow the words/);
+    await write(session, { style: 'ink', action: 'chase' });
+    expect(asked.at(-1).system[0].text).toMatch(/anime action director/);
+  });
+
+  it('frames a shootout over the shoulder, and moves it with made-up gear and no blood', async () => {
+    const session = await signIn('g@example.com', 40);
+    mission([played(1), played(2), played(3)]);
+    await write(session, { style: 'game', action: 'shootout' });
+    await drawHero(session, { style: 'game' });
+    await drawShot(session, 1, { style: 'game', mode: 'fight' });
+    expect(drawn[1].prompt).toMatch(/Over-the-shoulder gameplay camera/);
+    expect(drawn[1].prompt).toMatch(/No blood, no gore, no real guns/);
+    await move(session, 1, { style: 'game', mode: 'fight' });
+    expect(moved[0].prompt).toMatch(/kicks with every hit/);
+    expect(moved[0].prompt).toMatch(/no real guns and no blood/);
+    await move(session, 2, { style: 'game', mode: 'drive' });
+    expect(moved[1].prompt).toMatch(/no weapons and no blood/);
+  });
+
+  it('plays the same things and offers the same cities and scenes as the app', () => {
+    expect(ACTION_IDS.toSorted()).toEqual(GAME_ACTIONS.map((x) => x.id).toSorted());
     expect(MODE_IDS.toSorted()).toEqual(Object.keys(GAME_MODES).toSorted());
     expect(CITY_IDS.toSorted()).toEqual(GAME_CITIES.map((c) => c.id).toSorted());
     for (const mode of MODE_IDS) expect(isPlayed(mode)).toBe(GAME_MODES[mode].played);

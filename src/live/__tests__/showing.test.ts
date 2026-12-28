@@ -14,7 +14,9 @@ const rig = vi.hoisted(() => ({
   connected: true,
   asked: [] as Record<string, unknown>[],
   answer: (async () => ({ title: 'Night Drive', plays: true, saw: ['One take'], hits: 'Nobody cuts away.', picks: [{ label: 'One take', why: 'Your hallway.' }] })) as (n: number) => Promise<unknown>,
-  look: undefined as unknown,
+  look: undefined as { wide: boolean } | undefined,
+  /** What the project said about it while it was only just open. */
+  early: undefined as unknown,
 }));
 vi.mock('../session', async () => {
   const { create } = await import('zustand');
@@ -24,7 +26,13 @@ vi.mock('../client', async (original) => ({
   ...(await original<typeof import('../client')>()),
   watchVideo: async (_: unknown, input: Record<string, unknown>) => (rig.asked.push(input), rig.answer(rig.asked.length)),
 }));
-vi.mock('@/media/frames', () => ({ lookOver: async () => rig.look }));
+vi.mock('@/media/frames', () => ({
+  lookOver: async (_: unknown, onOpen?: (wide: boolean) => void) => {
+    if (rig.look) onOpen?.(rig.look.wide);
+    rig.early = shown();
+    return rig.look;
+  },
+}));
 
 const OUT = rig.answer;
 let id: string;
@@ -35,7 +43,7 @@ beforeEach(() => {
   const p = createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai' });
   id = p.id;
   useApp.setState({ projects: { [id]: p }, order: [id] });
-  Object.assign(rig, { connected: true, asked: [], answer: OUT, look: { frames: ['a', 'b', 'c', 'd'], seconds: 31, wide: false, thumb: 'small' } });
+  Object.assign(rig, { connected: true, asked: [], answer: OUT, early: undefined, look: { frames: ['a', 'b', 'c', 'd'], seconds: 31, wide: false, thumb: 'small' } });
   useClip.setState({ id: undefined, uri: undefined });
 });
 
@@ -57,6 +65,9 @@ describe('showing the director a video', () => {
     expect(rig.asked[0]).toMatchObject({ images: ['a', 'b', 'c', 'd'], seconds: 31 });
     expect(rig.asked[0]).not.toHaveProperty('url');
     expect(shown()).toMatchObject({ from: 'clip', wide: false, thumb: 'small' });
+    // Which way up it is comes first, so it never plays in the wrong shape.
+    expect(rig.early).toMatchObject({ wide: false, watching: true });
+    expect(rig.early).not.toHaveProperty('thumb', 'small');
     expect(clipOf(shown()!.id, useClip.getState())).toBe('blob:one');
     // Another one takes its place, and the last one is let go of.
     const old = shown()!.id;

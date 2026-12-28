@@ -1,4 +1,4 @@
-import { cashAt, chance, counted, dollars, GAME_MODES, momentAt, MOST_HEAT, whereAt, type GameMap, type GameMoment, type GameScreen } from '@/engine/game';
+import { cashAt, chance, comboAt, counted, dollars, GAME_MODES, momentAt, MOST_HEAT, whereAt, type GameMap, type GameMoment, type GameScreen } from '@/engine/game';
 import type { GameMode } from '@/engine/types';
 import { color } from '@/theme/tokens';
 
@@ -80,7 +80,7 @@ function diamond(g: G, x: number, y: number, r: number): void {
 // ---------- The map ----------
 
 /** Blocks across: the faster they go, the farther it sees. */
-const VIEW: Record<GameMode, number> = { scene: 3.8, foot: 3.6, drive: 4.4, stunt: 4.8, chase: 5, sky: 5.4 };
+const VIEW: Record<GameMode, number> = { scene: 3.8, foot: 3.6, drive: 4.4, stunt: 4.8, chase: 5, sky: 5.4, fight: 3.2 };
 /** How far out there's anything to draw, in blocks: the corner of the widest map, whichever way it's turned. */
 const REACH = 4.4;
 
@@ -328,6 +328,20 @@ function drawHeat(g: G, m: GameMoment, t: number, beat: number, right: number, y
   return start - s * 0.012 - g.measureText('Heat').width;
 }
 
+/** Every beat it doesn't let up, counted out loud: the number jumps with the song, and it's the first thing people read. */
+function drawCombo(g: G, game: GameScreen, t: number, right: number, y: number, s: number): void {
+  const { count, since } = comboAt(game, t);
+  const hit = 1 - easeOut(since / 0.2);
+  const px = s * 0.092;
+  g.save();
+  g.translate(right, y);
+  // It leans the way the heat does, and lands on the beat.
+  g.scale(1 + 0.16 * hit, 1 + 0.16 * hit);
+  say(g, `x${count}`, 0, 0, sora(800, px), px, hit > 0.35 ? color.accentText : color.chalk, 'right');
+  say(g, 'Combo', 0, s * 0.036, sora(700, s * 0.028), s * 0.028, light(0.86), 'right');
+  g.restore();
+}
+
 function drawRadio(g: G, game: GameScreen, t: number, right: number, y: number, s: number, wide: number): void {
   const { at, until, car } = game.radio;
   if (t < at || t >= until) return;
@@ -405,12 +419,13 @@ export function drawHud(g: G, game: GameScreen, map: GameMap, t: number, w: numb
   drawMap(g, game, map, t, at.x, at.y, size);
   // What to do waits for the mission's name to go.
   const from = m.fresh ? Math.max(m.start, game.openUntil) : game.openUntil > m.start ? game.openUntil : -Infinity;
-  if (t >= game.openUntil) drawTask(g, m, t - from, at.x, at.y + size + s * 0.068, s, tall ? w * 0.86 : w * 0.4);
+  if (t >= game.openUntil) drawTask(g, m, t - from, at.x, at.y + size + s * 0.068, s, tall ? w * (game.combo ? 0.6 : 0.86) : w * 0.4);
 
   drawMoney(g, m, t, beat, right, at.y + s * 0.05, s);
   const heat = drawHeat(g, m, t, beat, right, at.y + s * 0.084, s);
   drawPlus(g, m, t, beat, heat === right ? right : heat - s * 0.03, at.y + s * 0.116, s);
   drawRadio(g, game, t, right, at.y + s * 0.152, s, Math.min(s * 0.62, w - at.x * 2 - size - s * 0.05));
+  if (game.combo && t >= game.openUntil) drawCombo(g, game, t, right, at.y + s * 0.345, s);
 }
 
 // ---------- The start and the end ----------

@@ -89,9 +89,10 @@ export async function framesFromVideo(blob: Blob, count = 6, width = 640): Promi
 /** How far apart the two frames of a moment are: enough to see a move, too little to miss a cut between moments. */
 const PAIR_SEC = 0.33;
 
-/** What there is to see in a clip somebody shows: moments spread over it, two frames each, and how it's shaped. */
-export async function lookOver(blob: Blob, moments = 8): Promise<ClipLook | undefined> {
+/** What there is to see in a clip somebody shows: moments spread over it, two frames each, and how it's shaped. `onOpen` hears the shape first, before the looking starts. */
+export async function lookOver(blob: Blob, onOpen?: (wide: boolean) => void, moments = 8): Promise<ClipLook | undefined> {
   return opened(blob, async (el, duration) => {
+    onOpen?.(el.videoWidth >= el.videoHeight);
     const frames: string[] = [];
     for (let i = 0; i < moments; i++) {
       const at = Math.min(duration - 0.05, (duration * (i + 0.5)) / moments);
