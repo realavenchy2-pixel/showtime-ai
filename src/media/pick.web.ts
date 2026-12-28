@@ -53,6 +53,12 @@ export async function pickVideos(song: Song | undefined, onEach?: (done: number,
   return { videos, failed };
 }
 
+/** One video to look at, not to keep. */
+export async function pickClip(): Promise<{ blob: Blob; uri: string } | null> {
+  const [file] = await pickFiles('video/*,.mp4,.mov,.webm,.m4v', false);
+  return file ? { blob: file, uri: URL.createObjectURL(file) } : null;
+}
+
 export async function pickImage(): Promise<{ mediaId: string; uri: string; name: string } | null> {
   const [file] = await pickFiles('image/*', false);
   if (!file) return null;

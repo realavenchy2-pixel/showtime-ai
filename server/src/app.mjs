@@ -17,6 +17,7 @@
 //   POST /v1/director               the director's answer plus commands (Claude); `voice: true` when it's spoken
 //   POST /v1/director/scout         the walkaround: Claude looks at frames of the artist's spots and pitches how to use them
 //   POST /v1/director/review        a take just landed: Claude looks at frames of it, keep it or run it back
+//   POST /v1/director/watch         a video the artist shows them (a YouTube link, or frames of a clip): what works in it, and what to take
 //   POST /v1/director/live          one turn of a call, streamed line by line so the director talks right away
 //   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
@@ -66,10 +67,11 @@ import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
-import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd } from './claude.mjs';
+import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
 import { lookPrompt } from './look.mjs';
 import { createSongRead } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
+import { aboutLink, CANT_OPEN, cleanWatch, watchBrief, watchLink } from './watch.mjs';
 
 const RESULT_HOSTS = /(^|\.)(beeble\.ai|higgsfield\.ai|amazonaws\.com|googleapis\.com|googleusercontent\.com|cloudfront\.net|fal\.media|fal\.run|r2\.cloudflarestorage\.com|blob\.core\.windows\.net)$/i;
 
@@ -126,7 +128,7 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
 /** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
-const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12 };
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12, watch: 0.08 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
@@ -478,8 +480,8 @@ export function createApp(env, deps = {}) {
       fill: broll.canFill(),
       // A look at them somewhere else before it's switched, so only once there's a switch.
       preview: switchOn && !!(painters.google || painters.openai),
-      // eyes: it can look at the walkaround and the takes; face: it can talk face to face.
-      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar } : null,
+      // eyes: it can look at the walkaround and the takes; face: it can talk face to face; watches: a clip they show it; links: a link too.
+      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar, watches: true, links: !!songRead.caps() } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
       // Original anime drawn to a part of the song: it needs the director, a painter and the motion.
@@ -909,6 +911,31 @@ export function createApp(env, deps = {}) {
         return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}), ...(out.face ? { face: out.face } : {}) });
       }
 
+      if (method === 'POST' && path === '/v1/director/watch') {
+        const input = await body(request);
+        const project = input.project && typeof input.project === 'object' ? input.project : undefined;
+        const answer = (raw, about = {}) => {
+          const seen = cleanWatch(raw);
+          if (!seen) throw new ProviderError("I couldn't make out enough of that one. Try another, or show me a different part of it.", 502, 'NO_ANSWER');
+          return json(request, { ...about, saw: seen.saw.map(plainWords), hits: plainWords(seen.hits), picks: seen.picks.map((x) => ({ label: plainWords(x.label), why: plainWords(x.why) })) });
+        };
+        if (input.url === undefined) {
+          const brain = need(claude, 'The director');
+          const { out } = await thinking('watch', () => watchClip(brain, { project, images: input.images, seconds: input.seconds, said: input.said }));
+          return answer(out);
+        }
+        const link = watchLink(input.url);
+        if (!link) throw new ProviderError(CANT_OPEN, 415, 'CANT_WATCH');
+        const about = await aboutLink(doFetch, link);
+        const set = await light('watch');
+        try {
+          return answer(await songRead.see(link.url, watchBrief(project, { said: input.said })), about);
+        } catch (err) {
+          await took(set);
+          throw err;
+        }
+      }
+
       if (method === 'POST' && path === '/v1/director/live') {
         const input = await body(request);
         // Checked while the line is being thought up, so it never slows the talk down.
@@ -925,7 +952,7 @@ export function createApp(env, deps = {}) {
             project: input.project && typeof input.project === 'object' ? input.project : undefined,
             history: Array.isArray(input.history) ? input.history : [],
             text: input.text,
-            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'heard', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
+            kind: ['open', 'again', 'resume', 'look', 'nudge', 'event', 'heard', 'showing', 'shown', 'board', 'bye'].includes(input.kind) ? input.kind : 'chat',
             tone: input.tone === 'unfiltered' ? 'unfiltered' : undefined,
             persona: await personaFor(input),
             cues: input.cues === true,

@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { advance, createProject, exportCost, exportVideo, type NewProjectInput } from './actions';
 import { respond, runAgent } from './agent';
 import { settleAnime } from './anime';
+import { settleShown } from './shown';
 import { buildSampleProjects } from './sampleProjects';
 import type { Project } from './types';
 import { upgradeGuide } from './shots';
@@ -79,6 +80,7 @@ function seed(): Pick<AppState, 'projects' | 'order' | 'balance' | 'seenWelcome'
   const mine = (saved?.projects ?? [])
     .map((p) => (p.job?.external ? { ...p, job: undefined } : p))
     .map(settleAnime)
+    .map(settleShown)
     // Exported before versions existed: that export is v1.
     .map((p) => (p.exportState.done && !p.versions?.length ? recordVersion(p, p.createdAt) : p))
     // Set guides from before shot calls get a pose, an angle and a move; their framing and distances stay.

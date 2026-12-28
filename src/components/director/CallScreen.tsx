@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, TextInput, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
@@ -18,16 +18,19 @@ import type { Project } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
 import { paywallPath } from '@/lib/paying';
-import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setCamera, setMuted, setTyping, setView, startCall, stillTyping, typeInstead, useCall } from '@/live/call';
+import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setCamera, setMuted, setShowing, setTyping, setView, startCall, stillTyping, typeInstead, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
 
 import { CALL_NOTE } from './callNote';
 import { CallWork, useCallStep, useSetup } from './CallWork';
+import { Captions } from './Captions';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
 import { DirectorPicker } from './DirectorPicker';
 import { HoldToTalk } from './HoldToTalk';
 import { KeepOrAgain } from './KeepOrAgain';
+import { ShowVideo } from './ShowVideo';
+import { WatchTogether } from './WatchTogether';
 
 /** The one next step for the video, as something to do from the call. */
 export function nextFromCall(p: Project | undefined): (NextAction & { go?: string }) | null {
@@ -53,14 +56,22 @@ export function CallScreen() {
   // Coming back from a take, what you're on is still on the screen while they get back on the line.
   const back = !live && !!project && project.takes.length > 0 && !!onSet(project);
   const mine = live && s.big === 'me' && s.camera;
+  // A video they're showing takes the big part of the call, with the director watching under it.
+  const together = live && s.together ? project?.shown : undefined;
   // With room at the side, what you're working on goes there and leaves their face alone.
   const side = useWindowDimensions().width >= 900;
+  // How much of the bottom is taken, so a video gets the rest.
+  const [under, setUnder] = useState({ bottom: 0, side: 0 });
   // On a phone the setup in 3D takes the room your camera was in, until it's closed.
   const setup = useSetup(project);
   const name = s.name ?? member?.name ?? 'Your director';
   const left = useTimeLeft(live ? s.until : undefined);
   const [picking, setPicking] = useState(false);
 
+  const heightOf = (part: 'bottom' | 'side', e: LayoutChangeEvent) => {
+    const { height } = e.nativeEvent.layout;
+    setUnder((u) => (Math.abs(u[part] - height) < 1 ? u : { ...u, [part]: height }));
+  };
   const clip = async () => {
     haptic.success();
     const sec = await clipThat();
@@ -76,6 +87,7 @@ export function CallScreen() {
       </View>
       {mine ? <MyCamera style={StyleSheet.absoluteFill} /> : null}
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)']} locations={[0, 0.2, 0.5, 1]} style={StyleSheet.absoluteFill} />
+      {together ? <WatchTogether shown={together} name={name} floor={Math.max(under.bottom, side ? under.side + insets.bottom + space.l : 0)} /> : null}
 
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
         <View style={styles.who}>
@@ -98,7 +110,7 @@ export function CallScreen() {
         </Press>
       </View>
 
-      {live && (side || !setup.open) ? (
+      {live && !together && (side || !setup.open) ? (
         <View style={[styles.corner, { top: insets.top + 72 }]}>
           <View style={styles.me}>
             {s.camera ? (
@@ -122,31 +134,29 @@ export function CallScreen() {
         </View>
       ) : null}
 
-      {side && project && (live || back) ? (
-        <View pointerEvents="box-none" style={[styles.side, { bottom: insets.bottom + space.l }]}>
+      {side && project && (live || back) && !s.filming ? (
+        <View pointerEvents="box-none" style={[styles.side, { bottom: insets.bottom + space.l }]} onLayout={(e) => heightOf('side', e)}>
           <CallWork project={project} setup={setup} />
         </View>
       ) : null}
 
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]} onLayout={(e) => heightOf('bottom', e)}>
         {s.status === 'error' ? (
           <CallError name={name} />
         ) : (
           <>
             <SaveBanner inset />
-            {!side && project && (live || back) ? <CallWork project={project} setup={setup} /> : null}
-            {live ? (
-              <View style={styles.captionBox} accessibilityLiveRegion="polite">
-                {s.caption ? (
-                  <T v={s.caption.from === 'director' ? 'heading' : 'body'} c={s.caption.from === 'director' ? 'chalk' : 'smoke'} style={styles.caption}>
-                    {s.caption.text}
-                  </T>
-                ) : (
-                  <T v="body" c="smoke" style={styles.caption}>
-                    {s.holding ? `${firstName(name)}'s listening` : s.thinking ? '' : s.noMic ? 'Your mic is off for this site. Type, or allow it and call back.' : s.muted ? (s.typing ? '' : s.loud ? "It's loud in there, so your mic's off" : 'Your mic is off') : s.hearing || s.typing ? '' : `Go ahead, ${firstName(name)}'s listening`}
-                  </T>
-                )}
+            {!side && project && (live || back) && !s.filming ? <CallWork project={project} setup={setup} /> : null}
+            {s.filming ? (
+              <View style={styles.getting} accessibilityLiveRegion="polite">
+                <T v="heading">{`${firstName(name)}'s watching`}</T>
+                <T v="body" c="smoke" style={styles.center}>
+                  {s.facing === 'environment' ? 'Point it at the screen and let it play. Say what you like about it.' : 'Hold it up to your camera and let it play. Say what you like about it.'}
+                </T>
               </View>
+            ) : live ? (
+              // With a video up on a phone, the words are next to their face.
+              together && !side ? null : <Captions name={name} />
             ) : (
               <View style={styles.getting} accessibilityLiveRegion="polite">
                 <ActivityIndicator color={color.chalk} />
@@ -169,8 +179,8 @@ export function CallScreen() {
             ) : live || back ? (
               <View>
                 {step.take ? <KeepOrAgain {...step.take} /> : null}
-                {step.main ? <Button label={step.main.label} icon={step.main.icon} busy={step.main.busy} onPress={step.main.run} /> : null}
-                {step.other && !s.typing ? <Button label={step.other.label} icon={step.other.icon} variant="quiet" onPress={step.other.run} /> : null}
+                {step.main ? <Button label={step.main.label} icon={step.main.icon} busy={step.main.busy} variant={step.main.soft ? 'secondary' : 'primary'} onPress={step.main.run} /> : null}
+                {step.other && !s.typing && !together ? <Button label={step.other.label} icon={step.other.icon} variant="quiet" onPress={step.other.run} /> : null}
               </View>
             ) : null}
             {live && s.muted && !s.noMic && !s.typing ? <HoldToTalk /> : null}
@@ -185,6 +195,7 @@ export function CallScreen() {
         )}
       </KeyboardAvoidingView>
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} projectId={s.projectId} />
+      {s.projectId ? <ShowVideo visible={s.showing && live} onClose={() => setShowing(false)} projectId={s.projectId} onCall /> : null}
     </View>
   );
 }
@@ -304,8 +315,6 @@ const styles = StyleSheet.create({
   meOff: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.s, padding: space.s },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.l, gap: space.m, width: '100%', maxWidth: 560, alignSelf: 'center', marginHorizontal: 'auto' },
   side: { position: 'absolute', left: space.l, width: 380, paddingHorizontal: space.l, overflow: 'hidden' },
-  captionBox: { minHeight: 52, justifyContent: 'flex-end' },
-  caption: { textAlign: 'center' },
   getting: { alignItems: 'center', gap: space.m, paddingBottom: space.l },
   center: { textAlign: 'center' },
   controls: { flexDirection: 'row', justifyContent: 'space-evenly' },

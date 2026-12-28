@@ -275,8 +275,8 @@ describe('the director on a call', () => {
     expect(end).toEqual({ commands: [], plan: { make: 'music', where: 'real', part: 'full', about: 'Coming up from nothing', musts: ['My chain in a close-up'], vision: 'The porch at night, then the block.' }, set: 'lock_plan' });
     const sent = fetch.calls[0].body;
     expect(sent.tools.map((t) => t.name)).toEqual(['write_plan', 'run_the_set', 'change_video']);
-    // Nothing to roll yet: while they plan, the only thing it can call is the lock.
-    expect(sent.tools[1].input_schema.properties.call.enum).toEqual(['lock_plan']);
+    // Nothing to roll yet: while they plan, it can have them show a video, and it can lock.
+    expect(sent.tools[1].input_schema.properties.call.enum).toEqual(['show_video', 'lock_plan']);
     expect(sent.messages[0].content.at(-1).text).toContain('one thing at a time, the way a friend asks');
     expect(sent.messages[0].content.at(-1).text).toContain('Theirs first.');
     expect(cleanPlan({ setup: 'yacht', about: '  ' })).toBeUndefined();
@@ -359,7 +359,7 @@ describe('the director on a call', () => {
         const calls = toolsFor(project, kind).find((t) => t.name === 'run_the_set')?.input_schema.properties.call.enum ?? [];
         // The app turns down the same ones, whatever the brain sends.
         expect(calls.filter((c) => !mayCall(kind, c))).toEqual([]);
-        if (kind !== 'chat') expect(calls.filter((c) => ['roll', 'next', 'lock_plan'].includes(c))).toEqual([]);
+        if (kind !== 'chat') expect(calls.filter((c) => ['roll', 'next', 'lock_plan', 'show_video'].includes(c))).toEqual([]);
         if (kind !== 'chat') expect(toolsFor(project, kind).some((t) => t.name !== 'run_the_set')).toBe(false);
       }
     expect(toolsFor({ onSet: {} }, 'look')[0].input_schema.properties.call.enum).toEqual(['spot_good', 'phone_good']);

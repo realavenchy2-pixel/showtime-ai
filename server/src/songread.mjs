@@ -14,6 +14,7 @@
 
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
+import { WATCH_SEC } from './watch.mjs';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
 /** Video searches one song read can use. */
@@ -126,7 +127,7 @@ export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
   const models = [cfg.model || 'gemini-3.8-flash', cfg.backupModel || 'gemini-3.6-flash'];
 
-  async function gemini(parts, timeoutMs) {
+  async function gemini(parts, timeoutMs, config) {
     let last;
     for (const model of models) {
       const controller = new AbortController();
@@ -135,7 +136,7 @@ export function createSongRead(cfg) {
         const res = await doFetch(`${GEMINI}/${model}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+          body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', ...config } }),
           signal: controller.signal,
         });
         const data = await res.json().catch(() => undefined);
@@ -177,6 +178,21 @@ export function createSongRead(cfg) {
     /** What this server can do: listen (Gemini), and find and watch the videos too (YouTube). */
     caps() {
       return cfg.geminiKey ? { listen: true, videos: !!cfg.youtubeKey } : null;
+    },
+
+    /**
+     * Watches one video by its address and answers `brief`, as JSON: the first few minutes, at the size that
+     * reads fastest. Asked in a way it doesn't take, it watches the whole thing.
+     */
+    async see(url, brief) {
+      if (!cfg.geminiKey) throw new ProviderError('Watching a link is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      const file_data = { file_uri: url };
+      try {
+        return await gemini([{ file_data, video_metadata: { start_offset: '0s', end_offset: `${WATCH_SEC}s` } }, { text: brief }], 100_000, { mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+      } catch (err) {
+        if (err?.status !== 400) throw err;
+        return gemini([{ file_data }, { text: brief }], 120_000);
+      }
     },
 
     /**

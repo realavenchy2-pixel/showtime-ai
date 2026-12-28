@@ -403,7 +403,7 @@ export function composeBrief(p: Project): string {
     p.songAbout?.trim() ? `The song is about: ${p.songAbout.trim()}` : "",
     p.songMessage?.trim() ? `The message: ${p.songMessage.trim()}` : "",
     mustHaveList(p).length ? `Must have: ${mustHaveList(p).join("; ")}.` : "",
-    p.inspiration ? `Reference video: ${p.inspiration}` : "",
+    p.wants?.length ? `From a video they showed you they want the feel of this, never its shots: ${p.wants.join("; ")}.` : p.inspiration ? `Reference video: ${p.inspiration}` : "",
     p.planRefs?.length
       ? `The artist attached ${p.planRefs.length} reference image${p.planRefs.length === 1 ? "" : "s"}.`
       : "",

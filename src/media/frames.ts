@@ -9,6 +9,18 @@ export async function framesFromVideo(_blob: Blob, _count = 6, _width = 640): Pr
   return [];
 }
 
+/** What there is to see in a clip somebody shows: moments spread over it, two frames each, and how it's shaped. */
+export interface ClipLook {
+  frames: string[];
+  seconds: number;
+  wide: boolean;
+  thumb?: string;
+}
+
+export async function lookOver(_blob: Blob, _moments = 8): Promise<ClipLook | undefined> {
+  return undefined;
+}
+
 export async function frameAt(_blob: Blob, _sec: number, _width = 1024): Promise<string | undefined> {
   return undefined;
 }

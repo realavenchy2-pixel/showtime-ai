@@ -9,10 +9,13 @@ import { onSet, quietLimits, verdictStands } from '@/engine/onSet';
 import { writePlan } from '@/engine/planTalk';
 import { useApp } from '@/engine/store';
 import { boardIsNext } from '@/engine/storyboard';
+import { onToSomethingElse } from '@/engine/shown';
 import { recentChat } from '@/engine/summary';
+import type { Project } from '@/engine/types';
 import { plainWords } from '@/engine/whitelabel';
 import { audioContext, primeElement } from '@/media/audio.web';
 import { CallTape } from '@/media/callTape.web';
+import { frameOf } from '@/media/frames';
 import { removeMedia, saveMedia } from '@/media/library';
 import { readyTakePlayer } from '@/media/takeAudio.web';
 
@@ -23,6 +26,7 @@ import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, typ
 import { projectForDirector } from './prices';
 import { directorTone, openCall, useServer } from './session';
 import { mayCall, runSetCall, type SetCall } from './setCalls';
+import { showDirector } from './showing';
 
 // The director, face to face, on the web app. A live, lip-synced face streams over WebRTC; its own
 // brain is off, so every word it says is the director's (Claude's), streamed from the studio server
@@ -43,6 +47,8 @@ import { mayCall, runSetCall, type SetCall } from './setCalls';
 // - A room that keeps cutting the director off closes the mic after the second time. From there the artist
 //   holds a button to talk, so nothing else can. Unmuting opens it back up.
 // - Someone who can't talk types, and gets the same director answering out loud, with captions.
+// - They can show the director a video (showing.ts): it plays on the call with the director under it, watching
+//   too, who says a word while it plays, and then what they saw in it.
 
 export { ring, useCall } from './callState';
 
@@ -75,6 +81,8 @@ interface Line {
 
 /** The page can be in the background this long before the call hangs up. */
 const AWAY_MS = 20_000;
+/** Off picking a file or copying a link, which on a phone is another app: they get longer. */
+const ERRAND_MS = 150_000;
 /** Goodbye starts this long before the time runs out. */
 const WRAP_SEC = 25;
 /** Cut off by a noise: the director picks its line back up after this long. */
@@ -93,6 +101,10 @@ const ROLL_CALL_SEC = 6;
 const JUST_SAID_MS = 15_000;
 /** Where the talk left off is remembered this long after a call. */
 const MEMORY_MS = 45 * 60 * 1000;
+/** With the camera pointed at a video: a moment this often, two frames apart enough to see a move, and how many is plenty. */
+const MOMENT_MS = 1700;
+const MOMENT_GAP_MS = 330;
+const MOST_MOMENTS = 8;
 
 let run = 0;
 let client: AnamClient | undefined;
@@ -136,6 +148,7 @@ let quietSince = 0;
 let nudged = false;
 let leaving: CallEnd | undefined;
 let hiddenAt = 0;
+let errand = false;
 let lastTick = 0;
 
 /** Director lines posted in the chat after this moment are news. */
@@ -153,6 +166,14 @@ let showBoard = false;
 /** They've said something about the song already, or it was heard before the call: finishing it is only news once. */
 let knowsSong = false;
 let justHeard = false;
+/** The last video they showed, and whether what came of it was talked about already. */
+let onScreen: { id?: string; over: boolean } = { over: true };
+/** It just started playing: worth a word. It's been watched: worth more than one. */
+let justShowing = false;
+let justWatched = false;
+/** Frames off the camera while they point it at a video. */
+let reel: string[] = [];
+let filming: ReturnType<typeof setInterval> | undefined;
 
 /** What to come back to after the recorder closes. */
 let resumeTo: Omit<CallOptions, 'resume'> | undefined;
@@ -520,7 +541,12 @@ async function speak(kind: Kind, said = ''): Promise<void> {
         set = piece.set;
         const { plan } = piece;
         // The plan fills in while the director's still talking.
-        if (plan && p) useApp.getState().apply(p.id, (x) => writePlan(x, plan));
+        if (plan && p) {
+          useApp.getState().apply(p.id, (x) => writePlan(x, plan));
+          // They have what they wanted from the video and the talk's on to the rest of the plan: the director's face comes back.
+          const after = useApp.getState().projects[p.id];
+          if (useCall.getState().together && after && onToSomethingElse(after, plan)) useCall.setState({ together: false });
+        }
       }
     }
     if (line !== mine) return;
@@ -669,6 +695,16 @@ function next(): void {
     void speak('board');
     return;
   }
+  if (justWatched) {
+    justWatched = false;
+    void speak('shown');
+    return;
+  }
+  if (justShowing) {
+    justShowing = false;
+    void speak('showing');
+    return;
+  }
   if (justHeard) {
     justHeard = false;
     void speak('heard');
@@ -688,6 +724,8 @@ function collectNews(): void {
   if (!p) return;
   const lockedNow = p.planApproved && !planned;
   planned = p.planApproved;
+  // What they showed was for the plan. That's made now.
+  if (lockedNow) useCall.setState({ together: false });
   if (lockedNow && boardIsNext(p)) {
     // What the app posted about the plan is what's on the board: it gets walked through, not read out.
     for (const m of p.messages) told.add(m.id);
@@ -704,8 +742,28 @@ function collectNews(): void {
     knowsSong = true;
     justHeard = !p.planApproved;
   }
-  if (news.length || showBoard || justHeard) next();
+  followVideo(p.shown);
+  if (news.length || showBoard || justHeard || justShowing || justWatched) next();
   frameUp();
+}
+
+/** They put a video on, it got watched, or it wouldn't open: it goes on the screen and the director hears about it. */
+function followVideo(shown: Project['shown']): void {
+  if (shown?.id !== onScreen.id) {
+    onScreen = { id: shown?.id, over: !shown };
+    justWatched = false;
+    justShowing = !!shown?.watching;
+    // Off the camera there's nothing to play back: they were both looking at it.
+    useCall.setState({ together: !!shown?.watching && shown.from !== 'camera' });
+  }
+  if (!shown || onScreen.over || shown.watching) return;
+  onScreen.over = true;
+  justShowing = false;
+  if (shown.saw) justWatched = true;
+  else {
+    useCall.setState({ together: false });
+    if (shown.error) news.push({ text: shown.error });
+  }
 }
 
 // ---------- The clock: voices, captions, quiet spells, time left ----------
@@ -774,8 +832,8 @@ function tick(): void {
     endCall(token?.more ? 'limit' : 'time');
     return;
   }
-  // Writing the shot list takes up to a minute: that quiet is theirs, not the artist's.
-  const writing = !!s.projectId && !!useServer.getState().thinking[s.projectId];
+  // Writing the shot list takes up to a minute, and so does watching a video: that quiet is theirs, not the artist's.
+  const writing = (!!s.projectId && !!useServer.getState().thinking[s.projectId]) || !!project()?.shown?.watching;
   if (s.hearing || s.holding || talking || line || s.scouting || writing) {
     if (s.hearing || s.holding || line || writing) touched();
     return;
@@ -870,6 +928,11 @@ function teardown(): number {
   framedFor = undefined;
   withoutInputs = undefined;
   showBoard = false;
+  justShowing = false;
+  justWatched = false;
+  clearInterval(filming);
+  filming = undefined;
+  reel = [];
   cutAt = 0;
   cuts = 0;
   return ran;
@@ -919,6 +982,9 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     knowsSong = !!input.projectId && useApp.getState().projects[input.projectId]?.songRead?.source === 'live';
   }
   planned = input.projectId ? !!useApp.getState().projects[input.projectId]?.planApproved : false;
+  // One from before this call is in what the director knows already. One still being watched gets talked about when it's done.
+  const before = input.projectId ? useApp.getState().projects[input.projectId]?.shown : undefined;
+  onScreen = { id: before?.id, over: !before?.watching };
   ready = new Promise((resolve) => (markReady = resolve));
   useCall.setState({ ...IDLE, status: 'connecting', view: input.view ?? 'full', projectId: input.projectId, castId: input.castId, facing: input.facing ?? 'user', muted: input.muted ?? false, loud: input.loud ?? false, typing: input.typing ?? false, clips: input.resume ? useCall.getState().clips : [] });
 
@@ -1023,7 +1089,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   const away = () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
-      const timer = setTimeout(() => mine === run && document.visibilityState === 'hidden' && endCall('away'), AWAY_MS);
+      const timer = setTimeout(() => mine === run && document.visibilityState === 'hidden' && endCall('away'), errand || useCall.getState().showing ? ERRAND_MS : AWAY_MS);
       off.push(() => clearTimeout(timer));
     } else if (hiddenAt) {
       hiddenAt = 0;
@@ -1234,12 +1300,82 @@ export function stopScouting(): string {
   return words;
 }
 
+/** The way to show the director a video opens on top of the call, or closes. */
+export function setShowing(showing: boolean): void {
+  touched();
+  useCall.setState({ showing, ...(showing ? { view: 'full' as const } : {}) });
+}
+
+/** The video they showed goes on the big part of the call, or back off it. */
+export function setTogether(together: boolean): void {
+  touched();
+  useCall.setState({ together });
+}
+
+/** They're off picking a file: the call waits for them longer than it would for somebody who left. */
+export function onErrand(on: boolean): void {
+  errand = on;
+  touched();
+}
+
+/**
+ * They play it on another screen and point the camera at it. The director watches instead of answering, and
+ * what they say while it plays goes along with it. A computer has the one camera, so there they hold it up.
+ */
+export async function startFilming(): Promise<void> {
+  const s = useCall.getState();
+  if (s.status !== 'live' || s.filming) return;
+  touched();
+  drop();
+  const mine = run;
+  walkaround = [];
+  reel = [];
+  useCall.setState({ filming: true, scouting: true, together: false, big: 'me' });
+  const inHand = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (inHand && s.facing === 'user') await flipCamera();
+  else await setCamera(true);
+  if (mine !== run || !useCall.getState().filming || filming) return;
+  filming = setInterval(() => void glance(), MOMENT_MS);
+}
+
+/** One moment of what the camera's pointed at. */
+async function glance(): Promise<void> {
+  const look = () => (lens && useCall.getState().camera ? frameOf(lens, 640, 0.66) : undefined);
+  const first = look();
+  await new Promise((r) => setTimeout(r, MOMENT_GAP_MS));
+  const second = look();
+  if (!useCall.getState().filming) return;
+  if (first && second) reel.push(first, second);
+  if (reel.length >= MOST_MOMENTS * 2) stopFilming();
+}
+
+/** That's enough of it: the director goes over what they saw. `keep` false: never mind. */
+export function stopFilming(keep = true): void {
+  const { filming: on, facing, projectId } = useCall.getState();
+  if (!on) return;
+  clearInterval(filming);
+  filming = undefined;
+  const [frames, said] = [reel, walkaround.join(' ').trim()];
+  reel = [];
+  walkaround = [];
+  touched();
+  useCall.setState({ filming: false, scouting: false, big: 'director' });
+  if (facing === 'environment') {
+    useCall.setState({ facing: 'user' });
+    setLens(undefined);
+    void setCamera(true);
+  }
+  if (keep && projectId) void showDirector(projectId, { frames, said: said || undefined });
+}
+
 /** The video a call without one was about just got made: the talk moves over to it. */
 export function moveCallTo(projectId: string): void {
   const s = useCall.getState();
   if (s.status !== 'live' && s.status !== 'connecting') return;
   logFor = projectId;
   newsSince = Date.now();
-  planned = !!useApp.getState().projects[projectId]?.planApproved;
+  const p = useApp.getState().projects[projectId];
+  planned = !!p?.planApproved;
+  onScreen = { id: p?.shown?.id, over: !p?.shown?.watching };
   useCall.setState({ projectId });
 }

@@ -2,7 +2,7 @@ import type { AgentCommand } from '@/engine/agent';
 import type { PlanNotes } from '@/engine/planTalk';
 import type { VideoKind } from '@/engine/pricing';
 import { SWITCHX } from '@/engine/switchx';
-import type { BrollModel, GamePlay, LiveCaps, ScoutSpot, UpscaleLook } from '@/engine/types';
+import type { BrollModel, GamePlay, LiveCaps, ScoutSpot, ShownVideo, UpscaleLook } from '@/engine/types';
 
 import type { SetCall } from './setCalls';
 
@@ -44,8 +44,8 @@ export interface ServerCaps {
   fill?: boolean;
   /** Previews of the artist switched into a scene's background. Missing on older servers. */
   preview?: boolean;
-  /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. Missing on older servers. */
-  director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean } | null;
+  /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. watches: a clip they show it. links: a link too. Missing on older servers. */
+  director: { model: string; smartModel?: string; eyes?: boolean; face?: boolean; watches?: boolean; links?: boolean } | null;
   references: boolean;
   /** Topaz looks the server can upscale 1440p and 4K with. Missing on servers from before the upscale. */
   upscale?: UpscaleLook[];
@@ -355,6 +355,14 @@ export function reviewTakeLive(
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
+/** A video the artist shows them: a link, or frames of a clip in pairs. What works in it, and what they could take. */
+export function watchVideo(
+  cfg: ServerConfig,
+  input: { project: Record<string, unknown>; url?: string; images?: string[]; seconds?: number; said?: string },
+): Promise<Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks'>> {
+  return call(cfg, 'POST', '/v1/director/watch', input, 200000);
+}
+
 /** One director the artist can pick: a name, a face, a voice and what they're like. */
 export interface CastMember {
   id: string;
@@ -444,7 +452,7 @@ export interface LiveTurnInput extends DirectorRef {
   project?: Record<string, unknown>;
   history: { from: 'user' | 'director'; text: string; cut?: boolean }[];
   text?: string;
-  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'board' | 'bye';
+  kind: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'showing' | 'shown' | 'board' | 'bye';
   tone?: 'unfiltered';
   cues?: boolean;
   /** What the artist's camera shows right now, as a JPEG data URL. */

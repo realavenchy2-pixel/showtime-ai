@@ -1,14 +1,14 @@
-// What the director can call on set, by name: lock the plan, that spot works, the phone's good, roll,
-// next. The call (call.web.ts) hears it; the screen over the whole app (DirectorStage) does it, since
+// What the director can call, by name: show me that video, lock the plan, that spot works, the phone's
+// good, roll, next. The call (call.web.ts) hears it; the screen over the whole app (DirectorStage) does it, since
 // rolling means opening the recorder.
 
 /** Mirrors SET_CALLS in server/src/claude.mjs. A server test keeps them in step. */
-export const SET_CALLS = ['lock_plan', 'spot_good', 'phone_good', 'roll', 'next'] as const;
+export const SET_CALLS = ['show_video', 'lock_plan', 'spot_good', 'phone_good', 'roll', 'next'] as const;
 
 export type SetCall = (typeof SET_CALLS)[number];
 
 /**
- * What each kind of turn can call. Rolling, moving on and locking the plan take the artist saying so; when
+ * What each kind of turn can call. Rolling, moving on, locking the plan and opening something take the artist saying so; when
  * they turn the camera around to show something, the director can say yes to what it sees. Everything else
  * (a hello, a nudge, news from the app) is only talk. The server's toolsFor() has the same rule.
  */

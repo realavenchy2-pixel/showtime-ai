@@ -62,6 +62,31 @@ export interface Song {
   mappedBy?: number;
 }
 
+/** A video the artist showed their director while planning. Nothing of it is kept, only what the director saw in it. */
+export interface ShownVideo {
+  id: string;
+  /** A link, a clip off their phone, or something they pointed the camera at. */
+  from: 'link' | 'clip' | 'camera';
+  url?: string;
+  /** A small still of it. */
+  thumb?: string;
+  /** It's wider than it's tall. */
+  wide?: boolean;
+  /** Being watched right now. */
+  watching?: boolean;
+  /** Why it couldn't be. */
+  error?: string;
+  title?: string;
+  by?: string;
+  /** The link can play inside the app. */
+  plays?: boolean;
+  /** How it's shot, a line each, and the one thing that makes it work. */
+  saw?: string[];
+  hits?: string;
+  /** Things in it they could have in theirs, and how. */
+  picks?: { label: string; why: string }[];
+}
+
 /** A song that sounds like the artist's, and what its video does. Inspiration for the plan, never a template. */
 export interface SongRef {
   title: string;
@@ -882,6 +907,10 @@ export interface Project {
   planIdeas?: PlanIdea[];
   /** A link to a video the artist wants it to feel like. */
   inspiration?: string;
+  /** The video they showed their director, and what the director saw in it (shown.ts). */
+  shown?: ShownVideo;
+  /** What they want from videos they showed, a few words each. */
+  wants?: string[];
   /** The part of the song was picked in the plan, so the first take doesn't place the video. */
   partPicked?: boolean;
   /** What the song is about and its message, in the artist's words. Explicit is fine. */

@@ -7,6 +7,7 @@ import { formatSummary } from './formats';
 import { onSetFor } from './onSet';
 import { planNotesFor } from './planTalk';
 import { isRealLook, isSceneLocked, readScene, scenesOf, switchOpens } from './production';
+import { shownFor } from './shown';
 import { currentStage, stageStatus } from './stages';
 import type { Project } from './types';
 
@@ -81,6 +82,9 @@ export function summarize(p: Project): Record<string, unknown> {
     planApproved: p.planApproved,
     // While it's being planned: what they've said, what's still to ask, and whether it's ready to lock.
     plan: planNotesFor(p),
+    // A video they showed the director, what it saw in it, and what they want from it.
+    shown: p.planApproved ? undefined : shownFor(p),
+    wants: p.wants,
     // Set when a friend is holding the phone: the director is talking to two people.
     crew: crewFor(p),
     // While it's being shot: the scene that's up, which step it's on, and how it's set up.
