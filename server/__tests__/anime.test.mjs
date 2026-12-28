@@ -452,7 +452,7 @@ describe('the video game', () => {
     // None of what makes a mission out of the words, or slows it down.
     expect(brief).not.toMatch(/it has to be those words|Follow the words|Quiet ones breathe|0 for most/);
     // As wild as an action movie, and no wilder: nobody real, nobody hurt, nothing that looks like a real gun.
-    for (const bit of [/Nobody gets shot, nobody dies, nobody bleeds/, /Never police, never somebody from the street, and never anybody real/, /leave them out of it and say so/, /Never a real gun, and never one that looks like it/, /no real guns or drugs/, /never an order to hurt, rob or sell/]) expect(brief).toMatch(bit);
+    for (const bit of [/Nobody gets shot, nobody dies, nobody bleeds/, /the hero only ever outruns them\. Never somebody from the street, and never anybody real/, /leave them out of it and say so/, /Never a real gun, and never one that looks like it/, /no real guns or drugs/, /never an order to hurt, rob or sell/]) expect(brief).toMatch(bit);
     expect(brief).not.toMatch(/undefined|\[object/);
     expect(output_config.format.schema.properties.shots.items.properties.mode.enum).toContain('fight');
     expect(JSON.stringify(messages)).toMatch(/What the artist wants in it: \\"a tank/);
