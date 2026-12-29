@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cleanPart, cleanRead, createSongRead, looksLikeTheVideo, MAX_PART, MAX_PART_SEC, parseJson, videoSongTitle, wavSeconds } from '../src/songread.mjs';
+import { cleanPart, cleanRead, createSongRead, linesFromWords, looksLikeTheVideo, MAX_PART, MAX_PART_SEC, parseJson, videoSongTitle, wavSeconds } from '../src/songread.mjs';
 import { wav } from './wav.mjs';
 
 const LISTENED = {
@@ -172,5 +172,122 @@ describe('the words of one part, up close', () => {
     asked.length = 0;
     expect((await createSongRead({ geminiKey: 'g', fetch: answer(true) }).part(wav(16), 16)).lines).toHaveLength(3);
     expect(asked.at(-1).generationConfig.thinkingConfig).toBeUndefined();
+  });
+});
+
+describe('the other pair of ears, when the first is busy', () => {
+  /** "word@start-end", the way they come back. */
+  const words = (line) =>
+    line.split(' ').flatMap((w) => {
+      const [text, at] = w.split('@');
+      const [start, end] = at.split('-').map(Number);
+      return [{ text, start, end, type: 'word' }, { text: ' ', start: end, end, type: 'spacing' }];
+    });
+  const heard = words('Came@0.4-0.7 up@0.7-0.9 from@0.9-1.1 nothing,@1.1-1.6 now@2.2-2.4 they@2.4-2.6 know@2.6-2.9 my@2.9-3 name.@3-3.4');
+
+  it('puts words into lines where they breathe and where a phrase ends', () => {
+    expect(linesFromWords(heard)).toEqual([
+      { start: 0.4, end: 1.1, text: 'Came up from nothing' },
+      { start: 2.2, end: 3, text: 'now they know my name' },
+    ]);
+    // A comma after a word is no place to stop, and a full stop is, breath or not.
+    expect(linesFromWords(words("Yeah,@0-0.2 I@0.2-0.3 ain't@0.3-0.5 playin'.@0.5-0.9 Run@0.9-1.1 it@1.1-1.2 up@1.2-1.5")).map((l) => l.text)).toEqual(["Yeah I ain't playin'", 'Run it up']);
+    // One word by itself has no last word to end on.
+    expect(linesFromWords(words('Woah@1-1.4'))).toEqual([{ start: 1, text: 'Woah' }]);
+  });
+
+  it('never makes a line longer than eight words: it breaks at the biggest gap, or in the middle', () => {
+    const run = Array.from({ length: 12 }, (_, i) => `w${i}@${i / 5}-${i / 5 + (i === 4 ? 0.05 : 0.18)}`).join(' ');
+    expect(linesFromWords(words(run)).map((l) => l.text.split(' ').length)).toEqual([5, 7]);
+    const even = Array.from({ length: 20 }, (_, i) => `w${i}@${i / 5}-${i / 5 + 0.2}`).join(' ');
+    expect(linesFromWords(words(even)).map((l) => l.text.split(' ').length)).toEqual([5, 5, 5, 5]);
+  });
+
+  it("leaves out who's behind the lead, sounds, and anything without a time", () => {
+    const said = [...words('Big@0-0.3 Keefing@0.3-0.8 (yeah@0.8-1 yeah)@1-1.2 again@1.2-1.5'), { text: '[music]', start: 2, end: 3, type: 'audio_event' }, { text: 'lost', type: 'word' }];
+    expect(linesFromWords(said).map((l) => l.text)).toEqual(['Big Keefing again']);
+    expect(linesFromWords(undefined)).toEqual([]);
+  });
+
+  const lines = (...text) => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: text.map((t, i) => ({ start: i + 1, text: t })) }) }] } }] });
+  const busy = () => Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
+  /** Who was asked, in order, and what each of them does. */
+  function studio({ gemini, scribe, patienceMs = 5000, ...cfg }) {
+    const asked = [];
+    const fetch = async (url, init) => {
+      const u = String(url);
+      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : 'other';
+      asked.push({ who, url: u, body: JSON.parse(init.body), auth: init.headers.authorization, signal: init.signal });
+      return who === 'other' ? scribe() : gemini(who, init);
+    };
+    return { asked, read: createSongRead({ geminiKey: 'g', falKey: 'f', patienceMs, ...cfg, fetch }) };
+  }
+  const who = (s) => s.asked.map((a) => a.who);
+  beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('asks another company the moment the first says no, and stores nothing', async () => {
+    const s = studio({ gemini: busy, scribe: () => Response.json({ text: '', words: heard }) });
+    expect((await s.read.part(wav(16), 16)).lines).toEqual([
+      { start: 0.4, end: 1.1, text: 'Came up from nothing' },
+      { start: 2.2, end: 3, text: 'now they know my name' },
+    ]);
+    expect(who(s)).toEqual(['first', 'other']);
+    const { url, body, auth } = s.asked[1];
+    expect(url).toBe('https://fal.run/fal-ai/elevenlabs/speech-to-text/scribe-v2');
+    expect(auth).toBe('Key f');
+    expect(body).toMatchObject({ tag_audio_events: false, diarize: false });
+    expect(body.audio_url).toMatch(/^data:audio\/wav;base64,UklG/);
+  });
+
+  it("doesn't wait on a slow one: whoever has the words first wins, and the other is let go", async () => {
+    const forever = (_who, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('let go'))));
+    const s = studio({ gemini: forever, scribe: () => Response.json({ words: heard }), patienceMs: 20 });
+    expect((await s.read.part(wav(16), 16)).lines).toHaveLength(2);
+    expect(s.asked[0].signal.aborted).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    // Being let go isn't a reason to ask anybody else.
+    expect(who(s)).toEqual(['first', 'other']);
+  });
+
+  it('asks nobody else when the first is quick', async () => {
+    const s = studio({ gemini: () => lines('came up from nothing'), scribe: () => Response.json({ words: heard }), patienceMs: 20 });
+    expect((await s.read.part(wav(16), 16)).lines).toEqual([{ start: 1, text: 'came up from nothing' }]);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(who(s)).toEqual(['first']);
+  });
+
+  it("goes to the other one first when it didn't come out last time", async () => {
+    const s = studio({ gemini: busy, scribe: () => Response.json({ words: heard }) });
+    expect((await s.read.part(wav(16), 16, { again: true })).lines).toHaveLength(2);
+    expect(who(s)).toEqual(['other']);
+  });
+
+  it('gets to the last one when two are down, and to a plain answer when all are', async () => {
+    const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
+    const s = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: down });
+    expect((await s.read.part(wav(16), 16)).lines.map((l) => l.text)).toEqual(['run it up']);
+    expect(who(s)).toEqual(['first', 'other', 'backup']);
+    const none = studio({ gemini: busy, scribe: down });
+    await expect(none.read.part(wav(16), 16)).rejects.toMatchObject({ status: 502, code: 'NOT_HEARD', message: expect.not.stringMatching(/model|balance|demand/i) });
+  });
+
+  it("takes it that nobody's singing only when nobody hears anything", async () => {
+    const s = studio({ gemini: () => lines(), scribe: () => Response.json({ words: heard }) });
+    expect((await s.read.part(wav(16), 16)).lines).toHaveLength(2);
+    const beat = studio({ gemini: () => lines(), scribe: () => Response.json({ words: [] }) });
+    expect(await beat.read.part(wav(16), 16)).toEqual({ lines: [] });
+  });
+
+  it('works with either one set up, and says so with neither', async () => {
+    const alone = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: busy, falKey: undefined });
+    expect((await alone.read.part(wav(16), 16)).lines).toHaveLength(1);
+    expect(who(alone)).toEqual(['first', 'backup']);
+    const other = studio({ gemini: busy, scribe: () => Response.json({ words: heard }), geminiKey: undefined });
+    expect(other.read.hears()).toBe(true);
+    expect((await other.read.part(wav(16), 16)).lines).toHaveLength(2);
+    expect(who(other)).toEqual(['other']);
+    expect(createSongRead({}).hears()).toBe(false);
+    await expect(createSongRead({}).part(wav(16), 16)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
   });
 });

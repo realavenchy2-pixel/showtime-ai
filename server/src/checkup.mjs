@@ -88,7 +88,7 @@ export async function checkup(cfg) {
     {
       id: 'broll',
       name: 'fal',
-      does: 'B-roll, sound effects, change any part, song uploads, 1440p and 4K',
+      does: 'B-roll, sound effects, change any part, song uploads, 1440p and 4K, and the words when Google is busy',
       fix: 'https://fal.ai/dashboard/billing',
       key: env.FAL_KEY,
       // An account with no balance is locked, and only a real call says so. This one is under a cent.

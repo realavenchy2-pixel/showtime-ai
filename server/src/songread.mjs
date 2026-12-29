@@ -11,6 +11,10 @@
 // Checked against https://ai.google.dev/gemini-api/docs/models and the audio and video
 // understanding guides on 2026-12-01: generateContent on gemini-3.8-flash (stable), with
 // gemini-3.6-flash as the backup; audio inline up to about 20 MB a request; YouTube URLs as file_data.
+//
+// The words of a hook go on the screen while somebody's standing there, so they don't hang on one company having a
+// good day: ElevenLabs' Scribe on fal is the other pair of ears (checked on 2026-12-29 against fal's published
+// client 1.11 and https://fal.ai/models/fal-ai/elevenlabs/speech-to-text/scribe-v2: $0.008 a minute, a data URI is fine).
 
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
@@ -19,6 +23,9 @@ import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_FILES = 'https://generativelanguage.googleapis.com/v1beta';
 const GEMINI_UPLOAD = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
+const FAL = 'https://fal.run/';
+/** How long the first one listening to a hook's words has before somebody else is asked too. It's usually back in four seconds. */
+const PATIENCE_MS = 6000;
 /** Video searches one song read can use. */
 const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
@@ -134,6 +141,94 @@ export function cleanPart(raw, seconds) {
     .slice(0, 24);
 }
 
+/** The most words a caption holds, and how long a breath is. */
+const LINE_WORDS = 8;
+const BREATH_SEC = 0.4;
+
+/**
+ * Words with their times, put into lines the way captions break: where they breathe, where a phrase ends, and never
+ * more than eight. What's in brackets is somebody behind the lead, or not a word at all.
+ * @param {{ text?: string, start?: number, end?: number, type?: string }[]} heard
+ */
+export function linesFromWords(heard) {
+  const words = [];
+  let aside = 0;
+  for (const w of Array.isArray(heard) ? heard : []) {
+    const said = String(w?.text ?? '');
+    const opens = (said.match(/[([]/g) ?? []).length;
+    const out = aside > 0 || opens > 0;
+    aside = Math.max(0, aside + opens - (said.match(/[)\]]/g) ?? []).length);
+    if (out || (w.type && w.type !== 'word') || !Number.isFinite(w.start)) continue;
+    // An apostrophe is part of the word: 'cause, nothin'.
+    const text = said.replace(/^[^\p{L}\p{N}'’$#@&]+|[^\p{L}\p{N}'’$%]+$/gu, '');
+    if (/[\p{L}\p{N}]/u.test(text)) words.push({ text, start: w.start, end: Number.isFinite(w.end) ? w.end : w.start, stop: /[.!?]["”]?\s*$/.test(said) ? 2 : /[,;:—–-]\s*$/.test(said) ? 1 : 0 });
+  }
+  const runs = [];
+  for (const [i, w] of words.entries()) {
+    const last = words[i - 1];
+    const run = runs.at(-1);
+    // A comma after a word or two is no place to stop: "Yeah, I came up".
+    if (!last || w.start - last.end >= BREATH_SEC || (last.stop === 2 && run.length >= 2) || (last.stop === 1 && run.length >= 3)) runs.push([w]);
+    else run.push(w);
+  }
+  // Too long for one line: it breaks at its biggest gap, away from the ends, and nearest the middle when it's all one breath.
+  const short = (run) => {
+    if (run.length <= LINE_WORDS) return [run];
+    let at = 0;
+    let best = -Infinity;
+    for (let i = 2; i <= run.length - 2; i++) {
+      const score = run[i].start - run[i - 1].end - Math.abs(i - run.length / 2) * 0.01;
+      if (score > best) [best, at] = [score, i];
+    }
+    return [...short(run.slice(0, at)), ...short(run.slice(at))];
+  };
+  return runs.flatMap(short).map((run) => ({ start: run[0].start, ...(run.length > 1 ? { end: run.at(-1).start } : {}), text: run.map((w) => w.text).join(' ') }));
+}
+
+/**
+ * Asks one, and the next one too as soon as that fails or `ms` goes by. Whoever has words first wins. Hearing none is
+ * an answer as well, once nobody else has heard any.
+ * @param {(() => Promise<{ lines: unknown[] }>)[]} asks
+ */
+export function firstToHear(asks, ms) {
+  return new Promise((resolve, reject) => {
+    let left = asks.length;
+    let next = 0;
+    let none;
+    let last;
+    let timer;
+    let over = false;
+    const end = (answer) => {
+      over = true;
+      clearTimeout(timer);
+      answer();
+    };
+    const ask = () => {
+      clearTimeout(timer);
+      const one = over ? undefined : asks[next++];
+      if (!one) return;
+      if (next < asks.length) timer = setTimeout(ask, ms);
+      one().then(
+        (heard) => {
+          if (heard.lines.length) return end(() => resolve(heard));
+          none = heard;
+          done();
+        },
+        (err) => {
+          last = err;
+          done();
+        },
+      );
+    };
+    const done = () => {
+      left -= 1;
+      if (left) return ask();
+      end(() => (none ? resolve(none) : reject(last)));
+    };
+    ask();
+  });
+}
+
 /** How long a WAV file plays: all the sound that's in it, whatever its header says there is. Undefined for anything else. */
 export function wavSeconds(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -169,38 +264,65 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, model?: string, backupModel?: string, fetch?: typeof fetch, pollMs?: number }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
   const models = [cfg.model || 'gemini-3.8-flash', cfg.backupModel || 'gemini-3.6-flash'];
 
+  /** One model, once. `signal`: somebody else already answered. */
+  async function askGemini(model, parts, timeoutMs, config, signal) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await doFetch(`${GEMINI}/${model}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', ...config } }),
+        signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+      });
+      const data = await res.json().catch(() => undefined);
+      if (!res.ok) throw new ProviderError(data?.error?.message ?? `Gemini answered ${res.status}`, res.status);
+      const text = (data?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
+      const json = parseJson(text);
+      if (!json) throw new ProviderError('The listener answered without a read.', 502);
+      return json;
+    } catch (err) {
+      if (!signal?.aborted) console.error(`songread: ${model} failed`, err instanceof Error ? err.message : err);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function gemini(parts, timeoutMs, config) {
     let last;
     for (const model of models) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const res = await doFetch(`${GEMINI}/${model}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', ...config } }),
-          signal: controller.signal,
-        });
-        const data = await res.json().catch(() => undefined);
-        if (!res.ok) throw new ProviderError(data?.error?.message ?? `Gemini answered ${res.status}`, res.status);
-        const text = (data?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('');
-        const json = parseJson(text);
-        if (!json) throw new ProviderError('The listener answered without a read.', 502);
-        return json;
+        return await askGemini(model, parts, timeoutMs, config);
       } catch (err) {
         last = err;
-        console.error(`songread: ${model} failed`, err instanceof Error ? err.message : err);
-      } finally {
-        clearTimeout(timer);
       }
     }
     throw last instanceof ProviderError ? last : new ProviderError('The song read failed.', 502);
+  }
+
+  /** The other pair of ears: every word with its time, put into lines here. The sound goes along in the request, so it's never stored anywhere. */
+  async function scribe(sound, signal) {
+    try {
+      const res = await doFetch(`${FAL}${cfg.wordsModel || 'fal-ai/elevenlabs/speech-to-text/scribe-v2'}`, {
+        method: 'POST',
+        headers: { authorization: `Key ${cfg.falKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}`, tag_audio_events: false, diarize: false }),
+        signal: AbortSignal.any([AbortSignal.timeout(25_000), signal]),
+      });
+      const data = await res.json().catch(() => undefined);
+      if (!res.ok || !Array.isArray(data?.words)) throw new ProviderError(typeof data?.detail === 'string' ? data.detail : `The second listener answered ${res.status}`, res.ok ? 502 : res.status);
+      return { lines: linesFromWords(data.words) };
+    } catch (err) {
+      if (!signal.aborted) console.error('songread: the second listener failed', err instanceof Error ? err.message : err);
+      throw err;
+    }
   }
 
   async function findVideo(ref) {
@@ -313,18 +435,40 @@ export function createSongRead(cfg) {
       return withFile(bytes, mime, (uri) => ask({ file_data: { mime_type: mime, file_uri: uri } }));
     },
 
+    /** Whether the words of a part can be heard here: either listener will do. */
+    hears() {
+      return !!(cfg.geminiKey || cfg.falKey);
+    },
+
     /**
      * The words of one part of a song, listened to up close: fifteen seconds of it come back in a few, and a
-     * lot closer to the beat than out of three minutes. `bytes` is that part, as WAV.
+     * lot closer to the beat than out of three minutes. `bytes` is that part, as WAV. When whoever's listening is
+     * busy or slow, somebody from another company is asked as well, and the first with the words wins. `again`: it
+     * didn't come out last time, so the other one goes first.
      */
-    async part(bytes, seconds) {
-      if (!cfg.geminiKey) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
-      const parts = [{ inline_data: { mime_type: 'audio/wav', data: Buffer.from(bytes).toString('base64') } }, { text: PART(Math.round(seconds * 10) / 10) }];
-      const raw = await gemini(parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }).catch((err) => {
-        if (err?.status !== 400) throw err;
-        return gemini(parts, 25_000);
-      });
-      return { lines: cleanPart(raw, seconds) };
+    async part(bytes, seconds, { again } = {}) {
+      const sound = Buffer.from(bytes).toString('base64');
+      const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(Math.round(seconds * 10) / 10) }];
+      const enough = new AbortController();
+      const listen = (model) => async () => {
+        const raw = await askGemini(model, parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }, enough.signal).catch((err) => {
+          if (err?.status !== 400) throw err;
+          return askGemini(model, parts, 25_000, undefined, enough.signal);
+        });
+        return { lines: cleanPart(raw, seconds) };
+      };
+      const [first, backup] = cfg.geminiKey ? models.map(listen) : [];
+      const other = cfg.falKey ? async () => ({ lines: cleanPart(await scribe(sound, enough.signal), seconds) }) : undefined;
+      const ears = (again ? [other, first, backup] : [first, other, backup]).filter(Boolean);
+      if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      try {
+        return await firstToHear(ears, cfg.patienceMs ?? PATIENCE_MS);
+      } catch {
+        // What they said is in the log. It's about their service, so it means nothing to an artist.
+        throw new ProviderError("The words didn't come through. Try again in a minute.", 502, 'NOT_HEARD');
+      } finally {
+        enough.abort();
+      }
     },
 
     /**
