@@ -16,7 +16,7 @@ Shoot my hook (`src/engine/hook.ts`, `src/lib/hookRun.ts`) is the front door: on
 
 The director remembers people (`src/engine/memory.ts`, `src/live/memory.ts`, `server/src/memory.mjs`): what they go by, their last videos and the one thing to fix, and short notes from their calls. All of it is theirs to see and clear on the Account page, and nothing private is ever kept. A new thing it keeps goes on the privacy page. After an export, `posts.ts` offers what to post, reels chopped from a full video included.
 
-Money is dollars, pay as you go, no plans and no credits. Prices live in `server/src/prices.mjs` and `src/engine/pricing.ts` and a test keeps them the same. The server's ledger decides; the app only shows it.
+Money is dollars, pay as you go, no plans and no credits. Prices live in `server/src/prices.mjs` and `src/engine/pricing.ts` and a test keeps them the same. The server's ledger decides; the app only shows it. On a Stripe test key nobody can pay and made-up cards add nothing, because the AI they'd buy is real.
 
 ## Before you call a task done
 

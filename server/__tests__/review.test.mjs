@@ -12,7 +12,7 @@ const ENV = {
   RESEND_API_KEY: 're_test',
   EMAIL_FROM: 'Showtime AI <hello@showtimeai.app>',
   GOOGLE_CLIENT_ID: 'gid',
-  STRIPE_SECRET_KEY: 'sk_test_x',
+  STRIPE_SECRET_KEY: 'sk_live_x',
   STRIPE_WEBHOOK_SECRET: 'whsec_x',
   APP_URL: 'https://www.showtimeai.app',
   FAL_KEY: 'fal',

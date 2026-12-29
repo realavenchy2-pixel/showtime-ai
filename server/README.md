@@ -42,8 +42,9 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FAL_UPSCALE_MODEL` | The clean upscale. Defaults to `fal-ai/topaz/upscale/video` (Topaz Proteus). | Optional |
 | `FAL_UPSCALE_DETAIL_MODEL` | The max-detail upscale. Defaults to `topaz/upscale/video/generative` (Topaz Starlight). | Optional |
 | `DATABASE_URL` | Neon Postgres (Vercel, Storage, Neon). Turns on accounts and balances on the server; the tables make themselves. | For accounts |
-| `STRIPE_SECRET_KEY` | Stripe secret key (Developers, API keys). `sk_test_...` while testing, `sk_live_...` at launch. | For payments |
-| `STRIPE_WEBHOOK_SECRET` | The `whsec_` signing secret of the Stripe webhook to `https://<your domain>/api/v1/stripe/webhook`. | For payments |
+| `STRIPE_SECRET_KEY` | Stripe secret key (Developers, API keys). On `sk_test_...` nobody can pay: made-up cards work on a test key and the AI they'd buy is real. `sk_live_...` opens it. | For payments |
+| `STRIPE_WEBHOOK_SECRET` | The `whsec_` signing secret of the Stripe webhook to `https://<your domain>/api/v1/stripe/webhook`. Live mode has its own. | For payments |
+| `STRIPE_TEST` | `open` lets a test key's made-up cards add real balance. For a copy of the studio you're trying out, never the site artists use. | Optional |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Resend key and the sender, like `Showtime AI <hello@showtimeai.app>`. Email sign-in links. | For email sign-in |
 | `GOOGLE_CLIENT_ID` | Google OAuth web client ID. Not a secret. On that client, `https://www.showtimeai.app` goes under Authorized JavaScript origins, and `https://www.showtimeai.app/api/v1/auth/google/return` under Authorized redirect URIs: phones can't sign in reliably without the second one. | For Google sign-in |
 | `APP_URL` | Where sign-in links and Stripe send people back. Defaults to `https://www.showtimeai.app`. | Optional |
@@ -58,6 +59,8 @@ Stripe setup, once:
 1. Developers, Webhooks, Add endpoint: `https://www.showtimeai.app/api/v1/stripe/webhook`. Keep the `www`: the bare domain redirects, and Stripe doesn't follow redirects.
 2. Events to send: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`.
 3. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+
+Going live, once Stripe says the account can take payments: make that same webhook again in live mode (test mode's doesn't come along), put the live key and the live signing secret on the host in place of the test ones, redeploy, and run the Studio checkup on the Account page. It says Live only when the key is live and Stripe is set to tell the studio about payments and refunds. Then buy one hook with a real card and refund it. Artists who tried checkout in test mode start over as new Stripe customers by themselves.
 
 ## Which SwitchX runs
 

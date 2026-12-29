@@ -9,6 +9,9 @@
 //     keyed by the PaymentIntent, so a retried webhook never adds it twice. A code that takes the whole price
 //     off has no PaymentIntent, so that one is keyed by the session.
 //   - Refunded in full: it comes back off the balance (`charge.refunded`), once, never below zero.
+//   - On a test key nothing's real, and anybody can look up a card number that works. So until the live key is in,
+//     nobody can check out and a test payment adds nothing, unless the server says it's a place for trying it out
+//     (`STRIPE_TEST=open`). The AI it would be spent on is always real.
 //
 // Uses Stripe's REST API with fetch (no SDK) so it runs on Vercel, Node and Workers alike.
 // Signatures are checked the way Stripe documents: HMAC-SHA256 of `${t}.${body}` with the `whsec_`
@@ -31,6 +34,8 @@ export function saleFor(item, amount) {
 
 /** Settled: paid for, or a code took the whole price off. */
 const settled = (session) => ['paid', 'no_payment_required'].includes(session.payment_status);
+/** A key that only takes Stripe's made-up cards. */
+export const isTestKey = (key) => /^(sk|rk)_test_/.test(String(key ?? ''));
 const idOf = (x) => (typeof x === 'string' ? x : x?.id);
 const refOf = (session) => `stripe:${idOf(session.payment_intent) ?? session.id}`;
 
@@ -79,11 +84,17 @@ export async function signStripe(rawBody, secret, now = Date.now()) {
 }
 
 /**
- * @param {{ secretKey?: string, webhookSecret?: string, accounts: ReturnType<typeof import('./accounts.mjs').createAccounts>, fetch?: typeof fetch }} cfg
+ * `testing`: test payments count here. Never on the site artists use.
+ *
+ * @param {{ secretKey?: string, webhookSecret?: string, testing?: boolean, accounts: ReturnType<typeof import('./accounts.mjs').createAccounts>, fetch?: typeof fetch }} cfg
  */
 export function createStripe(cfg) {
   const { accounts } = cfg;
   const doFetch = cfg.fetch ?? fetch;
+  const open = !!cfg.testing || !isTestKey(cfg.secretKey);
+  const mustBeOpen = () => {
+    if (!open) throw new ProviderError("Paying isn't open yet. What you made is saved.", 409, 'PAY_CLOSED');
+  };
 
   async function stripe(method, path, body) {
     const res = await doFetch(`${API}${path}`, {
@@ -94,7 +105,7 @@ export function createStripe(cfg) {
     const data = await res.json().catch(() => undefined);
     if (!res.ok) {
       console.error('stripe:', method, path, res.status, data?.error?.message);
-      throw new ProviderError('Payments are not answering right now. Try again in a minute.', 502);
+      throw new ProviderError('Payments are not answering right now. Try again in a minute.', 502, data?.error?.code === 'resource_missing' ? 'MISSING' : undefined);
     }
     return data;
   }
@@ -104,6 +115,8 @@ export function createStripe(cfg) {
   /** A payment that's settled goes on the balance, once. */
   async function addPayment(session) {
     if (session.mode !== 'payment' || !settled(session)) return;
+    // Stripe marks every payment real or not, whatever key is in here now.
+    if (session.livemode === false && !cfg.testing) return console.error('stripe: a test payment, so nothing is added for session', session.id);
     const meta = session.metadata ?? {};
     const sale = saleFor(meta.item, meta.amount);
     const user = await userFor(meta);
@@ -113,24 +126,35 @@ export function createStripe(cfg) {
   }
 
   return {
+    /** Whether anybody can pay for real. */
+    open,
+
     /** A Stripe Checkout page: the exact amount (`add`), or more at once with extra on top. The app opens its URL. */
     async checkout(user, input, appUrl) {
+      mustBeOpen();
       const item = String(input?.item ?? '');
       const sale = saleFor(item, input?.amount);
       if (!sale) throw new ProviderError('Pick how much to add.', 400, 'BAD_ITEM');
       const metadata = { user_id: user.id, item, amount: String(sale.pay) };
-      const customer = typeof user.billing_ref === 'string' && user.billing_ref.startsWith('cus_') ? user.billing_ref : undefined;
-      const made = await stripe('POST', '/checkout/sessions', {
-        mode: 'payment',
-        submit_type: 'pay',
-        client_reference_id: user.id,
-        metadata,
-        ...(customer ? { customer } : { customer_email: user.email || undefined, customer_creation: 'always' }),
-        payment_intent_data: { metadata },
-        line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: sale.pay * 100, product_data: { name: sale.title } } }],
-        allow_promotion_codes: 'true',
-        success_url: `${appUrl}/paid?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${appUrl}/paywall`,
+      const known = typeof user.billing_ref === 'string' && user.billing_ref.startsWith('cus_') ? user.billing_ref : undefined;
+      const make = (customer) =>
+        stripe('POST', '/checkout/sessions', {
+          mode: 'payment',
+          submit_type: 'pay',
+          client_reference_id: user.id,
+          metadata,
+          ...(customer ? { customer } : { customer_email: user.email || undefined, customer_creation: 'always' }),
+          payment_intent_data: { metadata },
+          line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: sale.pay * 100, product_data: { name: sale.title } } }],
+          allow_promotion_codes: 'true',
+          success_url: `${appUrl}/paid?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${appUrl}/paywall`,
+        });
+      const made = await make(known).catch(async (err) => {
+        // Stripe doesn't know that customer: it's from before the live key, or it was deleted there. They're a new one.
+        if (!known || err.code !== 'MISSING') throw err;
+        await accounts.setBillingRef(user.id, null);
+        return make();
       });
       if (!made?.url) throw new ProviderError('Checkout didn’t open. Try again.', 502);
       return { url: made.url };
@@ -142,6 +166,7 @@ export function createStripe(cfg) {
      * the ledger's ref is the same either way, so it's only ever added once.
      */
     async returned(user, id) {
+      mustBeOpen();
       if (!/^cs_[A-Za-z0-9_]{4,200}$/.test(String(id ?? ''))) throw new ProviderError('That payment link is not right.', 400, 'BAD_SESSION');
       const res = await doFetch(`${API}/checkout/sessions/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${cfg.secretKey}` } });
       if (!res.ok && res.status !== 404) throw new ProviderError('Payments are not answering right now. Try again in a minute.', 502);

@@ -16,12 +16,15 @@ const WEBHOOK_SECRET = 'whsec_test_showtime';
 function fakeStripe() {
   const calls = [];
   const paymentIntents = {};
+  /** Customers this key doesn't know. */
+  const gone = new Set();
   let n = 0;
   const handle = async (url, init) => {
     const u = new URL(url);
     const body = init?.body ? Object.fromEntries(new URLSearchParams(init.body)) : undefined;
     calls.push([init?.method ?? 'GET', u.pathname, body, init?.headers]);
     if (u.pathname === '/v1/checkout/sessions') {
+      if (gone.has(body.customer)) return Response.json({ error: { type: 'invalid_request_error', code: 'resource_missing', param: 'customer', message: `No such customer: '${body.customer}'` } }, { status: 400 });
       n += 1;
       return Response.json({ id: `cs_test_${n}`, url: `https://checkout.stripe.com/c/pay/cs_test_${n}` });
     }
@@ -29,7 +32,7 @@ function fakeStripe() {
     if (m && paymentIntents[m[1]]) return Response.json(paymentIntents[m[1]]);
     return Response.json({ error: { message: 'not found' } }, { status: 404 });
   };
-  return { calls, paymentIntents, handle };
+  return { calls, paymentIntents, gone, handle };
 }
 
 function mailbox(stripe) {
@@ -56,7 +59,7 @@ const ENV = {
   RESEND_API_KEY: 're_test',
   EMAIL_FROM: 'Showtime AI <hello@showtimeai.app>',
   GOOGLE_CLIENT_ID: 'client.apps.googleusercontent.com',
-  STRIPE_SECRET_KEY: 'sk_test_showtime',
+  STRIPE_SECRET_KEY: 'sk_live_showtime',
   STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
   APP_URL: 'https://www.showtimeai.app',
   // The free first video has its own tests below; the rest test paying.
@@ -285,7 +288,7 @@ describe('payments', () => {
     });
     // Nothing that renews, ever.
     expect(JSON.stringify(body)).not.toMatch(/recurring|subscription/);
-    expect(stripe.calls.at(-1)[3]).toMatchObject({ authorization: 'Bearer sk_test_showtime' });
+    expect(stripe.calls.at(-1)[3]).toMatchObject({ authorization: 'Bearer sk_live_showtime' });
     expect((await me(session)).balance).toBe(0);
 
     const paid = { id: 'cs_test_1', object: 'checkout.session', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_1', customer: 'cus_1', metadata: metaOf(body) };
@@ -301,6 +304,23 @@ describe('payments', () => {
     // The next checkout reuses the Stripe customer.
     await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add50' } });
     expect(lastCheckout()).toMatchObject({ customer: 'cus_1' });
+  });
+
+  it('checks somebody out as a new customer when Stripe no longer knows the one they were', async () => {
+    const session = await signIn();
+    // From practice mode: the live key has never heard of it.
+    await db(`UPDATE users SET billing_ref = 'cus_practice'`);
+    stripe.gone.add('cus_practice');
+    const pay = () => call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add', amount: 9 } });
+    expect((await pay()).status).toBe(200);
+    expect(lastCheckout()).toMatchObject({ customer_creation: 'always', customer_email: 'artist@example.com' });
+    await webhook('checkout.session.completed', { id: 'cs_new', livemode: true, mode: 'payment', payment_status: 'paid', payment_intent: 'pi_new', customer: 'cus_live', metadata: metaOf(lastCheckout()) });
+    expect((await me(session)).balance).toBe(9);
+    await pay();
+    expect(lastCheckout()).toMatchObject({ customer: 'cus_live' });
+    // Anything else that's wrong is still wrong.
+    stripe.handle = async () => Response.json({ error: { message: 'down' } }, { status: 500 });
+    expect((await pay()).status).toBe(502);
   });
 
   it('puts more on the balance than a bigger load costs, and takes whole dollars from $5 up', async () => {
@@ -355,6 +375,42 @@ describe('payments', () => {
 
   it('encodes nested fields the way Stripe reads them', () => {
     expect(formEncode({ a: { b: 1 }, list: [{ q: 2 }], skip: undefined }).toString()).toBe('a%5Bb%5D=1&list%5B0%5D%5Bq%5D=2');
+  });
+});
+
+describe('practice mode: a test key, where anybody can look up a card number that works', () => {
+  const on = (env) => (app = createApp({ ...ENV, STRIPE_SECRET_KEY: 'sk_test_showtime', ...env }, { sql: db, fetch: mail.fn }));
+  const options = async () => (await call('/v1/account/options')).json();
+  const madeUp = async (id) => ({ id, livemode: false, mode: 'payment', payment_status: 'paid', payment_intent: `pi_${id}`, metadata: { user_id: (await db('SELECT id FROM users'))[0].id, item: 'add100' } });
+
+  it('is not open to pay, and a payment that slips in adds nothing', async () => {
+    on();
+    expect((await options()).payments).toBe(false);
+    const session = await signIn();
+    const res = await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add', amount: 9 } });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatchObject({ code: 'PAY_CLOSED', message: expect.stringContaining("isn't open yet") });
+    expect(stripe.calls).toEqual([]);
+    // A page of it that was already open, and its webhook still coming in.
+    expect((await webhook('checkout.session.completed', await madeUp('cs_test_a'))).status).toBe(200);
+    expect((await call('/v1/billing/session?id=cs_test_a', { session })).status).toBe(409);
+    expect((await me(session)).balance).toBe(0);
+  });
+
+  it('is worth nothing on the live key either', async () => {
+    const session = await signIn();
+    await webhook('checkout.session.completed', await madeUp('cs_test_b'));
+    expect((await me(session)).balance).toBe(0);
+    expect((await options()).payments).toBe(true);
+  });
+
+  it('counts only where the server says it is for trying things out', async () => {
+    on({ STRIPE_TEST: 'open' });
+    expect((await options()).payments).toBe(true);
+    const session = await signIn();
+    expect((await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add100' } })).status).toBe(200);
+    await webhook('checkout.session.completed', await madeUp('cs_test_c'));
+    expect((await me(session)).balance).toBe(130);
   });
 });
 
@@ -530,7 +586,44 @@ describe('the owner', () => {
     expect(out.youtube.state).toBe('off');
     expect(out.switch).toMatchObject({ state: 'soon', detail: expect.stringContaining('early January') });
     // No key ever comes back with it.
-    expect(JSON.stringify(out)).not.toMatch(/sk_test_showtime|whsec_/);
+    expect(JSON.stringify(out)).not.toMatch(/sk_live_showtime|whsec_/);
+  });
+
+  it('is told what is left before strangers: a line for more than one, the live key, and its own webhook', async () => {
+    let live = false;
+    let lines = 1;
+    let hooks = [];
+    const fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/v1/balance')) return Response.json({ livemode: live });
+      if (u.includes('/v1/webhook_endpoints')) return Response.json({ data: hooks });
+      if (u.includes('/v1/sessions/concurrency')) return Response.json({ limit: lines });
+      if (u.includes('/session-token')) return Response.json({ sessionToken: 'jwt' });
+      if (u.includes('/v1/personas')) return Response.json({ data: [] });
+      if (u.includes('api.anam.ai')) return Response.json({ data: FACES.map((f) => ({ id: f.id, displayName: f.name, availableVersions: ['cara-4.1-express'] })) });
+      return mail.fn(url, init);
+    };
+    app = createApp({ ...ENV, OWNER_EMAILS: 'boss@example.com', ANAM_API_KEY: 'b' }, { sql: db, fetch });
+    const boss = await signIn('boss@example.com');
+    const run = async () => Object.fromEntries((await (await call('/v1/checkup', { session: boss })).json()).services.map((x) => [x.id, x]));
+    let out = await run();
+    expect(out.stripe).toMatchObject({ state: 'test', detail: expect.stringContaining('nobody can pay yet') });
+    expect(out.face).toMatchObject({ state: 'small', detail: expect.stringContaining('one call at a time') });
+    expect(out.signin.detail).toContain('anybody with a Google account');
+
+    live = true;
+    lines = 3;
+    const url = 'https://www.showtimeai.app/api/v1/stripe/webhook';
+    const events = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'charge.refunded'];
+    // The bare domain only redirects, and Stripe doesn't follow one.
+    hooks = [{ url: 'https://showtimeai.app/api/v1/stripe/webhook', status: 'enabled', enabled_events: events }];
+    out = await run();
+    expect(out.stripe).toMatchObject({ state: 'error', detail: expect.stringContaining(url) });
+    expect(out.face).toMatchObject({ state: 'ok', detail: expect.stringContaining('3 calls at a time') });
+    hooks = [{ url, status: 'enabled', enabled_events: events.slice(0, 2) }];
+    expect((await run()).stripe).toMatchObject({ state: 'error', detail: expect.stringContaining('charge.refunded') });
+    hooks = [{ url, status: 'enabled', enabled_events: events }];
+    expect((await run()).stripe).toMatchObject({ state: 'ok' });
   });
 });
 

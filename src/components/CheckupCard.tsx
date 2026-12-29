@@ -12,6 +12,7 @@ import { T } from './T';
 const STATE: Record<ServiceCheck['state'], { word: string; good?: boolean; bad?: boolean }> = {
   ok: { word: 'Working', good: true },
   test: { word: 'Test mode' },
+  small: { word: 'Small plan' },
   soon: { word: 'January' },
   off: { word: 'Not set up' },
   billing: { word: 'Needs money', bad: true },
@@ -48,6 +49,8 @@ export function CheckupCard() {
   const rank = (s: ServiceCheck) => (STATE[s.state].bad ? order.bad : STATE[s.state].good ? order.good : order.plain);
   const list = services ? [...services].sort((a, b) => rank(a) - rank(b)) : [];
   const broken = list.filter((s) => STATE[s.state].bad).length;
+  // Works for the owner alone, and not yet for anybody who isn't.
+  const left = list.filter((s) => s.state === 'test' || s.state === 'small').length;
 
   return (
     <View style={styles.card}>
@@ -56,7 +59,9 @@ export function CheckupCard() {
         {services
           ? broken
             ? `${broken} ${broken === 1 ? 'thing needs' : 'things need'} you. Tap one to fix it.`
-            : 'Everything that should be on is on.'
+            : left
+              ? `It all works. ${left === 1 ? 'One thing is' : `${left} things are`} left before strangers can pay and get a director.`
+              : 'Everything that should be on is on.'
           : 'Tries every service behind the app for real and tells you which ones need a card. It costs you about 20 cents.'}
       </T>
       {list.map((s) => {
