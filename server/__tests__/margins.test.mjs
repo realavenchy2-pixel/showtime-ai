@@ -7,7 +7,7 @@ import { usageUsd } from '../src/claude.mjs';
 // What the studio pays for against what an artist pays for: bigger sizes by the minute they really run,
 // thinking by what it really took, and nothing charged for a switch that isn't open.
 
-const ENV = { SHOWTIME_APP_KEY: 'owner-code', GOOGLE_CLIENT_ID: 'gid', STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_x', FAL_KEY: 'fal', ANTHROPIC_API_KEY: 'ak', GOOGLE_API_KEY: 'g', GEMINI_API_KEY: 'g' };
+const ENV = { SHOWTIME_APP_KEY: 'owner-code', GOOGLE_CLIENT_ID: 'gid', STRIPE_SECRET_KEY: 'sk_live_x', STRIPE_WEBHOOK_SECRET: 'whsec_x', FAL_KEY: 'fal', ANTHROPIC_API_KEY: 'ak', GOOGLE_API_KEY: 'g', GEMINI_API_KEY: 'g' };
 
 let app, db, jobs, cancelled, state, lengths, sent, reply;
 

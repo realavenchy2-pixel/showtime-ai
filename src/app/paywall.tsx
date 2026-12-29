@@ -59,7 +59,9 @@ export default function PaywallScreen() {
   // Real payments when the studio takes them: sign in, then Stripe Checkout. Only the demo pretends.
   const buying = useBuying();
   const live = buying === 'live';
-  const shut = buying === 'closed' || buying === 'asking';
+  // Nobody can pay on this studio yet: it says so first, and there's nothing here to press that wouldn't work.
+  const closed = buying === 'closed';
+  const shut = closed || buying === 'asking';
   const signedIn = useAccount((a) => a.status === 'in');
   const [busy, setBusy] = useState<Payment | null>(null);
   const [tries, setTries] = useState(0);
@@ -112,7 +114,9 @@ export default function PaywallScreen() {
     <Screen
       header={<Header title="Pay as you go" close fallback={way.back} />}
       footer={
-        short ? (
+        short && closed ? (
+          <Button label={drawing ? 'Back to my storyboard' : 'Back to my video'} variant="secondary" onPress={() => goBack(way.back)} />
+        ) : short ? (
           <>
             <Button label={working(exact) ? 'Opening…' : `Pay ${usd(exact.amount)}`} onPress={() => void checkout(exact)} disabled={!!busy || shut} />
             <T v="caption" c="ash" style={styles.center}>
@@ -128,25 +132,27 @@ export default function PaywallScreen() {
           <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
           <View style={styles.waitingText}>
             <T v="title">Your storyboard is saved</T>
-            <T v="body">{`${usd(PRICE.anime)} makes all of it, every shot moving, redos included.`}</T>
+            <T v="body">{closed ? `Paying isn't open yet. When it is, ${usd(PRICE.anime)} makes all of it, every shot moving.` : `${usd(PRICE.anime)} makes all of it, every shot moving, redos included.`}</T>
           </View>
         </View>
       ) : short ? (
         <View style={styles.head}>
           <T v="display">{`This one's ${usd(due)}`}</T>
           <T v="body" c="smoke">
-            {way.doing === 'export'
-              ? "It's cut and ready. Pay for it and save it in every shape you picked."
-              : way.doing === 'cutaways'
-                ? "That's the whole video, cutaways included. Saving it after costs nothing more."
-                : "That's the whole video. You only pay for it once."}
+            {closed
+              ? "Paying isn't open yet. What you made stays right here until it is."
+              : way.doing === 'export'
+                ? "It's cut and ready. Pay for it and save it in every shape you picked."
+                : way.doing === 'cutaways'
+                  ? "That's the whole video, cutaways included. Saving it after costs nothing more."
+                  : "That's the whole video. You only pay for it once."}
           </T>
         </View>
       ) : (
         <View style={styles.head}>
           <T v="display">{owner ? 'What it costs' : balance > 0 ? `You have ${usd(balance)}` : 'No subscription'}</T>
           <T v="body" c="smoke">
-            {owner ? 'Your studio: nothing you make is charged. This is what your artists see.' : `${balance > 0 ? 'No subscription. ' : ''}Pay for what you make, when you save it.`}
+            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}Pay for what you make, when you save it.${closed ? " Paying isn't open yet." : ''}`}
           </T>
         </View>
       )}
@@ -161,34 +167,34 @@ export default function PaywallScreen() {
         </View>
       ) : null}
 
-      <View style={styles.block}>
-        <SectionTitle detail={short ? 'Load up and the next ones are already covered.' : 'What you load is yours until you use it.'}>{short ? 'Making more than one?' : 'Add to your balance'}</SectionTitle>
-        {offers.map((offer) => (
-          <View key={offer.title} style={styles.row}>
-            <View style={styles.rowText}>
-              <T v="callout">{offer.title}</T>
-              <T v="caption" c="smoke">
-                {offer.note}
-              </T>
+      {closed ? null : (
+        <View style={styles.block}>
+          <SectionTitle detail={short ? 'Load up and the next ones are already covered.' : 'What you load is yours until you use it.'}>{short ? 'Making more than one?' : 'Add to your balance'}</SectionTitle>
+          {offers.map((offer) => (
+            <View key={offer.title} style={styles.row}>
+              <View style={styles.rowText}>
+                <T v="callout">{offer.title}</T>
+                <T v="caption" c="smoke">
+                  {offer.note}
+                </T>
+              </View>
+              <Button label={working(offer.payment) ? 'Opening…' : offer.button} variant="secondary" onPress={() => void checkout(offer.payment)} disabled={!!busy || shut} />
             </View>
-            <Button label={working(offer.payment) ? 'Opening…' : offer.button} variant="secondary" onPress={() => void checkout(offer.payment)} disabled={!!busy || shut} />
-          </View>
-        ))}
-        <T v="caption" c="ash">
-          {live
-            ? signedIn
-              ? 'Checkout is secure with Stripe. Nothing renews.'
-              : 'Sign in first, so what you add follows you to any device.'
-            : buying === 'demo'
-              ? 'Demo: paying here is pretend, nothing is charged.'
-              : buying === 'closed'
-                ? "Paying isn't open yet."
+          ))}
+          <T v="caption" c="ash">
+            {live
+              ? signedIn
+                ? 'Checkout is secure with Stripe. Nothing renews.'
+                : 'Sign in first, so what you add follows you to any device.'
+              : buying === 'demo'
+                ? 'Demo: paying here is pretend, nothing is charged.'
                 : tries
                   ? "The studio didn't answer, so nothing can be paid right now. Check your connection."
                   : 'Getting this ready.'}
-        </T>
-        {buying === 'asking' && tries ? <Button label="Try again" variant="secondary" onPress={() => void refreshAccount()} /> : null}
-      </View>
+          </T>
+          {buying === 'asking' && tries ? <Button label="Try again" variant="secondary" onPress={() => void refreshAccount()} /> : null}
+        </View>
+      )}
 
       <View style={styles.block}>
         <SectionTitle>What things cost</SectionTitle>

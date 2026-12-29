@@ -15,7 +15,7 @@ import type { Project } from '@/engine/types';
 import { setUpHook } from '@/engine/hook';
 
 import * as callModule from '../call.web';
-import type { LiveTurnInput } from '../client';
+import { StudioError, type LiveTurnInput } from '../client';
 import { onSetCall, type SetCall } from '../setCalls';
 
 // The call itself, with the video service, the brain and the browser stood in for: who wins when two
@@ -29,6 +29,8 @@ const { rig, Events } = vi.hoisted(() => ({
     turns: [] as { kind: string; text?: string }[],
     /** Who the director was told it's talking to. */
     known: undefined as unknown,
+    /** Nobody can be put on the line, and why not. */
+    refuse: undefined as unknown,
     /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
     taped: false,
     kept: [] as unknown[],
@@ -83,7 +85,10 @@ vi.mock('../session', async () => {
     useServer: create(() => ({ watching: undefined, thinking: {} })),
     sameOriginServer: () => undefined,
     directorTone: () => undefined,
-    openCall: async () => ({ cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true } }),
+    openCall: async () => {
+      if (rig.refuse) throw rig.refuse;
+      return { cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true } };
+    },
   };
 });
 vi.mock('../client', async (original) => ({
@@ -189,7 +194,7 @@ beforeEach(() => {
   taps = [];
   blocked = false;
   videoWidth = 0;
-  Object.assign(rig, { taped: false, kept: [], removed: [], shown: [] });
+  Object.assign(rig, { taped: false, kept: [], removed: [], shown: [], refuse: undefined });
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
@@ -851,8 +856,44 @@ describe('before a hook', () => {
     };
     void startCall({ projectId: p.id });
     await wait(50);
-    expect(useCall.getState()).toMatchObject({ status: 'off', noCamera: p.id });
+    expect(useCall.getState()).toMatchObject({ status: 'off', toCamera: { id: p.id } });
     expect(rig.turns).toEqual([]);
+  });
+
+  it.each([
+    ['every line is taken', new StudioError("Your director's on another set right now.", 429, 'DIRECTOR_BUSY'), "Your director's on another set, so it's you and the camera."],
+    ['their time is used up', new StudioError("That's your time for now.", 402, 'FACE_SPENT'), "Your director's out of time for now, so it's you and the camera."],
+    ['the face is down', new StudioError("Your director can't get on camera right now.", 502, 'NO_FACE'), "Your director couldn't get on, so it's you and the camera."],
+  ])('goes straight to the camera when %s, and says so', async (_when, err, why) => {
+    const p = hook();
+    rig.refuse = err;
+    void startCall({ projectId: p.id });
+    await wait(50);
+    expect(useCall.getState()).toMatchObject({ status: 'off', toCamera: { id: p.id, why }, error: undefined });
+  });
+
+  it('goes to the camera when the line drops on them, and not when they hang up', async () => {
+    const p = hook();
+    await startCallNow({ projectId: p.id });
+    emit('CONNECTION_CLOSED');
+    expect(useCall.getState()).toMatchObject({ status: 'off', toCamera: { id: p.id, why: "Nova dropped off, so it's you and the camera." } });
+    useCall.setState({ toCamera: undefined });
+    await startCallNow({ projectId: p.id });
+    endCall();
+    expect(useCall.getState().toCamera).toBeUndefined();
+  });
+
+  it('stops to say so when they have to sign in, and for any call that is not about shooting a hook', async () => {
+    const p = hook();
+    rig.refuse = new StudioError('Sign in to talk to your director.', 401, 'SIGN_IN');
+    void startCall({ projectId: p.id });
+    await wait(50);
+    expect(useCall.getState()).toMatchObject({ status: 'error', fix: 'signin', toCamera: undefined });
+    const full = onTheMark();
+    rig.refuse = new StudioError("Your director's on another set right now.", 429, 'DIRECTOR_BUSY');
+    void startCall({ projectId: full.id });
+    await wait(50);
+    expect(useCall.getState()).toMatchObject({ status: 'error', projectId: full.id, toCamera: undefined });
   });
 
   it('once they keep it, nobody comes back on over their video', async () => {

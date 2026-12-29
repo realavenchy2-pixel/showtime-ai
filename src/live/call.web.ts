@@ -14,6 +14,7 @@ import { recentChat } from '@/engine/summary';
 import type { Project } from '@/engine/types';
 import { plainWords } from '@/engine/whitelabel';
 import { cameraAllowed, sayWhy } from '@/lib/allowCamera';
+import { firstName } from '@/lib/names';
 import { audioContext, primeElement } from '@/media/audio.web';
 import { CallTape } from '@/media/callTape.web';
 import { frameOf } from '@/media/frames';
@@ -23,7 +24,7 @@ import { readyTakePlayer } from '@/media/takeAudio.web';
 import { CaptionClock, stripCues } from './captions';
 import { catchUp, keepInMind, knownNow } from './memory';
 import { IDLE, spoken, useCall, type CallEnd, type CallState } from './callState';
-import { directorRef, pickDirector } from './cast';
+import { director, directorRef, pickDirector } from './cast';
 import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
 import { projectForDirector } from './prices';
 import { directorTone, openCall, useServer } from './session';
@@ -895,9 +896,22 @@ function measure(stream: MediaStream): void {
 /** How they were talking, for the next call to pick up: off stays off. A browser with no mic is worked out again. */
 const manner = (s: CallState) => ({ muted: s.muted && !s.noMic, loud: s.loud, typing: s.typing && !s.noMic });
 
-function fail(message: string, fix?: 'signin' | 'pay' | 'tomorrow'): void {
+/**
+ * All they wanted was to shoot the hook, and one take never waits on a call: with nobody on the line it's straight to
+ * the camera, and `why` is said on the way. False when there isn't one waiting to be shot.
+ */
+function shootAlone(p: Project | undefined, name: string | undefined, why: string): boolean {
+  if (!p?.hook || onSet(p)?.step !== 'roll') return false;
+  useCall.setState({ ...IDLE, toCamera: { id: p.id, why: `${firstName(name ?? director()?.name ?? 'Your director')}${why}, so it's you and the camera.` } });
+  return true;
+}
+
+/** Nobody gets on, or they can't stay. `busy`: every line's taken. */
+function fail(message: string, fix?: CallState['fix'], busy?: boolean): void {
   const s = useCall.getState();
+  const p = project();
   teardown();
+  if (fix !== 'signin' && shootAlone(p, s.name, fix ? "'s out of time for now" : busy ? "'s on another set" : " couldn't get on")) return;
   useCall.setState({ ...IDLE, status: 'error', projectId: s.projectId, castId: s.castId, name: s.name, ...manner(s), view: 'full', error: message, fix });
 }
 
@@ -1016,7 +1030,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     letGo();
     const err = got.reason as StudioError;
     const fix = err?.code === 'SIGN_IN' ? 'signin' : err?.code === 'NO_BALANCE' || err?.code === 'FACE_SPENT' ? 'pay' : err?.code === 'FACE_LIMIT' ? 'tomorrow' : undefined;
-    return fail(err instanceof Error && err.message ? plainWords(err.message) : 'Your director could not get on the call. Try again in a minute.', fix);
+    return fail(err instanceof Error && err.message ? plainWords(err.message) : 'Your director could not get on the call. Try again in a minute.', fix, err?.code === 'DIRECTOR_BUSY');
   }
   const own = inputs.status === 'fulfilled' ? inputs.value : {};
   if (own.video) cameraAllowed();
@@ -1026,7 +1040,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   if (camera && !own.video && p?.hook && onSet(p)?.step === 'roll') {
     letGo();
     teardown();
-    useCall.setState({ ...IDLE, noCamera: p.id });
+    useCall.setState({ ...IDLE, toCamera: { id: p.id } });
     return;
   }
 
@@ -1147,7 +1161,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     if (mine !== run) return;
     const message = err instanceof Error ? err.message : '';
     const busy = /concurren|limit|busy|available|plan/i.test(message);
-    fail(busy ? "Your director's on another set right now. Try again in a minute, or type to them." : 'Your director could not get on the call. Try again in a minute.');
+    fail(busy ? "Your director's on another set right now. Try again in a minute, or type to them." : 'Your director could not get on the call. Try again in a minute.', undefined, busy);
   }
 }
 
@@ -1198,6 +1212,7 @@ export function endCall(end: CallEnd = 'hangup'): void {
   const s = useCall.getState();
   if (s.status === 'off') return;
   const { projectId, castId, name, view, status } = s;
+  const p = project();
   const last = tape;
   resumeTo = undefined;
   const wrap = async () => {
@@ -1212,6 +1227,9 @@ export function endCall(end: CallEnd = 'hangup'): void {
   catchUp();
   // Never got going, or already just a face in the corner: nothing to wrap up.
   const card = status === 'live' && view === 'full';
+  // The line went, not them: they're still there with the phone up.
+  const went = end === 'dropped' ? ' dropped off' : end === 'time' ? "'s out of time for now" : end === 'limit' ? ' had to go' : undefined;
+  if (card && went && shootAlone(p, name, went)) return;
   // Cut off rather than hung up: calling back, they're as they were.
   useCall.setState({ ...IDLE, status: card ? 'ended' : 'off', projectId: card ? projectId : undefined, castId, name, ran, end, ...(end === 'hangup' ? {} : manner(s)) });
 }

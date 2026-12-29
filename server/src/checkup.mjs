@@ -8,6 +8,8 @@ const TIMEOUT_MS = 45_000;
 
 /** Provider words that mean "add a card or top up", whatever status they came with. */
 const MONEY = /credit balance|billing|insufficient|quota|exhausted|balance|payment|top up|locked|limit: 0|free tier|spend(ing)? (limit|cap)|upgrade|plan/i;
+/** What Stripe has to tell the studio about, for a payment to land and a refund to come back off. */
+const PAID_EVENTS = ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'charge.refunded'];
 const KEY = /api key|unauthori[sz]ed|invalid.*(key|token)|authentication|permission|forbidden/i;
 
 function verdict(status, message) {
@@ -17,7 +19,7 @@ function verdict(status, message) {
 }
 
 /**
- * @param {{ env: Record<string, string | undefined>, fetch: typeof fetch, face?: () => Promise<{ directors: number, faces: number, refused: string[] }>, sql?: (text: string, params?: unknown[]) => Promise<any[]>, switchOn: boolean, switchWhen: string, models: { claude: string, openaiImage?: string, googleImage?: string }, apiVersion: string }} cfg
+ * @param {{ env: Record<string, string | undefined>, fetch: typeof fetch, face?: () => Promise<{ directors: number, faces: number, lines?: number, refused: string[] }>, testing?: boolean, appUrl: string, sql?: (text: string, params?: unknown[]) => Promise<any[]>, switchOn: boolean, switchWhen: string, models: { claude: string, openaiImage?: string, googleImage?: string }, apiVersion: string }} cfg
  */
 export async function checkup(cfg) {
   const { env } = cfg;
@@ -73,7 +75,10 @@ export async function checkup(cfg) {
         // call is refused here. Nobody picks up, so it costs no minutes.
         try {
           const t = await cfg.face();
-          return { state: 'ok', detail: `${t.directors} directors ready and ${t.faces} faces to build one from.${t.refused.length ? ` A plainer setup had to be used: ${t.refused[0]}` : ''} The plan sets the minutes: check them on Anam's billing page.` };
+          const ready = `${t.directors} directors ready and ${t.faces} faces to build one from.${t.refused.length ? ` A plainer setup had to be used: ${t.refused[0]}` : ''}`;
+          // Fine for him alone. With strangers on it, the second one gets nobody.
+          if (t.lines === 1) return { state: 'small', detail: `${ready} This plan holds one call at a time: with strangers on it, go up a plan.` };
+          return { state: 'ok', detail: `${ready}${t.lines ? ` ${t.lines} calls at a time.` : ''} The plan sets the minutes: check them on Anam's billing page.` };
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           return { state: verdict(err?.status ?? 0, message), detail: message };
@@ -120,10 +125,18 @@ export async function checkup(cfg) {
       fix: 'https://dashboard.stripe.com/account/onboarding',
       key: env.STRIPE_SECRET_KEY,
       run: async () => {
-        const r = await call('https://api.stripe.com/v1/balance', { headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } });
+        const as = { headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } };
+        const r = await call('https://api.stripe.com/v1/balance', as);
         if (!r.ok) return from(r, '');
-        if (!env.STRIPE_WEBHOOK_SECRET) return { state: 'error', detail: 'The key works, but STRIPE_WEBHOOK_SECRET is missing, so paid credits would never arrive.' };
-        return r.data?.livemode ? { state: 'ok', detail: 'Live: real cards get charged.' } : { state: 'test', detail: 'Test mode: checkout works with test cards, and no real money moves yet.' };
+        if (!env.STRIPE_WEBHOOK_SECRET) return { state: 'error', detail: 'The key works, but STRIPE_WEBHOOK_SECRET is missing, so a refund would never come off the balance.' };
+        if (!r.data?.livemode) return { state: 'test', detail: cfg.testing ? 'Test mode, and open: made-up cards add real balance here. Never on the site artists use.' : 'Test mode: nobody can pay yet, and made-up cards add nothing. Put the live key in to open it.' };
+        // Test mode's webhook doesn't come along to live. A key that isn't allowed to look at them can't say.
+        const at = `${cfg.appUrl}/api/v1/stripe/webhook`;
+        const hooks = await call('https://api.stripe.com/v1/webhook_endpoints?limit=100', as);
+        const ours = hooks.data?.data?.find?.((w) => w.url === at && w.status === 'enabled');
+        const missed = ours?.enabled_events?.includes('*') ? [] : PAID_EVENTS.filter((e) => !ours?.enabled_events?.includes(e));
+        if (hooks.ok && missed.length) return { state: 'error', detail: `Live, but Stripe isn't set to tell the studio about ${ours ? missed.join(', ') : 'payments and refunds'}. In live mode, ${ours ? 'add that to' : 'add'} the webhook at ${at}.` };
+        return { state: 'ok', detail: 'Live: real cards get charged.' };
       },
     },
     {
@@ -147,7 +160,7 @@ export async function checkup(cfg) {
       does: 'How artists get in',
       fix: 'https://console.cloud.google.com/auth/audience',
       key: env.GOOGLE_CLIENT_ID,
-      run: async () => ({ state: 'ok', detail: 'On. While the Google app is in Testing, only the test users you list can sign in.' }),
+      run: async () => ({ state: 'ok', detail: 'On, for anybody with a Google account. Testing or not makes no difference: it only asks for a name and an email.' }),
     },
     {
       id: 'youtube',

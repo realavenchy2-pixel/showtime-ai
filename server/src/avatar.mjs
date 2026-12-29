@@ -376,7 +376,8 @@ export function createAvatar(cfg) {
       const cast = await castMembers();
       if (cast.length === 0) throw new ProviderError('The key works, but no director came back with it.', 404, 'NO_CAST');
       const line = await openLine(cast[0], { minutes: 1, tall: true });
-      return { directors: cast.length, faces: (await ourFaces().catch(() => new Map())).size, refused: line.refused };
+      const lines = (await anam('GET', '/v1/sessions/concurrency').catch(() => undefined))?.limit;
+      return { directors: cast.length, faces: (await ourFaces().catch(() => new Map())).size, refused: line.refused, ...(Number(lines) > 0 ? { lines: Number(lines) } : {}) };
     },
   };
 }

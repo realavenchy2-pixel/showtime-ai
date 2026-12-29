@@ -35,7 +35,7 @@
 //   POST /v1/song/words             the words of one part of it, fifteen or thirty seconds of WAV: for the screen     (public, so many a day)
 //
 // Accounts and payments (when DATABASE_URL is set; see accounts.mjs and stripe.mjs):
-//   GET  /v1/account/options        how artists can sign in, and whether payments are on        (public)
+//   GET  /v1/account/options        how artists can sign in, and whether they can pay for real   (public)
 //   POST /v1/auth/email             email a one-time sign-in link                                (public)
 //   POST /v1/auth/verify            trade the link's token for a session                         (public)
 //   POST /v1/auth/google            trade a Google ID token for a session                        (public)
@@ -164,7 +164,7 @@ export function createApp(env, deps = {}) {
 
   const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
   const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch }) : undefined;
-  const billing = accounts && env.STRIPE_SECRET_KEY ? createStripe({ secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET, accounts, fetch: doFetch }) : undefined;
+  const billing = accounts && env.STRIPE_SECRET_KEY ? createStripe({ secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET, testing: env.STRIPE_TEST === 'open', accounts, fetch: doFetch }) : undefined;
   const appUrlDefault = (env.APP_URL || 'https://www.showtimeai.app').replace(/\/+$/, '');
 
   /** Where sign-in links and checkout send the artist back: the app that asked, if it's this server's own site. */
@@ -549,7 +549,7 @@ export function createApp(env, deps = {}) {
       // ---------- Public: sign-in and Stripe's webhook ----------
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options')
-          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw() });
+          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw() });
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
         if (method === 'GET' && path === '/v1/director/cast') {
           const cast = avatar ? await avatar.cast().catch((err) => (console.error('studio: cast', err instanceof Error ? err.message : err), [])) : [];
@@ -587,7 +587,7 @@ export function createApp(env, deps = {}) {
 
       if (ACCOUNT.has(path)) {
         if (!account) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
-        if (method === 'GET' && path === '/v1/me') return json(request, { user: await accounts.describe(account), payments: !!billing });
+        if (method === 'GET' && path === '/v1/me') return json(request, { user: await accounts.describe(account), payments: !!billing?.open });
         if (method === 'PUT' && path === '/v1/me/memory') return json(request, await accounts.remember(account, (await body(request)).memory));
         if (method === 'GET' && path === '/v1/billing/session') return json(request, await need(billing, 'Payments').returned(account, url.searchParams.get('id')));
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
@@ -656,7 +656,7 @@ export function createApp(env, deps = {}) {
         // Real company names and what's unpaid: the owner's eyes only.
         if (!admin && !open) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
         return json(request, {
-          services: await checkup({ env, fetch: doFetch, face: avatar ? () => avatar.tryout() : undefined, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
+          services: await checkup({ env, fetch: doFetch, face: avatar ? () => avatar.tryout() : undefined, testing: env.STRIPE_TEST === 'open', appUrl: appUrlDefault, sql: db, switchOn: switchAsked, switchWhen, apiVersion: API_VERSION, models: { claude: claude?.voiceModel || claude?.model || DEFAULT_MODEL, openaiImage: painters.openai?.model, googleImage: painters.google?.model } }),
         });
       }
       // ---------- Prices: one quote, from the ledger, and the charge for a video made on the device ----------

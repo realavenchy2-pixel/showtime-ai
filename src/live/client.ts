@@ -532,7 +532,7 @@ export interface ServiceCheck {
   name: string;
   does: string;
   fix: string;
-  state: 'ok' | 'billing' | 'key' | 'missing' | 'error' | 'test' | 'off' | 'soon';
+  state: 'ok' | 'billing' | 'key' | 'missing' | 'error' | 'test' | 'small' | 'off' | 'soon';
   detail: string;
 }
 
