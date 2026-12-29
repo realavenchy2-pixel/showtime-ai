@@ -28,6 +28,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FACE_MINUTES_START`, `FACE_MINUTES_PER_USD` | Call minutes an account gets in all: 20 to start, and 1.25 more for each dollar it has paid. | Optional |
 | `SPEND_TALK_USD` | What the director can cost us in talking, per account, before it has paid anything: $5. Each payment adds 30% of itself. | Optional |
 | `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full: 60, plus 60% of what was sold that day. A third of it is kept for artists who have paid. | Optional |
+| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about half a cent each and 12 a day from one place. | Optional |
 | `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (15) and before (5), plus 60% of what they paid that day. | Optional |
 | `SPEND_PROJECT_FREE_USD` | The most the free first video can cost: $4. A paid one can cost 60% of its price (30% for new places, on top of the switch), set in `src/prices.mjs`. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
