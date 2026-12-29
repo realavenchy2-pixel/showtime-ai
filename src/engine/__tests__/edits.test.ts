@@ -7,7 +7,7 @@ import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, r
 import { scenesOf } from '../production';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project } from '../types';
-import { versionSlug, versionTitle } from '../versions';
+import { hasSaved, versionSlug, versionTitle } from '../versions';
 
 /** Shot where they are, one take that runs the whole snippet, cut, edited and exported. */
 function finished(): Project {
@@ -69,6 +69,16 @@ describe('titles', () => {
     const two: Project = { ...p, takes: [{ ...p.takes[0], id: 'a', scene: 1 }, { ...p.takes[0], id: 'b', scene: 0 }, { ...p.takes[0], id: 'c', scene: 1 }] };
     expect(two.takes.map((t) => rawTitle(two, t))).toEqual(['Scene 2, take 1, raw', 'Scene 1, take 1, raw', 'Scene 2, take 2, raw']);
     expect(rawTitle(p, { ...p.takes[0], scene: undefined, label: 'Wide take' })).toBe('Wide take, raw');
+  });
+});
+
+describe('a first video of their own', () => {
+  it("counts once it's exported, and a sample that came finished never does", () => {
+    const done = finished();
+    expect(hasSaved([])).toBe(false);
+    expect(hasSaved([{ ...done, versions: undefined }, { ...done, versions: [] }])).toBe(false);
+    expect(hasSaved([{ ...done, isSample: true }])).toBe(false);
+    expect(hasSaved([{ ...done, isSample: true }, done])).toBe(true);
   });
 });
 

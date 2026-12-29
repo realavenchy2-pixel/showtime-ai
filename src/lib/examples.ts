@@ -48,12 +48,15 @@ export const FINISHED_SNIPPETS: { id: string; title: string; source: number }[] 
 ];
 
 /**
- * The first screen: his own bedroom take the way the phone saw it, a flash, and the video it becomes, drawn by the
- * same picture engine an export uses. `still` is half and half, for before it plays. When there's a better one,
+ * The first screen: one shot of his, two seconds the way the phone saw it, a flash, and the same two seconds
+ * finished, drawn by the same picture engine an export uses. It says "Same take, finished" over it, so it has to
+ * be: one take, never a cut to another. `still` is half and half, for before it plays. When there's a better one,
  * scripts/make-first-flash.py makes all of it from a "Raw to finished" export, and `rawSec` is how long it's raw.
  */
-export const FIRST_FLASH: { clip: number; still: number; rawSec: number } = {
+export const FIRST_FLASH: { clip: number; still: number; rawSec: number; keep: string } = {
   clip: require('../../assets/hero/flash.mp4'),
   still: require('../../assets/hero/flash.jpg'),
-  rawSec: 1.8,
+  rawSec: 2,
+  /** The part that stays when the screen isn't the clip's shape, across and then down: his face, on the left and up top. */
+  keep: '10% 20%',
 };

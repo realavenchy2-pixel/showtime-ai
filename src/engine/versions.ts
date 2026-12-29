@@ -28,6 +28,11 @@ export function latestVersion(p: Project): Version | undefined {
   return all[all.length - 1];
 }
 
+/** They've finished one of their own. The samples come finished, so they don't count. */
+export function hasSaved(projects: Project[]): boolean {
+  return projects.some((p) => !p.isSample && !!p.versions?.length);
+}
+
 /** What a version is made from, to tell what the next one changed. */
 export function recipeOf(p: Project): VersionRecipe {
   const range = p.range ?? { start: 0, end: p.song?.durationSec ?? 0 };

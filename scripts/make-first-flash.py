@@ -7,11 +7,15 @@ the way the app's own "Raw to finished" export does:
   assets/hero/flash.jpg   half raw, half finished: what's up before the loop plays, or when a phone won't play it
   public/icons/share.jpg  the picture a shared link shows
 
-  python3 scripts/make-first-flash.py raw-to-finished.mp4 --flash 1.8 [--start 0 --end 5] [--raw 1.68 --finished 2.58 --face 0.38]
+  python3 scripts/make-first-flash.py raw-to-finished.mp4 --flash 2 [--start 0 --end 4] [--raw 0.5 --finished 2.5 --face 0.29]
+
+One take, start to finish: the screen says "Same take, finished" over the second half. About four seconds, and it
+should end where it starts, since it loops.
 
 Times are seconds into the clip that goes in. --raw and --finished are the two moments the still is cut from: the
 same move, before and after. --face is where their face is across the frame, 0 to 1: the still changes sides there.
-Then put how long it stays raw in FIRST_FLASH (src/lib/examples.ts). Needs ffmpeg and Pillow.
+Then put how long it stays raw in FIRST_FLASH (src/lib/examples.ts), and which part of it stays when the screen is
+another shape (`keep`, the same as in scripts/postbuild-web.mjs). Needs ffmpeg and Pillow.
 """
 import argparse
 import os
@@ -53,7 +57,11 @@ raw, finished = frame(raw_at), frame(finished_at)
 seam = round(SIZE[0] * at.face)
 still = raw.copy()
 still.paste(finished.crop((seam, 0, *SIZE)), (seam, 0))
-ImageDraw.Draw(still).rectangle((seam - 2, 0, seam + 1, SIZE[1]), fill='white')
+# The line between them comes in under the logo, which is over the top of it on a phone.
+line = Image.new('L', SIZE, 0)
+for y in range(SIZE[1]):
+    ImageDraw.Draw(line).line((seam - 2, y, seam + 1, y), fill=max(0, min(255, round((y - 110) / 90 * 255))))
+still.paste('white', (0, 0), line)
 still.save('assets/hero/flash.jpg', quality=72, optimize=True, progressive=True)
 
 # The shared link: the words on the left, the same split on the right.

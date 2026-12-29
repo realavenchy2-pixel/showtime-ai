@@ -2,7 +2,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { DirectorSays } from '@/components/anime/DirectorSays';
 import { SnippetDoors } from '@/components/anime/SnippetDoors';
 import { Button } from '@/components/Button';
 import { Chips } from '@/components/Chips';
@@ -23,6 +22,7 @@ import { QUICK_SECONDS, quickSetup, type QuickWhere } from '@/engine/quickstart'
 import { useApp } from '@/engine/store';
 import type { AnimeStyleId, Format } from '@/engine/types';
 import { newAnime } from '@/lib/animeRun';
+import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
 import { hearSong } from '@/lib/hear';
 import { goShoot, newHook } from '@/lib/hookRun';
@@ -146,12 +146,22 @@ export default function NewVideoScreen() {
   return (
     <Screen header={<Header title={drawn ? (game ? 'Make it a video game' : 'Make it anime') : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={() => drawIt(game ? 'game' : undefined)} /> : undefined}>
       {stuck ? <InsideApp app={stuck} card /> : null}
-      {drawn ? (
-        song ? null : <DirectorSays line={game ? 'Bring me the song. I turn your lyrics into a mission in an open world city, or go all out: chases, shootouts, nonstop. Cut on the beat, no camera.' : 'Bring me the song. I turn your lyrics into anime, cut on the beat. No camera.'} />
-      ) : (
-        <DirectorCard line={song ? "That's the part that hits. Give me one take of it, or let's talk about the whole thing." : 'Bring me the song. I listen to it first, then we shoot.'} quiet={!!song} />
-      )}
-      <SongForm value={choice} onChange={setChoice} seconds={drawn ? ANIME_SECONDS[0] : seconds} lengths={drawn ? undefined : HOOK_SECONDS} onSeconds={setSeconds} />
+      {/* Before the song there's one line and one button (SongForm's `ask`). The call starts once it's in. */}
+      {song && !drawn ? <DirectorCard line="That's the part that hits. Give me one take of it, or let's talk about the whole thing." quiet /> : null}
+      <SongForm
+        value={choice}
+        onChange={setChoice}
+        seconds={drawn ? ANIME_SECONDS[0] : seconds}
+        lengths={drawn ? undefined : HOOK_SECONDS}
+        onSeconds={setSeconds}
+        ask={
+          !drawn
+            ? { line: "Drop the song.\nI'll take the hook." }
+            : game
+              ? { line: 'Drop the song.\nI build the game.', detail: 'A mission from your lyrics, or nonstop action, cut on the beat. No camera.', picture: ANIME_PICTURE.game }
+              : { line: 'Drop the song.\nI draw the anime.', detail: 'Original action drawn to your words, cut on the beat. No camera.', picture: ANIME_PICTURE.gloss }
+        }
+      />
       {song && !drawn ? (
         <>
           <Door

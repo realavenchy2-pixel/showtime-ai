@@ -58,7 +58,7 @@ export function Flash({ style, onSide }: FlashProps) {
   );
 }
 
-const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' } as const;
+const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: FIRST_FLASH.keep, display: 'block' } as const;
 
 const styles = StyleSheet.create({
   box: { overflow: 'hidden', backgroundColor: color.flat },

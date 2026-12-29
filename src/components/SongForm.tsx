@@ -14,6 +14,8 @@ import { pickSong } from '@/media/pick';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space } from '@/theme/tokens';
 
+import { AskForSong, type SongAsk } from './AskForSong';
+import { Button } from './Button';
 import { Chips } from './Chips';
 import { Press } from './Press';
 import { SectionTitle } from './Screen';
@@ -36,10 +38,12 @@ interface Props {
   /** The lengths it can be, when there's a choice. */
   lengths?: readonly number[];
   onSeconds?: (seconds: number) => void;
+  /** Until there's a song, the page is this: the director asking for it, and the one button. */
+  ask?: SongAsk;
 }
 
 /** Stage 1: the track. Where it gets posted is picked at export. The video is laid out in scenes by time, not by verse and hook. */
-export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds }: Props) {
+export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds, ask }: Props) {
   const [busy, setBusy] = useState(false);
   /** The song the artist just picked here: it plays as soon as it's loaded. */
   const [fresh, setFresh] = useState<string | undefined>();
@@ -49,7 +53,6 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
   const order = useApp((st) => st.order);
   const recent = recentSongs(order.map((id) => projects[id]).filter(Boolean).map((pr) => pr.song));
   const imported = song?.source === 'import' ? song : undefined;
-
 
   const upload = async () => {
     if (busy) return;
@@ -89,6 +92,52 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
     onChange({ ...value, song: withScenes({ ...next, sections: [] }, undefined), from: undefined });
   };
 
+  const earlier = recent.length ? (
+    <>
+      <T v="micro" c="ash" style={styles.or}>
+        Recent songs
+      </T>
+      {recent.map((r) => {
+        const selected = song?.source === 'import' && song.audioId === r.audioId;
+        return (
+          <Press
+            key={r.audioId ?? r.id}
+            onPress={() => void again(r)}
+            disabled={busy}
+            scaleTo={0.99}
+            style={[styles.option, selected && styles.selected]}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={`${r.title}, ${formatTime(r.durationSec)}`}>
+            <Music size={20} color={selected ? color.chalk : color.smoke} />
+            <View style={styles.flex}>
+              <T v="callout" numberOfLines={1}>
+                {r.title}
+              </T>
+              <T v="caption" c="smoke">{`${formatTime(r.durationSec)} long`}</T>
+            </View>
+            {selected ? <Check size={20} color={color.chalk} /> : null}
+          </Press>
+        );
+      })}
+    </>
+  ) : null;
+
+  if (ask && !song) {
+    return (
+      <View style={styles.wrap}>
+        <AskForSong {...ask} short={recent.length > 0} />
+        <View style={styles.block}>
+          <Button label={busy ? 'Listening to your track' : 'Upload a song'} icon={Upload} busy={busy} onPress={upload} />
+          <T v="caption" c="smoke" style={styles.kinds}>
+            Your master: MP3, WAV or M4A
+          </T>
+        </View>
+        {recent.length ? <View style={styles.block}>{earlier}</View> : null}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.wrap}>
       <View style={styles.block}>
@@ -106,36 +155,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
           {imported && !busy ? <Check size={20} color={color.chalk} /> : null}
         </Press>
 
-        {recent.length ? (
-          <>
-            <T v="micro" c="ash" style={styles.or}>
-              Recent songs
-            </T>
-            {recent.map((r) => {
-              const selected = song?.source === 'import' && song.audioId === r.audioId;
-              return (
-                <Press
-                  key={r.audioId ?? r.id}
-                  onPress={() => void again(r)}
-                  disabled={busy}
-                  scaleTo={0.99}
-                  style={[styles.option, selected && styles.selected]}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`${r.title}, ${formatTime(r.durationSec)}`}>
-                  <Music size={20} color={selected ? color.chalk : color.smoke} />
-                  <View style={styles.flex}>
-                    <T v="callout" numberOfLines={1}>
-                      {r.title}
-                    </T>
-                    <T v="caption" c="smoke">{`${formatTime(r.durationSec)} long`}</T>
-                  </View>
-                  {selected ? <Check size={20} color={color.chalk} /> : null}
-                </Press>
-              );
-            })}
-          </>
-        ) : null}
+        {earlier}
       </View>
 
       {song ? (
@@ -144,7 +164,6 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
           {lengths && onSeconds ? <Chips label="How long" value={seconds} onChange={onSeconds} options={lengths.map((n) => ({ value: n, label: `${n} seconds` }))} /> : null}
         </View>
       ) : null}
-
     </View>
   );
 }
@@ -265,6 +284,9 @@ const styles = StyleSheet.create({
   },
   block: {
     gap: space.s,
+  },
+  kinds: {
+    textAlign: 'center',
   },
   flex: {
     flex: 1,

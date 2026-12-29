@@ -34,6 +34,9 @@ const SIDE: Record<FlashSide | 'both', string> = { raw: 'Straight from the phone
  * into a video, and the director in the corner the way they'd be on a call. One thing to do: Shoot my hook. The
  * call needs an account, so signed out it's a quiet link and not a wall.
  *
+ * On a phone the video is the whole screen and says it by itself, so nothing's written over their face: which side
+ * is up, the button, and that the first one's free. On a wide screen the words have their own half.
+ *
  * `arriving`: the lineup's on its way. Everything's already where it's going to be, so nothing moves under a thumb.
  */
 export function FrontDoor({ director, arriving }: { director?: CastMember; arriving?: boolean }) {
@@ -101,29 +104,37 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
       ) : (
         <>
           <Flash style={StyleSheet.absoluteFill} onSide={setSide} />
-          <LinearGradient colors={['rgba(0,0,0,0.66)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.9)', 'rgba(0,0,0,0.98)']} locations={[0, 0.16, 0.4, 0.7, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+          {/* The same shade is on the picture that's up while the app loads (scripts/postbuild-web.mjs). */}
+          <LinearGradient colors={['rgba(0,0,0,0.66)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)', 'rgba(0,0,0,0.98)']} locations={[0, 0.16, 0.5, 0.84, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
         </>
       )}
       <View style={[styles.top, { paddingTop: insets.top + space.m }]} pointerEvents="box-none">
-        <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Showtime AI" />
+        <View accessibilityRole={wide ? undefined : 'header'}>
+          <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel={wide ? 'Showtime AI' : 'Showtime AI: a director in your phone'} />
+        </View>
         {wide ? null : corner}
       </View>
       <View style={[wide ? styles.words : styles.bottom, wide ? null : { paddingBottom: insets.bottom + space.m }]}>
-        {wide ? null : tag}
-        <T v="display" style={styles.center} accessibilityRole="header">
-          {'A director\nin your phone.'}
-        </T>
-        <T v="body" c="smoke" style={styles.center}>
-          {name ? `Do one take right where you are. ${name}, your AI director, calls it and cuts it on the beat.` : 'Do one take right where you are. It comes back cut on the beat, graded, with your words on it.'}
-        </T>
+        {wide ? (
+          <>
+            <T v="display" style={styles.center} accessibilityRole="header">
+              {'A director\nin your phone.'}
+            </T>
+            <T v="body" c="smoke" style={styles.center}>
+              {name ? `Do one take right where you are. ${name}, your AI director, calls it and cuts it on the beat.` : 'Do one take right where you are. It comes back cut on the beat, graded, with your words on it.'}
+            </T>
+          </>
+        ) : (
+          tag
+        )}
         {stuck ? (
           <InsideApp app={stuck} />
         ) : (
           <>
             <Button label="Shoot my hook" onPress={start} />
             {can && !signIn ? <Button label={`Talk to ${name}, your director`} variant="secondary" icon={Video} onPress={call} /> : null}
-            <T v="caption" c="ash" style={styles.center}>
-              Bring your song. Your first video is free.
+            <T v="callout" style={styles.center}>
+              Your first video is free.
             </T>
           </>
         )}

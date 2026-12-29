@@ -20,6 +20,7 @@ import { callOpener } from '@/engine/director';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
+import { hasSaved } from '@/engine/versions';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
 import { firstName } from '@/lib/names';
@@ -43,7 +44,9 @@ export default function VideosScreen() {
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const freeVideo = useFreeVideo();
-  const anime = useAnimeOn();
+  // The two that take no camera come after their first video. Until then there's one thing here: shoot the hook.
+  // They're always under More ways on New video.
+  const doors = useAnimeOn() && (owner || !freeVideo || hasSaved(all));
   useRing(ring);
   // First open: show it working before anything else. Someone who came in another way and already has a
   // video lands on it instead.
@@ -98,7 +101,7 @@ export default function VideosScreen() {
               </T>
             )}
             <Button label="New video" icon={Plus} variant={last || (director && can) ? 'secondary' : 'primary'} onPress={() => router.push('/new')} />
-            {anime ? (
+            {doors ? (
               <View style={styles.doors}>
                 <T v="heading">No camera? Bring a song</T>
                 <SnippetDoors onPick={(make) => router.push(`/new?make=${make}`)} />

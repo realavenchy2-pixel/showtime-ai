@@ -56,8 +56,8 @@ const head = `
       #boot .logo { width: min(64vw, 280px); height: auto; animation: boot 1.1s ease-in-out infinite alternate; }
       #boot .door { display: none; }
       @media (max-width: 899px), (orientation: portrait) {
-        [data-door] #boot .door { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 40%, rgba(0,0,0,0.9) 70%, rgba(0,0,0,0.98)); }
+        [data-door] #boot .door { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 10% 20%; }
+        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 50%, rgba(0,0,0,0.88) 84%, rgba(0,0,0,0.98)); }
         [data-door] #boot .logo { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + 12px); left: 20px; width: 120px; animation: none; }
       }
       @keyframes boot { from { opacity: 0.55; } to { opacity: 1; } }
