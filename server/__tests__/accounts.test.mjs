@@ -776,6 +776,30 @@ describe('the words of a hook, before signing in', () => {
     expect(await budget('guests:%')).toEqual([13 * 0.005]);
   });
 
+  it('comes from another company when the first is busy, for the same go and the same money', async () => {
+    const asked = [];
+    const to = createApp({ ...ENV, GEMINI_API_KEY: 'gk', FAL_KEY: 'fk' }, {
+      sql: db,
+      fetch: async (url, init) => {
+        const u = String(url);
+        if (u.includes('generativelanguage')) return asked.push('first') && Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
+        if (u.startsWith('https://fal.run/')) return asked.push('other') && Response.json({ words: [{ text: 'Came', start: 0.4, end: 0.6, type: 'word' }, { text: 'up', start: 0.6, end: 0.9, type: 'word' }] });
+        return mail.fn(url, init);
+      },
+    });
+    const res = await send(to, wav(16));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ lines: [{ start: 0.4, end: 0.6, text: 'Came up' }] });
+    expect(asked).toEqual(['first', 'other']);
+    expect(await budget('guest:%')).toEqual([1]);
+    expect(await budget('guests:%')).toEqual([0.005]);
+    // Asked again after it didn't come out, the other one goes first.
+    asked.length = 0;
+    const again = await to(new Request('https://www.showtimeai.app/api/v1/song/words?again=1', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-real-ip': '9.9.9.9' }, body: wav(16) }));
+    expect(again.status).toBe(200);
+    expect(asked).toEqual(['other']);
+  });
+
   it('everybody who is not signed in shares one ceiling, inside the day of the studio', async () => {
     const to = studio({ SPEND_GUEST_DAY_USD: '0.01' });
     expect((await send(to, wav(16), { from: 'a' })).status).toBe(200);
@@ -803,8 +827,8 @@ describe('the words of a hook, before signing in', () => {
     expect(await budget('guest%')).toEqual([]);
     const down = studio({}, () => Response.json({ error: { message: 'Gemini is down' } }, { status: 503 }));
     const res = await send(down, wav(16));
-    expect(res.status).toBe(503);
-    expect((await res.json()).error.message).not.toMatch(/gemini/i);
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toEqual({ code: 'NOT_HEARD', message: "The words didn't come through. Try again in a minute." });
     expect(await budget('guest%')).toEqual([0, 0]);
     expect((await send(createApp(ENV, { sql: db, fetch: mail.fn }), wav(16))).status).toBe(501);
   });

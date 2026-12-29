@@ -39,11 +39,13 @@ export function hearPart(projectId: string): void {
   if (!p?.hook || !song || song.source !== 'import' || p.partRead === 'reading' || preview || !to) return;
   const over = videoRange(p);
   if (knownOver(song, over)) return;
+  // It didn't come out last time: somebody else listens first.
+  const again = p.partRead === 'failed';
   apply(projectId, startPartRead);
   void (async () => {
     const wav = await cutPart(song, over.start, over.end);
     if (!wav) throw new Error("The song isn't on this device.");
-    const { lines } = await hearWords(to, wav);
+    const { lines } = await hearWords(to, wav, again);
     const at = (t: number) => Math.round((over.start + t) * 100) / 100;
     if (useApp.getState().projects[projectId]?.song?.audioId !== song.audioId) return;
     apply(projectId, (x) => setPartWords(x, over, lines.map((l) => ({ text: l.text, start: at(l.start), ...(l.end ? { end: at(l.end) } : {}) }))));

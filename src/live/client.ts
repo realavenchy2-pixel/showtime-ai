@@ -575,8 +575,8 @@ export interface LiveSongRead {
  * The words of one part of a song, listened to up close: a few seconds for fifteen of them. `wav` is that part, and
  * the times that come back count from where it starts. It's the one thing the studio does before somebody signs in.
  */
-export function hearWords(cfg: ServerConfig, wav: Blob): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
-  return call(cfg, 'POST', '/v1/song/words', wav, 40000);
+export function hearWords(cfg: ServerConfig, wav: Blob, again?: boolean): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
+  return call(cfg, 'POST', `/v1/song/words${again ? '?again=1' : ''}`, wav, 40000);
 }
 
 /**
