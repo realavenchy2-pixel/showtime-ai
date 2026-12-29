@@ -205,7 +205,7 @@ describe('the director on a call', () => {
     const asked = { project: { title: 'Windy City' }, text: 'can we make it like a video game' };
     const told = await heard(asked);
     // Where it is, that it can't be made from the call, and that it's never a game that exists.
-    for (const bit of [/on a mission from their lyrics/, /on the home screen/, /never say you did/, /in a world of their own/]) expect(told).toMatch(bit);
+    for (const bit of [/on a mission from their lyrics/, /on New video, once the song's in, [^.]+ under .{0,2}More ways/, /never say you did/, /in a world of their own/]) expect(told).toMatch(bit);
     expect(await heard({ text: asked.text })).toMatch(/on a mission from their lyrics/);
     expect(await heard(asked, false)).not.toMatch(/video game \(/);
     expect(await heard({ ...asked, project: { title: 'Windy City', onSet: { scene: 1 } } })).not.toMatch(/video game \(/);
