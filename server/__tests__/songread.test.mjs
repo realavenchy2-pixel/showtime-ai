@@ -212,13 +212,13 @@ describe('the other pair of ears, when the first is busy', () => {
   const lines = (...text) => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: text.map((t, i) => ({ start: i + 1, text: t })) }) }] } }] });
   const busy = () => Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
   /** Who was asked, in order, and what each of them does. */
-  function studio({ gemini, scribe, patienceMs = 5000, ...cfg }) {
+  function studio({ gemini, scribe, whisper, patienceMs = 5000, ...cfg }) {
     const asked = [];
     const fetch = async (url, init) => {
       const u = String(url);
-      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : 'other';
-      asked.push({ who, url: u, body: JSON.parse(init.body), auth: init.headers.authorization, signal: init.signal });
-      return who === 'other' ? scribe() : gemini(who, init);
+      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : u.includes('openai') ? 'third' : 'other';
+      asked.push({ who, url: u, body: who === 'third' ? init.body : JSON.parse(init.body), auth: init.headers.authorization, signal: init.signal });
+      return who === 'other' ? scribe() : who === 'third' ? whisper() : gemini(who, init);
     };
     return { asked, read: createSongRead({ geminiKey: 'g', falKey: 'f', patienceMs, ...cfg, fetch }) };
   }
@@ -270,6 +270,23 @@ describe('the other pair of ears, when the first is busy', () => {
     expect(who(s)).toEqual(['first', 'other', 'backup']);
     const none = studio({ gemini: busy, scribe: down });
     await expect(none.read.part(wav(16), 16)).rejects.toMatchObject({ status: 502, code: 'NOT_HEARD', message: expect.not.stringMatching(/model|balance|demand/i) });
+  });
+
+  it('has a third to ask when the second is out of money, until the day it goes', async () => {
+    const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
+    const whisper = () => Response.json({ text: 'Came up', words: [{ word: 'Came', start: 0.4, end: 0.6 }, { word: 'up', start: 0.6, end: 0.9 }, { word: 'again', start: 1.6, end: 1.9 }] });
+    const s = studio({ gemini: busy, scribe: down, whisper, openaiKey: 'o' });
+    expect((await s.read.part(wav(16), 16)).lines).toEqual([{ start: 0.4, end: 0.6, text: 'Came up' }, { start: 1.6, text: 'again' }]);
+    expect(who(s)).toEqual(['first', 'other', 'third']);
+    const { url, auth, body } = s.asked[2];
+    expect([url, auth]).toEqual(['https://api.openai.com/v1/audio/transcriptions', 'Bearer o']);
+    expect([body.get('model'), body.get('response_format'), body.getAll('timestamp_granularities[]')]).toEqual(['whisper-1', 'verbose_json', ['word']]);
+    expect(body.get('file').size).toBe(wav(16).length);
+    vi.setSystemTime(new Date('2027-02-27T12:00:00Z'));
+    const after = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: down, whisper, openaiKey: 'o' });
+    expect((await after.read.part(wav(16), 16)).lines).toHaveLength(1);
+    expect(who(after)).toEqual(['first', 'other', 'backup']);
+    vi.useRealTimers();
   });
 
   it("takes it that nobody's singing only when nobody hears anything", async () => {
