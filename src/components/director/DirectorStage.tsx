@@ -1,4 +1,4 @@
-import { usePathname } from 'expo-router';
+import { router, usePathname } from 'expo-router';
 import { useEffect } from 'react';
 
 import { stayAwake } from '@/lib/awake';
@@ -27,6 +27,13 @@ export function DirectorStage() {
   // On the line, the phone stays awake: nobody's touching the screen while they talk.
   const onLine = status === 'connecting' || status === 'live';
   useEffect(() => (onLine ? stayAwake('call') : undefined), [onLine]);
+  // No camera, right before a hook: the recorder is where that gets sorted out.
+  const noCamera = useCall((s) => s.noCamera);
+  useEffect(() => {
+    if (!noCamera) return;
+    useCall.setState({ noCamera: undefined });
+    router.push(`/project/${noCamera}/record?scene=0`);
+  }, [noCamera]);
   if (status === 'off' || status === 'paused') return null;
   if (status === 'ringing') return <Ringing />;
   if (status === 'ended') return <CallWrap />;

@@ -34,10 +34,10 @@ export function hasSaved(projects: Project[]): boolean {
   return projects.some((p) => !p.isSample && !!p.versions?.length);
 }
 
-/** The words on it, boiled down to a few letters. */
+/** What's written on it, boiled down to a few letters: the words, and on a hook the title that signs it off. */
 function wordsMark(p: Project): string {
   let mark = 0;
-  for (const ch of videoLines(p).map((l) => l.text).join('\n')) mark = (mark * 31 + ch.charCodeAt(0)) | 0;
+  for (const ch of [p.hook ? p.title : '', ...videoLines(p).map((l) => l.text)].join('\n')) mark = (mark * 31 + ch.charCodeAt(0)) | 0;
   return (mark >>> 0).toString(36);
 }
 

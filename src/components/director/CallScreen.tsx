@@ -7,17 +7,22 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
 import { ArrowUp, ChevronDown, Keyboard, Mic, MicOff, Minimize2, PhoneOff, Scissors, SwitchCamera, Video, VideoOff, Volume2, X, type LucideIcon } from '@/components/icons';
 import { Press } from '@/components/Press';
+import { RecordButton } from '@/components/record/RecordButton';
 import { SaveBanner } from '@/components/SaveBanner';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { videoRange } from '@/engine/actions';
 import { formatTime, nextActions, type NextAction } from '@/engine/director';
 import { onSet } from '@/engine/onSet';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
+import { hasSaved } from '@/engine/versions';
+import { whyFor } from '@/lib/allowCamera';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
 import { paywallPath } from '@/lib/paying';
+import { rollTake } from '@/lib/runSet';
 import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setCamera, setMuted, setShowing, setTyping, setView, startCall, stillTyping, typeInstead, useCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
@@ -70,6 +75,9 @@ export function CallScreen() {
   const name = s.name ?? member?.name ?? 'Your director';
   const left = useTimeLeft(live ? s.until : undefined);
   const [picking, setPicking] = useState(false);
+  // Before a hook there's one thing to do: they say their line, and the red button's right there.
+  const hook = !!project?.hook && s.status !== 'error' && onSet(project)?.step === 'roll' ? project : undefined;
+  const firstEver = useApp((a) => !hasSaved(Object.values(a.projects)));
 
   const heightOf = (part: 'bottom' | 'side', e: LayoutChangeEvent) => {
     const { height } = e.nativeEvent.layout;
@@ -94,11 +102,11 @@ export function CallScreen() {
 
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
         <View style={styles.who}>
-          <Press onPress={() => setPicking(true)} hitSlop={8} accessibilityLabel={`${name}. Pick a different director`} style={styles.nameRow}>
+          <Press onPress={() => setPicking(true)} disabled={!!hook && firstEver} hitSlop={8} accessibilityLabel={hook && firstEver ? name : `${name}. Pick a different director`} style={styles.nameRow}>
             <T v="label" numberOfLines={1}>
               {name}
             </T>
-            <ChevronDown size={16} color={color.smoke} />
+            {hook && firstEver ? null : <ChevronDown size={16} color={color.smoke} />}
           </Press>
           {/* Always on: nobody should wonder if this is a person. */}
           <View style={styles.tag}>
@@ -108,9 +116,23 @@ export function CallScreen() {
             <T v="caption" c="smoke" style={styles.tabular}>{`${formatTime(left)} left`}</T>
           ) : null}
         </View>
-        <Press onPress={() => (s.status === 'error' ? dismissCall() : setView('mini'))} hitSlop={10} style={styles.round} accessibilityLabel={s.status === 'error' ? 'Close' : 'Keep talking while you work'}>
-          {s.status === 'error' ? <X size={20} color={color.chalk} /> : <Minimize2 size={18} color={color.chalk} />}
-        </Press>
+        {hook ? (
+          <Press
+            onPress={() => {
+              // Not on the line, the camera's still there: it's the same button on it.
+              dismissCall();
+              router.push(`/project/${hook.id}/record?scene=0`);
+            }}
+            hitSlop={10}
+            style={styles.round}
+            accessibilityLabel={`Hang up and shoot without ${firstName(name)}`}>
+            <PhoneOff size={18} color={color.chalk} />
+          </Press>
+        ) : (
+          <Press onPress={() => (s.status === 'error' ? dismissCall() : setView('mini'))} hitSlop={10} style={styles.round} accessibilityLabel={s.status === 'error' ? 'Close' : 'Keep talking while you work'}>
+            {s.status === 'error' ? <X size={20} color={color.chalk} /> : <Minimize2 size={18} color={color.chalk} />}
+          </Press>
+        )}
       </View>
 
       {live && !together && (side || !setup.open) ? (
@@ -139,7 +161,7 @@ export function CallScreen() {
         </View>
       ) : null}
 
-      {side && project && (live || back) && !s.filming ? (
+      {side && project && !hook && (live || back) && !s.filming ? (
         <View pointerEvents="box-none" style={[styles.side, { bottom: insets.bottom + space.l }]} onLayout={(e) => heightOf('side', e)}>
           <CallWork project={project} setup={setup} />
         </View>
@@ -148,6 +170,8 @@ export function CallScreen() {
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} pointerEvents="box-none" style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]} onLayout={(e) => heightOf('bottom', e)}>
         {s.status === 'error' ? (
           <CallError name={name} />
+        ) : hook ? (
+          <HookCall project={hook} name={name} />
         ) : (
           <>
             <SaveBanner inset />
@@ -202,6 +226,58 @@ export function CallScreen() {
       <DirectorPicker visible={picking} onClose={() => setPicking(false)} projectId={s.projectId} />
       {s.projectId ? <ShowVideo visible={s.showing && live} onClose={() => setShowing(false)} projectId={s.projectId} onCall /> : null}
     </View>
+  );
+}
+
+/**
+ * Before a hook: what they're saying, and the red button. It's there from the first second, so nobody waits for a
+ * call to connect to shoot, and pressing it is the whole answer. The mic's own button is there for whoever wants
+ * it off.
+ */
+function HookCall({ project, name }: { project: Project; name: string }) {
+  const s = useCall();
+  const live = s.status === 'live';
+  const who = firstName(name);
+  const { start, end } = videoRange(project);
+  // Said once and then quiet: while they get set, the line stays up to look back at.
+  const line = s.caption?.text ?? (live ? (s.thinking ? ' ' : `${formatTime(start)} to ${formatTime(end)}. Hit it when you're set.`) : '');
+  return (
+    <>
+      <View style={styles.said} accessibilityLiveRegion="polite">
+        {live ? (
+          <T v="heading" c={s.caption?.from === 'user' ? 'smoke' : 'chalk'} style={styles.center}>
+            {line}
+          </T>
+        ) : s.asking ? (
+          <T v="title" style={styles.center}>
+            {whyFor(who)}
+          </T>
+        ) : (
+          <>
+            <View style={styles.gettingRow}>
+              <ActivityIndicator color={color.chalk} />
+              <T v="heading">{`Getting ${who} on`}</T>
+            </View>
+            <T v="caption" c="smoke" style={styles.center}>
+              {CALL_NOTE}
+            </T>
+          </>
+        )}
+      </View>
+      {live && s.tapForSound ? <Button label="Tap for sound" icon={Volume2} variant="secondary" onPress={hearThem} /> : null}
+      {live && s.muted && !s.noMic ? <HoldToTalk /> : null}
+      <View style={styles.roll}>
+        <View style={styles.rollSide}>
+          {live && !s.noMic ? (
+            <Press onPress={() => setMuted(!s.muted)} hitSlop={8} style={[styles.round, styles.mute, s.muted && styles.controlOff]} accessibilityLabel={s.muted ? 'Unmute' : 'Mute'}>
+              {s.muted ? <MicOff size={18} color={color.stage} /> : <Mic size={18} color={color.chalk} />}
+            </Press>
+          ) : null}
+        </View>
+        <RecordButton state={s.asking ? 'off' : 'ready'} size={112} label="Start recording" onPress={s.asking ? undefined : () => rollTake(project.id)} />
+        <View style={styles.rollSide} />
+      </View>
+    </>
   );
 }
 
@@ -329,6 +405,11 @@ const styles = StyleSheet.create({
   // Over whatever the camera's pointed at, which can be a bright screen.
   over: { alignItems: 'center', gap: space.xs, padding: space.m, borderRadius: radius.m, backgroundColor: color.scrim },
   center: { textAlign: 'center' },
+  said: { minHeight: 64, justifyContent: 'flex-end', alignItems: 'center', gap: space.s },
+  gettingRow: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  roll: { flexDirection: 'row', alignItems: 'center' },
+  rollSide: { flex: 1, alignItems: 'center' },
+  mute: { width: 48, height: 48, borderRadius: 24 },
   controls: { flexDirection: 'row', justifyContent: 'space-evenly' },
   control: { alignItems: 'center', gap: 6, minWidth: 60 },
   controlDim: { opacity: 0.4 },

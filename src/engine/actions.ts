@@ -1493,9 +1493,9 @@ export function exportNotSettled(p: Project): Project {
 
 /**
  * Stops the running job without results, with a line from the director about what went wrong. `stopped`:
- * the artist called it off, so nothing went wrong.
+ * the artist called it off, so nothing went wrong. `quiet`: it's about to start over, so there's nothing to say.
  */
-export function failJob(p: Project, why: string, opts: { stopped?: boolean } = {}): Project {
+export function failJob(p: Project, why: string, opts: { stopped?: boolean; quiet?: boolean } = {}): Project {
   if (!p.job) return p;
   // A provider's own error can name it; the artist only hears what happened.
   const reason = plainWords(why);
@@ -1504,7 +1504,7 @@ export function failJob(p: Project, why: string, opts: { stopped?: boolean } = {
   if (stage === 'switch') next = { ...next, shots: next.shots.map((s) => (s.status === 'queued' || s.status === 'rendering' ? { ...s, status: 'failed' as const, error: reason } : s)) };
   // The money goes back to the artist, so the video isn't paid for either.
   if (stage === 'export') next = { ...next, paid: next.exportState.paidBefore, exportState: { ...next.exportState, charged: 0, paidBefore: undefined } };
-  return post(next, 'director', `That didn't go through: ${reason}`, { stage });
+  return opts.quiet ? next : post(next, 'director', `That didn't go through: ${reason}`, { stage });
 }
 
 function advanceSwitch(p: Project, job: Job, dtMs: number): Project {

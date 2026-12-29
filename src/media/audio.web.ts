@@ -1,3 +1,4 @@
+import { titleFromFile } from '@/engine/edits';
 import type { Song } from '@/engine/types';
 
 import { analyzeTrack, envelopes, mixToMono, peaks, type Analysis } from './analyze';
@@ -42,11 +43,6 @@ export async function decodeMono(data: ArrayBuffer): Promise<{ mono: Float32Arra
   const channels: Float32Array[] = [];
   for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
   return { mono: mixToMono(channels), sampleRate: buffer.sampleRate };
-}
-
-function titleFromFile(name: string): string {
-  const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return base || 'Untitled';
 }
 
 /** What the recorder reads from a song: its hits over time, and the waveform close up. */

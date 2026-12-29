@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createProject } from '../actions';
-import { fixHookWords, setUpHook } from '../hook';
+import { fixHook, setUpHook } from '../hook';
 import { setLiveSongRead } from '../production';
 import { songFromImport, withScenes } from '../samples';
 import { linesFromHeard } from '../songread';
@@ -109,10 +109,10 @@ describe('the words on a hook', () => {
 
   it('get fixed before the video is made, and nothing changes while it is being made', () => {
     const p = setPartWords(hook(), hook().range!, heard);
-    const fixed = fixHookWords(p, ['came up from mudd', 'now they know my name', 'run it up']);
+    const fixed = fixHook(p, { lines: ['came up from mudd', 'now they know my name', 'run it up'] });
     expect(videoLines(fixed)[0].text).toBe('came up from mudd');
     const busy: Project = { ...p, job: { id: 'j', stage: 'export', label: '', progress: 0.3, elapsedMs: 0, durationMs: 1 } };
-    expect(fixHookWords(busy, ['x', 'y', 'z'])).toBe(busy);
-    expect(fixHookWords(p, videoLines(p).map((l) => l.text))).toBe(p);
+    expect(fixHook(busy, { lines: ['x', 'y', 'z'] })).toBe(busy);
+    expect(fixHook(p, { lines: videoLines(p).map((l) => l.text) })).toBe(p);
   });
 });

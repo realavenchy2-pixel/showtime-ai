@@ -12,6 +12,8 @@ import { useApp } from '@/engine/store';
 import { markBoardSeen } from '@/engine/storyboard';
 import type { Project } from '@/engine/types';
 
+import { setUpHook } from '@/engine/hook';
+
 import * as callModule from '../call.web';
 import type { LiveTurnInput } from '../client';
 import { onSetCall, type SetCall } from '../setCalls';
@@ -108,7 +110,7 @@ vi.mock('@/media/takeAudio.web', () => ({ readyTakePlayer: () => {} }));
 vi.mock('@/media/frames', () => ({ frameOf: () => `frame-${++files}` }));
 vi.mock('../showing', () => ({ showDirector: async (id: string, what: unknown) => (rig.shown.push([id, what]), true) }));
 
-const { endCall, holdToTalk, onErrand, pauseCall, resumeCall, setMuted, setShowing, setTogether, setTyping, setView, startCall, startFilming, stopFilming, say, stillTyping, useCall } = callModule;
+const { endCall, holdToTalk, letCallGo, onErrand, pauseCall, resumeCall, setMuted, setShowing, setTogether, setTyping, setView, startCall, startFilming, stopFilming, say, stillTyping, useCall } = callModule;
 
 const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, onended: null, stop: vi.fn() });
 let blocked = false;
@@ -185,7 +187,8 @@ beforeEach(() => {
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => allow() } });
+  // Allowed on an earlier visit, so nothing's asked. What's said before it is asked has its own test (lib/allowCamera).
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => allow() }, permissions: { query: async () => ({ state: 'granted' }) } });
   vi.stubGlobal('window', { innerHeight: 800, innerWidth: 400, addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal('document', { visibilityState: 'visible', createElement: () => new El(), body: { appendChild() {} }, addEventListener: (e: string, fn: () => void) => e === 'pointerup' && taps.push(fn), removeEventListener() {} });
   rig.turns = [];
@@ -812,5 +815,48 @@ describe('what the browser holds back', () => {
     await wait(50);
     expect(late.audio.stop).toHaveBeenCalled();
     expect(late.video.stop).toHaveBeenCalled();
+  });
+});
+
+describe('before a hook', () => {
+  const hook = () => {
+    const p = setUpHook(settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai', approveEachStep: false })), { from: 20 });
+    useApp.setState({ projects: { [p.id]: p }, order: [p.id] });
+    return p;
+  };
+
+  it('says one line and leaves it there, longer than anywhere else', async () => {
+    const p = hook();
+    await wait(20);
+    await startCallNow({ projectId: p.id });
+    await voice(300);
+    await wait(1500);
+    expect(rig.turns.map((t) => t.kind)).toEqual(['open']);
+    await wait(40_000);
+    expect(rig.turns.map((t) => t.kind)).toEqual(['open']);
+    await wait(12_000);
+    expect(rig.turns.map((t) => t.kind)).toEqual(['open', 'nudge']);
+  });
+
+  it('with no camera there is nobody on the line and nothing to look at: the recorder takes it from there', async () => {
+    const p = hook();
+    allow = async () => {
+      throw Object.assign(new Error('no'), { name: 'NotAllowedError' });
+    };
+    void startCall({ projectId: p.id });
+    await wait(50);
+    expect(useCall.getState()).toMatchObject({ status: 'off', noCamera: p.id });
+    expect(rig.turns).toEqual([]);
+  });
+
+  it('once they keep it, nobody comes back on over their video', async () => {
+    const p = hook();
+    await startCallNow({ projectId: p.id });
+    pauseCall();
+    expect(useCall.getState().status).toBe('paused');
+    letCallGo();
+    resumeCall();
+    await wait(200);
+    expect(useCall.getState().status).toBe('off');
   });
 });

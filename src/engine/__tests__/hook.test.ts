@@ -5,7 +5,7 @@ import { runAgent, settleAuto } from '../agent';
 import { anglesOver, cutsAngles, setAngles } from '../angles';
 import { nextActions } from '../director';
 import { buildComposition } from '../../media/composition';
-import { fixHookWords, HOOK_SECONDS, hookCall, nextUp, openingFlash, setUpHook, setUpNext, wrapHook } from '../hook';
+import { behindOnWords, fixHook, HOOK_SECONDS, hookCall, nextUp, openingFlash, reopenHook, setUpHook, setUpNext, wrapHook } from '../hook';
 import { nextOnSet, onSet, quietLimits } from '../onSet';
 import { scenesOf } from '../production';
 import { songFromImport, withScenes } from '../samples';
@@ -13,6 +13,7 @@ import { currentStage } from '../stages';
 import { summarize } from '../summary';
 import { makeFullSong, reshootScene, touchUpBroll } from '../touchup';
 import type { LiveCaps, Project } from '../types';
+import { setPartWords } from '../words';
 
 const song = (bpm = 120, durationSec = 170) => {
   const peaks = Array.from({ length: 170 }, (_, i) => (i >= 60 && i < 90 ? 1 : 0.4));
@@ -304,28 +305,45 @@ describe("what's next after a hook is on their phone", () => {
 
 describe('fixing the words on a finished hook', () => {
   const lines = ['came up from nothing', 'now they know my name'];
-  const kept = () => fixHookWords(wrapHook(shoot(hook())), lines);
+  const kept = () => fixHook(wrapHook(shoot(hook())), { lines });
 
   it('replaces the one nobody saved, and makes a new version of one they did', () => {
     const v1 = exported(kept());
     expect(v1.versions).toHaveLength(1);
-    const again = fixHookWords(v1, ['came up from mudd', lines[1]]);
+    const again = fixHook(v1, { lines: ['came up from mudd', lines[1]] });
     expect(again.versions).toHaveLength(0);
     expect(again.exportState.done).toBe(false);
     expect(currentStage(again)?.id).toBe('export');
     expect(exported(again).versions).toHaveLength(1);
-    const after = fixHookWords(markSaved(v1), ['came up from mudd', lines[1]]);
+    const after = fixHook(markSaved(v1), { lines: ['came up from mudd', lines[1]] });
     expect(after.versions).toHaveLength(1);
     expect(after.final.locked).toBe(true);
     const v2 = exported(after);
     expect(v2.versions!.map((v) => v.n)).toEqual([1, 2]);
     expect(v2.versions![1].changes).toEqual(['The words fixed']);
   });
+
+  it('takes a new title too, and the next part of the song goes by it', () => {
+    const p = fixHook(kept(), { title: '  Broke   Lil Thing ' });
+    expect(p.title).toBe('Broke Lil Thing');
+    expect(p.song!.title).toBe('Broke Lil Thing');
+    expect(fixHook(p, { title: 'Broke Lil Thing', lines })).toBe(p);
+    expect(fixHook(p, { title: '   ' })).toBe(p);
+    expect(fixHook(exported(p), { title: 'Broke' }).exportState.done).toBe(false);
+  });
+
+  it('knows when the words came in after it was made', () => {
+    const v1 = exported(wrapHook(shoot(hook())));
+    expect(behindOnWords(v1)).toBe(false);
+    const late = setPartWords(v1, v1.range!, [{ start: v1.range!.start + 1, text: 'came up from nothing' }]);
+    expect(behindOnWords(late)).toBe(true);
+    expect(behindOnWords(exported(reopenHook(late)))).toBe(false);
+  });
 });
 
 describe('the hook as a post', () => {
   const by = { by: 'Nova', where: 'AI director' };
-  const kept = () => fixHookWords(wrapHook(shoot(hook())), ['came up from nothing at all', 'now they know my name']);
+  const kept = () => fixHook(wrapHook(shoot(hook())), { lines: ['came up from nothing at all', 'now they know my name'] });
 
   it('has their face finished and a line to read inside the first second', () => {
     const p = kept();

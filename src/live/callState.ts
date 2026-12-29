@@ -60,6 +60,8 @@ export interface CallState {
   noMic: boolean;
   /** The browser is asking if it can use the camera and mic, and nobody has answered it yet. */
   asking: boolean;
+  /** They said no to the camera right before a hook, which is one take on that camera: the recorder says how to turn it on. The video it was for. */
+  noCamera?: string;
   /** The browser won't play the director's voice until the artist taps something. */
   tapForSound: boolean;
   /** The director's face. Web only. */
@@ -105,6 +107,7 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   typing: false,
   noMic: false,
   asking: false,
+  noCamera: undefined,
   tapForSound: false,
   video: undefined,
   since: undefined,

@@ -65,6 +65,12 @@ export function pauseCall(): void {}
 /** The recorder closed: the call comes back if it was on. */
 export function resumeCall(): void {}
 
+/** What's next isn't a talk: a call on hold doesn't come back. */
+export function letCallGo(): void {}
+
+/** A call will start by itself after this tap. */
+export function readyCall(): void {}
+
 export function startScouting(): void {}
 
 /** Ends the walkaround's listening and hands back what the artist said. */

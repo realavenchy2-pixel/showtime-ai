@@ -1,12 +1,13 @@
 import { addDirectorMessage, buildCut, pickPart, pitchPlan, revisit, setFormat, setLook, setLookPlace, setLookPrompt, videoRange } from './actions';
 import { arrangeBroll } from './broll';
 import { formatTime } from './director';
+import { cleanTitle } from './edits';
 import { LIGHT_MARK, type Light } from './light';
 import { lockScene, makeGuides, scenesOf, setBackgrounds } from './production';
 import { quickPart } from './quickstart';
 import { barSec } from './samples';
 import type { Project, ShotCall, Song } from './types';
-import { latestVersion } from './versions';
+import { latestVersion, recipeOf } from './versions';
 import { rewrite } from './words';
 
 // A hook: the part of the song that hits, one take, right where they are, and it's a finished video. It's
@@ -164,16 +165,29 @@ export function nextUp(projects: Project[]): NextUp | undefined {
 }
 
 /**
- * The words on a hook, fixed by the artist, a line each. One that's finished opens up again. Nobody's put that
- * version on their phone yet, so the one with the right words takes its place: there's only ever one video here
- * until it's saved.
+ * What's written on a hook, fixed by the artist: the words, a line each, and the title that signs it off. One that's
+ * finished opens up again. Nobody's put that version on their phone yet, so the one with the right words takes its
+ * place: there's only ever one video here until it's saved.
  */
-export function fixHookWords(p: Project, typed: string[]): Project {
-  const song = p.hook && p.song && !p.job ? rewrite(p.song, videoRange(p), typed) : undefined;
-  if (!song) return p;
-  const next: Project = { ...p, song, partRead: undefined };
-  if (!p.exportState.done) return next;
+export function fixHook(p: Project, fix: { lines?: string[]; title?: string }): Project {
+  if (!p.hook || !p.song || p.job) return p;
+  const title = cleanTitle(fix.title ?? '') || p.title;
+  const words = fix.lines && rewrite(p.song, videoRange(p), fix.lines);
+  if (!words && title === p.title) return p;
+  // The title is the song's, so the next part of it goes by the same one.
+  return reopenHook({ ...p, title, song: { ...(words ?? p.song), title: title === p.title ? p.song.title : title }, ...(words ? { partRead: undefined } : {}) });
+}
+
+/** What's on the screen isn't what was rendered anymore: it gets rendered again. */
+export function reopenHook(p: Project): Project {
+  if (!p.hook || p.job || !p.exportState.done) return p;
   const last = latestVersion(p);
-  if (last && last.n !== p.exportState.saved) return { ...next, versions: p.versions!.slice(0, -1), exportState: { ...p.exportState, done: false, files: undefined } };
-  return revisit(next, 'export', { quiet: true });
+  if (last && last.n !== p.exportState.saved) return { ...p, versions: p.versions!.slice(0, -1), lastJob: undefined, exportState: { ...p.exportState, done: false, files: undefined } };
+  return { ...revisit(p, 'export', { quiet: true }), lastJob: undefined };
+}
+
+/** Whether the words came in, or were fixed, after the newest version was made. */
+export function behindOnWords(p: Project): boolean {
+  const last = latestVersion(p);
+  return !!p.hook && !!last?.recipe.words && last.recipe.words !== recipeOf(p).words;
 }

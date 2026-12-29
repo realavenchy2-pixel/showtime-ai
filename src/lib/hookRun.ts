@@ -32,11 +32,13 @@ export const newHook = (song: Song, input: { format: Format; from?: number; seco
 export const nextHook = (last: Project, from: number) => open(last.song!, last.formats[0] ?? '9:16', (p) => setUpNext(p, last, from));
 
 /**
- * Gets them in front of the camera. With a director to talk to, that's who's there first: they look, fix one
- * thing and call the roll. Without one it's the camera itself, with the director's words on it.
+ * Gets them in front of the camera. With a director to talk to, that's who's there first: they look, give them
+ * one mark, and the red button's right there. Without one it's the camera itself, with the director's words on it.
+ * `over`: it goes on top of where they are, instead of taking the place of the page they started from.
  */
-export function goShoot(projectId: string, talk?: (projectId: string) => void): void {
-  router.replace(`/project/${projectId}`);
+export function goShoot(projectId: string, talk?: (projectId: string) => void, opts: { over?: boolean } = {}): void {
+  if (opts.over) router.push(`/project/${projectId}`);
+  else router.replace(`/project/${projectId}`);
   if (talk) talk(projectId);
   else router.push(`/project/${projectId}/record?scene=0`);
 }

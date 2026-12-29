@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { addTake, buildEdit, createProject, exportVideo, finishShooting, lockEdit, setAutonomy, settle, videoRange } from '../actions';
 import { settleAuto } from '../agent';
 import { lockPlan } from '../brief';
-import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, renameEdit, renameVersion, revealPlans } from '../edits';
+import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, renameEdit, renameVersion, revealPlans, titleFromFile } from '../edits';
 import { scenesOf } from '../production';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project } from '../types';
@@ -128,5 +128,23 @@ describe('raw to finished', () => {
 
   it('has nothing raw to show for a part no take covers', () => {
     expect(revealPlans({ ...p, takes: [{ ...p.takes[0], mediaId: undefined }] })).toEqual({ one: undefined, each: undefined });
+  });
+});
+
+describe('a title from a file', () => {
+  it('drops which bounce it was, and never the title itself', () => {
+    const titles: [string, string][] = [
+      ['Big_Keefing_V2.mp3', 'Big Keefing'],
+      ['Big Keefing (Final Mix) v3.wav', 'Big Keefing'],
+      ['Broke Lil Thing - mastered.m4a', 'Broke Lil Thing'],
+      ['run it up 140bpm.mp3', 'run it up'],
+      ['Demo.mp3', 'Demo'],
+      ['V2.mp3', 'V2'],
+      ['The Final.mp3', 'The Final'],
+      ['Mask Off (feat. Somebody).mp3', 'Mask Off (feat. Somebody)'],
+      ['1999.mp3', '1999'],
+      ['.mp3', 'Untitled'],
+    ];
+    for (const [file, title] of titles) expect(titleFromFile(file)).toBe(title);
   });
 });
