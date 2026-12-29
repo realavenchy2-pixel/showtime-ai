@@ -27,6 +27,11 @@ const GEMINI_FILES = 'https://generativelanguage.googleapis.com/v1beta';
 const GEMINI_UPLOAD = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
 const FAL = 'https://fal.run/';
 const OPENAI = 'https://api.openai.com/v1/audio/transcriptions';
+/**
+ * Google's small ones, for the words only. When a model's overloaded the others usually aren't: each has room of its
+ * own (both stable, https://ai.google.dev/gemini-api/docs/models on 2026-12-29).
+ */
+const LITE = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 /** The day whisper-1 goes. From then on it isn't asked. */
 const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 /** How long the first one listening to a hook's words has before somebody else is asked too. It's usually back in four seconds. */
@@ -481,13 +486,13 @@ export function createSongRead(cfg) {
         });
         return { lines: cleanPart(raw, seconds) };
       };
-      const [first, backup] = cfg.geminiKey ? models.map(listen) : [];
+      const [first, lite, backup, last] = cfg.geminiKey ? [models[0], LITE[0], models[1], LITE[1]].map(listen) : [];
       const inLines = (ask) => async () => ({ lines: cleanPart({ lines: linesFromWords(await ask()) }, seconds) });
       const others = [
         cfg.falKey && inLines(() => scribe(sound, enough.signal)),
         cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal)),
       ];
-      const ears = (again ? [...others, first, backup] : [first, ...others, backup]).filter(Boolean);
+      const ears = (again ? [...others, lite, first, backup, last] : [first, ...others, lite, backup, last]).filter(Boolean);
       if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
       try {
         return await firstToHear(ears, cfg.patienceMs ?? PATIENCE_MS);
