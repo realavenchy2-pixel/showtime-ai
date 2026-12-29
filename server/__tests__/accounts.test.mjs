@@ -6,6 +6,7 @@ import { createApp } from '../src/app.mjs';
 import { FACES, LINEUP } from '../src/directors.mjs';
 import { PRICES } from '../src/prices.mjs';
 import { formEncode, signStripe, verifyStripeSignature } from '../src/stripe.mjs';
+import { wav } from './wav.mjs';
 
 // Accounts, balances and payments against a real Postgres (in memory) and Stripe's signatures.
 
@@ -619,5 +620,62 @@ describe('the director’s time', () => {
     expect((await last.json()).error.code).toBe('NO_BALANCE');
     // Never the video they already have: that's paid for by itself.
     expect((await call('/v1/videos/charge', { method: 'POST', session: typing, project: 'mine-1', kind: 'hook', body: {} })).status).toBe(200);
+  });
+});
+
+describe('the words of a hook, before signing in', () => {
+  const LINES = { lines: [{ start: 0.4, end: 1.9, text: 'came up from nothing' }] };
+  let heard;
+  const studio = (env = {}, answer = () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(LINES) }] } }] })) =>
+    createApp({ ...ENV, GEMINI_API_KEY: 'gk', ...env }, { sql: db, fetch: async (url, init) => (String(url).includes('generativelanguage') ? ((heard += 1), answer()) : mail.fn(url, init)) });
+  const send = (to, body, { from = '1.2.3.4', session, key } = {}) =>
+    to(new Request('https://www.showtimeai.app/api/v1/song/words', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-real-ip': from, ...(session ? { authorization: `Bearer ${session}` } : {}), ...(key ? { 'x-showtime-key': key } : {}) }, body }));
+  const budget = async (like) => (await db(`SELECT key, usd::float AS usd FROM budgets WHERE key LIKE $1`, [like])).map((r) => r.usd);
+  beforeEach(() => (heard = 0));
+
+  it('anybody can have theirs heard, a dozen times a day from one address', async () => {
+    const to = studio();
+    for (let i = 0; i < 12; i++) expect((await send(to, wav(16))).status).toBe(200);
+    expect(await (await send(to, wav(16), { from: '5.6.7.8' })).json()).toEqual({ lines: [{ start: 0.4, end: 1.9, text: 'came up from nothing' }] });
+    const over = await send(to, wav(16));
+    expect(over.status).toBe(429);
+    expect((await over.json()).error.code).toBe('SPEND_LIMIT');
+    expect(heard).toBe(13);
+    // The address itself is never written down.
+    expect(await db(`SELECT key FROM budgets WHERE key LIKE '%1.2.3.4%'`)).toEqual([]);
+    expect(await budget('guests:%')).toEqual([13 * 0.005]);
+  });
+
+  it('everybody who is not signed in shares one ceiling, inside the day of the studio', async () => {
+    const to = studio({ SPEND_GUEST_DAY_USD: '0.01' });
+    expect((await send(to, wav(16), { from: 'a' })).status).toBe(200);
+    expect((await send(to, wav(16), { from: 'b' })).status).toBe(200);
+    expect((await send(to, wav(16), { from: 'c' })).status).toBe(429);
+    // Turned away, it took nothing: not a go, not a cent.
+    expect(await budget('guest:%')).toEqual(expect.arrayContaining([1, 1, 0]));
+    expect(await budget('studio:%')).toEqual([0.01]);
+  });
+
+  it('signed in it comes out of their own time, and the owner has no limit', async () => {
+    const to = studio();
+    const session = await signIn();
+    expect((await send(to, wav(16), { session })).status).toBe(200);
+    expect(await budget('talk:%')).toEqual([0.005]);
+    for (let i = 0; i < 14; i++) expect((await send(to, wav(16), { key: 'owner-code' })).status).toBe(200);
+    expect(await budget('guest%')).toEqual([]);
+  });
+
+  it('only takes a short piece of sound, and gives it back when nothing was heard', async () => {
+    const to = studio();
+    await accountsFor().migrate();
+    for (const [body, status] of [['just words', 400], [wav(0.2), 400], [wav(50, { rate: 8000 }), 413], [new Uint8Array(3_000_000), 413]]) expect((await send(to, body)).status).toBe(status);
+    expect(heard).toBe(0);
+    expect(await budget('guest%')).toEqual([]);
+    const down = studio({}, () => Response.json({ error: { message: 'Gemini is down' } }, { status: 503 }));
+    const res = await send(down, wav(16));
+    expect(res.status).toBe(503);
+    expect((await res.json()).error.message).not.toMatch(/gemini/i);
+    expect(await budget('guest%')).toEqual([0, 0]);
+    expect((await send(createApp(ENV, { sql: db, fetch: mail.fn }), wav(16))).status).toBe(501);
   });
 });

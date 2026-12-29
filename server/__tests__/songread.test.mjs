@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { cleanRead, createSongRead, looksLikeTheVideo, parseJson, videoSongTitle } from '../src/songread.mjs';
+import { cleanPart, cleanRead, createSongRead, looksLikeTheVideo, MAX_PART, MAX_PART_SEC, parseJson, videoSongTitle, wavSeconds } from '../src/songread.mjs';
+import { wav } from './wav.mjs';
 
 const LISTENED = {
   genres: ['Rap / hip-hop', 'Trap', 'Underground hip hop', 'Extra'],
@@ -129,5 +130,47 @@ describe('the live song read', () => {
     await expect(createSongRead({ fetch: m.fn }).read({ audioUrl: 'https://v3.fal.media/a.mp3' })).rejects.toThrow(/not set up/);
     expect(createSongRead({}).caps()).toBeNull();
     expect(createSongRead({ geminiKey: 'g', youtubeKey: 'y' }).caps()).toEqual({ listen: true, videos: true });
+  });
+});
+
+describe('the words of one part, up close', () => {
+  const heard = { lines: [{ start: 4.02, end: 5.5, text: ' now they know my name, ' }, { start: 0.4, end: 1.9, text: '"came up from nothing"' }, { start: 99, text: 'after it' }, { start: -1, text: 'before it' }, { start: 6, end: 5, text: 'run it up' }, { start: 7, text: '...' }, { start: 'x', text: 'no time' }, null] };
+
+  it('keeps the lines that are in it, in order, with an end only where it makes sense', () => {
+    expect(cleanPart(heard, 16)).toEqual([
+      { start: 0.4, end: 1.9, text: 'came up from nothing' },
+      { start: 4.02, end: 5.5, text: 'now they know my name' },
+      { start: 6, text: 'run it up' },
+    ]);
+    expect(cleanPart(undefined, 16)).toEqual([]);
+    expect(cleanPart({ lines: 'none' }, 16)).toEqual([]);
+  });
+
+  it('knows how long the sound really is, whatever its header says', () => {
+    expect(wavSeconds(wav(16))).toBeCloseTo(16, 2);
+    for (const says of [9999, 0, 4_000_000_000]) expect(wavSeconds(wav(16, { says }))).toBeCloseTo(16, 2);
+    expect(wavSeconds(new Uint8Array([1, 2, 3]))).toBeUndefined();
+    expect(wavSeconds(new TextEncoder().encode('not a sound at all, just some words'))).toBeUndefined();
+    // Half a minute fits, the way the app sends it.
+    expect(wav(MAX_PART_SEC, { rate: 22050 }).length).toBeLessThan(MAX_PART);
+  });
+
+  it('listens quickly, and again the plain way when that is not taken', async () => {
+    const asked = [];
+    const answer = (config) => async (_url, init) => {
+      const sent = JSON.parse(init.body);
+      asked.push(sent);
+      if (config && sent.generationConfig.thinkingConfig) return Response.json({ error: { message: 'no such setting' } }, { status: 400 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(heard) }] } }] });
+    };
+    const out = await createSongRead({ geminiKey: 'g', fetch: answer(false) }).part(wav(16), 16);
+    expect(out.lines.map((l) => l.text)).toEqual(['came up from nothing', 'now they know my name', 'run it up']);
+    expect(asked).toHaveLength(1);
+    expect(asked[0].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
+    expect(asked[0].contents[0].parts[0].inline_data.mime_type).toBe('audio/wav');
+    expect(asked[0].contents[0].parts[1].text).toContain('16 seconds cut out of a song');
+    asked.length = 0;
+    expect((await createSongRead({ geminiKey: 'g', fetch: answer(true) }).part(wav(16), 16)).lines).toHaveLength(3);
+    expect(asked.at(-1).generationConfig.thinkingConfig).toBeUndefined();
   });
 });

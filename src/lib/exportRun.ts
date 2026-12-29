@@ -16,7 +16,7 @@ import { keepAudio } from '@/media/keepAudio';
 import { saveMedia } from '@/media/library';
 
 import { stayAwake } from './awake';
-import { directorCredit } from './credit';
+import { finishing } from './credit';
 
 // Renders the finished video on this device, one format at a time, then for 1440p and 4K has Topaz
 // upscale each one on the studio server. It lives outside any screen, so the render keeps going if
@@ -177,7 +177,7 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     const rendered: { format: Format; blob: Blob; extension: string }[] = [];
     for (let i = 0; i < formats.length; i++) {
       const format = formats[i];
-      const comp = buildComposition(project, { format, effects: true, credit: project.exportState.noCredit ? undefined : directorCredit() });
+      const comp = buildComposition(project, { format, effects: true, ...finishing(project) });
       if (!comp) throw new Error('There is nothing to render yet.');
       const label = formats.length === 1 ? 'Rendering your video. Keep this tab open.' : `Rendering format ${i + 1} of ${formats.length}. Keep this tab open.`;
       const result = await exportComposition(comp, url, {

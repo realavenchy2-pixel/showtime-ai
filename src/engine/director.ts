@@ -1,5 +1,6 @@
 import { buildShots, skippedSeconds } from './broll';
 import { isOneTake } from './formats';
+import { hookCall } from './hook';
 import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
 import { currentStage, stageStatus } from './stages';
@@ -234,7 +235,7 @@ export function callOpener(p: Project, typed = false): string {
       }
       return "Plan's locked. Let's lock the backgrounds and get you on camera.";
     case 'shoot': {
-      if (p.hook) return p.takes.length ? 'We keeping that one, or running it back?' : "Let me look at you. Get your face in the light, then say roll it.";
+      if (p.hook) return p.takes.length ? 'We keeping that one, or running it back?' : hookCall(p);
       if (boardIsNext(p)) return 'Your storyboard is ready. Look it over and tell me when you want to shoot.';
       const next = nextScene(p);
       return next ? `Scene ${next.index + 1} is up. Run it and I'll tell you if we got it.` : "That's every scene. Say the word and I'll cut it.";

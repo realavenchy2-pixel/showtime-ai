@@ -6,7 +6,7 @@ import type { Format, Project, Song } from '@/engine/types';
 import { moveCallTo } from '@/live/call';
 import { goLive } from '@/live/session';
 
-import { hearSong } from './hear';
+import { hearPart, hearSong } from './hear';
 
 // Hooks, from the tap to the camera.
 
@@ -16,7 +16,9 @@ function open(song: Song, format: Format, set: (p: Project) => Project): string 
   apply(id, set);
   if (!useApp.getState().projects[id]?.hook) return undefined;
   goLive(id);
-  // The words go on the screen, so they get heard while the artist shoots.
+  // The words go on the screen, so they get heard while the artist shoots: this part up close, and the whole
+  // song for the director.
+  hearPart(id);
   hearSong(id);
   // They were already talking: the director keeps going, about this one now.
   moveCallTo(id);

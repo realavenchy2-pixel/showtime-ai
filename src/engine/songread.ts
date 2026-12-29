@@ -180,16 +180,26 @@ export function storyIdea(read: SongRead): string | undefined {
   return `${about ? `Your song is about ${lower(about)}. ` : ''}Videos for songs that say the same thing: ${lines.map(lower).join('; ')}. We tell your story, in your places, with your people.`;
 }
 
+/** One line as it was heard, and the second of the song it starts. `end`: when its last word starts, if that was heard too. */
+export interface HeardLine {
+  start: number;
+  end?: number;
+  text: string;
+}
+
 /**
  * The words as heard, made into the song's lyric lines: each word lands evenly across its line, at a
  * rapper's pace at most, in the part of the song where the line starts.
  */
-export function linesFromHeard(song: Song, heard: { start: number; text: string }[]): LyricLine[] {
+export function linesFromHeard(song: Song, heard: HeardLine[]): LyricLine[] {
   const sorted = heard.filter((h) => h.text.trim() && h.start >= 0 && h.start < song.durationSec).sort((a, b) => a.start - b.start);
   return sorted.flatMap((h, i) => {
     const words = h.text.trim().split(/\s+/);
     const next = sorted[i + 1]?.start ?? song.durationSec;
-    const span = Math.min(Math.max(0.2, next - h.start), words.length * 0.45);
+    const room = Math.max(0.2, next - h.start);
+    // To the last word where that was heard: it lands there, and the ones before it are spread up to it.
+    const last = h.end !== undefined && h.end > h.start && words.length > 1 ? Math.min(h.end - h.start, room - 0.05, words.length * 0.9) : 0;
+    const span = last > 0.15 * (words.length - 1) ? (last * words.length) / (words.length - 1) : Math.min(room, words.length * 0.45);
     const section = [...song.sections].reverse().find((s) => s.start <= h.start) ?? song.sections[0];
     if (!section) return [];
     return [{ sectionId: section.id, words: words.map((text, j) => ({ text, t: Math.round((h.start + (span * j) / words.length) * 100) / 100 })) }];

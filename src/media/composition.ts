@@ -6,8 +6,9 @@ import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/
 import { readyFills } from '@/engine/fill';
 import { cameraLook, lookGrade } from '@/engine/cameraLooks';
 import { gameScreen, type GameScreen } from '@/engine/game';
+import { openingFlash } from '@/engine/hook';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
-import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Take, TakeAngle } from '@/engine/types';
+import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Song, Take, TakeAngle } from '@/engine/types';
 
 // Turns a project into what the player draws: which footage is on screen at every moment of the song,
 // what color it wears, and which effects hit when. The same description drives the preview and the export.
@@ -72,6 +73,8 @@ export interface Composition {
   sfx: { at: number; dur: number; mediaId: string }[];
   /** Straight from the camera until here, then a flash and the finished picture. */
   rawUntil?: number;
+  /** The first line is up from here, all of it, before anybody gets to it in the song: there are words to read right away. */
+  leadIn?: number;
   /** The last moment belongs to whoever directed it. */
   credit?: Credit;
   /** The screen of a game snippet, over the picture: the map, the mission, the money. */
@@ -86,10 +89,13 @@ export interface Credit {
   by: string;
   /** Who that is and where to find them. */
   where: string;
+  /** Up for less than a second, so the title is as big as it goes and the rest is small. */
+  quick?: boolean;
 }
 
-/** How long the credit is up. */
+/** How long the credit is up, and how long on something that's over in fifteen seconds. */
 export const CREDIT_SEC = 1.7;
+export const QUICK_CREDIT_SEC = 0.9;
 
 export function aspectOf(format: Format): number {
   return format === '16:9' ? 16 / 9 : format === '9:16' ? 9 / 16 : format === '4:5' ? 4 / 5 : 1;
@@ -109,7 +115,12 @@ export interface CompositionOptions {
   /** Put the finished "change any part" clips in. Off when rendering the stretch to change. */
   fills?: boolean;
   /** Who directed it, to sign the end of it. */
-  credit?: Omit<Credit, 'at' | 'title'>;
+  credit?: Omit<Credit, 'at' | 'title' | 'quick'>;
+  /**
+   * Made to be scrolled past, and to stop somebody who is: the first line is up inside the first second, and the
+   * credit is quick. `raw`: it opens on a blink of the take before the flash. `clean`: on the finished picture.
+   */
+  opens?: 'raw' | 'clean';
 }
 
 /**
@@ -228,8 +239,10 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
   const range = videoRange(p);
   if (effects && !solo && cutsAngles(p)) segments = withAngles(p, segments);
   if (!solo) segments = segments.map((seg) => onTheFace(p, seg));
+  const opens = effects && !solo ? opts.opens : undefined;
   return {
-    ...signed(p.title, range.end, opts.credit),
+    ...signed(p.title, range.end, opts.credit, !!opens),
+    ...(opens ? opening(opens, song, range.start, segments) : {}),
     title: p.title,
     startSec: range.start,
     durationSec: range.end,
@@ -253,7 +266,20 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
   };
 }
 
-const signed = (title: string, end: number, credit: CompositionOptions['credit']): Pick<Composition, 'credit'> => (credit ? { credit: { ...credit, title, at: end - CREDIT_SEC } } : {});
+const signed = (title: string, end: number, credit: CompositionOptions['credit'], quick = false): Pick<Composition, 'credit'> =>
+  credit ? { credit: { ...credit, title, at: end - (quick ? QUICK_CREDIT_SEC : CREDIT_SEC), ...(quick ? { quick } : {}) } } : {};
+
+/** With no raw frames before it, the first line still comes up just after the picture does. */
+const LEAD_SEC = 0.15;
+
+/** How a hook opens: the take the way the phone saw it, a flash on the beat, and the first line is there to read. */
+function opening(how: 'raw' | 'clean', song: Song, start: number, segments: CompSegment[]): Pick<Composition, 'rawUntil' | 'leadIn'> {
+  const [first] = segments;
+  const flash = openingFlash(song, start);
+  // Only from the take itself: with a cutaway or a new place up first, there's no raw one of it to show.
+  const raw = how === 'raw' && first?.kind === 'take' && !first.switched && !!first.source && first.start <= start + 0.05 && first.end > flash + 0.4;
+  return raw ? { rawUntil: flash, leadIn: flash } : { leadIn: start + LEAD_SEC };
+}
 
 /** A hair into the frame, so counting in seconds never lands on the one before it. */
 const SAME_FRAME = 0.004;

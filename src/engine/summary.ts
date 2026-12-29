@@ -2,7 +2,7 @@ import { coverage, videoLength, videoRange } from './actions';
 import { estimateBudget } from './agent';
 import { animeStep } from './anime';
 import { crewFor } from './crew';
-import { nextActions } from './director';
+import { formatTime, nextActions } from './director';
 import { formatSummary } from './formats';
 import { onSetFor } from './onSet';
 import { planNotesFor } from './planTalk';
@@ -91,6 +91,10 @@ export function summarize(p: Project): Record<string, unknown> {
     onSet: onSetFor(p),
     // The fast one: a single take of the part that hits, shot where they are, finished when they keep it.
     hook: p.hook || undefined,
+    // Said the way it's on their screen, so the director names the same seconds.
+    hookPart: p.hook ? { from: formatTime(videoRange(p).start), to: formatTime(videoRange(p).end) } : undefined,
+    // They've shot one before: same spot, and the one thing to do better this time.
+    lastTime: p.lastTime,
     switch: {
       model: p.switchSettings.model,
       maxFrames: p.switchSettings.maxFrames,

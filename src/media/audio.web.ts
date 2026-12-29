@@ -55,6 +55,16 @@ interface SongDetail {
   peaks: number[];
 }
 
+/** The song that was decoded last. A part of it's about to be cut out, and decoding three minutes again takes a phone seconds. */
+let decoded: { key: string; mono: Float32Array; sampleRate: number } | undefined;
+let lettingGo: ReturnType<typeof setTimeout> | undefined;
+const KEPT_MS = 90_000;
+function keepDecoded(key: string, mono: Float32Array, sampleRate: number): void {
+  decoded = { key, mono, sampleRate };
+  clearTimeout(lettingGo);
+  lettingGo = setTimeout(() => (decoded = undefined), KEPT_MS);
+}
+
 /** Waveform points a second close up: enough to see every hit. */
 const DETAIL_RATE = 10;
 const detailCache = new Map<string, Promise<SongDetail>>();
@@ -70,6 +80,7 @@ export async function importSong(file: File): Promise<ImportedSong & { analysis:
   const analysis = analyzeTrack(mono, sampleRate);
   const audioId = await saveMedia(file, 'song');
   detailCache.set(audioId, Promise.resolve(detailOf(mono, sampleRate)));
+  keepDecoded(audioId, mono, sampleRate);
   return {
     audioId,
     title: titleFromFile(file.name),
@@ -116,6 +127,7 @@ function songDetail(song: Song): Promise<SongDetail> {
     cached = songData(song).then(async (data) => {
       if (!data) return { onset: new Float32Array(0), peaks: [] };
       const { mono, sampleRate } = await decodeMono(data);
+      keepDecoded(key, mono, sampleRate);
       return detailOf(mono, sampleRate);
     });
     cached.catch(() => detailCache.delete(key));
@@ -132,6 +144,38 @@ export function songOnsets(song: Song): Promise<Float32Array> {
 /** The waveform close up, for picking the exact spot a take starts. */
 export function songWave(song: Song): Promise<number[]> {
   return songDetail(song).then((d) => d.peaks);
+}
+
+/** One part of the song on its own, as a small WAV with one channel: what gets listened to for the words. */
+export async function cutPart(song: Song, from: number, to: number): Promise<Blob | undefined> {
+  const key = song.audioId ?? song.id;
+  let have = decoded?.key === key ? decoded : undefined;
+  if (!have) {
+    const data = await songData(song);
+    if (!data) return undefined;
+    have = { key, ...(await decodeMono(data)) };
+  }
+  return wavOf(have.mono.subarray(Math.max(0, Math.floor(from * have.sampleRate)), Math.ceil(to * have.sampleRate)), have.sampleRate);
+}
+
+/** Sound as a WAV file, 16 bits, one channel. */
+export function wavOf(mono: Float32Array, sampleRate: number): Blob {
+  const view = new DataView(new ArrayBuffer(44 + mono.length * 2));
+  const tag = (at: number, text: string) => [...text].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + mono.length * 2, true);
+  tag(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, mono.length * 2, true);
+  for (let i = 0; i < mono.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, mono[i])) * 32767, true);
+  return new Blob([view.buffer as ArrayBuffer], { type: 'audio/wav' });
 }
 
 /** Waveform peaks for a song that does not carry its own (the demo beats). */

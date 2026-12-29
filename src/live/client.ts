@@ -131,11 +131,12 @@ export function cleanUrl(input: string): string {
 async function call<T>(cfg: ServerConfig, method: string, path: string, body?: unknown, timeoutMs = 30000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const file = typeof Blob !== 'undefined' && body instanceof Blob ? body : undefined;
   try {
     const res = await fetch(`${cfg.url}${path}`, {
       method,
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...authHeaders(cfg) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: { ...(body !== undefined ? { 'content-type': file ? file.type : 'application/json' } : {}), ...authHeaders(cfg) },
+      body: file ?? (body !== undefined ? JSON.stringify(body) : undefined),
       signal: controller.signal,
     });
     const type = res.headers.get('content-type') ?? '';
@@ -351,7 +352,7 @@ export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, u
 export function reviewTakeLive(
   cfg: ServerConfig,
   input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] } & DirectorRef,
-): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number; face?: { x: number; y: number } }> {
+): Promise<{ verdict: 'keep' | 'again' | null; note: string; fix?: string; frame?: number; face?: { x: number; y: number } }> {
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
@@ -567,8 +568,18 @@ export interface LiveSongRead {
   similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: 'sound' | 'words'; why?: string }[];
 }
 
-/** Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes. */
-/** `videos: false`: only listen, no looking for videos like it. */
+/**
+ * The words of one part of a song, listened to up close: a few seconds for fifteen of them. `wav` is that part, and
+ * the times that come back count from where it starts. It's the one thing the studio does before somebody signs in.
+ */
+export function hearWords(cfg: ServerConfig, wav: Blob): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
+  return call(cfg, 'POST', '/v1/song/words', wav, 40000);
+}
+
+/**
+ * Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes.
+ * `videos: false`: only listen, no looking for videos like it.
+ */
 export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string; videos?: boolean }): Promise<LiveSongRead> {
   return call(cfg, 'POST', '/v1/song/read', input, 290000);
 }

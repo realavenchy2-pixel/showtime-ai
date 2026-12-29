@@ -45,3 +45,11 @@ export const LIGHT_LINE: Record<Light, string> = {
   hot: "That light's too strong. Take a step back from it.",
   good: "Light's good. One take, all the way through. Hit it when you're ready.",
 };
+
+/** The same as the end of a sentence: the one mark to hit before a hook. */
+export const LIGHT_MARK: Record<Light, string> = {
+  dark: 'turn until a window or a lamp lands on your face.',
+  behind: "turn around, the light's behind you.",
+  hot: 'take one step back from that light.',
+  good: 'phone at eye level, light on your face.',
+};

@@ -1,5 +1,7 @@
+import type { Project } from '@/engine/types';
 import { director } from '@/live/cast';
 import { OWN_ID } from '@/live/ownDirector';
+import type { CompositionOptions } from '@/media/composition';
 
 import { firstName } from './names';
 
@@ -23,6 +25,12 @@ export function directorCredit(): DirectorCredit {
   const link = d.id === OWN_ID ? SITE : `${SITE}/${addressOf(by)}`;
   return { by, where: `AI director \u00b7 ${link}`, link };
 }
+
+/** How the finished video opens and signs off: what the player shows and the file has on it. */
+export const finishing = (p: Pick<Project, 'hook' | 'exportState'>, credit: DirectorCredit | undefined = p.exportState.noCredit ? undefined : directorCredit()): Pick<CompositionOptions, 'credit' | 'opens'> => ({
+  ...(credit ? { credit } : {}),
+  ...(p.hook ? { opens: p.exportState.rawFirst ? 'raw' : 'clean' } : {}),
+});
 
 /** "Big Tone" is /big-tone. */
 export const addressOf = (name: string): string =>

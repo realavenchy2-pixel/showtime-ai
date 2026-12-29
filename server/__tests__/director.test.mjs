@@ -97,6 +97,10 @@ describe('the director sees', () => {
     // Capitalized enums still count, and the frame the note is about comes back.
     const keep = fakeFetch({ 'POST /v1/messages': jsonAnswer({ verdict: 'Keep', note: 'Take 1 works.', frame: 1 }) });
     expect(await review({ apiKey: 'ak', fetch: keep }, { project: {}, take: {}, images: [JPEG] })).toMatchObject({ verdict: 'keep', frame: 1 });
+    // The one thing to do better next time comes with it, even on a keeper.
+    const fix = fakeFetch({ 'POST /v1/messages': jsonAnswer({ verdict: 'keep', note: 'That look at the end.', fix: '  Chin up   a little ' }) });
+    expect(await review({ apiKey: 'ak', fetch: fix }, { project: {}, take: {}, images: [JPEG] })).toMatchObject({ verdict: 'keep', fix: 'Chin up a little' });
+    expect(fix.calls[0].body.output_config.format.schema.required).toContain('fix');
     // A refusal or a cut-off answer is no verdict either.
     const refused = fakeFetch({ 'POST /v1/messages': { content: [], stop_reason: 'refusal' } });
     expect((await review({ apiKey: 'ak', fetch: refused }, { project: {}, take: {}, images: [JPEG] })).verdict).toBeNull();
@@ -296,9 +300,21 @@ describe('the director on a call', () => {
     const listening = await ask({ kind: 'open', project: { plan, song: { listening: true } } });
     expect(listening.text).toContain("haven't heard all of it");
     expect(listening.text).not.toContain('You listened to their song before you got on');
-    const hook = await ask({ kind: 'open', project: { hook: true, onSet: { scene: 1, of: 1, step: 'phone' } } });
+    // Before a hook it's the part they're taking and one mark, once, and then nothing.
+    const set = { scene: 1, of: 1, step: 'roll', takes: 0 };
+    const hook = await ask({ kind: 'open', project: { hook: true, hookPart: { from: '0:48', to: '1:03' }, onSet: set } });
     expect(hook.text).toContain('They want to shoot the hook right now');
+    expect(hook.text).toContain('starts at 0:48 and ends at 1:03');
+    expect(hook.text).toContain('One sentence');
     expect(hook.text).toContain('one take of the part that hits');
+    expect(hook.text).not.toContain('same spot as last time');
+    // They've done this before: the spot, the one thing from last time, and no hello.
+    const again = await ask({ kind: 'open', project: { hook: true, hookPart: { from: '0:48', to: '1:03' }, lastTime: { fix: 'Chin up a little' }, onSet: set } });
+    expect(again.text).toContain("same spot as last time, then the one thing from their last take: Chin up a little");
+    expect(again.text).toContain("don't introduce yourself");
+    expect(again.text).not.toContain('starts at 0:48');
+    expect((await ask({ kind: 'nudge', project: { hook: true, onSet: set } })).text).toContain('hit the red button');
+    expect((await ask({ kind: 'nudge', project: { plan } })).text).toContain("They've been quiet for a while");
     const back = await ask({ kind: 'heard', project: { plan, songRead: { heard: true } } });
     expect(back.text).toContain('when the headphones come off');
     expect(back.tools).toBeUndefined();

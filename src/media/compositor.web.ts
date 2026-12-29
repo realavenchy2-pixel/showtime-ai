@@ -544,7 +544,7 @@ export class Compositor {
 
   /** The end of a music video: its name, and who directed it, over the last shot. */
   private drawCredit(credit: Credit, t: number): void {
-    const up = Math.min(1, (t - credit.at) / 0.28);
+    const up = Math.min(1, (t - credit.at) / (credit.quick ? 0.1 : 0.28));
     const key = `credit:${Math.round(up * 10)}:${this.canvas.width}`;
     if (key === this.overlayKey) return;
     this.overlayKey = key;
@@ -559,17 +559,18 @@ export class Compositor {
     g.textBaseline = 'alphabetic';
     const s = Math.min(c.width, c.height);
     const wide = c.width * 0.84;
-    // Upright, everything sits above the middle: the apps put their own words over the bottom.
-    let y = c.height * (c.height > c.width ? 0.42 : 0.46);
-    let size = s * 0.098;
     const font = (px: number) => `800 ${Math.round(px)}px Sora_800ExtraBold, Sora, sans-serif`;
+    // Up for a blink, the title is the one thing anybody gets to read: as big as two lines let it be.
+    const { rows, size } = credit.quick ? fitTitle(g, credit.title, wide, s * 0.19, s * 0.085, font) : { rows: [credit.title], size: s * 0.098 };
     g.font = font(size);
-    const longest = g.measureText(credit.title).width;
-    if (longest > wide) g.font = font((size *= Math.max(0.5, wide / longest)));
+    const longest = Math.max(...rows.map((row) => g.measureText(row).width));
+    if (longest > wide) g.font = font(size * Math.max(0.5, wide / longest));
+    // Upright, everything sits above the middle: the apps put their own words over the bottom.
+    let y = c.height * (c.height > c.width ? 0.42 : 0.46) - (rows.length - 1) * size * 0.98;
     g.fillStyle = '#F2F0EC';
-    g.fillText(credit.title, c.width / 2, y, wide);
-    y += s * 0.09;
-    g.font = `600 ${Math.round(s * 0.05)}px Sora_600SemiBold, Sora, sans-serif`;
+    rows.forEach((row, i) => g.fillText(row, c.width / 2, y + i * size * 0.98, wide));
+    y += (rows.length - 1) * size * 0.98 + s * (credit.quick ? 0.1 : 0.09);
+    g.font = `600 ${Math.round(s * (credit.quick ? 0.044 : 0.05))}px Sora_600SemiBold, Sora, sans-serif`;
     g.fillText(`Directed by ${credit.by}`, c.width / 2, y, wide);
     y += s * 0.058;
     g.font = `500 ${Math.round(s * 0.034)}px Inter_500Medium, Inter, system-ui, sans-serif`;
@@ -587,14 +588,14 @@ export class Compositor {
       return true;
     }
     const card = game ? gameCard(game, t, comp.credit) : '';
-    const line = comp.kineticLyrics && !signing ? currentLine(comp.lyrics, t) : undefined;
-    const shown = line ? line.words.filter((w) => w.t <= t) : [];
-    if (!card && !shown.length) {
+    const words = comp.kineticLyrics && !signing ? wordsAt(comp, t) : undefined;
+    if (!card && !words) {
       this.overlayKey = 'empty';
       return false;
     }
-    const pop = shown.length ? Math.max(0, 1 - (t - shown[shown.length - 1].t) / 0.14) : 0;
-    const key = `${card}|${shown.length ? `${line!.words[0].t}:${shown.length}:${Math.round(pop * 4)}` : ''}|${this.canvas.width}`;
+    const last = words?.line.words[words.said - 1];
+    const pop = last ? Math.max(0, 1 - (t - last.t) / 0.14) : 0;
+    const key = `${card}|${words ? `${words.line.words[0].t}:${words.said}:${words.whole ? 'all' : ''}:${Math.round(pop * 4)}:${words.line.words.map((w) => w.text).join(' ')}` : ''}|${this.canvas.width}`;
     if (key === this.overlayKey) return true;
     this.overlayKey = key;
     const c = this.overlay;
@@ -605,13 +606,14 @@ export class Compositor {
       if (t < game.openUntil) drawOpening(g, game, t, c.width, c.height);
       else drawDone(g, game, t, c.width, c.height, comp.credit);
     }
-    if (shown.length) this.drawWords(g, shown.map((w) => w.text.toUpperCase()), pop);
+    if (words) this.drawWords(g, words, pop);
     this.load(1, this.overlayTex, c);
     return true;
   }
 
-  /** The words sung so far in this line, in the lower third. */
-  private drawWords(g: CanvasRenderingContext2D, words: string[], pop: number): void {
+  /** The words sung so far in this line, in the lower third. A line that's up whole has the ones still to come in it too, fainter. */
+  private drawWords(g: CanvasRenderingContext2D, { line, said, whole }: WordsUp, pop: number): void {
+    const words = (whole ? line.words : line.words.slice(0, said)).map((w) => w.text.toUpperCase());
     const c = this.overlay;
     const size = Math.round(Math.min(c.width * 0.085, c.height * 0.11));
     g.font = `800 ${size}px Sora_800ExtraBold, Sora, sans-serif`;
@@ -627,25 +629,37 @@ export class Compositor {
       if (row.length && g.measureText([...row, w].join(' ')).width > maxWidth) lines.push([w]);
       else row.push(w);
     }
-    const rows = lines.slice(-2);
+    // Two rows at most: the last two, or on a line that's up whole, the one they're on and the next.
+    let from = Math.max(0, lines.length - 2);
+    if (whole) {
+      let along = 0;
+      const on = lines.findIndex((row) => (along += row.length) >= Math.max(1, said));
+      from = Math.min(from, Math.max(0, on));
+    }
+    const rows = lines.slice(from, from + 2);
+    /** How many words of the line come before the row being drawn. */
+    let before = lines.slice(0, from).reduce((n, row) => n + row.length, 0);
+    g.lineWidth = Math.max(2, size * 0.09);
+    g.lineJoin = 'round';
     rows.forEach((row, i) => {
-      const text = row.join(' ');
-      const width = g.measureText(text).width;
-      const x = (c.width - width) / 2;
+      const x = (c.width - g.measureText(row.join(' ')).width) / 2;
       const y = c.height * (tall ? 0.74 : 0.82) + (i - (rows.length - 1)) * size * 1.05;
-      g.lineWidth = Math.max(2, size * 0.09);
+      const at = (n: number) => x + (n ? g.measureText(`${row.slice(0, n).join(' ')} `).width : 0);
+      const sung = Math.max(0, Math.min(row.length, said - before));
       g.strokeStyle = 'rgba(0,0,0,0.85)';
-      g.lineJoin = 'round';
-      g.strokeText(text, x, y);
+      g.strokeText(row.join(' '), x, y);
       g.fillStyle = '#F2F0EC';
-      g.fillText(text, x, y);
-      if (i === rows.length - 1) {
-        // The newest word lands in accent and settles to white.
-        const before = row.slice(0, -1).join(' ');
-        const wx = x + (before ? g.measureText(`${before} `).width : 0);
-        g.fillStyle = `rgba(253,27,85,${0.35 + 0.65 * pop})`;
-        g.fillText(row[row.length - 1], wx, y);
+      if (sung) g.fillText(row.slice(0, sung).join(' '), x, y);
+      if (sung < row.length) {
+        g.fillStyle = 'rgba(242,240,236,0.62)';
+        g.fillText(row.slice(sung).join(' '), at(sung), y);
       }
+      // The newest word lands in accent and settles to white.
+      if (sung && before + sung === said) {
+        g.fillStyle = `rgba(253,27,85,${whole ? pop : 0.35 + 0.65 * pop})`;
+        g.fillText(row[sung - 1], at(sung - 1), y);
+      }
+      before += row.length;
     });
   }
 
@@ -751,6 +765,41 @@ export class Compositor {
     this.stills.clear();
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
+}
+
+/** What's on the screen of the words: the line, how many of its words were sung, and whether the rest of them are up too. */
+interface WordsUp {
+  line: LyricLine;
+  said: number;
+  whole: boolean;
+}
+
+/** The words at this moment. The first line can be up whole before anybody gets to it (`leadIn`). */
+function wordsAt(comp: Composition, t: number): WordsUp | undefined {
+  const first = comp.leadIn === undefined ? undefined : comp.lyrics.find((l) => l.words.length);
+  const line = currentLine(comp.lyrics, t) ?? (first && t < first.words[0].t ? first : undefined);
+  if (!line) return undefined;
+  const whole = line === first && t >= comp.leadIn!;
+  const said = line.words.filter((w) => w.t <= t).length;
+  return said || whole ? { line, said, whole } : undefined;
+}
+
+/** A title as big as it goes on two lines. */
+function fitTitle(g: CanvasRenderingContext2D, title: string, wide: number, biggest: number, least: number, font: (px: number) => string): { rows: string[]; size: number } {
+  const words = title.trim().split(/\s+/);
+  for (let size = biggest; size > least; size *= 0.92) {
+    g.font = font(size);
+    const width = (from: number, to?: number) => g.measureText(words.slice(from, to).join(' ')).width;
+    if (width(0) <= wide) return { rows: [words.join(' ')], size };
+    // The split that leaves the two closest to the same length.
+    let best: { rows: string[]; over: number } | undefined;
+    for (let k = 1; k < words.length; k++) {
+      const over = Math.max(width(0, k), width(k));
+      if (over <= wide && (!best || over < best.over)) best = { rows: [words.slice(0, k).join(' '), words.slice(k).join(' ')], over };
+    }
+    if (best) return { rows: best.rows, size };
+  }
+  return { rows: [title], size: least };
 }
 
 function currentLine(lyrics: LyricLine[], t: number): LyricLine | undefined {

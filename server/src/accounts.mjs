@@ -94,6 +94,8 @@ const SCHEMA = [
 const JOB_STALE_MS = 5 * 60 * 1000;
 /** Of the studio's day, what artists who haven't paid yet can use up, so there's always room for the ones who have. */
 const FREE_SHARE = 2 / 3;
+/** How many times a day somebody who isn't signed in can have the words of their hook heard. */
+const GUEST_GOES = 12;
 
 function b64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -315,6 +317,27 @@ export function createAccounts(cfg) {
     for (const [key, usd] of holds) if (usd) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
   }
 
+  /**
+   * Sets money aside under each of these, or none of it. A limit is `[key, most, what to say when it's full, status,
+   * code, cost]`. The check and the count are one statement, so two at once can't both take the last of it.
+   */
+  async function setAside(limits, cost) {
+    const holds = [];
+    for (const [key, limit, message, status = 429, code = 'SPEND_LIMIT', each = cost] of limits) {
+      const rows = await q(
+        `INSERT INTO budgets (key, usd) SELECT $1, $2 WHERE $2::numeric <= $3::numeric
+         ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + EXCLUDED.usd WHERE budgets.usd + EXCLUDED.usd <= $3::numeric RETURNING usd`,
+        [key, each, Math.round(limit * 100) / 100],
+      );
+      if (!rows[0]) {
+        await giveBack(holds);
+        throw new ProviderError(message, status, code);
+      }
+      holds.push([key, each]);
+    }
+    return holds;
+  }
+
   /** A call turned out shorter (or longer) than what was set aside for it. */
   async function squareUp(userId, row) {
     const back = Number(row?.back ?? 0);
@@ -424,20 +447,26 @@ export function createAccounts(cfg) {
         [`day:${user.id}:${today()}`, day, "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
         [`studio:${today()}`, studio, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
       ];
-      const holds = [];
-      for (const [key, limit, message, status = 429, code = 'SPEND_LIMIT'] of limits) {
-        const rows = await q(
-          `INSERT INTO budgets (key, usd) SELECT $1, $2 WHERE $2::numeric <= $3::numeric
-           ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + EXCLUDED.usd WHERE budgets.usd + EXCLUDED.usd <= $3::numeric RETURNING usd`,
-          [key, cost, Math.round(limit * 100) / 100],
-        );
-        if (!rows[0]) {
-          await giveBack(holds);
-          throw new ProviderError(message, status, code);
-        }
-        holds.push([key, cost]);
-      }
-      return holds;
+      return setAside(limits, cost);
+    },
+
+    /**
+     * The same for somebody who isn't signed in yet: so many goes a day from one address, SPEND_GUEST_DAY_USD for
+     * all of them together, and never past what the studio's day has for people who haven't paid. The address is
+     * only kept scrambled, and only good for that day.
+     */
+    async holdGuest(address, usd) {
+      const who = (await hashToken(`${today()}:${address || 'somewhere'}`)).slice(0, 24);
+      const cost = Math.max(0, Number(usd) || 0);
+      const full = 'Sign in to keep going.';
+      return setAside(
+        [
+          [`guest:${today()}:${who}`, GUEST_GOES, full, 429, 'SPEND_LIMIT', 1],
+          [`guests:${today()}`, dollars('SPEND_GUEST_DAY_USD', 4), full],
+          [`studio:${today()}`, dollars('SPEND_STUDIO_DAY_USD', 60) * FREE_SHARE, full],
+        ],
+        cost,
+      );
     },
 
     giveBack,

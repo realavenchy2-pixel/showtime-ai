@@ -60,6 +60,8 @@ export interface Song {
   peaks?: number[];
   /** Which beat finder mapped it (`BEAT_FINDER`). A song an older one mapped gets mapped again for its next video. */
   mappedBy?: number;
+  /** Where the words are right: listened to up close, or fixed by the artist. Hearing the whole song doesn't write over these. */
+  known?: { start: number; end: number }[];
 }
 
 /** A video the artist showed their director while planning. Nothing of it is kept, only what the director saw in it. */
@@ -181,6 +183,8 @@ export interface Take {
   framing?: Framing;
   /** The director watched it: keep it or run it back, with one note. */
   review?: TakeReview;
+  /** The artist watched it back and said keep it. Whatever anybody else thought of it, it's the one. */
+  kept?: boolean;
 }
 
 /** The director watched a take: a keeper, or run it back, and one note in plain words. */
@@ -192,6 +196,8 @@ export interface TakeReview {
   frameMediaId?: string;
   /** Where their face is in the picture, 0 to 1 from the left and the top: what a closer angle centers on. */
   face?: { x: number; y: number };
+  /** The one thing to do better on the next one, in a few words. What they hear first when they shoot again. */
+  fix?: string;
 }
 
 /** One of the artist's real spots, as the director saw it on the walkaround. */
@@ -526,6 +532,10 @@ export interface VersionRecipe {
   radio?: string;
   /** Pieces switched outside the app, by their file. */
   byHand?: string[];
+  /** It opened on the raw take. */
+  rawFirst?: true;
+  /** The words that were on it, boiled down: only good for telling whether they changed. */
+  words?: string;
 }
 
 export type BrollStatus = 'idea' | 'clip' | 'approved';
@@ -902,6 +912,10 @@ export interface Project {
     files?: { format: Format; mediaId: string; extension: string }[];
     /** They took the director's credit off the end. */
     noCredit?: boolean;
+    /** It opens on the take the way the camera saw it, then a flash into the finished picture. */
+    rawFirst?: boolean;
+    /** The version they've put on their phone. From there it's the next part of the song, not this one again. */
+    saved?: number;
   };
   skipped: StageId[];
   /** Picked right after the song. Unset on projects made before paths existed. */
@@ -951,12 +965,16 @@ export interface Project {
   quickStart?: 'real' | 'new';
   /** One take of the part that hits, right where they are: planned on the spot, finished as soon as they keep it (hook.ts). */
   hook?: boolean;
+  /** They've done this before: the same spot, and the one thing to do better than on their last take. */
+  lastTime?: { fix?: string };
   /** Change any part: redrawn stretches of the finished video. */
   fills?: Fill[];
   /** Switch previews by scene: the artist's frame from the take put into the scene's background. */
   previews?: Record<number, SwitchPreview>;
   /** The live song read is under way, or didn't come back. */
   songReadState?: 'reading' | 'failed';
+  /** The same for this video's own part of the song, listened to up close for the words on the screen. */
+  partRead?: 'reading' | 'failed';
   /** Shots picked on purpose, by section id: the director's calls in the plan and the artist's changes. */
   shotCalls?: Record<string, ShotCall>;
   /** Scenes the artist is happy with, by scene number. */

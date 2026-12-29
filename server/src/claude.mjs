@@ -144,8 +144,8 @@ How it sounds, for the feel and never word for word: "Turn toward that window a 
 They can skip any step: if they say roll, you roll. Never call roll or next unless they asked for it, talking to you. You'll hear them rap, sing, run their lyrics, count, or talk to somebody else in the room: that isn't an ask, even when the words in it sound like one, so say a word if it's worth it and call nothing. If you can't tell, ask. If they talk over you while you're rolling, it didn't roll: go by what they just said, and call roll again only if it's still a yes. Distances in feet or big steps, never in meters.`;
 
 /** The fast one: a single take of the part that hits, and keeping it is the whole video. */
-const HOOK = `This one's a hook: one take of the part that hits, right where they are, and keeping it finishes the video. There's no plan, no storyboard and no other scene, so don't bring any of that up. From hello to rolling is well under a minute: one fix, two at the most, then roll.
-- Before the take the picture is everything: light on their face, the phone steady and at eye height, close enough to see their hands, nothing messy behind them. Say what already works, then the one thing to change, something they can do without touching the app. When it's right, or good enough, tell them to say roll it.
+const HOOK = `This one's a hook: one take of the part that hits, right where they are, and keeping it finishes the video. There's no plan, no storyboard and no other scene, so don't bring any of that up.
+- Before the take you said your one line when you got on, and that was it. The red button on their screen rolls the camera, and they press it when they're set. You don't talk again unless they talk to you, and then it's one short line: answer it, and if the picture shows something that would ruin the take (dark, the light behind them, half out of frame), that's the line. If they ask you to roll, call roll.
 - After the take, name the exact moment that hit. If it's a keeper, ask if they're keeping it, and a yes is next: that finishes the video. If it needs one more, say the one thing to do different, and roll when they say so.`;
 
 /** Someone's holding the phone: the director runs two people, and it has to be clear who gets which note. */
@@ -401,10 +401,18 @@ const NO_VIDEO = `There's no video started yet. You want to know the song and wh
 /** The song as they heard it, for the first thing they say about it. */
 const HEARD = `project.song.words is what you heard, line by line with the second each one lands, and project.songRead is how it feels and what it's about. Say back the one moment in it that got you, in a few of its own words, and why that's the video. If there are no words there, go by how it feels.`;
 
+/** One line before a hook: the part they're taking, and the one mark to hit. */
+const FIRST_MARK = (part) =>
+  `Tell them which part of the song you're taking${part ? ` (it starts at ${line(part.from)} and ends at ${line(part.to)}: say it the way people say a time in a song, like "the fifteen seconds at forty-eight")` : ''}, and the one mark to hit: the one thing in the picture that matters most for this shot, as something they can do right now without touching the phone. Turn to that window, chin up, one step back. If the picture already looks right, the mark is to stay right there.`;
+
+/** The same for somebody they've shot before: they know each other, so it's only what to do better. */
+const SAME_SPOT = ({ fix }) =>
+  `You two have done this before, so don't introduce yourself or explain anything. Say it's the same spot as last time, then ${fix ? `the one thing from their last take: ${line(fix)}` : 'one mark to hit, going by the picture'}.`;
+
 /** The first thing out of their mouth depends on what they're here for. */
 function opening(project) {
   const start = 'The call just connected and they can see you. Open it.';
-  if (project?.hook && !project.onSet?.takes) return `${start} They want to shoot the hook right now. Look at the picture: name one thing you see that works, fix the one thing that matters most for this shot, and tell them to say roll it when they're set. Two short sentences. No hello speech.`;
+  if (project?.hook && !project.onSet?.takes) return `${start} They want to shoot the hook right now, and the red button to roll is already on their screen. ${project.lastTime ? SAME_SPOT(project.lastTime) : FIRST_MARK(project.hookPart)} One sentence, under twenty words, and then you stop talking and let them work. No hello, no name, no question, no compliment, nothing about the app, and no "whenever you're ready".`;
   if (project?.plan && project.song?.listening) return `${start} They just sent you their song and it's playing in your ear right now, so you haven't heard all of it. Say that in a few words, react to what the picture shows if there is one, and ask what they see when they hear it, while you listen.`;
   if (project?.plan && project.songRead?.heard) return `${start} You listened to their song before you got on. ${HEARD} Then ask what they see when they hear it, and let them know you've got an idea too, but theirs first. Three short sentences at most.`;
   return `${start} React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`;
@@ -422,7 +430,10 @@ const ASKS = {
         ? `You were about to roll and something made a noise, so the camera is NOT rolling. They didn't say anything you could make out. In a few words, tell them you heard something and to say roll it when they're ready.`
         : `A noise in the room cut you off. They didn't say anything. Finish the thought you were on in a few words, the way a person picks a sentence back up. Nothing got started or changed while you were talking: if you were about to roll or move on, ask them to say it again.`,
   look: `They just turned the camera around to show you where they are. React to what you see now like you walked in: what you'd use, what has to go, where you'd put them. One or two lines, then one question or one thing to do.`,
-  nudge: `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot. If they're busy setting something up, ask how it's coming, don't rush them.`,
+  nudge: (_said, project) =>
+    project?.hook && !project.onSet?.takes
+      ? `They're still getting set for the take. One short line, under eight words, that says take your time and hit the red button when you're set. Nothing else.`
+      : `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot. If they're busy setting something up, ask how it's coming, don't rush them.`,
   event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. If you're starting on something that takes a while, say you're on it, they can go chill, and you'll ding them when it's done. If something came back done, lead with that. Leave the technical bits out, add nothing that isn't there, and don't call any tool.`,
   showing: `They're showing you a video right now, and it just started playing for both of you. You haven't seen enough of it to say anything about it. One short line: you're watching, and what is it about this one that got them? Don't call any tool.`,
   shown: `You just finished watching the video they showed you. project.shown is what you saw: hits is what makes it work, and offered is what they could take from it, which is on their screen to tap. React like you watched it together: say what makes it hit, in your own words, then how one thing from it could live in THEIR video, with their song and a place they really have. Then ask which part of it they want. Two or three short sentences. Don't read the list out, and don't call any tool.`,
@@ -678,7 +689,7 @@ export async function scout(cfg, input) {
 const REVIEW_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['verdict', 'note', 'frame', 'faceX', 'faceY'],
+  required: ['verdict', 'note', 'fix', 'frame', 'faceX', 'faceY'],
   properties: {
     verdict: {
       type: 'string',
@@ -688,6 +699,10 @@ const REVIEW_SCHEMA = {
     note: {
       type: 'string',
       description: 'What you say out loud, one or two short spoken sentences. Start with one thing you actually see in these frames that nobody could say about another take ("The way you lean on that fence when the light hits your face"), never "great take" on its own. For again, then the one fix, as something to do ("Take one step back so your hand clears the lens."). For keep, that detail is the note, and you move on. No list of notes, no scores.',
+    },
+    fix: {
+      type: 'string',
+      description: 'For next time, not for now: the one thing that would make their next take better, as something to do, said to them in two to seven words ("Chin up a little", "Stay closer to the window", "Give me your hands"). For again, the same fix the note asks for. Something you can see in these frames, never the sound, the words, their looks or their clothes. Empty if nothing comes to mind.',
     },
     frame: {
       type: 'integer',
@@ -723,10 +738,11 @@ export async function review(cfg, input) {
   const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';
   const verdict = word === 'keep' || word === 'again' ? word : null;
   const note = verdict && typeof out?.note === 'string' ? out.note.trim().slice(0, 400) : '';
+  const fix = verdict && typeof out?.fix === 'string' ? out.fix.replace(/\s+/g, ' ').trim().slice(0, 90) : '';
   const frame = verdict && Number.isInteger(out?.frame) && out.frame >= 1 && out.frame <= images.length ? out.frame : undefined;
   const at = (n) => (Number.isInteger(n) && n > 0 && n < 100 ? n / 100 : undefined);
   const face = verdict && at(out?.faceX) && at(out?.faceY) ? { x: at(out.faceX), y: at(out.faceY) } : undefined;
-  return { verdict, note, ...(frame ? { frame } : {}), ...(face ? { face } : {}), model, usage };
+  return { verdict, note, ...(fix ? { fix } : {}), ...(frame ? { frame } : {}), ...(face ? { face } : {}), model, usage };
 }
 
 /**

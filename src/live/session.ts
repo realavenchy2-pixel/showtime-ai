@@ -422,7 +422,7 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
     // The exact frame a correction is about goes with the note.
     const pickedFrame = out.verdict && out.frame ? images[out.frame - 1] : undefined;
     const frameMediaId = pickedFrame ? await saveMedia(pickedFrame, "ref").catch(() => undefined) : undefined;
-    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, frameMediaId, face: out.face }));
+    useApp.getState().apply(projectId, (p) => setTakeReview(p, takeId, { verdict: out.verdict, note: out.note, fix: out.fix, frameMediaId, face: out.face }));
     return !!out.verdict;
   } catch {
     // The take stays; the director just didn't get a look at it.
