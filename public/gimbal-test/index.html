@@ -72,7 +72,7 @@ button:active,button.on{background:var(--rig);border-color:var(--chalk);transfor
     <button data-x="-1" data-y="0" id="left">Left</button><button id="center">Center</button><button data-x="1" data-y="0" id="right">Right</button>
     <span></span><button data-x="0" data-y="-1" id="down">Down</button><span></span>
   </div>
-  <p class="hint">Hold a direction. Let go to stop.</p>
+  <p class="hint">Tap to turn a little. Hold to keep going.</p>
 </section>
 
 <style>
@@ -152,7 +152,7 @@ const connect=async all=>{
     const n=await s.getCharacteristic(NOTIFY),w=await s.getCharacteristic(WRITE);
     n.addEventListener('characteristicvaluechanged',e=>{
       const v=e.target.value,b=new Uint8Array(v.buffer,v.byteOffset,v.byteLength),p=parse(b);link.last=hex(b);if(!p)return;link.packets++;
-      if(p.type===0&&!link.hello){link.hello=true;say('Connected to '+link.name+'. Hold Left and watch the real one.')}});
+      if(p.type===0&&!link.hello){link.hello=true;say('Connected to '+link.name+'. Tap Slow sweep, let go and watch it turn.')}});
     await n.startNotifications();
     Object.assign(link,{ch:w,name:d.name||'the gimbal',bare:isM01(d.name),hello:false,error:''});
     $('other').classList.remove('on');$('connect').textContent='Connected';$('connect').classList.add('done');
@@ -166,12 +166,16 @@ const connect=async all=>{
 
 /* ---- Steering ---- */
 const LIMX=120,LIMY=28,RATE=24,clamp=(v,l)=>Math.max(-l,Math.min(l,v));
-let yaw=0,pitch=0,hold=null,move=null,fresh=0,then=performance.now(),resets=0;
+let yaw=0,pitch=0,hold=null,glide=null,downAt=0,move=null,fresh=0,then=performance.now(),resets=0;
 const moves={
   sweep:t=>t>9?null:t<1.5?[-40*t/1.5,0]:t<8?[-40+80*(t-1.5)/6.5,0]:[40-40*(t-8),0],
   rise:t=>t>6?null:t<1?[0,-20*t]:t<5?[0,-20+40*(t-1)/4]:[0,20-20*(t-5)],
   sway:t=>t>8?null:[14*Math.sin(t*Math.PI*1.5)*Math.min(1,8-t),0]};
-const stop=()=>{move=null;for(const m in moves)$(m).classList.remove('on')};
+// The phone is on the gimbal while somebody taps it, so a tap turns it on its own, with no hand in the way.
+const press=b=>{stop();hold=[+b.dataset.x,+b.dataset.y];downAt=performance.now();b.classList.add('on')};
+const letGo=(b,tap)=>{b.classList.remove('on');if(!hold)return;const[x,y]=hold;hold=null;
+  if(tap&&performance.now()-downAt<300)glide={a:[yaw,pitch],b:[clamp(yaw+x*20,LIMX),clamp(pitch+y*12,LIMY)],t:performance.now()}};
+const stop=()=>{move=glide=null;for(const m in moves)$(m).classList.remove('on')};
 const draw=()=>{
   $('phone').style.transform=`rotateY(${yaw*.6}deg) rotateX(${pitch}deg)`;
   $('scene').style.transform=`translate(${-yaw*.7}px,${pitch*1.1}px)`;
@@ -180,6 +184,7 @@ const draw=()=>{
 const tick=()=>{
   const now=performance.now(),dt=Math.min(.25,(now-then)/1000);then=now;const a=yaw,b=pitch;
   if(hold){yaw=clamp(yaw+hold[0]*RATE*dt,LIMX);pitch=clamp(pitch+hold[1]*RATE*dt,LIMY)}
+  else if(glide){const k=Math.min(1,(now-glide.t)/900),e=k*k*(3-2*k);yaw=glide.a[0]+(glide.b[0]-glide.a[0])*e;pitch=glide.a[1]+(glide.b[1]-glide.a[1])*e;if(k===1)glide=null}
   else if(move){const p=moves[move.name]((now-move.t)/1000);if(p)[yaw,pitch]=p;else{yaw=pitch=0;stop()}}
   if(yaw!==a||pitch!==b){fresh=now;resets=0;draw()}
   if(resets>0&&link.ch){resets--;link.next=pack(levelFrame());send()}
@@ -188,14 +193,13 @@ setInterval(tick,80);
 
 /* ---- Buttons ---- */
 for(const b of document.querySelectorAll('#pad [data-x]')){
-  const go=e=>{e.preventDefault();stop();hold=[+b.dataset.x,+b.dataset.y];b.classList.add('on')},end=()=>{hold=null;b.classList.remove('on')};
-  b.addEventListener('pointerdown',e=>{b.setPointerCapture?.(e.pointerId);go(e)});
-  for(const t of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(t,end);
+  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture?.(e.pointerId);press(b)});
+  for(const t of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(t,()=>letGo(b,t==='pointerup'));
   b.addEventListener('contextmenu',e=>e.preventDefault());
-  b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e)});b.addEventListener('keyup',end)}
+  b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)press(b)}});b.addEventListener('keyup',()=>letGo(b,true))}
 const keys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'};
-addEventListener('keydown',e=>{const b=keys[e.key]&&$(keys[e.key]);if(b){e.preventDefault();stop();hold=[+b.dataset.x,+b.dataset.y];b.classList.add('on')}});
-addEventListener('keyup',e=>{const b=keys[e.key]&&$(keys[e.key]);if(b){hold=null;b.classList.remove('on')}});
+addEventListener('keydown',e=>{const b=keys[e.key]&&$(keys[e.key]);if(b){e.preventDefault();if(!e.repeat)press(b)}});
+addEventListener('keyup',e=>{const b=keys[e.key]&&$(keys[e.key]);if(b)letGo(b,true)});
 $('center').onclick=()=>{stop();hold=null;yaw=pitch=0;fresh=0;resets=6;draw()};
 for(const m in moves)$(m).onclick=()=>{const again=move?.name===m;stop();if(!again){move={name:m,t:performance.now()};$(m).classList.add('on')}};
 for(const id of['flipx','flipy'])$(id).onclick=()=>$(id).setAttribute('aria-pressed',$(id).classList.toggle('on'));
