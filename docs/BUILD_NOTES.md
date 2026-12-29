@@ -19,6 +19,7 @@ Pipeline, 8 stages: `song → shoot → cut → looks → switch → broll → e
 - `src/media/` real media: song analysis, take sync, recorder, player (WebGL compositor), export. Web first; native files are best-effort.
 - `server/` the key-holding API (Beeble, Claude, optional fal/OpenAI/Google). Runs on Vercel next to the web app (`api/index.mjs`).
 - `scripts/make-demo-beats.py` synthesizes the three original demo beats in `assets/audio/`.
+- `public/gimbal-test/index.html` is a page on its own at showtimeai.app/gimbal-test, not part of the app and not linked from it. It turns an M01 phone gimbal over Bluetooth from an iPhone, opened in the Bluefy browser because Safari has no Bluetooth. It still needs a run with a real gimbal; nothing about gimbals goes in the app before that.
 
 ## Facts checked on 2026-11-13
 
