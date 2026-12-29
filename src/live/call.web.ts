@@ -391,6 +391,7 @@ function remember(turn: Turn): void {
   log.push(turn);
   if (log.length > 60) log = log.slice(-60);
   logAt = Date.now();
+  if (turn.from === 'director') useCall.setState({ lastLine: turn.text });
 }
 
 /**

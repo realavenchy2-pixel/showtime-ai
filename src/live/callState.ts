@@ -46,6 +46,8 @@ export interface CallState {
   holding: boolean;
   /** What's being said right now, a few words at a time. */
   caption?: { from: 'user' | 'director'; text: string };
+  /** The last thing the director said, all of it: it comes up in pieces while they talk, and this is what's left to read after. */
+  lastLine?: string;
   /** The artist's own camera, for the corner of the call. */
   me?: MediaStream;
   /** The camera is on and the director can see. */
@@ -100,6 +102,7 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   loud: false,
   holding: false,
   caption: undefined,
+  lastLine: undefined,
   me: undefined,
   camera: false,
   facing: 'user',

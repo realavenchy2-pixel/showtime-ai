@@ -155,7 +155,7 @@ export default function NewVideoScreen() {
   const ask: SongAsk = {
     hook: last
       ? // They've done this before: the director knows them, and what the last one was.
-        { line: `${hello} the next one.\nI'll take the hook.`, detail: `Last one was ${last.title}, ${ago(last.at, now)}.` }
+        { line: `${theirName ? `${firstName(theirName)}, you're` : "You're"} back.\nDrop the next one.`, detail: `Last one was ${last.title}, ${ago(last.at, now)}.` }
       : { line: "Drop the song.\nI'll take the hook." },
     part: { line: `${hello} the song.\nYou pick the part.` },
     video: { line: `${hello} the song.\nI hear it, then we plan it.`, detail: 'You say what you see, I say what I see, and we shoot it scene by scene. Up to 6 reels come out of it.' },
@@ -187,7 +187,7 @@ export default function NewVideoScreen() {
         seconds={drawn ? ANIME_SECONDS[0] : seconds}
         lengths={make === 'part' ? HOOK_SECONDS : undefined}
         onSeconds={setSeconds}
-        ask={{ ...ask, under }}
+        ask={{ ...ask, under, short: more }}
         onSong={make === 'part' ? undefined : goOn}
         // The director's on as soon as it's heard: this tap is what lets their voice play then.
         onTap={can && !signIn && (make === 'hook' || make === 'part' || make === 'video') ? readyCall : undefined}

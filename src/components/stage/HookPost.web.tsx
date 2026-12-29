@@ -101,10 +101,8 @@ export function HookPost({ project }: { project: Project }) {
       }
       const over = started && !s.playing && s.duration > 0 && s.time >= s.duration - 0.15;
       if (over && !paused.current) looping ??= setTimeout(() => ((looping = undefined), !paused.current && player.play()), LOOP_MS);
-      setNow((was) => {
-        const next = { playing: s.playing || (over && !paused.current), up: started, line: lineAt(s.time) };
-        return was.playing === next.playing && was.up === next.up && was.line === next.line ? was : next;
-      });
+      const next = { playing: s.playing || (over && !paused.current), up: started, line: lineAt(s.time) };
+      setNow((was) => (was.playing === next.playing && was.up === next.up && was.line === next.line ? was : next));
     });
     // Stopped by something other than them: the last screen letting go of the song, or a call coming in.
     const nudge = setInterval(() => {
@@ -213,7 +211,7 @@ export function HookPost({ project }: { project: Project }) {
     const up = nextUp(order.map((id) => (id === project.id ? markSaved(projects[id]) : projects[id])).filter(Boolean));
     apply(project.id, (p) => markSaved(p, up));
     catchUp();
-    showToast([how === 'downloaded' ? "It's in your downloads." : '', caption ? 'Caption copied. Paste it when you post.' : ''].filter(Boolean).join(' ') || "That one's yours.");
+    showToast([how === 'downloaded' ? "It's in your downloads." : '', caption ? 'Caption copied. Paste it when you post.' : ''].filter(Boolean).join(' ') || "That one's yours.", { top: true });
     router.dismissTo('/');
   };
   const remake = () => {

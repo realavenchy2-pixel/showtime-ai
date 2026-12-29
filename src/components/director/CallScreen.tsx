@@ -27,7 +27,7 @@ import { clipThat, dismissCall, endCall, flipCamera, hearThem, say, setBig, setC
 import { useDirector } from '@/live/cast';
 import { color, radius, space, type } from '@/theme/tokens';
 
-import { CALL_NOTE } from './callNote';
+import { CALL_NOTE, HOOK_NOTE } from './callNote';
 import { CallWork, useCallStep, useSetup } from './CallWork';
 import { Captions } from './Captions';
 import { DirectorFace, DirectorLoop, MyCamera } from './DirectorFace';
@@ -240,7 +240,7 @@ function HookCall({ project, name }: { project: Project; name: string }) {
   const who = firstName(name);
   const { start, end } = videoRange(project);
   // Said once and then quiet: while they get set, the line stays up to look back at.
-  const line = s.caption?.text ?? (live ? (s.thinking ? ' ' : `${formatTime(start)} to ${formatTime(end)}. Hit it when you're set.`) : '');
+  const line = s.caption?.text ?? (s.thinking ? ' ' : (s.lastLine ?? `${formatTime(start)} to ${formatTime(end)}. Hit it when you're set.`));
   return (
     <>
       <View style={styles.said} accessibilityLiveRegion="polite">
@@ -259,7 +259,7 @@ function HookCall({ project, name }: { project: Project; name: string }) {
               <T v="heading">{`Getting ${who} on`}</T>
             </View>
             <T v="caption" c="smoke" style={styles.center}>
-              {CALL_NOTE}
+              {HOOK_NOTE}
             </T>
           </>
         )}

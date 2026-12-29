@@ -42,10 +42,10 @@ export function MemoryCard({ director }: { director: string }) {
       {open ? (
         <>
           {notes.map((n) => (
-            <Line key={n.id} id={n.id} text={n.text} detail={ago(n.at, now)} />
+            <Line key={n.id} id={n.id} text={n.text} detail={sentence(ago(n.at, now))} />
           ))}
           {videos.map((v) => (
-            <Line key={v.id} id={v.id} text={`${v.title}, ${v.kind}`} detail={[ago(v.at, now), v.fix ? `next time: ${v.fix}` : ''].filter(Boolean).join('. ')} />
+            <Line key={v.id} id={v.id} text={`${v.title}, ${v.kind}`} detail={`${sentence(ago(v.at, now))}${v.fix ? ` Next time: ${v.fix[0].toLowerCase()}${v.fix.slice(1).replace(/\.$/, '')}.` : ''}`} />
           ))}
           <Button
             label="Forget all of it"
@@ -62,6 +62,8 @@ export function MemoryCard({ director }: { director: string }) {
     </View>
   );
 }
+
+const sentence = (text: string) => `${text[0].toUpperCase()}${text.slice(1)}.`;
 
 function Line({ id, text, detail }: { id: string; text: string; detail: string }) {
   return (

@@ -149,7 +149,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
     const reading = listening !== undefined;
     return (
       <View style={styles.wrap}>
-        <AskForSong {...ask} short={recent.length > 0 && !reading} listening={listening} />
+        <AskForSong {...ask} short={(ask.short || recent.length > 0) && !reading} listening={listening} />
         {/* Being read, there's nothing to press: it goes on by itself. */}
         <View style={[styles.block, reading && styles.gone]} pointerEvents={reading ? 'none' : 'auto'} accessibilityElementsHidden={reading} importantForAccessibility={reading ? 'no-hide-descendants' : 'auto'}>
           <Button label="Upload a song" icon={Upload} disabled={busy} onPress={upload} />

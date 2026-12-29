@@ -16,7 +16,7 @@ import { T } from './T';
 /** What's around the picture on the page: the title bar over it, the button and the kinds of file under it. */
 const AROUND = 236;
 /** As tall as it gets. A phone's worth of the director, the way they'd be on a call; a drawing only as tall as it is. */
-const TALL = { director: 600, picture: 440, wide: 440, short: 268 };
+const TALL = { director: 600, picture: 440, wide: 440, short: 320 };
 
 export interface SongAsk {
   /** The one line the director says. */
@@ -27,6 +27,8 @@ export interface SongAsk {
   picture?: number;
   /** Small, under the button: what kind of file, and what it costs. */
   under?: string;
+  /** Leaves room for something else that's open on the page. */
+  short?: boolean;
 }
 
 /**
@@ -34,7 +36,7 @@ export interface SongAsk {
  * the button under it is all there is to do. `short` leaves room for the songs they've used before. `listening`: the
  * file's in and being read, so they say so, and the screen never goes blank on the way to the camera.
  */
-export function AskForSong({ line, detail, picture, short, listening }: SongAsk & { short?: boolean; listening?: string }) {
+export function AskForSong({ line, detail, picture, short, listening }: SongAsk & { listening?: string }) {
   const { width, height } = useWindowDimensions();
   const director = useDirector();
   const loading = useCast((s) => s.state === 'loading' || s.state === 'idle');
@@ -45,7 +47,8 @@ export function AskForSong({ line, detail, picture, short, listening }: SongAsk 
   return (
     <View style={[styles.card, { height: Math.max(180, Math.min(tall, height - AROUND)) }]}>
       {still ? <Image source={still} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top center" /> : <DirectorLoop member={face} style={StyleSheet.absoluteFill} />}
-      <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.92)']} locations={[0, 0.35, 1]} style={StyleSheet.absoluteFill} />
+      {/* Cut short, the words sit where the picture's busiest, so it goes darker behind them. */}
+      <LinearGradient pointerEvents="none" colors={short && still ? ['rgba(0,0,0,0.2)', 'rgba(0,0,0,0.82)', 'rgba(0,0,0,0.96)'] : ['rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.92)']} locations={short && still ? [0, 0.5, 1] : [0, 0.35, 1]} style={StyleSheet.absoluteFill} />
       <View style={styles.words}>
         {/* Said up front: these are AI directors, however real they look. */}
         <T v="micro" c="smoke">

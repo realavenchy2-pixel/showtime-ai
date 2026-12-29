@@ -269,9 +269,11 @@ export function RecorderChrome(props: Props) {
           {/* Before the take, the room goes to the picture unless there are words to read. */}
           {quiet || (idle && !song.lyrics.length) ? null : (
           <View style={styles.prompter} accessibilityLabel="Prompter">
-            <T v="micro" c="smoke">
-              {where}
-            </T>
+            {bare ? null : (
+              <T v="micro" c="smoke">
+                {where}
+              </T>
+            )}
             {lyric.current ? (
               <T v="heading" style={styles.lyric}>
                 {lyric.current.words.map((w, i) => (
@@ -293,7 +295,8 @@ export function RecorderChrome(props: Props) {
           </View>
           )}
 
-          {quiet ? null : (
+          {/* Their first one: the words and the button, rolling too. */}
+          {bare ? null : (
           <View style={styles.song}>
             {idle && !simple ? (
               <View style={styles.ask}>
