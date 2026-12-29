@@ -33,7 +33,7 @@
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
 //   POST /v1/song/words             the words of one part of it, fifteen or thirty seconds of WAV: for the screen     (public, so many a day)
-//                                   ?again=1 when they didn't come out last time: the other listener goes first
+//                                   ?again=1 when they didn't come out last time: the other listeners go first
 //
 // Accounts and payments (when DATABASE_URL is set; see accounts.mjs and stripe.mjs):
 //   GET  /v1/account/options        how artists can sign in, and whether they can pay for real   (public)
@@ -157,7 +157,7 @@ export function createApp(env, deps = {}) {
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
   const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
-  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, wordsModel: env.FAL_WORDS_MODEL, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, fetch: doFetch });
+  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;

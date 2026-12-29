@@ -15,6 +15,8 @@
 // The words of a hook go on the screen while somebody's standing there, so they don't hang on one company having a
 // good day: ElevenLabs' Scribe on fal is the other pair of ears (checked on 2026-12-29 against fal's published
 // client 1.11 and https://fal.ai/models/fal-ai/elevenlabs/speech-to-text/scribe-v2: $0.008 a minute, a data URI is fine).
+// After that it's OpenAI's whisper-1, $0.006 a minute and the only one of theirs that times every word. They switch it
+// off on February 26, 2027 (https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions).
 
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
@@ -24,6 +26,9 @@ const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_FILES = 'https://generativelanguage.googleapis.com/v1beta';
 const GEMINI_UPLOAD = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
 const FAL = 'https://fal.run/';
+const OPENAI = 'https://api.openai.com/v1/audio/transcriptions';
+/** The day whisper-1 goes. From then on it isn't asked. */
+const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 /** How long the first one listening to a hook's words has before somebody else is asked too. It's usually back in four seconds. */
 const PATIENCE_MS = 6000;
 /** Video searches one song read can use. */
@@ -264,7 +269,7 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
@@ -307,22 +312,41 @@ export function createSongRead(cfg) {
     throw last instanceof ProviderError ? last : new ProviderError('The song read failed.', 502);
   }
 
-  /** The other pair of ears: every word with its time, put into lines here. The sound goes along in the request, so it's never stored anywhere. */
-  async function scribe(sound, signal) {
+  /**
+   * Somebody who gives every word its time, whoever they are: put into lines here. The sound goes along in the
+   * request, so it's never stored anywhere.
+   */
+  async function wordForWord(name, url, init, signal) {
     try {
-      const res = await doFetch(`${FAL}${cfg.wordsModel || 'fal-ai/elevenlabs/speech-to-text/scribe-v2'}`, {
-        method: 'POST',
-        headers: { authorization: `Key ${cfg.falKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}`, tag_audio_events: false, diarize: false }),
-        signal: AbortSignal.any([AbortSignal.timeout(25_000), signal]),
-      });
+      const res = await doFetch(url, { method: 'POST', ...init, signal: AbortSignal.any([AbortSignal.timeout(25_000), signal]) });
       const data = await res.json().catch(() => undefined);
-      if (!res.ok || !Array.isArray(data?.words)) throw new ProviderError(typeof data?.detail === 'string' ? data.detail : `The second listener answered ${res.status}`, res.ok ? 502 : res.status);
-      return { lines: linesFromWords(data.words) };
+      if (!res.ok || !Array.isArray(data?.words)) {
+        const why = data?.error?.message ?? data?.detail;
+        throw new ProviderError(typeof why === 'string' ? why : `It answered ${res.status}`, res.ok ? 502 : res.status);
+      }
+      return data.words;
     } catch (err) {
-      if (!signal.aborted) console.error('songread: the second listener failed', err instanceof Error ? err.message : err);
+      if (!signal.aborted) console.error(`songread: ${name} failed`, err instanceof Error ? err.message : err);
       throw err;
     }
+  }
+
+  const scribe = (sound, signal) =>
+    wordForWord('scribe', `${FAL}${cfg.wordsModel || 'fal-ai/elevenlabs/speech-to-text/scribe-v2'}`, {
+      headers: { authorization: `Key ${cfg.falKey}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}`, tag_audio_events: false, diarize: false }),
+    }, signal);
+
+  async function whisper(bytes, signal) {
+    const form = new FormData();
+    form.set('file', new Blob([bytes], { type: 'audio/wav' }), 'part.wav');
+    form.set('model', 'whisper-1');
+    form.set('response_format', 'verbose_json');
+    form.append('timestamp_granularities[]', 'word');
+    // It spells the way it's spoken to.
+    form.set('prompt', "Rap lyrics, every word the way it's said, cursing included: tryna, finna, ain't, y'all.");
+    const words = await wordForWord('whisper', OPENAI, { headers: { authorization: `Bearer ${cfg.openaiKey}` }, body: form }, signal);
+    return words.map((w) => ({ text: w.word, start: w.start, end: w.end }));
   }
 
   async function findVideo(ref) {
@@ -435,16 +459,16 @@ export function createSongRead(cfg) {
       return withFile(bytes, mime, (uri) => ask({ file_data: { mime_type: mime, file_uri: uri } }));
     },
 
-    /** Whether the words of a part can be heard here: either listener will do. */
+    /** Whether the words of a part can be heard here: any one listener will do. */
     hears() {
-      return !!(cfg.geminiKey || cfg.falKey);
+      return !!(cfg.geminiKey || cfg.falKey || cfg.openaiKey);
     },
 
     /**
      * The words of one part of a song, listened to up close: fifteen seconds of it come back in a few, and a
      * lot closer to the beat than out of three minutes. `bytes` is that part, as WAV. When whoever's listening is
      * busy or slow, somebody from another company is asked as well, and the first with the words wins. `again`: it
-     * didn't come out last time, so the other one goes first.
+     * didn't come out last time, so the others go first.
      */
     async part(bytes, seconds, { again } = {}) {
       const sound = Buffer.from(bytes).toString('base64');
@@ -458,8 +482,12 @@ export function createSongRead(cfg) {
         return { lines: cleanPart(raw, seconds) };
       };
       const [first, backup] = cfg.geminiKey ? models.map(listen) : [];
-      const other = cfg.falKey ? async () => ({ lines: cleanPart(await scribe(sound, enough.signal), seconds) }) : undefined;
-      const ears = (again ? [other, first, backup] : [first, other, backup]).filter(Boolean);
+      const inLines = (ask) => async () => ({ lines: cleanPart({ lines: linesFromWords(await ask()) }, seconds) });
+      const others = [
+        cfg.falKey && inLines(() => scribe(sound, enough.signal)),
+        cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal)),
+      ];
+      const ears = (again ? [...others, first, backup] : [first, ...others, backup]).filter(Boolean);
       if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
       try {
         return await firstToHear(ears, cfg.patienceMs ?? PATIENCE_MS);
