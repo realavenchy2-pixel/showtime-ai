@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gimbal test</title>
+<meta name="claude:search" content="A phone-sized control page for testing a motorized phone gimbal over Bluetooth. Hold the arrows to turn a phone left, right, up and down, or play three preset camera moves. A drawn phone on a dark stage shows each move. Also called a gimbal remote or pan and tilt tester.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#07070A">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Sora:wght@600;700&display=swap">
+<style>
+/* Colors and type are Showtime's, from src/theme/tokens.ts. Pink only marks the one thing to do now. */
+:root{--stage:#07070A;--curtain:#0E0E13;--flat:#15151C;--rig:#1D1D26;--line:#2B2B37;--strong:#3C3C4B;--chalk:#FFFFFF;--smoke:#A1A1B5;--ash:#70708A;--accent:#FA1A55}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--stage);color:var(--chalk);color-scheme:dark;font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2{font-family:Sora,system-ui,sans-serif;font-weight:700;letter-spacing:-.01em;line-height:1.15;margin:0}
+p{margin:0}
+button{font:600 16px/1.2 Inter,system-ui,-apple-system,sans-serif;color:var(--chalk);background:var(--flat);border:1px solid var(--line);border-radius:14px;min-height:52px;padding:10px 14px;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;transition:transform .12s}
+button:focus-visible{outline:3px solid var(--chalk);outline-offset:2px}
+button:active,button.on{background:var(--rig);border-color:var(--chalk);transform:scale(.97)}
+.wrap{max-width:560px;margin:0 auto;padding-inline:20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.stage{background:var(--curtain);border-bottom:1px solid var(--line);padding-block:18px 0;overflow:hidden}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.top h1{font-size:clamp(22px,6.6vw,28px);white-space:nowrap}
+#connect{flex:none;background:var(--accent);border-color:var(--accent);min-height:46px;border-radius:999px;padding-inline:20px}
+#connect.done{background:var(--flat);border-color:var(--line)}
+#status{margin-top:8px;font-size:15px;min-height:46px;color:var(--smoke)}
+.rig{position:relative;height:282px;perspective:900px}
+.phone{position:absolute;left:50%;top:4px;width:114px;height:220px;margin-left:-57px;border-radius:22px;background:var(--stage);padding:7px;transform-style:preserve-3d;box-shadow:0 0 0 2px var(--strong) inset}
+.view{position:relative;width:100%;height:100%;border-radius:16px;overflow:hidden;background:var(--rig)}
+.view svg{position:absolute;left:-94px;top:-42px;width:288px;height:290px}
+.base{position:absolute;left:50%;top:0;width:220px;height:282px;margin-left:-110px}
+#where{position:absolute;left:0;bottom:16px;font:700 24px/1.1 Sora,system-ui,sans-serif;white-space:pre-line}
+</style>
+<section class="stage">
+  <div class="wrap">
+    <div class="top"><h1>Gimbal test</h1><button id="connect">Connect</button></div>
+    <p id="status" aria-live="polite">Practice mode. The phone below shows what the real one should do.</p>
+    <div class="rig">
+      <svg class="base" viewBox="0 0 220 282" aria-hidden="true">
+        <path d="M110 241 h52 a20 20 0 0 0 20-20 V120" fill="none" stroke="var(--strong)" stroke-width="18"/>
+        <rect x="92" y="250" width="36" height="32" fill="var(--line)"/><rect x="92" y="250" width="9" height="32" fill="var(--strong)"/>
+        <g fill="var(--line)" stroke="var(--strong)" stroke-width="2"><rect x="160" y="86" width="38" height="50" rx="13"/><rect x="84" y="226" width="52" height="30" rx="11"/></g>
+        <g fill="var(--ash)"><rect x="185" y="96" width="5" height="30" rx="2.5"/><rect x="91" y="233" width="5" height="16" rx="2.5"/></g>
+      </svg>
+      <div class="phone" id="phone"><div class="view"><svg id="scene" viewBox="0 0 288 290" aria-hidden="true">
+        <rect width="288" height="290" fill="var(--rig)"/><rect y="214" width="288" height="76" fill="var(--flat)"/>
+        <g fill="var(--line)"><rect x="8" y="62" width="50" height="86" rx="4"/><rect x="230" y="62" width="50" height="86" rx="4"/></g>
+        <circle cx="144" cy="158" r="78" fill="var(--strong)"/><circle cx="144" cy="158" r="56" fill="var(--smoke)"/>
+        <g fill="var(--stage)"><path d="M98 290 c0-60 16-94 46-94 s46 34 46 94z"/><circle cx="144" cy="160" r="27"/><path d="M176 226 l-22-34 9-6 26 32z"/></g>
+        <circle cx="157" cy="184" r="7.5" fill="var(--chalk)"/>
+      </svg></div></div>
+      <div id="where">Level</div>
+    </div>
+  </div>
+</section>
+
+<style>
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding-block:20px 6px}
+.pad button{min-height:64px;touch-action:none}
+.hint{color:var(--smoke);font-size:15px;padding-block:4px 0;text-align:center}
+</style>
+<section class="wrap" aria-label="Turn the gimbal">
+  <div class="pad" id="pad">
+    <span></span><button data-x="0" data-y="1" id="up">Up</button><span></span>
+    <button data-x="-1" data-y="0" id="left">Left</button><button id="center">Center</button><button data-x="1" data-y="0" id="right">Right</button>
+    <span></span><button data-x="0" data-y="-1" id="down">Down</button><span></span>
+  </div>
+  <p class="hint">Hold a direction. Let go to stop.</p>
+</section>
+
+<style>
+.moves{padding-block:24px 8px}.moves h2,.fix h2{font-size:22px}
+.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.fix{padding-block:22px 44px}
+.fix ul{margin:10px 0 0;padding-left:20px;color:var(--smoke)}.fix li{margin-bottom:8px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+</style>
+<section class="wrap moves">
+  <h2>Moves Nova would call</h2>
+  <div class="row"><button id="sweep">Slow sweep</button><button id="rise">Rise up</button><button id="sway">Sway to the beat</button></div>
+</section>
+
+<section class="wrap fix">
+  <h2>If the real one acts up</h2>
+  <ul>
+    <li>Can't find it? Close the Gimbal Show app. If you paired the gimbal in iPhone Settings, tap Forget This Device there.</li>
+    <li>Goes the wrong way? Use the two flip buttons.</li>
+    <li>Connects but won't move? Tap Other signal, then try again.</li>
+  </ul>
+  <div class="two">
+    <button id="flipx" aria-pressed="false">Flip left/right</button><button id="flipy" aria-pressed="false">Flip up/down</button>
+    <button id="other" aria-pressed="false">Other signal</button><button id="all">Show all devices</button>
+  </div>
+  <button id="report" style="width:100%;margin-top:10px">Copy report</button>
+</section>
+
+<script>
+{
+/* ---- What the gimbal understands. Command layout learned from OpenGimbal, MIT License, Copyright (c) 2026 Denys,
+   https://github.com/ItzDFPlayer/OpenGimbal. Not part of the app and not linked from it: open it in the Bluefy browser on an iPhone. ---- */
+const SERVICE='0000ffe0-0000-1000-8000-00805f9b34fb',WRITE='0000ffe1-0000-1000-8000-00805f9b34fb',NOTIFY='0000ffe2-0000-1000-8000-00805f9b34fb';
+const HELLO=[Uint8Array.of(1,9,4,0x48,4,0,4),Uint8Array.of(0x48,4,0,4)];
+const NAMES=['M01','SelfieShow','Selfieshow','hoco','YESIDO','Proove','TOKQI','TNW','LENYES','HQ6','HALIMOMO','XO-SS17','PEI-','MM-WDQ01','EP-T2','OR-168','SEL-6830','SLF-10','M0X','B0X','Q09','Q18','L18','Gimbal','EC Gimbal','LINBER'];
+const checksum=f=>{let v=0;for(let i=1;i<f.length-1;i++)v^=f[i];return(v+(f.length>=5?f[3]:0))&255};
+const slot=d=>BigInt(Math.round(d*5)&0x7FFE);
+const aimFrame=(yaw,pitch,mode=0,speed=6000)=>{
+  const w=BigInt(speed&0xFFFF)|slot(pitch)<<17n|slot(yaw)<<49n,f=new Uint8Array(13);
+  f[0]=0x48;f[1]=13;f[2]=2;for(let i=0;i<8;i++)f[3+i]=Number(w>>BigInt(8*i)&255n);
+  f[11]=mode;f[12]=checksum(f);return f};
+const levelFrame=()=>aimFrame(0,0,15);
+const wrapFrame=f=>Uint8Array.of(1,9,f.length,...f);
+const isM01=n=>/^M01|-M01| M01/.test(n||'');
+const parse=b=>{
+  if(b.length>=7&&b[0]===2&&b[1]===8&&b[2]===b.length-3)b=b.slice(3);
+  if(b.length<4||b[0]!==0x84||b[1]!==b.length||checksum(b)!==b[b.length-1])return null;
+  return{type:b[2],data:b.slice(3,-1)}};
+const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+
+/* ---- Bluetooth link ---- */
+const $=id=>document.getElementById(id),say=t=>$('status').textContent=t;
+const link={ch:null,name:'',bare:true,hello:false,packets:0,last:'',sent:0,lastSent:'',error:'',busy:false,next:null,queue:[]};
+const send=async()=>{
+  if(link.busy||!link.ch)return;
+  const f=link.queue.shift()||link.next;if(!f)return;if(f===link.next)link.next=null;
+  link.busy=true;const c=link.ch;
+  try{
+    if(c.properties?.write&&c.writeValueWithResponse)await c.writeValueWithResponse(f);
+    else if(c.properties?.writeWithoutResponse&&c.writeValueWithoutResponse)await c.writeValueWithoutResponse(f);
+    else await c.writeValue(f);
+    link.sent++;link.lastSent=hex(f)
+  }catch(e){link.error=String(e)}
+  link.busy=false;send()};
+const pack=f=>link.bare?f:wrapFrame(f);
+const aimAt=(yaw,pitch)=>{if(link.ch){link.next=pack(aimFrame($('flipx').classList.contains('on')?-yaw:yaw,$('flipy').classList.contains('on')?-pitch:pitch));send()}};
+const lost=()=>{link.ch=null;link.hello=false;link.queue=[];link.next=null;$('connect').textContent='Connect';$('connect').classList.remove('done');say('The gimbal dropped off. Turn it on and tap Connect to try again.')};
+const connect=async all=>{
+  if(self!==top){say('This is the practice copy. The real test opens from its own web address in the free Bluefy app.');return}
+  if(!navigator.bluetooth?.requestDevice){say('This browser can’t use Bluetooth. On an iPhone, open this page in the free Bluefy app. You can still practice here.');return}
+  try{
+    say('Pick your gimbal from the list.');
+    const d=await navigator.bluetooth.requestDevice(all?{acceptAllDevices:true,optionalServices:[SERVICE]}:{filters:[{services:[SERVICE]},...NAMES.map(n=>({namePrefix:n}))],optionalServices:[SERVICE]});
+    say('Connecting to '+(d.name||'the gimbal')+'.');
+    d.addEventListener('gattserverdisconnected',lost);
+    const s=await(await d.gatt.connect()).getPrimaryService(SERVICE);
+    const n=await s.getCharacteristic(NOTIFY),w=await s.getCharacteristic(WRITE);
+    n.addEventListener('characteristicvaluechanged',e=>{
+      const v=e.target.value,b=new Uint8Array(v.buffer,v.byteOffset,v.byteLength),p=parse(b);link.last=hex(b);if(!p)return;link.packets++;
+      if(p.type===0&&!link.hello){link.hello=true;say('Connected to '+link.name+'. Hold Left and watch the real one.')}});
+    await n.startNotifications();
+    Object.assign(link,{ch:w,name:d.name||'the gimbal',bare:isM01(d.name),hello:false,error:''});
+    $('other').classList.remove('on');$('connect').textContent='Connected';$('connect').classList.add('done');
+    say('Connected to '+link.name+'. Waiting for it to answer.');
+    for(let i=0;i<20&&link.ch===w&&!link.hello;i++){link.queue.push(HELLO[i%2]);send();await new Promise(r=>setTimeout(r,500))}
+    if(link.ch===w&&!link.hello)say('Connected to '+link.name+', but it isn’t answering. Try the arrows anyway.')
+  }catch(e){
+    link.error=String(e);
+    say(e.name==='NotFoundError'?'No gimbal picked. Check that it’s on, then tap Connect.':e.name==='SecurityError'?'Bluetooth is blocked on this page. Open its own web address in the Bluefy app. You can still practice here.':'Couldn’t connect. Turn the gimbal off and on, then tap Connect.')
+  }};
+
+/* ---- Steering ---- */
+const LIMX=120,LIMY=28,RATE=24,clamp=(v,l)=>Math.max(-l,Math.min(l,v));
+let yaw=0,pitch=0,hold=null,move=null,fresh=0,then=performance.now(),resets=0;
+const moves={
+  sweep:t=>t>9?null:t<1.5?[-40*t/1.5,0]:t<8?[-40+80*(t-1.5)/6.5,0]:[40-40*(t-8),0],
+  rise:t=>t>6?null:t<1?[0,-20*t]:t<5?[0,-20+40*(t-1)/4]:[0,20-20*(t-5)],
+  sway:t=>t>8?null:[14*Math.sin(t*Math.PI*1.5)*Math.min(1,8-t),0]};
+const stop=()=>{move=null;for(const m in moves)$(m).classList.remove('on')};
+const draw=()=>{
+  $('phone').style.transform=`rotateY(${yaw*.6}deg) rotateX(${pitch}deg)`;
+  $('scene').style.transform=`translate(${-yaw*.7}px,${pitch*1.1}px)`;
+  const x=Math.round(yaw),y=Math.round(pitch);
+  $('where').textContent=[x&&Math.abs(x)+'° '+(x>0?'right':'left'),y&&Math.abs(y)+'° '+(y>0?'up':'down')].filter(Boolean).join('\n')||'Level'};
+const tick=()=>{
+  const now=performance.now(),dt=Math.min(.25,(now-then)/1000);then=now;const a=yaw,b=pitch;
+  if(hold){yaw=clamp(yaw+hold[0]*RATE*dt,LIMX);pitch=clamp(pitch+hold[1]*RATE*dt,LIMY)}
+  else if(move){const p=moves[move.name]((now-move.t)/1000);if(p)[yaw,pitch]=p;else{yaw=pitch=0;stop()}}
+  if(yaw!==a||pitch!==b){fresh=now;resets=0;draw()}
+  if(resets>0&&link.ch){resets--;link.next=pack(levelFrame());send()}
+  else if(now-fresh<1500)aimAt(yaw,pitch)};
+setInterval(tick,80);
+
+/* ---- Buttons ---- */
+for(const b of document.querySelectorAll('#pad [data-x]')){
+  const go=e=>{e.preventDefault();stop();hold=[+b.dataset.x,+b.dataset.y];b.classList.add('on')},end=()=>{hold=null;b.classList.remove('on')};
+  b.addEventListener('pointerdown',e=>{b.setPointerCapture?.(e.pointerId);go(e)});
+  for(const t of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(t,end);
+  b.addEventListener('contextmenu',e=>e.preventDefault());
+  b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')go(e)});b.addEventListener('keyup',end)}
+const keys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'};
+addEventListener('keydown',e=>{const b=keys[e.key]&&$(keys[e.key]);if(b){e.preventDefault();stop();hold=[+b.dataset.x,+b.dataset.y];b.classList.add('on')}});
+addEventListener('keyup',e=>{const b=keys[e.key]&&$(keys[e.key]);if(b){hold=null;b.classList.remove('on')}});
+$('center').onclick=()=>{stop();hold=null;yaw=pitch=0;fresh=0;resets=6;draw()};
+for(const m in moves)$(m).onclick=()=>{const again=move?.name===m;stop();if(!again){move={name:m,t:performance.now()};$(m).classList.add('on')}};
+for(const id of['flipx','flipy'])$(id).onclick=()=>$(id).setAttribute('aria-pressed',$(id).classList.toggle('on'));
+$('other').onclick=()=>{link.bare=!link.bare;$('other').setAttribute('aria-pressed',$('other').classList.toggle('on'))};
+$('connect').onclick=()=>connect(false);$('all').onclick=()=>connect(true);
+$('report').onclick=async()=>{
+  const t=['Gimbal test report',new Date().toString(),navigator.userAgent,'Bluetooth here: '+!!navigator.bluetooth,'Gimbal: '+(link.name||'none'),'Connected: '+!!link.ch,'Answered: '+link.hello,'Signal: '+(link.bare?'bare':'wrapped'),
+    'Flips: '+$('flipx').classList.contains('on')+' / '+$('flipy').classList.contains('on'),'Messages in: '+link.packets,'Last in: '+link.last,'Commands out: '+link.sent,'Last out: '+link.lastSent,'Error: '+(link.error||'none')].join('\n');
+  try{await navigator.clipboard.writeText(t);$('report').textContent='Copied'}catch{$('report').textContent='Couldn’t copy here'}
+  setTimeout(()=>$('report').textContent='Copy report',2500)};
+draw();
+globalThis.gimbalTest={aimFrame,levelFrame,wrapFrame,parse,checksum,isM01,hex,HELLO,link};
+}
+</script>
+</body>
+</html>
