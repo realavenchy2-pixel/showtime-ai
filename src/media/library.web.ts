@@ -7,6 +7,9 @@ import { markUnsaved, settleUnsaved, useUnsaved } from './unsaved';
 // won't store something (it's full, or a private window), it stays in memory and the artist is told it's
 // only in this tab (unsaved.ts). "Saved" always means it's really on the device.
 
+/** A file the way it's stored: itself, or its bytes where the browser won't take files (a private Safari tab). */
+type Stored = Blob | { bytes: ArrayBuffer; type: string };
+
 const DB_NAME = 'showtime-media';
 const STORE = 'blobs';
 
@@ -139,6 +142,23 @@ useUnsaved.subscribe((s) => {
   if (s.items.length) window.addEventListener('beforeunload', holdOn);
 });
 
+/** More than this isn't worth a phone holding twice. It's a couple of minutes of footage. */
+const BYTES_MAX = 160 * 1024 * 1024;
+
+/**
+ * A private Safari tab won't store a file, but it takes the bytes of one and holds them until it's closed: enough for a
+ * take to be there after signing in or paying in the same tab. A full phone turns the bytes down like it did the file.
+ */
+async function keepBytes(id: string, blob: Blob): Promise<boolean> {
+  if (blob.size > BYTES_MAX) return false;
+  try {
+    const bytes = await blob.arrayBuffer();
+    return await write((s) => s.put({ bytes, type: blob.type } satisfies Stored, id));
+  } catch {
+    return false;
+  }
+}
+
 export async function saveMedia(source: Blob | string, kind: MediaKind): Promise<string> {
   const blob = typeof source === 'string' ? await (await fetch(source)).blob() : source;
   const id = `${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -146,7 +166,7 @@ export async function saveMedia(source: Blob | string, kind: MediaKind): Promise
   askToKeep();
   // Once it is safely on disk, the in-memory copy only costs RAM.
   if (await write((s) => s.put(blob, id))) memory.delete(id);
-  else markUnsaved(id, kind);
+  else markUnsaved(id, kind, await keepBytes(id, blob));
   return id;
 }
 
@@ -162,7 +182,14 @@ export async function storeAgain(): Promise<number> {
 }
 
 export async function mediaBlob(id: string): Promise<Blob | undefined> {
-  return memory.get(id) ?? (await read<Blob>(id));
+  const here = memory.get(id);
+  if (here) return here;
+  const stored = await read<Stored>(id);
+  if (!stored || stored instanceof Blob) return stored;
+  // Made once: every copy of it is the whole take again.
+  const blob = new Blob([stored.bytes], { type: stored.type });
+  memory.set(id, blob);
+  return blob;
 }
 
 /** A URL a <video> or <audio> element can play. Cached, so the same id always gives the same URL. */

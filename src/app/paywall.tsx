@@ -17,7 +17,7 @@ import { haptic } from '@/lib/haptics';
 import { amountToPay, keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
 import { pay, refreshAccount, useAccount, useAnimeOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
 import type { Payment } from '@/live/client';
-import { unsavedLine, useUnsaved } from '@/media/unsaved';
+import { lostByLeaving, unsavedLine, useUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
 
 // Paying: no plan, nothing that renews. When they're in the middle of something it's that thing's exact price,
@@ -66,8 +66,8 @@ export default function PaywallScreen() {
   useEffect(() => {
     if (buying === 'asking') void refreshAccount().finally(() => setTries((n) => n + 1));
   }, [buying]);
-  // Checkout leaves this page, and a take that's only in this tab wouldn't be here when they get back.
-  const loose = useUnsaved((s) => s.items);
+  // Checkout leaves this page, and a take the browser couldn't store wouldn't be here when they get back.
+  const loose = lostByLeaving(useUnsaved((s) => s.items));
   const [leaving, setLeaving] = useState<Payment>();
 
   const due = owner ? 0 : (way.due ?? 0);

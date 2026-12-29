@@ -2,16 +2,16 @@ import Module from 'node:module';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { originalName, unsavedLine, useUnsaved } from '../unsaved';
+import { lostByLeaving, originalName, unsavedLine, useUnsaved } from '../unsaved';
 
 vi.mock('expo-asset', () => ({ Asset: {} }));
 // The demo beats are bundled files: a number each, the way the app's bundler hands them over.
 (Module as unknown as { _extensions: Record<string, (m: { exports: unknown }) => void> })._extensions['.mp3'] = (m) => void (m.exports = 1);
 
-/** The browser's storage, with the ways it lets you down: full, closed in the background, not there at all. */
+/** The browser's storage, with the ways it lets you down: full, closed in the background, not there at all, or no files (a private Safari tab). */
 function browser() {
-  const disk = new Map<string, Blob>();
-  const state = { full: false, dead: false, blocked: false, opens: 0 };
+  const disk = new Map<string, unknown>();
+  const state = { full: false, dead: false, blocked: false, noFiles: false, opens: 0 };
   const later = (fn?: (() => void) | null) => setTimeout(() => fn?.(), 0);
   const open = () => {
     state.opens += 1;
@@ -28,6 +28,7 @@ function browser() {
         }
         const t: Record<string, any> = {};
         const writes: (() => void)[] = [];
+        let refused = false;
         const request = (result: unknown) => {
           const r: Record<string, any> = { result };
           later(() => r.onsuccess?.());
@@ -35,11 +36,11 @@ function browser() {
         };
         t.objectStore = () => ({
           get: (id: string) => request(disk.get(id)),
-          put: (b: Blob, id: string) => (writes.push(() => disk.set(id, b)), request(id)),
+          put: (b: unknown, id: string) => ((refused ||= state.noFiles && b instanceof Blob), writes.push(() => disk.set(id, b)), request(id)),
           delete: (id: string) => (writes.push(() => disk.delete(id)), request(undefined)),
         });
         // Each request says it worked. Whether any of it stuck is only known when the transaction ends.
-        if (mode === 'readwrite') setTimeout(() => (state.full ? t.onabort?.() : (writes.forEach((w) => w()), t.oncomplete?.())), 1);
+        if (mode === 'readwrite') setTimeout(() => (state.full || refused ? t.onabort?.() : (writes.forEach((w) => w()), t.oncomplete?.())), 1);
         return t;
       },
     };
@@ -81,6 +82,8 @@ describe('keeping footage', () => {
     const id = await library.saveMedia(take(), 'take');
     expect(world.disk.size).toBe(0);
     expect(store.getState().items).toMatchObject([{ id, kind: 'take' }]);
+    // Going to sign in or to pay would lose it.
+    expect(lostByLeaving(store.getState().items)).toHaveLength(1);
     // Still there to play, cut and hand over.
     expect((await library.mediaBlob(id))?.size).toBe(6);
     const stay = vi.fn();
@@ -100,6 +103,20 @@ describe('keeping footage', () => {
     expect(world.state.opens).toBe(2);
     expect(world.disk.has(id)).toBe(true);
     expect(store.getState().items).toEqual([]);
+  });
+
+  it('gets a take through signing in or paying in a private Safari tab, which stores bytes but no files', async () => {
+    world.state.noFiles = true;
+    const id = await library.saveMedia(take(), 'take');
+    // Closing the tab still loses it, and it says so. Going to another page and coming back doesn't.
+    expect(store.getState().items).toMatchObject([{ id, kind: 'take', tab: true }]);
+    expect(lostByLeaving(store.getState().items)).toEqual([]);
+    vi.resetModules();
+    const back = await import('../library.web');
+    const file = await back.mediaBlob(id);
+    expect([file?.size, file?.type]).toEqual([6, 'video/mp4']);
+    // The same file every time, not another copy of the whole take.
+    expect(await back.mediaBlob(id)).toBe(file);
   });
 
   it('has a private window covered, and does not fuss over pictures the app can make again', async () => {
