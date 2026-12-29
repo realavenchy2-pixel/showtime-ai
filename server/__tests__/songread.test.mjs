@@ -216,7 +216,7 @@ describe('the other pair of ears, when the first is busy', () => {
     const asked = [];
     const fetch = async (url, init) => {
       const u = String(url);
-      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : u.includes('openai') ? 'third' : 'other';
+      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : /3\.\d-flash-lite/.test(u) ? 'lite' : u.includes('openai') ? 'third' : 'other';
       asked.push({ who, url: u, body: who === 'third' ? init.body : JSON.parse(init.body), auth: init.headers.authorization, signal: init.signal });
       return who === 'other' ? scribe() : who === 'third' ? whisper() : gemini(who, init);
     };
@@ -267,9 +267,14 @@ describe('the other pair of ears, when the first is busy', () => {
     const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
     const s = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: down });
     expect((await s.read.part(wav(16), 16)).lines.map((l) => l.text)).toEqual(['run it up']);
-    expect(who(s)).toEqual(['first', 'other', 'backup']);
+    expect(who(s)).toEqual(['first', 'other', 'lite', 'backup']);
+    // Google's small ones have room when the big ones don't.
+    const small = studio({ gemini: (w) => (w === 'lite' ? lines('run it up') : busy()), scribe: down });
+    expect((await small.read.part(wav(16), 16)).lines).toHaveLength(1);
+    expect(small.asked.at(-1).url).toContain('gemini-3.5-flash-lite');
     const none = studio({ gemini: busy, scribe: down });
     await expect(none.read.part(wav(16), 16)).rejects.toMatchObject({ status: 502, code: 'NOT_HEARD', message: expect.not.stringMatching(/model|balance|demand/i) });
+    expect(who(none)).toEqual(['first', 'other', 'lite', 'backup', 'lite']);
   });
 
   it('has a third to ask when the second is out of money, until the day it goes', async () => {
@@ -285,7 +290,7 @@ describe('the other pair of ears, when the first is busy', () => {
     vi.setSystemTime(new Date('2027-02-27T12:00:00Z'));
     const after = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: down, whisper, openaiKey: 'o' });
     expect((await after.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(who(after)).toEqual(['first', 'other', 'backup']);
+    expect(who(after)).toEqual(['first', 'other', 'lite', 'backup']);
     vi.useRealTimers();
   });
 
@@ -299,7 +304,7 @@ describe('the other pair of ears, when the first is busy', () => {
   it('works with either one set up, and says so with neither', async () => {
     const alone = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: busy, falKey: undefined });
     expect((await alone.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(who(alone)).toEqual(['first', 'backup']);
+    expect(who(alone)).toEqual(['first', 'lite', 'backup']);
     const other = studio({ gemini: busy, scribe: () => Response.json({ words: heard }), geminiKey: undefined });
     expect(other.read.hears()).toBe(true);
     expect((await other.read.part(wav(16), 16)).lines).toHaveLength(2);
