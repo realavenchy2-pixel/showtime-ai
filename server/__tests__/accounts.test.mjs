@@ -44,7 +44,7 @@ function mailbox(stripe) {
     if (u.startsWith('https://oauth2.googleapis.com/tokeninfo')) {
       const token = new URL(u).searchParams.get('id_token');
       if (token !== 'good-google-token') return Response.json({ error: 'invalid_token' }, { status: 400 });
-      return Response.json({ aud: 'client.apps.googleusercontent.com', iss: 'https://accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 600), email: 'Artist@Example.com', email_verified: 'true', sub: 'g-123' });
+      return Response.json({ aud: 'client.apps.googleusercontent.com', iss: 'https://accounts.google.com', exp: String(Math.floor(Date.now() / 1000) + 600), email: 'Artist@Example.com', email_verified: 'true', sub: 'g-123', given_name: ' Avery ' });
     }
     return new Response('no', { status: 404 });
   };
@@ -226,6 +226,43 @@ describe('signing in', () => {
     expect((await call('/v1/capabilities', { session })).status).toBe(200);
     await call('/v1/auth/signout', { method: 'POST', session });
     expect((await call('/v1/me', { session })).status).toBe(401);
+  });
+});
+
+describe('what the director remembers', () => {
+  const put = (session, memory) => call('/v1/me/memory', { method: 'PUT', session, body: { memory } });
+
+  it('knows what to call them from Google, and nothing from an email', async () => {
+    const { session, user } = await (await call('/v1/auth/google', { method: 'POST', body: { credential: 'good-google-token' } })).json();
+    expect(user.name).toBe('Avery');
+    expect((await me(session)).name).toBe('Avery');
+    expect(await me(await signIn('other@example.com'))).not.toHaveProperty('name');
+  });
+
+  it('comes along on every device, whatever order the pieces were in, and only what it is made of', async () => {
+    const session = await signIn();
+    expect(await me(session)).not.toHaveProperty('memory');
+    const memory = { name: 'Avery', namedAt: 5, videos: [{ id: 'p1', title: 'Big Keefing', kind: 'hook', at: 10, saved: true, fix: 'Chin up a little' }], notes: [{ id: 'hates smiling', text: 'Hates smiling', at: 11 }] };
+    const res = await put(session, { ...memory, password: 'x', videos: [...memory.videos, { id: 'p2' }, 'x'], notes: [...memory.notes, { id: 'y', text: 'z'.repeat(900), at: 12 }] });
+    expect(res.status).toBe(200);
+    const kept = (await me(await signIn())).memory;
+    expect(kept).toEqual({ ...memory, notes: [memory.notes[0], { id: 'y', text: 'z'.repeat(140), at: 12 }] });
+    // The same thing back is the same thing: the app doesn't send it again.
+    expect(JSON.stringify((await (await put(session, kept)).json()).memory)).toBe(JSON.stringify(kept));
+    // Theirs alone.
+    expect(await me(await signIn('other@example.com'))).not.toHaveProperty('memory');
+    expect((await call('/v1/me/memory', { method: 'PUT', body: { memory } })).status).toBe(401);
+    // Forgotten is forgotten, and it remembers that much, so another device doesn't bring it back.
+    await put(session, { videos: [], notes: [], clearedAt: 99 });
+    expect((await me(session)).memory).toEqual({ videos: [], notes: [], clearedAt: 99 });
+  });
+
+  it('never keeps more than a page of it', async () => {
+    const session = await signIn();
+    const many = Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, title: `v${i}`, kind: 'hook', text: 'x'.repeat(500), at: i + 1 }));
+    const { memory } = await (await put(session, { videos: many, notes: many })).json();
+    expect([memory.videos.length, memory.notes.length]).toEqual([12, 20]);
+    expect(JSON.stringify(memory).length).toBeLessThan(6000);
   });
 });
 

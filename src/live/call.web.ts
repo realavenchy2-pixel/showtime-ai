@@ -21,6 +21,7 @@ import { removeMedia, saveMedia } from '@/media/library';
 import { readyTakePlayer } from '@/media/takeAudio.web';
 
 import { CaptionClock, stripCues } from './captions';
+import { catchUp, keepInMind, knownNow } from './memory';
 import { IDLE, spoken, useCall, type CallEnd, type CallState } from './callState';
 import { directorRef, pickDirector } from './cast';
 import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
@@ -537,6 +538,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
         ...who,
         cues: token?.expressive,
         image: still(),
+        known: knownNow(p?.id),
       },
       mine.abort.signal,
     );
@@ -547,6 +549,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
       } else {
         commands = piece.commands;
         set = piece.set;
+        if (piece.remember) keepInMind(piece.remember);
         const { plan } = piece;
         // The plan fills in while the director's still talking.
         if (plan && p) {
@@ -1205,6 +1208,7 @@ export function endCall(end: CallEnd = 'hangup'): void {
   const kept = wrap();
   const ran = teardown();
   void kept;
+  catchUp();
   // Never got going, or already just a face in the corner: nothing to wrap up.
   const card = status === 'live' && view === 'full';
   // Cut off rather than hung up: calling back, they're as they were.

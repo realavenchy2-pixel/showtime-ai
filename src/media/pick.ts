@@ -24,10 +24,11 @@ async function audioDuration(uri: string): Promise<number> {
   }
 }
 
-export async function pickSong(): Promise<ImportedSong | null> {
+export async function pickSong(onFile?: (name: string) => void): Promise<ImportedSong | null> {
   const res = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
   if (res.canceled || !res.assets?.length) return null;
   const asset = res.assets[0];
+  onFile?.(asset.name);
   const audioId = await saveMedia(asset.uri, 'song');
   return {
     audioId,

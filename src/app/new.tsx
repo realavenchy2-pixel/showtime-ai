@@ -1,11 +1,11 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { SnippetDoors } from '@/components/anime/SnippetDoors';
+import type { SongAsk } from '@/components/AskForSong';
 import { Button } from '@/components/Button';
 import { Chips } from '@/components/Chips';
-import { DirectorCard } from '@/components/director/DirectorCard';
 import { useTalk } from '@/components/director/useTalk';
 import { ChevronDown, ChevronRight, ChevronUp } from '@/components/icons';
 import { InsideApp, useInsideApp } from '@/components/InsideApp';
@@ -14,13 +14,15 @@ import { Header, Screen } from '@/components/Screen';
 import { SongForm, songChoiceReady, type SongChoice } from '@/components/SongForm';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { setFormat } from '@/engine/actions';
 import { ANIME_SECONDS } from '@/engine/anime';
 import { HOOK_SECONDS } from '@/engine/hook';
+import { ago } from '@/engine/memory';
 import { PRICE, priceLine, usd } from '@/engine/pricing';
-import { setFormat } from '@/engine/actions';
-import { QUICK_SECONDS, quickSetup, type QuickWhere } from '@/engine/quickstart';
+import { quickSetup, type QuickWhere } from '@/engine/quickstart';
 import { useApp } from '@/engine/store';
-import type { AnimeStyleId, Format } from '@/engine/types';
+import type { AnimeStyleId, Format, Song } from '@/engine/types';
+import { hasSaved } from '@/engine/versions';
 import { newAnime } from '@/lib/animeRun';
 import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
@@ -30,20 +32,27 @@ import { firstName } from '@/lib/names';
 import { openPaywall } from '@/lib/paying';
 import { lockQuickPlan } from '@/lib/quickLock';
 import { owed, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
-import { moveCallTo } from '@/live/call';
+import { moveCallTo, readyCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
+import { useMemory, useTheirName } from '@/live/memory';
 import { goLive } from '@/live/session';
 import { color, radius, space } from '@/theme/tokens';
 
+/** What this one's going to be. A hook, unless they came for something else. */
+type Make = 'hook' | 'part' | 'video' | 'band' | 'quick' | 'self' | 'new' | 'game' | 'anime';
+const MAKES: Make[] = ['hook', 'part', 'video', 'band', 'quick', 'self', 'new', 'game', 'anime'];
+const TITLES: Partial<Record<Make, string>> = { video: 'The full video', band: 'Live band', part: 'Pick the part', game: 'Make it a video game', anime: 'Make it anime' };
+
 /**
- * New video: the song, then one of two doors, and the director's behind both. The hook is one take right now:
- * they look at you, fix one thing and call the roll. The full video is a talk first: they've heard the song,
- * you say what you see, they say what they see, and then you shoot it scene by scene. Every other way to make
- * one is a tap below.
+ * New video: one line and one button. The song goes in, the director hears it, and it goes straight on to the camera:
+ * nobody's asked what they're making, because it's a hook. Everything else there is to make waits under More ways,
+ * and that's only here for somebody who's finished one. Picked there, it's still the same page with the same button.
  */
 export default function NewVideoScreen() {
   const createProject = useApp((s) => s.createProject);
   const apply = useApp((s) => s.apply);
+  const projects = useApp((s) => s.projects);
+  const order = useApp((s) => s.order);
   // Vertical first: most artists post to TikTok and Reels.
   const [choice, setChoice] = useState<SongChoice>({ formats: ['9:16'] });
   const [seconds, setSeconds] = useState<number>(HOOK_SECONDS[0]);
@@ -52,20 +61,23 @@ export default function NewVideoScreen() {
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const opens = useSwitchOpens();
-  // Came here for a video game or an anime: the song is all it takes.
   const anime = useAnimeOn();
-  const make = useLocalSearchParams<{ make?: string }>().make;
-  const game = make === 'game';
-  const drawn = (make === 'anime' || game) && anime;
+  const asked = useLocalSearchParams<{ make?: string }>().make;
   const director = useDirector();
   const { can, signIn, talk } = useTalk();
   const stuck = useInsideApp();
-  const song = choice.song;
-  const name = director ? firstName(director.name) : undefined;
+  const theirName = useTheirName();
+  const { videos } = useMemory();
+  const [now] = useState(() => Date.now());
+  const wanted = MAKES.find((m) => m === asked) ?? 'hook';
+  const make: Make = (wanted === 'game' || wanted === 'anime') && !anime ? 'hook' : wanted === 'new' && opens ? 'hook' : wanted;
+  const drawn = make === 'game' || make === 'anime';
+  const name = director ? firstName(director.name) : 'Your director';
+  /** The other ways to make one, once they've made one. */
+  const ways = useMemo(() => owner || hasSaved(order.map((id) => projects[id]).filter(Boolean)), [order, owner, projects]);
 
-  const create = (path: 'ai' | 'vision') => {
-    if (!songChoiceReady(choice)) return undefined;
-    const id = createProject({ song: choice.song, formats: choice.formats, path, approveEachStep: false });
+  const create = (song: Song, path: 'ai' | 'vision') => {
+    const id = createProject({ song, formats: choice.formats, path, approveEachStep: false });
     goLive(id);
     hearSong(id);
     // They were already talking: the director keeps going, about this video now.
@@ -76,20 +88,18 @@ export default function NewVideoScreen() {
   const toSignIn = (back: string) => router.replace(`/signin?next=${encodeURIComponent(back)}`);
 
   /** Straight to the camera, whoever they are: signing in waits until there's something to keep. */
-  const shootHook = () => {
-    if (!song) return;
-    const id = newHook(song, { format: choice.formats[0], from: choice.from, seconds });
-    if (!id) return showToast("That song isn't ready yet. Give it a second.");
-    haptic.confirm();
-    // Started inside the tap, so the browser lets the director's voice play.
+  const shootHook = (song: Song, from?: number) => {
+    const id = newHook(song, { format: choice.formats[0], from, seconds: make === 'part' ? seconds : HOOK_SECONDS[0] });
+    if (!id) {
+      showToast("That song didn't come out right. Try it again, or another file.");
+      return false;
+    }
     goShoot(id, can && !signIn ? talk : undefined);
   };
 
   /** The talk. Without a director to call, it's the plan page, where they ask the same things. */
-  const planTogether = () => {
-    const id = create('ai');
-    if (!id) return;
-    haptic.confirm();
+  const planTogether = (song: Song) => {
+    const id = create(song, 'ai');
     if (can) {
       talk(id);
       if (!needsAccount) router.replace(`/project/${id}`);
@@ -98,11 +108,9 @@ export default function NewVideoScreen() {
   };
 
   /** The director plans all of it and nobody's asked anything. */
-  const planForMe = (where: QuickWhere) => {
-    const id = create('ai');
-    if (!id) return;
-    haptic.confirm();
-    apply(id, (p) => quickSetup(p, where, choice.from));
+  const planForMe = (song: Song, where: QuickWhere) => {
+    const id = create(song, 'ai');
+    apply(id, (p) => quickSetup(p, where));
     if (needsAccount) return toSignIn(`/project/${id}?go=1`);
     const latest = useApp.getState().projects[id];
     router.replace(`/project/${id}`);
@@ -116,76 +124,87 @@ export default function NewVideoScreen() {
     lockQuickPlan(id);
   };
 
-  /** On the mic with a band behind them: the room and the lineup are the first things on the plan. */
-  const liveBand = () => {
-    const id = create('ai');
-    if (!id) return;
-    haptic.confirm();
-    apply(id, (p) => setFormat(p, { mode: 'band', preset: 'patio' }));
-    if (needsAccount) return toSignIn(`/project/${id}`);
-    router.replace(`/project/${id}`);
-  };
-
-  const planMyself = () => {
-    const id = create('vision');
-    if (!id) return;
-    haptic.select();
+  /** On the mic with a band behind them, or planned by them: the page after this one asks the rest. */
+  const planOnPage = (song: Song, path: 'ai' | 'vision') => {
+    const id = create(song, path);
+    if (path === 'ai') apply(id, (p) => setFormat(p, { mode: 'band', preset: 'patio' }));
     if (needsAccount) return toSignIn(`/project/${id}`);
     router.replace(`/project/${id}`);
   };
 
   /** No shoot: they go straight to how it's drawn. Setting it up is free, so signing in waits until there's something to write. */
-  const drawIt = (style?: AnimeStyleId) => {
-    if (!song) return;
-    haptic.confirm();
-    router.replace(newAnime(song, { from: choice.from, style }) as never);
+  const drawIt = (song: Song, style?: AnimeStyleId) => router.replace(newAnime(song, { style }) as never);
+
+  /** The song's in. On to it. */
+  const goOn = (song: Song): boolean | void => {
+    if (make === 'hook') return shootHook(song);
+    if (make === 'video') return planTogether(song);
+    if (make === 'band') return planOnPage(song, 'ai');
+    if (make === 'self') return planOnPage(song, 'vision');
+    if (make === 'quick') return planForMe(song, 'real');
+    if (make === 'new') return planForMe(song, 'new');
+    if (drawn) return drawIt(song, make === 'game' ? 'game' : undefined);
   };
 
   const price = (dollars: number) => (owner ? undefined : freeVideo ? 'Free' : usd(dollars));
+  const costs = drawn ? PRICE.anime : make === 'hook' || make === 'part' ? PRICE.hook : make === 'new' ? PRICE.minute : PRICE.video;
+  const under = `MP3, WAV or M4A. ${owner ? 'Nothing is charged here.' : (needsAccount || freeVideo) && !drawn ? 'Your first one is free.' : `${usd(costs)}${drawn || make === 'new' ? '' : ' when you save it'}.`}`;
+
+  const [last] = videos;
+  const hello = theirName ? `${firstName(theirName)}, drop` : 'Drop';
+  const ask: SongAsk = {
+    hook: last
+      ? // They've done this before: the director knows them, and what the last one was.
+        { line: `${hello} the next one.\nI'll take the hook.`, detail: `Last one was ${last.title}, ${ago(last.at, now)}.` }
+      : { line: "Drop the song.\nI'll take the hook." },
+    part: { line: `${hello} the song.\nYou pick the part.` },
+    video: { line: `${hello} the song.\nI hear it, then we plan it.`, detail: 'You say what you see, I say what I see, and we shoot it scene by scene. Up to 6 reels come out of it.' },
+    band: { line: `${hello} the song.\nI set up the band.`, detail: opens ? `You on the mic, your band behind you, one take. No band? I put one behind you from ${opens}.` : "You on the mic, a band behind you playing what's in your song. One take." },
+    quick: { line: `${hello} the song.\nI plan all of it.`, detail: 'A few scenes, right where you are. Nothing to answer.' },
+    self: { line: `${hello} the song.\nThe rest is your vision.`, detail: 'You type it, I lay it out.' },
+    new: { line: `${hello} the song.\nI put you somewhere new.`, detail: 'Shoot in any room. I switch you into rooftops, stages, anywhere.' },
+    game: { line: `${hello} the song.\nI build the game.`, detail: 'A mission from your lyrics, or nonstop action, cut on the beat. No camera.', picture: ANIME_PICTURE.game },
+    anime: { line: `${hello} the song.\nI draw the anime.`, detail: 'Original action drawn to your words, cut on the beat. No camera.', picture: ANIME_PICTURE.gloss },
+  }[make];
+
+  const pick = (to: Make) => {
+    haptic.select();
+    setMore(false);
+    router.setParams({ make: to });
+  };
+  const picking = make === 'part' && !!choice.song;
 
   return (
-    <Screen header={<Header title={drawn ? (game ? 'Make it a video game' : 'Make it anime') : 'New video'} close />} footer={drawn && song ? <Button label="Next" onPress={() => drawIt(game ? 'game' : undefined)} /> : undefined}>
+    <Screen
+      header={<Header title={TITLES[make] ?? 'New video'} close />}
+      footer={picking ? <Button label="Shoot this part" onPress={() => songChoiceReady(choice) && shootHook(choice.song, choice.from)} /> : undefined}>
       {stuck ? <InsideApp app={stuck} card /> : null}
-      {/* Before the song there's one line and one button (SongForm's `ask`). The call starts once it's in. */}
-      {song && !drawn ? <DirectorCard line="That's the part that hits. Give me one take of it, or let's talk about the whole thing." quiet /> : null}
       <SongForm
+        // Another way to make it is another page: nothing half done comes along.
+        key={make}
         value={choice}
         onChange={setChoice}
         seconds={drawn ? ANIME_SECONDS[0] : seconds}
-        lengths={drawn ? undefined : HOOK_SECONDS}
+        lengths={make === 'part' ? HOOK_SECONDS : undefined}
         onSeconds={setSeconds}
-        ask={
-          !drawn
-            ? { line: "Drop the song.\nI'll take the hook." }
-            : game
-              ? { line: 'Drop the song.\nI build the game.', detail: 'A mission from your lyrics, or nonstop action, cut on the beat. No camera.', picture: ANIME_PICTURE.game }
-              : { line: 'Drop the song.\nI draw the anime.', detail: 'Original action drawn to your words, cut on the beat. No camera.', picture: ANIME_PICTURE.gloss }
-        }
+        ask={{ ...ask, under }}
+        onSong={make === 'part' ? undefined : goOn}
+        // The director's on as soon as it's heard: this tap is what lets their voice play then.
+        onTap={can && !signIn && (make === 'hook' || make === 'part' || make === 'video') ? readyCall : undefined}
       />
-      {song && !drawn ? (
+      {make === 'hook' || drawn ? null : (
+        <Chips<Format>
+          label="How you're shooting it"
+          value={choice.formats[0]}
+          onChange={(f) => setChoice((c) => ({ ...c, formats: [f] }))}
+          options={[
+            { value: '9:16', label: 'Vertical', detail: 'TikTok, Reels, Shorts' },
+            { value: '16:9', label: 'Wide', detail: 'YouTube' },
+          ]}
+        />
+      )}
+      {ways && !picking ? (
         <>
-          <Door
-            main
-            title="Shoot my hook"
-            detail={`One take, right where you are. ${can && !signIn && name ? `${name} fixes your light and calls the roll` : 'Cut on the beat, graded, your words on it'}. Ready to post in a few minutes.`}
-            price={price(PRICE.hook)}
-            onPress={shootHook}
-          />
-          <Door
-            title={can && name ? `Plan the full video with ${name}, your director` : 'Plan the full video'}
-            detail={`${can && name ? `${name} listens to your song first. You say what you see, ${name} says what's next, and you shoot it together.` : 'Your director plans it with you, scene by scene.'} Comes with the full video and up to 6 reels chopped out of it.`}
-            price={price(PRICE.video)}
-            onPress={planTogether}
-          />
-          <Chips<Format>
-            label="How you're shooting it"
-            value={choice.formats[0]}
-            onChange={(f) => setChoice((c) => ({ ...c, formats: [f] }))}
-            options={[
-              { value: '9:16', label: 'Vertical', detail: 'TikTok, Reels, Shorts' },
-              { value: '16:9', label: 'Wide', detail: 'YouTube' },
-            ]}
-          />
           <Press
             onPress={() => {
               haptic.select();
@@ -195,55 +214,53 @@ export default function NewVideoScreen() {
             accessibilityState={{ expanded: more }}
             accessibilityLabel="More ways to make it">
             <T v="callout" c="smoke">
-              More ways: video game, anime, live band
+              More ways
             </T>
             {more ? <ChevronUp size={18} color={color.smoke} /> : <ChevronDown size={18} color={color.smoke} />}
           </Press>
           {more ? (
             <View style={styles.list}>
-              {anime ? <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={(make) => drawIt(make === 'game' ? 'game' : undefined)} /> : null}
-              <Door title="Live band" detail={opens ? `You on the mic, your band behind you, one take. No band? I put one behind you from ${opens}.` : "You on the mic, a band behind you playing what's in your song. One take."} price={price(PRICE.video)} onPress={liveBand} />
-              <Door title="Plan it for me" detail={`${QUICK_SECONDS} seconds in a few scenes, right where you are. Nothing to answer.`} price={price(PRICE.video)} onPress={() => planForMe('real')} />
-              <Door title="Put me somewhere new" detail={opens ? `Rooftops, stages, anywhere, from any room. Opens in ${opens}.` : 'Shoot in any room. I switch you into rooftops, stages, anywhere.'} price={opens ? 'Soon' : owner ? undefined : usd(PRICE.minute)} disabled={!!opens} onPress={() => planForMe('new')} />
-              <Door title="I'll plan it myself" detail="Your vision, scene by scene. You type it, I lay it out." price={price(PRICE.video)} onPress={planMyself} />
+              {make === 'hook' ? null : <Door title="Shoot my hook" detail="One take of the part that hits, right where you are." price={price(PRICE.hook)} onPress={() => pick('hook')} />}
+              <Door title="Pick the part myself" detail="Any 15 or 30 seconds of it. Same one take." price={price(PRICE.hook)} onPress={() => pick('part')} />
+              <Door title={`Plan the full video with ${name}`} detail="A talk, a storyboard, and you shoot it together. Reels come out of it." price={price(PRICE.video)} onPress={() => pick('video')} />
+              {anime ? <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={pick} /> : null}
+              <Door title="Live band" detail="You on the mic, a band behind you, one take." price={price(PRICE.video)} onPress={() => pick('band')} />
+              <Door title="Plan it for me" detail="A few scenes, right where you are. Nothing to answer." price={price(PRICE.video)} onPress={() => pick('quick')} />
+              <Door title="Put me somewhere new" detail={opens ? `Rooftops, stages, anywhere, from any room. Opens in ${opens}.` : 'Shoot in any room. I switch you into rooftops, stages, anywhere.'} price={opens ? 'Soon' : owner ? undefined : usd(PRICE.minute)} disabled={!!opens} onPress={() => pick('new')} />
+              <Door title="I'll plan it myself" detail="Your vision, scene by scene." price={price(PRICE.video)} onPress={() => pick('self')} />
             </View>
           ) : null}
-          <T v="caption" c="ash">
-            {owner ? 'Your studio: nothing is charged.' : needsAccount ? 'Your first one is free. You sign in when you keep it.' : freeVideo ? 'Your first one is free, whichever you pick.' : 'You pay when you save it, once. Touch-ups are free.'}
-          </T>
         </>
       ) : null}
     </Screen>
   );
 }
 
-/** One way to make it. The main one is pink; the rest wait their turn. */
-function Door({ title, detail, price, main, disabled, onPress }: { title: string; detail: string; price?: string; main?: boolean; disabled?: boolean; onPress: () => void }) {
+/** One way to make it. */
+function Door({ title, detail, price, disabled, onPress }: { title: string; detail: string; price?: string; disabled?: boolean; onPress: () => void }) {
   return (
-    <Press onPress={onPress} disabled={disabled} scaleTo={0.98} style={[styles.door, main ? styles.doorMain : styles.doorOther]} accessibilityRole="button" accessibilityLabel={`${title}. ${detail}${price ? ` ${price}` : ''}`}>
+    <Press onPress={onPress} disabled={disabled} scaleTo={0.98} style={styles.door} accessibilityRole="button" accessibilityLabel={`${title}. ${detail}${price ? ` ${price}` : ''}`}>
       <View style={styles.flex}>
-        <T v="label" c={main ? 'ink' : disabled ? 'smoke' : 'chalk'}>
+        <T v="label" c={disabled ? 'smoke' : 'chalk'}>
           {title}
         </T>
-        <T v="caption" c={main ? 'ink' : disabled ? 'ash' : 'smoke'}>
+        <T v="caption" c={disabled ? 'ash' : 'smoke'}>
           {detail}
         </T>
       </View>
       {price ? (
-        <T v="callout" c={main ? 'ink' : disabled ? 'ash' : 'chalk'}>
+        <T v="callout" c={disabled ? 'ash' : 'chalk'}>
           {price}
         </T>
       ) : null}
-      {disabled ? null : <ChevronRight size={18} color={main ? color.ink : color.smoke} />}
+      {disabled ? null : <ChevronRight size={18} color={color.smoke} />}
     </Press>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0, gap: 2 },
-  door: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 84, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: radius.m },
-  doorMain: { backgroundColor: color.accent },
-  doorOther: { backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairlineStrong },
+  door: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 76, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairlineStrong },
   more: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.s, minHeight: 44 },
   list: { gap: space.m },
 });

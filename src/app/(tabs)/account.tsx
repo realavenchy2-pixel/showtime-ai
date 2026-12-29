@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { CheckupCard } from '@/components/CheckupCard';
 import { DirectorCard } from '@/components/director/DirectorCard';
+import { MemoryCard } from '@/components/director/MemoryCard';
 import { TalkingSwitch } from '@/components/director/TalkingSwitch';
 import { useTalk } from '@/components/director/useTalk';
 import { Press } from '@/components/Press';
@@ -78,6 +79,7 @@ export default function AccountScreen() {
 
       {director ? <DirectorCard line={director.line ?? 'Your director on every video.'} /> : null}
       {director && possible ? <TalkingSwitch /> : null}
+      {director ? <MemoryCard director={director.name} /> : null}
 
       {account === 'in' ? (
         <View style={styles.balance}>

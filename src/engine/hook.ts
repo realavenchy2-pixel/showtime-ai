@@ -26,7 +26,7 @@ const PLACE = 'Right where you are, facing the best light in the room. The camer
 const hookLength = (range: { start: number; end: number }) => (range.end - range.start <= 22 ? HOOK_SECONDS[0] : HOOK_SECONDS[1]);
 
 /** The one thing the director wanted better: about the take that made it, or the last one anybody looked at. */
-function lastFix(p: Project | undefined): string | undefined {
+export function lastFix(p: Project | undefined): string | undefined {
   const seen = (p?.takes ?? []).filter((t) => t.review?.fix);
   return (seen.find((t) => p!.cut.segments.some((s) => s.takeId === t.id)) ?? seen[seen.length - 1])?.review?.fix;
 }

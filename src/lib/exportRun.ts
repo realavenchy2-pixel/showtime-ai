@@ -7,6 +7,7 @@ import type { Format, Project, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
 import { refreshAccount } from '@/live/account';
 import { chargeVideoNow, StudioError } from '@/live/client';
+import { catchUp } from '@/live/memory';
 import { forProject, paidOnServer, upscaleServer, useServer } from '@/live/session';
 import { upscaleVideo, type UpscalePhase } from '@/live/upscale';
 import { songUrl } from '@/media/audio';
@@ -270,6 +271,8 @@ export async function runExport(projectId: string, audio?: ExportAudio, opts: { 
   } finally {
     running.delete(projectId);
     sleep();
+    // One more video the director knows about.
+    catchUp();
     // The server may have charged a bigger size or max detail: show the balance it has now.
     if (onServer) void refreshAccount();
   }

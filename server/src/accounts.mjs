@@ -9,6 +9,7 @@
 // only charged once, however many times the same request arrives.
 
 import { ProviderError } from './beeble.mjs';
+import { cleanMemory } from './memory.mjs';
 import { LOADS, MAKING_SHARE, minutesOf, PRICES, SIZE_SEC, TALKING_SHARE } from './prices.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -54,6 +55,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS ledger_user ON ledger (user_id)`,
   // The artist's Stripe customer, for the Manage subscription link.
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS billing_ref text`,
+  // What the director calls them, off their Google sign-in, and what it remembers about them (memory.mjs). Theirs to see and clear.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name text`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS memory jsonb`,
   // What each video actually used and what it cost us, by provider: the switched seconds that set
   // the price, and the cost log for margins. A ref counts once, so retries never count twice.
   `CREATE TABLE IF NOT EXISTS usage (
@@ -128,7 +132,7 @@ export const GOOGLE_RETURN = '/v1/auth/google/return';
 
 /** What the app is told about an artist: never ids or payment details. */
 export function publicUser(u) {
-  return { email: u.email ?? undefined, balance: num(u.credits) };
+  return { email: u.email ?? undefined, ...(u.first_name ? { name: u.first_name } : {}), balance: num(u.credits) };
 }
 
 /**
@@ -196,7 +200,11 @@ export function createAccounts(cfg) {
     const email = cleanEmail(info?.email);
     if (!res.ok || info?.aud !== env.GOOGLE_CLIENT_ID || !issuer || !fresh || String(info?.email_verified) !== 'true' || !email || !info?.sub)
       throw new ProviderError('Google sign-in didn’t go through. Try again.', 401, 'GOOGLE_FAILED');
-    return userForEmail(email, String(info.sub));
+    const user = await userForEmail(email, String(info.sub));
+    const name = String(info.given_name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!name || name === user.first_name) return user;
+    await q('UPDATE users SET first_name = $1 WHERE id = $2', [name, user.id]);
+    return { ...user, first_name: name };
   }
 
   /** What Google said about each address, and when. */
@@ -238,7 +246,7 @@ export function createAccounts(cfg) {
    * studio can do. The app prices a video from this, so it has to be whole the first time.
    */
   async function describe(user) {
-    return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}) };
+    return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}), ...(user.memory ? { memory: cleanMemory(user.memory) } : {}) };
   }
 
   const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
@@ -564,6 +572,13 @@ export function createAccounts(cfg) {
         [await hashToken(token), new Date(now()).toISOString()],
       );
       return rows[0];
+    },
+
+    /** What the director remembers about them, the way the app has it now: both devices' halves are put together there. */
+    async remember(user, raw) {
+      const memory = cleanMemory(raw);
+      await q('UPDATE users SET memory = $1 WHERE id = $2', [JSON.stringify(memory), user.id]);
+      return { memory };
     },
 
     async signOut(token) {

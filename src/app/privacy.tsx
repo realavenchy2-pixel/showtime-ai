@@ -7,7 +7,8 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'What we keep',
     body: [
-      'Your account: the email address you sign in with, an ID from Google that tells us it is you, and your balance.',
+      'Your account: the email address you sign in with, your first name and an ID from Google when you sign in that way, and your balance.',
+      'What your director remembers about you, so you never start over: what you go by, the names of your last videos, when you made them and the one thing to do better, and short notes about how you like to work that come out of your calls. It is kept on this device, and with your account when you are signed in. You can see every line of it under Account, throw any of it out, or have your director forget all of it. It is only used by your director, to work with you.',
       'What your videos used: which steps ran, how many seconds, and what they cost, so you are charged once and only for what you used.',
       'Payments go through Stripe. We never see or keep your card number, only that a payment went through and which Stripe customer you are.',
     ],
@@ -22,6 +23,7 @@ const SECTIONS: LegalSection[] = [
     title: 'What gets sent to make your video',
     body: [
       'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, a photo of you when you ask to be drawn, the drawings so they can move, a video you show your director so they can watch it, and a render when you ask for a bigger size or a change to it.',
+      'The words on your screen come from listening to the few seconds of the song you are shooting. That happens as you shoot, even before you sign in, and that piece of sound is not kept.',
       'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them delete them on their own schedules.',
     ],
   },
@@ -34,7 +36,7 @@ const SECTIONS: LegalSection[] = [
   },
   {
     title: 'What we never do',
-    body: ['We do not sell your data, and there are no advertising trackers in the app.', 'From Google we only use your email address and account ID, and only to sign you in.'],
+    body: ['We do not sell your data, and there are no advertising trackers in the app.', 'From Google we only use your email address and account ID, to sign you in, and your first name, so your director knows what to call you.'],
   },
   {
     title: 'Your say over it',

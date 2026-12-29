@@ -25,8 +25,17 @@ function open(song: Song, format: Format, set: (p: Project) => Project): string 
   return id;
 }
 
+/** The last hook they kept, whatever the song was: the same spot again, and the one thing to do better. */
+function lastHook(): Project | undefined {
+  const { projects, order } = useApp.getState();
+  return order.map((id) => projects[id]).find((p) => p && !p.isSample && p.hook && p.shootLocked);
+}
+
 /** A new hook of this song, planned and ready to roll. Returns its id. */
-export const newHook = (song: Song, input: { format: Format; from?: number; seconds: number }) => open(song, input.format, (p) => setUpHook(p, input));
+export const newHook = (song: Song, input: { format: Format; from?: number; seconds: number }) => {
+  const last = lastHook();
+  return open(song, input.format, (p) => setUpHook(p, { ...input, last }));
+};
 
 /** The next part of the same song, looking like the same shoot. */
 export const nextHook = (last: Project, from: number) => open(last.song!, last.formats[0] ?? '9:16', (p) => setUpNext(p, last, from));

@@ -18,6 +18,7 @@ import { haptic } from '@/lib/haptics';
 import { payNow } from '@/lib/payNow';
 import { useExportRun } from '@/lib/useExportRun';
 import { useDirector } from '@/live/cast';
+import { catchUp } from '@/live/memory';
 import { songUrl } from '@/media/audio.web';
 import { buildComposition, samePicture, type Picture } from '@/media/composition';
 import { mediaBlob, removeMedia, saveToDevice } from '@/media/library';
@@ -211,6 +212,7 @@ export function HookPost({ project }: { project: Project }) {
     // What's next is worked out as if this one's saved, so the director names the right part.
     const up = nextUp(order.map((id) => (id === project.id ? markSaved(projects[id]) : projects[id])).filter(Boolean));
     apply(project.id, (p) => markSaved(p, up));
+    catchUp();
     showToast([how === 'downloaded' ? "It's in your downloads." : '', caption ? 'Caption copied. Paste it when you post.' : ''].filter(Boolean).join(' ') || "That one's yours.");
     router.dismissTo('/');
   };

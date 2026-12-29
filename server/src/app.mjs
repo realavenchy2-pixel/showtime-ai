@@ -41,7 +41,8 @@
 //   POST /v1/auth/google            trade a Google ID token for a session                        (public)
 //   POST /v1/auth/google/return     Google brings a phone back here in the same tab, on to the app  (public)
 //   POST /v1/stripe/webhook         Stripe's events: the only way a balance goes up               (public, signed)
-//   GET  /v1/me                     the signed-in artist: email, balance, whether the free video is still there
+//   GET  /v1/me                     the signed-in artist: email, balance, whether the free video is still there, what the director remembers
+//   PUT  /v1/me/memory              what the director remembers about them, all of it at once: an empty one forgets everything
 //   POST /v1/auth/signout           end this session
 //   POST /v1/billing/checkout       a Stripe Checkout page to add to their balance
 //   GET  /v1/billing/session        back from it: did that payment go through
@@ -119,7 +120,7 @@ function allowedHost(url) {
 /** Routes anyone may call: health, sign-in, Stripe's webhook, and the words of a hook, which come before signing in does. */
 const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', GOOGLE_RETURN, '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options', '/v1/song/words']);
 /** Routes that only make sense for a signed-in artist. */
-const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/session']);
+const ACCOUNT = new Set(['/v1/me', '/v1/me/memory', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/session']);
 /** Steps that spend real money on a video: the first one charges it. */
 const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/, /^\/v1\/anime\/(draw|move)$/];
 /** What a video can be charged as (prices.mjs). */
@@ -587,6 +588,7 @@ export function createApp(env, deps = {}) {
       if (ACCOUNT.has(path)) {
         if (!account) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
         if (method === 'GET' && path === '/v1/me') return json(request, { user: await accounts.describe(account), payments: !!billing });
+        if (method === 'PUT' && path === '/v1/me/memory') return json(request, await accounts.remember(account, (await body(request)).memory));
         if (method === 'GET' && path === '/v1/billing/session') return json(request, await need(billing, 'Payments').returned(account, url.searchParams.get('id')));
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
         if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(account, await body(request), appUrl(request, url)));
@@ -1001,6 +1003,7 @@ export function createApp(env, deps = {}) {
             persona: await personaFor(input),
             cues: input.cues === true,
             image: input.image,
+            known: input.known,
           },
           // Hang up or cut the director off and the thinking stops too.
           { signal: request.signal, clean: plainWords, onUsage: (...x) => (used = x) },

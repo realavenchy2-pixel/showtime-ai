@@ -3,6 +3,7 @@
 // commands. The app checks each command and applies it with the same engine the buttons use.
 
 import { ProviderError } from './beeble.mjs';
+import { aboutThem, cleanKnown, cleanRemember, greeting, metBefore, REMEMBER_TOOL } from './memory.mjs';
 import { MOST_FRAMES, WATCH_SCHEMA, watchBrief } from './watch.mjs';
 
 /** Mirrors `AgentCommand` in src/engine/agent.ts. A test keeps the two in step. */
@@ -405,22 +406,29 @@ const HEARD = `project.song.words is what you heard, line by line with the secon
 const FIRST_MARK = (part) =>
   `Tell them which part of the song you're taking${part ? ` (it starts at ${line(part.from)} and ends at ${line(part.to)}: say it the way people say a time in a song, like "the fifteen seconds at forty-eight")` : ''}, and the one mark to hit: the one thing in the picture that matters most for this shot, as something they can do right now without touching the phone. Turn to that window, chin up, one step back. If the picture already looks right, the mark is to stay right there.`;
 
-/** The same for somebody they've shot before: they know each other, so it's only what to do better. */
-const SAME_SPOT = ({ fix }) =>
-  `You two have done this before, so don't introduce yourself or explain anything. Say it's the same spot as last time, then ${fix ? `the one thing from their last take: ${line(fix)}` : 'one mark to hit, going by the picture'}.`;
+/** The same for somebody they've shot before: they know each other, so it's their name, the last one, and what to do better. */
+const SAME_SPOT = ({ fix }, known) =>
+  `You two have done this before, so don't introduce yourself or explain anything. ${known?.name ? 'Say their name, then that' : 'Say'} it's the same spot as last time${known?.videos[0] ? ` (that was "${known.videos[0].title}", ${known.videos[0].when}: call it by its name if that's how you'd say it)` : ''}, then ${fix ? `the one thing from their last take: ${line(fix)}` : 'one mark to hit, going by the picture'}.`;
+
+/** Nothing on this phone from before, but they've met: a word of it, ahead of the mark. */
+const KNOWS_THEM = (known) => (metBefore(known) ? ` You two have worked before, so open on ${known.name ? 'their name and ' : ''}two or three words about ${known.videos[0] ? `"${known.videos[0].title}"` : 'that'}, in the same sentence.` : '');
 
 /** The first thing out of their mouth depends on what they're here for. */
-function opening(project) {
+function opening(project, known) {
   const start = 'The call just connected and they can see you. Open it.';
-  if (project?.hook && !project.onSet?.takes) return `${start} They want to shoot the hook right now, and the red button to roll is already on their screen. ${project.lastTime ? SAME_SPOT(project.lastTime) : FIRST_MARK(project.hookPart)} One sentence, under twenty words, and then you stop talking and let them work. No hello, no name, no question, no compliment, nothing about the app, and no "whenever you're ready".`;
-  if (project?.plan && project.song?.listening) return `${start} They just sent you their song and it's playing in your ear right now, so you haven't heard all of it. Say that in a few words, react to what the picture shows if there is one, and ask what they see when they hear it, while you listen.`;
-  if (project?.plan && project.songRead?.heard) return `${start} You listened to their song before you got on. ${HEARD} Then ask what they see when they hear it, and let them know you've got an idea too, but theirs first. Three short sentences at most.`;
-  return `${start} React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`;
+  if (project?.hook && !project.onSet?.takes) {
+    const mark = project.lastTime ? SAME_SPOT(project.lastTime, known) : `${FIRST_MARK(project.hookPart)}${KNOWS_THEM(known)}`;
+    return `${start} They want to shoot the hook right now, and the red button to roll is already on their screen. ${mark} One sentence, under twenty words, and then you stop talking and let them work. No hello, ${metBefore(known) ? '' : 'no name, '}no question, no compliment, nothing about the app, and no "whenever you're ready".`;
+  }
+  const hello = greeting(known);
+  if (project?.plan && project.song?.listening) return `${start} ${hello}They just sent you their song and it's playing in your ear right now, so you haven't heard all of it. Say that in a few words, react to what the picture shows if there is one, and ask what they see when they hear it, while you listen.`;
+  if (project?.plan && project.songRead?.heard) return `${start} ${hello}You listened to their song before you got on. ${HEARD} Then ask what they see when they hear it, and let them know you've got an idea too, but theirs first. ${hello ? 'Four' : 'Three'} short sentences at most.`;
+  return `${start} ${hello}React to what the picture shows if there is one, and get them talking with one question that fits where the video stands. No introduction speech, no list of what you can do.`;
 }
 
 /** What a turn is about, when it isn't the artist saying something. */
 const ASKS = {
-  open: (_said, project) => opening(project),
+  open: (_said, project, known) => opening(project, known),
   heard: `You just finished listening to their song, for the first time, while you were on with them. React the way somebody does when the headphones come off. ${HEARD} If they already told you what they see, say how it fits. If they haven't, ask. Two or three short sentences, and don't call any tool.`,
   again: `You two were just talking and the call is back on. Pick it up like you never left: one short line. Don't say hi again, don't start over.`,
   resume: (what) =>
@@ -443,10 +451,12 @@ const ASKS = {
 
 /**
  * One turn of a live call, streamed. Yields { text } as the words come and { commands } at the end, with
- * { plan } when something got written down and { set } when the director called something on set.
+ * { plan } when something got written down, { set } when the director called something on set and { remember } when
+ * they said something worth knowing next time.
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'showing' | 'shown' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown }} input
+ * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'showing' | 'shown' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown, known?: unknown }} input
+ *   `known`: who they're talking to, from memory.mjs
  * @param {{ signal?: AbortSignal, clean?: (text: string) => string, onUsage?: (model: string, usage: object) => void }} [opts]
  *   `onUsage` hears what the turn used once it's over, however it ended.
  */
@@ -461,10 +471,13 @@ export async function* talk(cfg, input, opts = {}) {
   const said = String(input.text ?? '').slice(0, 2000);
   const sees = imageBlocks([input.image], 1);
   const about = ASKS[input.kind];
-  const ask = typeof about === 'function' ? about(said, input.project) : (about ?? `The artist says: ${said}`);
-  const tools = toolsFor(input.project, input.kind ?? 'chat');
+  const known = cleanKnown(input.known);
+  const ask = typeof about === 'function' ? about(said, input.project, known) : (about ?? `The artist says: ${said}`);
+  // Something worth knowing next time only ever comes out of what they say.
+  const tools = [...toolsFor(input.project, input.kind ?? 'chat'), ...((input.kind ?? 'chat') === 'chat' ? [REMEMBER_TOOL] : [])];
   const text = [
     input.project ? projectText(input.project) : NO_VIDEO,
+    aboutThem(known),
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
     persona(input.persona),
     LIVE,
@@ -552,6 +565,7 @@ export async function* talk(cfg, input, opts = {}) {
   const commands = [];
   let plan;
   let set;
+  let kept;
   // Cut off mid-call, the arguments aren't whole: nothing is done with half an instruction.
   for (const { name, json } of stop === 'tool_use' ? called : []) {
     let args;
@@ -563,8 +577,9 @@ export async function* talk(cfg, input, opts = {}) {
     if (name === 'change_video') commands.push(...cleanCommands(args.commands));
     else if (name === 'write_plan') plan = { ...plan, ...cleanPlan(args) };
     else if (name === 'run_the_set' && SET_CALLS.includes(args.call)) set ??= args.call;
+    else if (name === 'remember') kept = { ...kept, ...cleanRemember(args) };
   }
-  yield { commands, ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(spoke ? {} : { silent: true }) };
+  yield { commands, ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(kept && Object.keys(kept).length ? { remember: kept } : {}), ...(spoke ? {} : { silent: true }) };
 }
 
 /** Server-sent events from a response body, as the JSON each one carries. */
