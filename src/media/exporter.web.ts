@@ -21,6 +21,8 @@ export interface ExportOptions {
   signal?: AbortSignal;
   /** A song player that was started inside a tap, so phones let it play during the render. */
   audio?: ExportAudio;
+  /** Something's playing on the screen meanwhile: it lets go after every frame, so that doesn't stutter. */
+  behind?: boolean;
 }
 
 export type ExportAudio = HTMLAudioElement;

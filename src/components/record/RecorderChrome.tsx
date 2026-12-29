@@ -1,9 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
-import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming, ZoomIn } from 'react-native-reanimated';
+import Animated, { ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
 
 import { ChevronLeft, ChevronRight, Pause, Play, RefreshCcw, Smartphone, X } from '@/components/icons';
 import { formatTime } from '@/engine/director';
@@ -13,12 +12,14 @@ import { cameraLook } from '@/engine/cameraLooks';
 import type { CameraLookId, LyricLine, PlannedTake, Section, Song, Take } from '@/engine/types';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
+import { Button } from '../Button';
 import { LookDial } from '../camera/LookDial';
 import { Frame } from '../Frame';
 import { Press } from '../Press';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
 
+import { RecordButton } from './RecordButton';
 import { SongSlider, type SliderScene } from './SongSlider';
 
 export type RecorderPhase = 'opening' | 'blocked' | 'idle' | 'countin' | 'recording' | 'saving';
@@ -50,7 +51,9 @@ interface Props {
   /** What the friend holding the phone does during the take. */
   cue?: string;
   peaks?: number[];
-  blocked?: { title: string; body: string };
+  blocked?: { title: string; body: string; onRetry?: () => void };
+  /** The browser's about to ask for the camera: the one line that says why. */
+  why?: string;
   /** The song is playing so the artist can hear where to start. */
   listening?: boolean;
   /** Sliding the song: play from under the start line. */
@@ -86,13 +89,13 @@ interface Props {
   tools?: ReactNode;
   /** Pro camera: recording time left, shown beside the camera look. */
   readout?: string;
-  /** Just the picture, the words and the button: a hook, where the part of the song is picked already. */
+  /** Just the picture, the words and the button: a hook, where the part of the song is picked already. It can still be slid along the song. */
   simple?: boolean;
+  /** Their first one: nothing but the picture, one line and the red button. */
+  bare?: boolean;
   /** What the director says while they get set, over the picture. */
   says?: ReactNode;
 }
-
-const RING = 2 * Math.PI * 42;
 
 function sectionAt(sections: Section[], t: number): Section | undefined {
   return sections.find((s) => t >= s.start && t < s.end) ?? sections[sections.length - 1];
@@ -113,7 +116,7 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout, simple, says } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout, simple, bare, why, says } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
@@ -139,18 +142,8 @@ export function RecorderChrome(props: Props) {
   const start = sliding ?? from;
   const end = sliding !== undefined ? endOf(sliding) : to;
 
-  // The record ring breathes on the beat while a take rolls.
-  const pulse = useSharedValue(1);
-  useEffect(() => {
-    if (recording) {
-      const beatMs = 60000 / song.bpm;
-      pulse.set(withRepeat(withSequence(withTiming(1.07, { duration: 70, easing: Easing.out(Easing.quad) }), withTiming(1, { duration: Math.max(80, beatMs - 70), easing: Easing.out(Easing.cubic) })), -1));
-    } else {
-      cancelAnimation(pulse);
-      pulse.set(withTiming(1, { duration: 120 }));
-    }
-  }, [recording, song.bpm, pulse]);
-  const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.get() }] }));
+  /** Before their first take there's one thing on the screen. The rest comes up once it's counting. */
+  const quiet = !!bare && !recording && !counting;
 
   return (
     <View style={styles.page}>
@@ -163,7 +156,7 @@ export function RecorderChrome(props: Props) {
             <X size={24} color={color.chalk} />
           </Press>
           <View style={styles.topText}>
-            {status ? (
+            {quiet ? null : status ? (
               status
             ) : recording ? (
               <View style={styles.rec}>
@@ -175,7 +168,7 @@ export function RecorderChrome(props: Props) {
                 {phase === 'saving' ? 'Saving' : sceneLabel || simple ? 'Ready when you are' : planned ? `${planned.angle}, a shot that cuts well` : 'Any angle you like'}
               </T>
             )}
-            <T v="label" numberOfLines={1}>{`Take ${takeNumber ?? n + 1}`}</T>
+            {quiet ? null : <T v="label" numberOfLines={1}>{`Take ${takeNumber ?? n + 1}`}</T>}
           </View>
           {onFlip ? (
             <Press onPress={onFlip} accessibilityLabel="Flip camera" style={styles.iconBtn} hitSlop={8} disabled={!idle}>
@@ -209,7 +202,7 @@ export function RecorderChrome(props: Props) {
         {camera && dialOn ? <LookDial value={camera.value} onPass={camera.onPass} onPick={camera.onPick} /> : null}
       </LinearGradient>
 
-      {says && idle && !dialOn && !turn ? <View style={[styles.says, { top: insets.top + 118 }]} pointerEvents="box-none">{says}</View> : null}
+      {says && !bare && idle && !dialOn && !turn ? <View style={[styles.says, { top: insets.top + 118 }]} pointerEvents="box-none">{says}</View> : null}
 
       {/* A friend has the phone: the move they make, right where they're looking. */}
       {cue && !dialOn && (idle || recording || phase === 'countin') ? (
@@ -243,7 +236,13 @@ export function RecorderChrome(props: Props) {
         </View>
       ) : null}
 
-      {phase === 'opening' || phase === 'saving' ? (
+      {phase === 'opening' && why ? (
+        <View style={styles.centerFill} pointerEvents="none" accessibilityLiveRegion="polite">
+          <T v="title" style={[styles.center, styles.why]}>
+            {why}
+          </T>
+        </View>
+      ) : phase === 'opening' || phase === 'saving' ? (
         <View style={styles.centerFill} pointerEvents="none">
           <View style={styles.pill}>
             <StageGlyph status="working" size={18} />
@@ -259,18 +258,22 @@ export function RecorderChrome(props: Props) {
             <T v="body" c="smoke">
               {blocked.body}
             </T>
+            {blocked.onRetry ? <Button label="Try again" onPress={blocked.onRetry} /> : null}
           </View>
         </View>
       ) : null}
 
       <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} locations={[0, 0.42]} style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]} pointerEvents="box-none">
         <View style={styles.column}>
+          {quiet && idle && !turn ? says : null}
           {/* Before the take, the room goes to the picture unless there are words to read. */}
-          {idle && !song.lyrics.length ? null : (
+          {quiet || (idle && !song.lyrics.length) ? null : (
           <View style={styles.prompter} accessibilityLabel="Prompter">
-            <T v="micro" c="smoke">
-              {where}
-            </T>
+            {bare ? null : (
+              <T v="micro" c="smoke">
+                {where}
+              </T>
+            )}
             {lyric.current ? (
               <T v="heading" style={styles.lyric}>
                 {lyric.current.words.map((w, i) => (
@@ -292,6 +295,8 @@ export function RecorderChrome(props: Props) {
           </View>
           )}
 
+          {/* Their first one: the words and the button, rolling too. */}
+          {bare ? null : (
           <View style={styles.song}>
             {idle && !simple ? (
               <View style={styles.ask}>
@@ -324,7 +329,7 @@ export function RecorderChrome(props: Props) {
               at={t}
               rolling={recording || !!listening}
               recording={recording}
-              enabled={idle && !simple}
+              enabled={idle}
               scenes={scenes}
               onSlide={(x) => {
                 setSliding(x);
@@ -339,6 +344,7 @@ export function RecorderChrome(props: Props) {
             />
             {recording || counting ? <T v="micro" c="smoke" style={[styles.tabular, styles.center]}>{`${formatTime(t)} / ${formatTime(to)}`}</T> : null}
           </View>
+          )}
 
           {idle && !simple ? (
             <View style={styles.pickRow}>
@@ -373,7 +379,7 @@ export function RecorderChrome(props: Props) {
 
           <View style={styles.controls}>
             <View style={styles.side}>
-              {n > 0 ? (
+              {quiet ? null : n > 0 ? (
                 <View style={styles.reel} accessibilityLabel={`${n} ${n === 1 ? 'take' : 'takes'} in`}>
                   {takes.slice(-3).map((take) => (
                     <View key={take.id} style={styles.reelThumb}>
@@ -387,29 +393,20 @@ export function RecorderChrome(props: Props) {
                 </T>
               )}
             </View>
-            <Animated.View style={pulseStyle}>
-              <Press
-                onPress={idle ? onRecord : recording ? onStop : counting ? onCancel : undefined}
-                disabled={!idle && !recording && !(counting && onCancel)}
-                accessibilityLabel={recording ? 'Stop recording' : counting ? 'Cancel the count-in' : 'Start recording'}
-                style={styles.recordBtn}>
-                <Svg width={92} height={92} style={StyleSheet.absoluteFill}>
-                  <Circle cx={46} cy={46} r={42} stroke="rgba(242,240,236,0.35)" strokeWidth={4} fill="none" />
-                  {recording ? (
-                    <Circle cx={46} cy={46} r={42} stroke={color.chalk} strokeWidth={4} fill="none" strokeDasharray={`${RING * progress} ${RING}`} strokeLinecap="round" transform="rotate(-90 46 46)" />
-                  ) : (
-                    <Circle cx={46} cy={46} r={42} stroke={idle ? color.chalk : color.ash} strokeWidth={4} fill="none" />
-                  )}
-                </Svg>
-                <View style={[styles.recordInner, recording && styles.recordStop, !idle && !recording && styles.recordOff]} />
-              </Press>
-            </Animated.View>
+            <RecordButton
+              state={idle ? 'ready' : recording ? 'rolling' : counting ? 'counting' : 'off'}
+              progress={progress}
+              bpm={song.bpm}
+              size={quiet ? 112 : 92}
+              label={recording ? 'Stop recording' : counting ? 'Cancel the count-in' : 'Start recording'}
+              onPress={idle ? onRecord : recording ? onStop : counting ? onCancel : undefined}
+            />
             <View style={styles.side}>
-              {idle && n > 0 ? (
+              {idle && n > 0 && !quiet ? (
                 <Press onPress={onClose} style={styles.done} accessibilityLabel="Done recording">
                   <T v="callout">Done</T>
                 </Press>
-              ) : n > 0 ? (
+              ) : n > 0 && !quiet ? (
                 <T v="caption" c="smoke" style={styles.center}>
                   {counting ? 'Tap to cancel' : recording ? 'Tap to stop' : ''}
                 </T>
@@ -629,24 +626,5 @@ const styles = StyleSheet.create({
     borderColor: color.chalk,
     justifyContent: 'center',
   },
-  recordBtn: {
-    width: 92,
-    height: 92,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  recordInner: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: color.rec,
-  },
-  recordStop: {
-    width: 32,
-    height: 32,
-    borderRadius: 7,
-  },
-  recordOff: {
-    backgroundColor: color.rig,
-  },
+  why: { maxWidth: 340 },
 });

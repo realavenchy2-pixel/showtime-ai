@@ -14,6 +14,26 @@ export function takePlayer(): HTMLAudioElement {
   return player;
 }
 
+let turn = 0;
+
+/**
+ * The player, for one screen to use. `release` takes the song off it, unless another screen has picked it up since:
+ * the recorder is still going away when the finished video starts playing on it.
+ */
+export function holdTakePlayer(): { el: HTMLAudioElement; release: () => void } {
+  const mine = (turn += 1);
+  const el = takePlayer();
+  return {
+    el,
+    release: () => {
+      if (mine !== turn) return;
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    },
+  };
+}
+
 /** Call from a tap. Leaves a player that's already in use alone. */
 export function readyTakePlayer(): void {
   const el = takePlayer();

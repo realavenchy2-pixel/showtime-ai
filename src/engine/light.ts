@@ -38,10 +38,10 @@ export function readLight(luma: ArrayLike<number>, columns: number): Light | und
   return face > HOT ? 'hot' : 'good';
 }
 
-/** The one thing to do about it, the way a director says it. */
-export const LIGHT_LINE: Record<Light, string> = {
-  dark: "It's dark in there. Find a window or a lamp and turn so it lands on your face.",
-  behind: "The light's behind you. Turn around and put it on your face.",
-  hot: "That light's too strong. Take a step back from it.",
-  good: "Light's good. One take, all the way through. Hit it when you're ready.",
+/** The one mark to hit before a hook, the way a director says it: the end of a sentence that starts with the part they picked. */
+export const LIGHT_MARK: Record<Light, string> = {
+  dark: 'turn until a window or a lamp lands on your face.',
+  behind: "turn around, the light's behind you.",
+  hot: 'take one step back from that light.',
+  good: 'phone at eye level, light on your face.',
 };

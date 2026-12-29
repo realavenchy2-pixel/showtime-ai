@@ -1,4 +1,5 @@
 import type { AgentCommand } from '@/engine/agent';
+import type { Known, Memory } from '@/engine/memory';
 import type { PlanNotes } from '@/engine/planTalk';
 import type { VideoKind } from '@/engine/pricing';
 import { SWITCHX } from '@/engine/switchx';
@@ -131,11 +132,12 @@ export function cleanUrl(input: string): string {
 async function call<T>(cfg: ServerConfig, method: string, path: string, body?: unknown, timeoutMs = 30000): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const file = typeof Blob !== 'undefined' && body instanceof Blob ? body : undefined;
   try {
     const res = await fetch(`${cfg.url}${path}`, {
       method,
-      headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...authHeaders(cfg) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: { ...(body !== undefined ? { 'content-type': file ? file.type : 'application/json' } : {}), ...authHeaders(cfg) },
+      body: file ?? (body !== undefined ? JSON.stringify(body) : undefined),
       signal: controller.signal,
     });
     const type = res.headers.get('content-type') ?? '';
@@ -351,7 +353,7 @@ export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, u
 export function reviewTakeLive(
   cfg: ServerConfig,
   input: { project: Record<string, unknown>; take: Record<string, unknown>; images: string[] } & DirectorRef,
-): Promise<{ verdict: 'keep' | 'again' | null; note: string; frame?: number; face?: { x: number; y: number } }> {
+): Promise<{ verdict: 'keep' | 'again' | null; note: string; fix?: string; frame?: number; face?: { x: number; y: number } }> {
   return call(cfg, 'POST', '/v1/director/review', input, 90000);
 }
 
@@ -462,13 +464,15 @@ export interface LiveTurnInput extends DirectorRef {
   cues?: boolean;
   /** What the artist's camera shows right now, as a JPEG data URL. */
   image?: string;
+  /** Who they're talking to, when they've met before or there's a name. */
+  known?: Known;
 }
 
 /**
  * What the director says, piece by piece as it's thought up, then what comes with it: changes to the
- * video, what it wrote down in the plan, and what it called on set.
+ * video, what it wrote down in the plan, what it called on set, and what it wants to know next time.
  */
-export type LivePiece = { text: string } | { commands: AgentCommand[]; plan?: PlanNotes; set?: SetCall; silent?: boolean };
+export type LivePiece = { text: string } | { commands: AgentCommand[]; plan?: PlanNotes; set?: SetCall; remember?: { name?: string; note?: string }; silent?: boolean };
 
 /** How long the director may think before the first word. */
 const FIRST_WORD_MS = 20_000;
@@ -504,11 +508,11 @@ export async function* directorLive(cfg: ServerConfig, input: LiveTurnInput, sig
         const line = rest.slice(0, at).trim();
         rest = rest.slice(at + 1);
         if (!line) continue;
-        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; plan?: PlanNotes; set?: SetCall; silent?: boolean; error?: boolean; end?: boolean };
+        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; plan?: PlanNotes; set?: SetCall; remember?: { name?: string; note?: string }; silent?: boolean; error?: boolean; end?: boolean };
         if (piece.error) throw new StudioError('The director lost the thread.', 502, 'LIVE_DROPPED');
         if (piece.end) return;
         if (piece.text !== undefined) yield { text: piece.text };
-        else if (piece.commands) yield { commands: piece.commands, plan: piece.plan, set: piece.set, ...(piece.silent ? { silent: true } : {}) };
+        else if (piece.commands) yield { commands: piece.commands, plan: piece.plan, set: piece.set, remember: piece.remember, ...(piece.silent ? { silent: true } : {}) };
       }
     }
   } catch (err) {
@@ -567,8 +571,18 @@ export interface LiveSongRead {
   similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: 'sound' | 'words'; why?: string }[];
 }
 
-/** Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes. */
-/** `videos: false`: only listen, no looking for videos like it. */
+/**
+ * The words of one part of a song, listened to up close: a few seconds for fifteen of them. `wav` is that part, and
+ * the times that come back count from where it starts. It's the one thing the studio does before somebody signs in.
+ */
+export function hearWords(cfg: ServerConfig, wav: Blob): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
+  return call(cfg, 'POST', '/v1/song/words', wav, 40000);
+}
+
+/**
+ * Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes.
+ * `videos: false`: only listen, no looking for videos like it.
+ */
 export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string; videos?: boolean }): Promise<LiveSongRead> {
   return call(cfg, 'POST', '/v1/song/read', input, 290000);
 }
@@ -607,6 +621,10 @@ export interface AccountOptions {
 
 export interface AccountUser {
   email?: string;
+  /** Their first name, off a Google sign-in: what the director calls them until they say what they go by. */
+  name?: string;
+  /** What the director remembers about them (engine/memory.ts), as their account has it. */
+  memory?: Memory;
   /** What they have to spend, in dollars. */
   balance: number;
   /** The free first video (shot where you are, no switch) is still there to make. */
@@ -632,6 +650,11 @@ export function verifySignIn(url: string, token: string): Promise<{ session: str
 
 export function googleSignIn(url: string, credential: string): Promise<{ session: string; user: AccountUser }> {
   return call({ url }, 'POST', '/v1/auth/google', { credential });
+}
+
+/** What the director remembers about them, all of it at once. */
+export function putMemory(cfg: ServerConfig, memory: Memory): Promise<{ memory: Memory }> {
+  return call(cfg, 'PUT', '/v1/me/memory', { memory });
 }
 
 export function getMe(cfg: ServerConfig): Promise<{ user: AccountUser; payments: boolean }> {

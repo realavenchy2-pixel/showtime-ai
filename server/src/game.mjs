@@ -1,16 +1,16 @@
 // How an open world city game works, for the director who turns a song into a mission in one (anime.mjs).
 //
-// What makes a clip read as a game somebody's playing is the way it's told: a job, an order on the screen,
-// the camera riding behind you, trouble that climbs, and money at the end. So the director writes every shot
-// in those terms, the pictures are framed the way a game frames them, and the app puts the screen on top
-// (src/engine/game.ts, src/media/gameHud.ts). The game, its city and its screen are always our own.
+// What makes a clip read as a game somebody's playing is the way it's told: a job that comes in as a text, a line
+// on the map, the camera riding high behind you, trouble that climbs, and money at the end. So the director writes
+// every shot in those terms, the pictures are framed and lit the way a new game's are, and the app puts the screen
+// on top (src/engine/game.ts, src/media/gameHud.ts). The game, its city and its screen are always our own.
 
 const NO_SCREEN = 'Only the world itself, no menus, maps, health bars, icons or any other interface.';
 /**
  * Every picture is asked for as a screenshot. "Video game" by itself gets the art on the box, a painting, and a
  * face asked for as a photo comes back drawn, so it's what an engine puts on the screen, down to the skin.
  */
-const PERSON = 'Photorealistic real-time rendering: scanned skin with visible pores, stubble and sweat, separate strands of hair, wet reflective eyes, cloth with a visible weave, ray-traced light. Natural color, clean and crisp.';
+const PERSON = 'Photorealistic real-time rendering: scanned skin with visible pores, stubble and sweat, separate strands of hair, wet reflective eyes, cloth with a visible weave, ray-traced light. Plain, natural color, like a photo nobody edited.';
 /** What each picture is, first thing in its prompt. */
 export const SCREENSHOT = {
   played: "A real screenshot of gameplay from an original open-world city video game on the newest console, captured in the game's own engine",
@@ -19,11 +19,15 @@ export const SCREENSHOT = {
 };
 /** How somebody in it looks, on their own. */
 export const GAME_CHARACTER = `${PERSON} Soft, even light, sharp from head to shoes.`;
-/** What it looks like while it's played, whatever city it's in. The last line keeps the painters from drawing a screen: ours goes on after. */
+/**
+ * What it looks like while it's played, whatever city it's in. Asked for "good light" it comes back golden and rich, like
+ * a poster. A new game looks like the weather: hot, hazy, a little faded. The last line keeps the painters from drawing
+ * a screen: ours goes on after.
+ */
 export const GAME_LOOK =
-  'Photorealistic real-time rendering, everything in it a fully modeled 3D object: realistic people with real skin, hair and cloth, cars with real paint, glass and chrome, streets thick with detail, traffic and people living their own lives in the back. ' +
-  'Light the way an engine does it: one real sun or real street lamps, crisp shadows, ray-traced reflections, bounced light in the shade, haze that builds with distance. Natural color, clean and crisp. ' +
-  `Not a painting, a drawing, concept art or a poster: no outlines, no brush strokes, no film grain, no vignette. ${NO_SCREEN}`;
+  'Photorealistic real-time rendering, everything in it a fully modeled 3D object: realistic people with real skin, hair and cloth, cars with real paint, road dust and glass, streets thick with detail, traffic and people living their own lives in the back. ' +
+  'The light is what is really there, like a phone video nobody edited: by day a high, hard sun through humid haze, a pale sky that burns out toward the horizon, bright ground, open shade, the far end of the street washed out. Color is faded by the sun, never rich: asphalt the color of dust, cracked and patched, worn lane paint, dry grass and sand at the curb. Inside it is dim and the windows blow out white. In a storm it goes flat and gray-green. At night there is only what lamps, signs and headlights reach. ' +
+  `Not a painting, a drawing, concept art or a poster: no golden glow, no orange and teal, no outlines, no brush strokes, no film grain, no vignette. ${NO_SCREEN}`;
 /** What a cutscene looks like, where the face is. */
 export const CUTSCENE_LOOK = `${PERSON} ${NO_SCREEN}`;
 /** While it's played nothing's out of focus: a game's camera isn't a film camera. */
@@ -49,12 +53,12 @@ const PLAYS = {
   },
   drive: {
     means: 'you have the wheel of anything: a low rider, a coupe, a bike, a boat',
-    frame: 'Driving gameplay camera, a car length behind the ride and a little above its roof, looking ahead over it: the whole back of it, roof to tires, in the lower middle of the picture, and past it the road, the traffic and the city coming at us.',
-    move: 'The camera follows behind and a little above the ride at the same distance and falls back a little when it speeds up. Wheels spin, the road rushes under it, everything beside it flies past.',
+    frame: 'Driving gameplay camera, high behind the ride and looking down over it: its roof, hood and back end whole in the lower middle of the picture, about a third of the picture wide, with the lanes, the crossings, the cars next to it and the dirt at the side of the road around it, and past it the road running out to the horizon.',
+    move: 'The camera follows from high behind the ride at the same distance and falls back a little when it speeds up. Wheels spin, the road rushes under it, everything beside it flies past.',
   },
   chase: {
     means: "they're after you, in a ride or running, and we see them",
-    frame: "Chase gameplay camera, right behind the hero or their ride and a little above, leaning into the turn. The ones after them are in the picture, cutting in from the side and up ahead with their lights flashing, smoke coming off the tires.",
+    frame: "Chase gameplay camera, behind and well above the hero or their ride, looking down at the road and leaning into the turn. The ones after them are in the picture, cutting in from the side and up ahead with their lights flashing, dust and smoke coming off the tires.",
     move: 'Fast. The camera fights to keep up, swings out on the turn and shakes. Cars slide and sparks fly, and nobody gets hurt.',
   },
   stunt: {
@@ -112,7 +116,10 @@ export const isPlayed = (mode) => Object.hasOwn(PLAYS, String(mode)) && mode !==
 /** What the screen says in a shot. It comes first, so what's played is decided before how it looks. */
 export const playFields = (action) => ({
   mode: { type: 'string', enum: modesFor(action) },
-  task: { type: 'string', description: 'The order on the screen, 2 to 5 words, or empty.' },
+  task: { type: 'string', description: 'What there is to do now, 2 to 5 words, or empty.' },
+  from: { type: 'string', description: 'Who the text is from, 1 or 2 words, or empty.' },
+  text: { type: 'string', description: 'The text that comes in on their phone, 2 to 10 words, or empty.' },
+  area: { type: 'string', description: 'The part of the city they just got to, 1 to 3 words, or empty.' },
   heat: { type: 'integer', enum: Array.from({ length: MOST_HEAT + 1 }, (_, i) => i) },
   cash: { type: 'integer', description: action ? 'Dollars this shot pays.' : 'Dollars this shot pays, 0 for most.' },
 });
@@ -122,8 +129,17 @@ const whole = (n, most) => Math.max(0, Math.min(most, Math.round(Number(n) || 0)
 export function playOf(s) {
   const from = s?.play ?? s;
   if (!Object.hasOwn(PLAYS, String(from?.mode))) return undefined;
-  const task = String(from.task ?? '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').slice(0, 36);
-  return { mode: from.mode, task, heat: whole(from.heat, MOST_HEAT), cash: whole(from.cash, 100_000_000) };
+  const words = (said, most) => String(said ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
+  const [who, text, area] = [words(from.from, 14), words(from.text, 64), words(from.area, 20)];
+  return {
+    mode: from.mode,
+    task: words(words(from.task, 200).replace(/[.!]+$/, ''), 36),
+    heat: whole(from.heat, MOST_HEAT),
+    cash: whole(from.cash, 100_000_000),
+    ...(who ? { from: who } : {}),
+    ...(text ? { text } : {}),
+    ...(area ? { area } : {}),
+  };
 }
 
 /** How the words become a mission. */
@@ -148,12 +164,14 @@ export const gameSystem = (rules, action) => `You are the mission director of an
 How a game like this works:
 - You're one person in a city that's alive without you: traffic, people on the sidewalk, weather, a train going by. You walk, run, climb, get in anything that moves and go anywhere you can see.
 - It's told in missions. ${action ? "This one starts in the middle: they're on you already and it only gets worse. You get out in a way nobody saw coming, you get paid, and you've moved up." : "There's a job. You go do it. It goes wrong. They come after you. You get out in a way nobody saw coming, you get paid, and you've moved up. With five or six shots, use the best of that in that order. With more, use all of it."}
-- The screen always tells you what to do, how much trouble you're in and what you've made. The app puts that on, over the pictures. You decide what it says, and the picture has to show the same thing.
+- The screen is nearly empty, so you look at the city. There's a map in the corner with the way there on it, and that stays up. Everything else comes in when it has something to say and goes again: a text, the name of the part of town you just got to, money, how much trouble you're in. The app puts all that on, over the pictures. You decide what it says, and the picture has to show the same thing.
 
 What the screen says, for every shot:
 - mode: what kind of play it is. It decides where the camera is.
 ${modesFor(action).map((id) => `  ${id}: ${PLAYS[id].means}.`).join('\n')}
-- task: the order the player gets, the way a game says it: a verb first, 2 to 5 plain words. "Get to the rooftop", "Lose them", "Beat the train", "Make the jump". Write one when what you're doing changes, so not more than one for every two shots or so. Leave it empty while the last one still stands, and in a cutscene. ${action ? '' : 'The best ones come out of the words of the song. '}No brands, no bad words, and never an order to hurt, rob or sell anything to anybody.
+- task: what there is to do now, the way a game says it: a verb first, 2 to 5 plain words. It's where the line on the map goes. "Get to the rooftop", "Lose them", "Beat the train", "Make the jump". Write one when what you're doing changes, so not more than one for every two shots or so. Leave it empty while the last one still stands, and in a cutscene. ${action ? '' : 'The best ones come out of the words of the song. '}No brands, no bad words, and never an order to hurt, rob or sell anything to anybody.
+- from and text: a text on the hero's phone, right as the shot starts. That's how the story gets told, so it sounds like a person typed it: 2 to 10 plain words, no emoji, no hashtags. A shot with a new task has one, and it's them telling the hero to do it, in their own words: "They behind you. Go under the tracks". Keep it to one or two people the whole way through, a nickname or who they are to the hero: Cuz, Mom, Big Tee. Never a real person. ${action ? 'Make one of them' : 'If it fits the song, make one of them'} have nothing to do with it, so people laugh: Mom asking if you ate, in the middle of all that. Never in a cutscene, never two shots in a row, and both empty when nobody texts.
+- area: what the part of the city they just got to is called: 1 to 3 words, the kind of name a neighborhood has. Make it up, unless the artist says where they're from: then it's that. On the first shot, and again when it's somewhere that looks different. Empty the rest of the time.
 - heat: how badly they want you, 0 to ${MOST_HEAT}. ${action ? "It opens at 3 or more, it's highest where the song hits hardest, and it only goes back to 0 in the last shot." : "It's 0 until something goes wrong, it climbs with the song, it's highest where the song hits hardest, and it's 0 again once you're away."} 1 is one car behind you, 3 is a line of them, 5 is the whole street blocked and a light on you from a helicopter. The picture shows what the number says.
 - cash: what this shot pays, in dollars. ${action ? 'Most of them pay, each one more than the one before, and the big one is the last shot.' : '0 for most, a little on the way if it makes sense, and the big one on the last shot.'} If the words name an amount, that's the amount.
 
@@ -166,7 +184,7 @@ ${action ? NONSTOP(action) : FROM_WORDS}
 - Each shot is one frame brought to life for a few seconds, so it's one clear action that can happen in that time. Change the mode, the size or the direction every shot: never two alike in a row, and at least three different modes in the mission.
 - Make the city move: people jumping back, phones coming out, a train overhead, weather turning.
 - Make it fun. Somewhere in it there's one thing people rewind for: the train that clears the trunk by an inch, the whole block losing it, cash that won't stop falling.
-- Show the city off. It's a bright day, or low sun with long shadows, unless the song is dark or lives at night: then it's night with everything lit, neon and headlights and windows. One time of day from the first shot to the last, or let the sun go down once as the mission goes on.
+- Show the city off, the way it really looks: the middle of a hot, hazy day, the color baked out of it, dust on the cars, cracks in the road. If the song is dark, a storm coming in over the water. If it lives at night, it's night with everything lit, neon and headlights and windows. One time of day from the first shot to the last, or let the weather turn once as the mission goes on. Take us inside once when it fits: a dim room, a doorway, the bright street outside.
 - When the artist says what they drive, that's the ride in every shot that has one, and you describe it the same way in world. If they name a real make or model, it's one that only looks like its kind, with no badge and no brand.
 ${rules}
 

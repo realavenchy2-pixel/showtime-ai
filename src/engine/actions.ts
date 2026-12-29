@@ -960,12 +960,13 @@ export function setScout(p: Project, scout: Omit<Scout, 'at'>, now = Date.now())
 }
 
 /** The director watched a take. A keeper climbs in the editor's pick; "run it back" drops. The note goes in the chat. */
-export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again' | null; note: string; frameMediaId?: string; face?: { x: number; y: number } }, now = Date.now()): Project {
+export function setTakeReview(p: Project, takeId: string, review: { verdict: 'keep' | 'again' | null; note: string; frameMediaId?: string; face?: { x: number; y: number }; fix?: string }, now = Date.now()): Project {
   // No clear verdict: the take stays unreviewed, never a silent keep.
   if (!p.takes.some((t) => t.id === takeId) || (review.verdict !== 'keep' && review.verdict !== 'again')) return p;
   const verdict = review.verdict;
   const note = plainWords(review.note ?? '').trim().slice(0, 400);
-  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}), ...(review.face ? { face: review.face } : {}) } } : t)) };
+  const fix = plainWords(review.fix ?? '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const next: Project = { ...p, takes: p.takes.map((t) => (t.id === takeId ? { ...t, review: { verdict, note, at: now, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}), ...(review.face ? { face: review.face } : {}), ...(fix ? { fix } : {}) } } : t)) };
   return note ? post(next, 'director', note, { stage: 'shoot', takeId, ...(review.frameMediaId ? { frameMediaId: review.frameMediaId } : {}) }) : next;
 }
 
@@ -1295,13 +1296,27 @@ export function setResolution(p: Project, resolution: Resolution): Project {
   return { ...p, exportState: { ...p.exportState, resolution } };
 }
 
-/** Which Topaz model takes the video to 1440p or 4K. */
 /** "Directed by" on the end of it, on or off. It's on until they take it off. */
 export function setCredit(p: Project, on: boolean): Project {
   if (p.exportState.done || p.job || !p.exportState.noCredit === on) return p;
   return { ...p, exportState: { ...p.exportState, noCredit: on ? undefined : true } };
 }
 
+/** Opens on the raw take, or on the finished picture right away. */
+export function setRawFirst(p: Project, on: boolean): Project {
+  if (p.exportState.done || p.job || !!p.exportState.rawFirst === on) return p;
+  return { ...p, exportState: { ...p.exportState, rawFirst: on || undefined } };
+}
+
+/** The newest version is on their phone. `next`: the part of the song that's up now, for the director to call. */
+export function markSaved(p: Project, next?: { start: number; end: number }): Project {
+  const n = p.versions?.at(-1)?.n;
+  if (!n || p.exportState.saved === n) return p;
+  const saved: Project = { ...p, exportState: { ...p.exportState, saved: n } };
+  return p.hook ? post(saved, 'director', next ? `That one's yours. The next part that hits is ${formatTime(next.start)} to ${formatTime(next.end)}: same look, same shoot.` : "That one's yours.", { stage: 'export' }) : saved;
+}
+
+/** Which Topaz model takes the video to 1440p or 4K. */
 export function setUpscaler(p: Project, upscaler: UpscaleLook): Project {
   if (p.exportState.done || p.job) return p;
   return { ...p, exportState: { ...p.exportState, upscaler } };
@@ -1478,9 +1493,9 @@ export function exportNotSettled(p: Project): Project {
 
 /**
  * Stops the running job without results, with a line from the director about what went wrong. `stopped`:
- * the artist called it off, so nothing went wrong.
+ * the artist called it off, so nothing went wrong. `quiet`: it's about to start over, so there's nothing to say.
  */
-export function failJob(p: Project, why: string, opts: { stopped?: boolean } = {}): Project {
+export function failJob(p: Project, why: string, opts: { stopped?: boolean; quiet?: boolean } = {}): Project {
   if (!p.job) return p;
   // A provider's own error can name it; the artist only hears what happened.
   const reason = plainWords(why);
@@ -1489,7 +1504,7 @@ export function failJob(p: Project, why: string, opts: { stopped?: boolean } = {
   if (stage === 'switch') next = { ...next, shots: next.shots.map((s) => (s.status === 'queued' || s.status === 'rendering' ? { ...s, status: 'failed' as const, error: reason } : s)) };
   // The money goes back to the artist, so the video isn't paid for either.
   if (stage === 'export') next = { ...next, paid: next.exportState.paidBefore, exportState: { ...next.exportState, charged: 0, paidBefore: undefined } };
-  return post(next, 'director', `That didn't go through: ${reason}`, { stage });
+  return opts.quiet ? next : post(next, 'director', `That didn't go through: ${reason}`, { stage });
 }
 
 function advanceSwitch(p: Project, job: Job, dtMs: number): Project {

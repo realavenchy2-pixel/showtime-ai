@@ -1,31 +1,26 @@
-import { router } from 'expo-router';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Check, ChevronRight, Monitor, Smartphone } from '@/components/icons';
-import { setCredit, setExportFormats, setResolution, setUpscaler, videoRange } from '@/engine/actions';
+import { revisit, setCredit, setExportFormats, setRawFirst, setResolution, setUpscaler, videoRange } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { renameVersion } from '@/engine/edits';
-import { nextPart } from '@/engine/hook';
-import { exportTotal, exportWords, PRICE, usd } from '@/engine/pricing';
+import { behindOnWords, nextPart } from '@/engine/hook';
+import { PRICE, usd } from '@/engine/pricing';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Format, Project, Resolution, UpscaleLook } from '@/engine/types';
 import { latestVersion, versionTitle } from '@/engine/versions';
-import { cancelExport, deliveredDimensions, deviceExportSize, runExport, runs, upscaleFactor, upscalesOnServer } from '@/lib/exportRun';
-import { useAccount, useAnimeOn, useExportPrice, useNeedsAccount, useOwner } from '@/live/account';
-import { useDirector } from '@/live/cast';
-import { showPrice } from '@/live/prices';
-import { paidOnServer, useServer, useUpscaleLooks } from '@/live/session';
 import { newAnime } from '@/lib/animeRun';
-import { directorCredit } from '@/lib/credit';
-import { hearSong } from '@/lib/hear';
+import { directorCredit, finishing } from '@/lib/credit';
+import { cancelExport, deliveredDimensions, deviceExportSize, runs, upscalesOnServer } from '@/lib/exportRun';
+import { haptic } from '@/lib/haptics';
 import { goShoot, nextHook } from '@/lib/hookRun';
 import { firstName } from '@/lib/names';
-import { haptic } from '@/lib/haptics';
-import { openPaywall } from '@/lib/paying';
-import { canExport, prepareExportAudio } from '@/media/exporter';
-import { canMakeClips } from '@/media/reveal';
+import { useExportRun } from '@/lib/useExportRun';
+import { useAnimeOn } from '@/live/account';
+import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
 import { SnippetDoors } from '../anime/SnippetDoors';
@@ -38,6 +33,7 @@ import { T } from '../T';
 import { TitleField } from '../TitleField';
 import { Toggle } from '../Toggle';
 import { useTalk } from '../director/useTalk';
+import { canShowPost, HookPost } from './HookPost';
 import { Posts } from './Posts';
 import { ShootEdits } from './ShootEdits';
 import { SwitchByHand } from './SwitchByHand';
@@ -51,35 +47,33 @@ const FORMATS: { id: Format; title: string; detail: string }[] = [
   { id: '4:5', title: 'Instagram feed', detail: 'Portrait, 4:5' },
 ];
 
-/** Stage 8: pick where it posts and how sharp, render, and save the files. */
+/** Stage 8: pick where it posts and how sharp, render, and save the files. A hook is a post already, so that's what it shows, with all of this behind it. */
 export function ExportStage({ project }: { project: Project }) {
+  const { more } = useLocalSearchParams<{ more?: string }>();
+  // Which of the two it is gets settled once, when it opens. Opened up again on purpose (another size, the credit
+  // off), it's the page where they pick, and it doesn't turn into the post when that starts rendering.
+  const [post] = useState(() => {
+    const picking = !project.exportState.done && !project.job && !!latestVersion(project) && !behindOnWords(project);
+    return !!project.hook && !project.isSample && project.final.locked && canShowPost && more !== '1' && !picking;
+  });
+  return post ? <HookPost project={project} /> : <ExportPage project={project} />;
+}
+
+function ExportPage({ project }: { project: Project }) {
   const apply = useApp((s) => s.apply);
-  const balance = useApp((s) => s.balance);
   const { height } = useWindowDimensions();
   const status = stageStatus(project, 'export');
   const state = project.exportState;
   const working = project.job?.stage === 'export';
-  const onDevice = canExport();
-  const looks = useUpscaleLooks();
+  const run = useExportRun(project);
+  const { owner, needsAccount, onDevice, looks, upscaling, latest, price, words, due, balance, editable, hearing, byItself } = run;
   const canUpscale = looks.length > 0;
-  // 1440p and 4K come from Topaz on the studio server. Without one they can't be picked.
   const blocked = (resolution: Resolution) => onDevice && upscalesOnServer(resolution) && !canUpscale;
-  const upscaling = onDevice && upscalesOnServer(state.resolution) && canUpscale;
   const phoneSize = deviceExportSize(runs(project)) < 1920;
-  const owner = useOwner();
   const anime = useAnimeOn() && !project.isSample && !!project.song;
-  const latest = latestVersion(project);
-  // One price, all of it, for the button, the line above it and what the director says.
-  const price = useExportPrice(project, upscaling ? { factor: upscaleFactor(state.resolution, runs(project)), look: state.upscaler ?? 'clean' } : undefined);
-  const words = price.price && exportWords(price.price, { version: latest ? latest.n + 1 : 1, picked: `${state.resolution}${state.upscaler === 'detail' ? ' with max detail' : ''}` });
-  const due = price.price ? exportTotal(price.price) : undefined;
-  const note = words?.note;
-  useEffect(() => showPrice(project.id, price.price, note));
   // What a bigger size, and max detail on top of it, add for this video.
   const { size: sizeExtra, detail: detailExtra } = price.sizes;
   const sizeNote = (resolution: Resolution) => (blocked(resolution) ? (needsAccount ? 'Sign in first' : 'Needs the studio server') : sizeExtra > 0 ? `+${usd(sizeExtra)}` : 'Included');
-  const editable = !state.done && !project.job && project.final.locked;
-  const needsAccount = useNeedsAccount() && !project.isSample;
   const director = useDirector();
   const name = director ? firstName(director.name) : 'your director';
   // Signed at the end, always on the free one. `director` is what makes it change when they pick somebody else.
@@ -87,6 +81,7 @@ export function ExportStage({ project }: { project: Project }) {
   const signed = useMemo(() => directorCredit(), [director]);
   const keepsCredit = !!price.price?.free;
   const credit = state.noCredit && !keepsCredit ? undefined : signed;
+  const start = () => void run.start();
 
   const shotFor = project.formats[0];
   const toggle = (format: Format) => {
@@ -96,51 +91,6 @@ export function ExportStage({ project }: { project: Project }) {
     const order = [...FORMATS.map((f) => f.id)].sort((a, b) => Number(b === shotFor) - Number(a === shotFor));
     apply(project.id, (p) => setExportFormats(p, order.filter((f) => next.includes(f))));
   };
-
-  const start = async () => {
-    // Short of what it costs: say so now, not after minutes of rendering.
-    const payFor = () => openPaywall({ back: `/project/${project.id}/export`, doing: 'export', due });
-    if (due && due > balance) return payFor();
-    // Before anything waits: wake the song's player while this is still the tap.
-    const audio = onDevice ? prepareExportAudio(project.song) : undefined;
-    const outcome = await runExport(project.id, audio);
-    if (outcome === 'unpaid') payFor();
-    if (outcome === 'needServer') router.push('/account');
-    if (outcome === 'done') haptic.success();
-  };
-
-  // A free hook finishes by itself: they kept the take, so there's nothing left to ask. It waits a moment for
-  // the words to be heard, and only where the file can be written without a tap.
-  const [quiet, setQuiet] = useState(false);
-  useEffect(() => {
-    let on = true;
-    void canMakeClips().then((yes) => on && setQuiet(yes));
-    return () => {
-      on = false;
-    };
-  }, []);
-  const [late, setLate] = useState(false);
-  const hearing = !!project.hook && project.songReadState === 'reading' && !late;
-  useEffect(() => {
-    if (!hearing) return;
-    const timer = setTimeout(() => setLate(true), WORDS_MS);
-    return () => clearTimeout(timer);
-  }, [hearing]);
-  // Shot before they signed in: nobody has heard the song yet. The words belong on it, so that's first.
-  const open = useServer((x) => x.status === 'on');
-  const noAccounts = useAccount((a) => a.status === 'none');
-  const joined = noAccounts || (open && (owner || paidOnServer(project)));
-  useEffect(() => {
-    if (project.hook && !latest && joined) hearSong(project.id);
-  }, [project.hook, project.id, latest, joined]);
-  const byItself = !!project.hook && joined && editable && !latest && quiet && !needsAccount && due === 0;
-  const went = useRef(false);
-  const go = useEffectEvent(() => void start());
-  useEffect(() => {
-    if (!byItself || hearing || went.current) return;
-    went.current = true;
-    go();
-  }, [byItself, hearing]);
 
   const exportLabel = owner ? (latest ? `Export v${latest.n + 1}` : 'Export') : (words?.button ?? (price.state === 'failed' ? 'Check the price again' : 'Checking the price'));
   // Crop, exact size, length and price together, right above the button.
@@ -153,7 +103,7 @@ export function ExportStage({ project }: { project: Project }) {
     ? 'Your studio: nothing is charged.'
     : price.state === 'failed'
       ? "The studio didn't answer, so the price isn't in yet. Nothing was charged."
-      : [note, due && balance ? `You have ${usd(balance)}.` : ''].filter(Boolean).join(' ');
+      : [words?.note, due && balance ? `You have ${usd(balance)}.` : ''].filter(Boolean).join(' ');
 
   return (
     <StageScreen
@@ -185,7 +135,7 @@ export function ExportStage({ project }: { project: Project }) {
               label={exportLabel}
               busy={price.state === 'checking'}
               disabled={state.formats.length === 0 || blocked(state.resolution)}
-              onPress={price.state === 'failed' ? price.again : () => void start()}
+              onPress={price.state === 'failed' ? price.again : start}
             />
             <T v="caption" c="ash" style={styles.center}>
               {blocked(state.resolution)
@@ -195,7 +145,7 @@ export function ExportStage({ project }: { project: Project }) {
           </>
         )
       }>
-      <PlayerView project={project} effects credit={state.done ? undefined : credit} maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
+      <PlayerView project={project} effects credit={state.done ? undefined : credit} opens={finishing(project).opens} maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
 
       {state.done ? (
         <>
@@ -204,6 +154,16 @@ export function ExportStage({ project }: { project: Project }) {
               <SectionTitle detail={latest.changes.length ? latest.changes.join('. ') : 'Tap one to save it or send it straight to an app.'}>Your video</SectionTitle>
               <TitleField value={versionTitle(latest)} onChange={(title) => apply(project.id, (p) => renameVersion(p, latest.id, title))} label="Title of this video" />
               <VersionFiles project={project} version={latest} />
+              {project.hook ? (
+                <Button
+                  label="Change the size, the opening or the credit"
+                  variant="secondary"
+                  onPress={() => {
+                    haptic.select();
+                    apply(project.id, (p) => revisit(p, 'export', { quiet: true }));
+                  }}
+                />
+              ) : null}
             </View>
           ) : null}
           <Posts project={project} />
@@ -279,6 +239,18 @@ export function ExportStage({ project }: { project: Project }) {
             <Toggle value={!!credit} onChange={(on) => apply(project.id, (p) => setCredit(p, on))} label={`Directed by ${signed.by} at the end`} disabled={!editable || keepsCredit} />
           </View>
 
+          {project.hook ? (
+            <View style={styles.credit}>
+              <View style={stageStyles.flex}>
+                <T v="callout">Open on the raw take</T>
+                <T v="caption" c="smoke">
+                  A few frames of it, then the flash. Off, it opens on the finished picture.
+                </T>
+              </View>
+              <Toggle value={!!state.rawFirst} onChange={(on) => apply(project.id, (p) => setRawFirst(p, on))} label="Open on the raw take" disabled={!editable} />
+            </View>
+          ) : null}
+
           {upscaling ? (
             <View style={stageStyles.block}>
               <SectionTitle detail={`The upscale runs after the render here. Both keep your timing and sound.${owner ? '' : ` Max detail is ${usd(PRICE.detail)} more for each half minute.`}`}>Upscaler</SectionTitle>
@@ -302,9 +274,6 @@ export function ExportStage({ project }: { project: Project }) {
     </StageScreen>
   );
 }
-
-/** How long a free hook waits for its words before it goes without them. */
-const WORDS_MS = 14_000;
 
 /** The same song has more in it: the next part that hits, shot to look like this one. */
 function NextPart({ project, price }: { project: Project; price?: string }) {

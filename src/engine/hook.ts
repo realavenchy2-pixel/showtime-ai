@@ -1,9 +1,14 @@
-import { addDirectorMessage, buildCut, pickPart, pitchPlan, setFormat, setLook, setLookPlace, setLookPrompt } from './actions';
+import { addDirectorMessage, buildCut, pickPart, pitchPlan, revisit, setFormat, setLook, setLookPlace, setLookPrompt, videoRange } from './actions';
 import { arrangeBroll } from './broll';
+import { formatTime } from './director';
+import { cleanTitle } from './edits';
+import { LIGHT_MARK, type Light } from './light';
 import { lockScene, makeGuides, scenesOf, setBackgrounds } from './production';
 import { quickPart } from './quickstart';
 import { barSec } from './samples';
 import type { Project, ShotCall, Song } from './types';
+import { latestVersion, recipeOf } from './versions';
+import { rewrite } from './words';
 
 // A hook: the part of the song that hits, one take, right where they are, and it's a finished video. It's
 // the fastest way in, so nothing is asked and nothing is waited on. The plan is made here on the spot, the
@@ -17,8 +22,20 @@ export const HOOK_SECONDS = [15, 30] as const;
 const SHOT: ShotCall = { framing: 'medium', angle: 'level', by: 'director', why: 'Waist up, so your face and your hands are both in it.' };
 const PLACE = 'Right where you are, facing the best light in the room. The camera stays with the performer.';
 
-/** Plans the whole thing: this part of the song, in one take, where they are. Ready to roll. */
-export function setUpHook(p: Project, opts: { from?: number; seconds?: number } = {}): Project {
+/** Fifteen seconds or thirty: whichever this stretch was meant to be, give or take the bars it's made of. */
+const hookLength = (range: { start: number; end: number }) => (range.end - range.start <= 22 ? HOOK_SECONDS[0] : HOOK_SECONDS[1]);
+
+/** The one thing the director wanted better: about the take that made it, or the last one anybody looked at. */
+export function lastFix(p: Project | undefined): string | undefined {
+  const seen = (p?.takes ?? []).filter((t) => t.review?.fix);
+  return (seen.find((t) => p!.cut.segments.some((s) => s.takeId === t.id)) ?? seen[seen.length - 1])?.review?.fix;
+}
+
+/**
+ * Plans the whole thing: this part of the song, in one take, where they are. Ready to roll. `last` is the hook they
+ * shot before it: the camera stays the one they had, and the director opens on what to do better, not on hello.
+ */
+export function setUpHook(p: Project, opts: { from?: number; seconds?: number; last?: Project } = {}): Project {
   if (!p.song?.analyzed || p.planApproved || p.job || p.anime) return p;
   let next = setBackgrounds(p, 'real');
   next = setFormat(next, { mode: 'snippet' });
@@ -36,16 +53,51 @@ export function setUpHook(p: Project, opts: { from?: number; seconds?: number } 
     fx: { ...next.fx, angles: true, effects: { ...next.fx.effects, kineticLyrics: true } },
   };
   next = makeGuides(arrangeBroll({ ...next, planApproved: true, hook: true, boardSeen: true, quickStart: 'real' }));
-  return addDirectorMessage(next, "One take, right where you are. Get your face in the light, do your thing, and I cut it.", { stage: 'shoot' });
+  // It opens on a blink of the raw take, so the first thing anybody scrolling sees is it changing.
+  next = { ...next, exportState: { ...next.exportState, rawFirst: true } };
+  if (opts.last) {
+    const fix = lastFix(opts.last);
+    next = { ...next, lastTime: fix ? { fix } : {}, ...(opts.last.cameraLook ? { cameraLook: opts.last.cameraLook } : {}) };
+  }
+  return addDirectorMessage(next, next.lastTime ? sameSpot(next) : 'One take, right where you are. Get your face in the light, do your thing, and I cut it.', { stage: 'shoot' });
+}
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+/** For somebody who's done this: the spot, and the one thing from last time. */
+const sameSpot = (p: Project) => `Same spot as last time. ${p.lastTime?.fix ? sentence(p.lastTime.fix) : 'One take, all the way through.'}`;
+
+/**
+ * What the director says before the first take, on the screen: the part they picked and one mark to hit, or the one
+ * thing from last time. One line, and then it's quiet. `light` is what the camera sees right now, when it's on.
+ */
+export function hookCall(p: Project, light?: Light): string {
+  const { start, end } = videoRange(p);
+  // Light that would ruin the take comes before anything from the last one.
+  if (p.lastTime && (!light || light === 'good')) return sameSpot(p);
+  return `${formatTime(start)} to ${formatTime(end)} is the part: ${LIGHT_MARK[light ?? 'good']}`;
+}
+
+/** How long the raw take is up before the flash, about, and the least of it anybody can see. */
+const BLINK_SEC = 0.36;
+const SHORTEST_BLINK_SEC = 0.24;
+
+/** Where a hook flashes from the raw take into the finished picture: a few frames in, on the beat or halfway to it. */
+export function openingFlash(song: Song, start: number): number {
+  const half = 30 / song.bpm;
+  const at = (t: number) => (t - song.downbeatSec) / half;
+  const k = Math.max(Math.ceil(at(start + SHORTEST_BLINK_SEC) - 1e-6), Math.round(at(start + BLINK_SEC)));
+  return song.downbeatSec + k * half;
 }
 
 /**
  * They kept the take, so it's a finished video: cut on the beat, graded, words on it, ready to save. All of
- * it happens on this device, so there's nothing to wait for.
+ * it happens on this device, so there's nothing to wait for. `takeId`: the one they were watching when they said
+ * so. Without it, it's the one the director liked.
  */
-export function wrapHook(p: Project): Project {
+export function wrapHook(p: Project, takeId?: string): Project {
   if (!p.hook || p.shootLocked || p.job || !p.takes.length) return p;
-  const shot: Project = { ...lockScene(p, 0), shootLocked: true, retakeOrder: undefined };
+  const mine = p.takes.some((t) => t.id === takeId) ? { ...p, takes: p.takes.map((t) => (!!t.kept === (t.id === takeId) ? t : { ...t, kept: t.id === takeId || undefined })) } : p;
+  const shot: Project = { ...lockScene(mine, 0), shootLocked: true, retakeOrder: undefined };
   // Shot again after cutaways were made: they stay in.
   const made = shot.broll.ideas.some((i) => i.keep && i.status === 'clip');
   const cut = arrangeBroll({ ...shot, cut: { ...shot.cut, segments: buildCut(shot), locked: true } });
@@ -75,9 +127,67 @@ export function nextPart(song: Song, shot: { start: number; end: number }[], sec
   return best && { start: best.start, end: best.end };
 }
 
-/** Another hook of the same song that looks like it came from the same shoot: the camera, the effects and who's filming carry over. */
+/** Another hook of the same song that looks like it came from the same shoot: the camera, the effects, how it opens and signs off, and who's filming carry over. */
 export function setUpNext(p: Project, last: Project, from: number): Project {
-  const range = last.range ?? { start: 0, end: 15 };
-  const next = setUpHook(p, { from, seconds: range.end - range.start <= 22 ? HOOK_SECONDS[0] : HOOK_SECONDS[1] });
-  return next === p ? p : { ...next, cameraLook: last.cameraLook, fx: { ...last.fx, angles: true }, ...(last.crew ? { crew: last.crew } : {}) };
+  const next = setUpHook(p, { from, seconds: hookLength(last.range ?? { start: 0, end: 15 }), last });
+  if (next === p) return p;
+  const { rawFirst, noCredit } = last.exportState;
+  return { ...next, cameraLook: last.cameraLook, fx: { ...last.fx, angles: true }, exportState: { ...next.exportState, rawFirst, noCredit }, ...(last.crew ? { crew: last.crew } : {}) };
+}
+
+/** The next part of a song somebody's working through. */
+export interface NextUp {
+  /** The hook before it. What it looks like comes from this one. */
+  last: Project;
+  start: number;
+  end: number;
+  /** It's set up already, and nobody's shot it yet. */
+  id?: string;
+}
+
+/**
+ * What's next for somebody who just put a hook on their phone: the part of that song that hits hardest of what's
+ * left. It stays next until it's shot, however long they've been gone. `projects` are newest first. Nothing while a
+ * video's still waiting to be saved, or when the newest thing they made is something else.
+ */
+export function nextUp(projects: Project[]): NextUp | undefined {
+  const own = projects.filter((p) => !p.isSample);
+  const [newest] = own;
+  if (!newest?.hook || !newest.song || newest.job) return undefined;
+  const same = own.filter((p) => p.song?.audioId === newest.song!.audioId);
+  if (!newest.takes.length) {
+    const last = same.find((p) => p.hook && p.exportState.saved);
+    return last && { last, ...videoRange(newest), id: newest.id };
+  }
+  if (!newest.exportState.saved || !newest.exportState.done) return undefined;
+  const part = nextPart(newest.song, same.filter((p) => p.takes.length).map(videoRange), hookLength(videoRange(newest)));
+  return part && { last: newest, ...part };
+}
+
+/**
+ * What's written on a hook, fixed by the artist: the words, a line each, and the title that signs it off. One that's
+ * finished opens up again. Nobody's put that version on their phone yet, so the one with the right words takes its
+ * place: there's only ever one video here until it's saved.
+ */
+export function fixHook(p: Project, fix: { lines?: string[]; title?: string }): Project {
+  if (!p.hook || !p.song || p.job) return p;
+  const title = cleanTitle(fix.title ?? '') || p.title;
+  const words = fix.lines && rewrite(p.song, videoRange(p), fix.lines);
+  if (!words && title === p.title) return p;
+  // The title is the song's, so the next part of it goes by the same one.
+  return reopenHook({ ...p, title, song: { ...(words ?? p.song), title: title === p.title ? p.song.title : title }, ...(words ? { partRead: undefined } : {}) });
+}
+
+/** What's on the screen isn't what was rendered anymore: it gets rendered again. */
+export function reopenHook(p: Project): Project {
+  if (!p.hook || p.job || !p.exportState.done) return p;
+  const last = latestVersion(p);
+  if (last && last.n !== p.exportState.saved) return { ...p, versions: p.versions!.slice(0, -1), lastJob: undefined, exportState: { ...p.exportState, done: false, files: undefined } };
+  return { ...revisit(p, 'export', { quiet: true }), lastJob: undefined };
+}
+
+/** Whether the words came in, or were fixed, after the newest version was made. */
+export function behindOnWords(p: Project): boolean {
+  const last = latestVersion(p);
+  return !!p.hook && !!last?.recipe.words && last.recipe.words !== recipeOf(p).words;
 }

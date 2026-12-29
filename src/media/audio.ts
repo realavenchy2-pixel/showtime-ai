@@ -15,6 +15,11 @@ export async function mapAgain(_song: Song): Promise<Pick<Song, 'bpm' | 'downbea
   return undefined;
 }
 
+/** So does cutting a part out of one. */
+export async function cutPart(_song: Song, _from: number, _to: number): Promise<Blob | undefined> {
+  return undefined;
+}
+
 export async function songPeaks(song: Song): Promise<number[]> {
   return song.peaks ?? [];
 }

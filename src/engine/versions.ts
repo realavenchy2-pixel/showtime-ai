@@ -4,6 +4,7 @@ import { FX_PACKS } from './fx';
 import { needsUpscale } from './pricing';
 import { scenesOf } from './production';
 import type { Format, Project, Version, VersionRecipe } from './types';
+import { videoLines } from './words';
 
 // Every export is a version: v1, v2, v3, in order, each named for what it is (snippet or full song)
 // and for what changed since the one before. Files never overwrite each other, so the artist can
@@ -28,6 +29,18 @@ export function latestVersion(p: Project): Version | undefined {
   return all[all.length - 1];
 }
 
+/** They've finished one of their own. The samples come finished, so they don't count. */
+export function hasSaved(projects: Project[]): boolean {
+  return projects.some((p) => !p.isSample && !!p.versions?.length);
+}
+
+/** What's written on it, boiled down to a few letters: the words, and on a hook the title that signs it off. */
+function wordsMark(p: Project): string {
+  let mark = 0;
+  for (const ch of [p.hook ? p.title : '', ...videoLines(p).map((l) => l.text)].join('\n')) mark = (mark * 31 + ch.charCodeAt(0)) | 0;
+  return (mark >>> 0).toString(36);
+}
+
 /** What a version is made from, to tell what the next one changed. */
 export function recipeOf(p: Project): VersionRecipe {
   const range = p.range ?? { start: 0, end: p.song?.durationSec ?? 0 };
@@ -41,6 +54,8 @@ export function recipeOf(p: Project): VersionRecipe {
     fx: JSON.stringify([p.fx.pack, p.fx.intensity, p.fx.effects, p.fx.copied ? 1 : 0, p.cameraLook ?? '']),
     cutSeed: p.cut.seed,
     ...(p.handSwitches?.length ? { byHand: p.handSwitches.map((h) => h.mediaId) } : {}),
+    ...(p.exportState.rawFirst ? { rawFirst: true as const } : {}),
+    ...(p.fx.effects.kineticLyrics && !p.anime ? { words: wordsMark(p) } : {}),
     ...(p.anime ? { drawn: p.anime.shots.map((s) => s.clip?.mediaId ?? s.art?.mediaId ?? '') } : {}),
     ...(p.anime?.style === 'game' && p.anime.hud !== false ? { radio: `${p.anime.radio?.song ?? ''}|${p.anime.radio?.artist ?? ''}` } : {}),
   };
@@ -102,6 +117,9 @@ export function describeChanges(p: Project, before: Version | undefined, now: Ve
     out.push(p.fx.pack === 'copied' ? 'Effects copied from your video' : pack ? `New effects: ${pack}, ${p.fx.intensity}` : 'New effects');
   }
   if (now.cutSeed !== prev.cutSeed) out.push('A new cut');
+  // Nothing to compare with on a version from before they were counted, or when it's another part of the song.
+  if (now.words && prev.words && now.words !== prev.words && !longer && Math.abs(now.range.start - prev.range.start) <= 0.5) out.push('The words fixed');
+  if (!!now.rawFirst !== !!prev.rawFirst && p.hook) out.push(now.rawFirst ? 'Opens on the raw take' : 'Opens on the finished picture');
 
   if (out.length === 0) {
     const sizes = resolution !== before.resolution ? `in ${resolution}` : formats.join(',') !== before.formats.join(',') ? 'in new sizes' : 'again';

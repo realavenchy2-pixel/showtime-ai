@@ -26,6 +26,19 @@ describe('the front door', () => {
     expect([...rooms].sort()).toEqual([...new Set(elsewhere)].sort());
   });
 
+  it('loads the picture where the clip is going to be, under the same shade, so nothing moves or gets darker when the app takes over', () => {
+    const { keep } = /keep: '(?<keep>[^']+)',/.exec(read('src/lib/examples.ts'))!.groups!;
+    expect(build).toContain(`object-position: ${keep};`);
+    // The shade over the whole phone screen is the first one after the clip that fills it.
+    const [, door] = read('src/components/FrontDoor.tsx').split('<Flash style={StyleSheet.absoluteFill} onSide={setSide} />\n          {/*');
+    const [, colors, stops] = /<LinearGradient colors=\{\[([^\]]+)\]\} locations=\{\[([^\]]+)\]\}/.exec(door)!;
+    const shades = [...colors.matchAll(/rgba\([^)]+\)/g)].map(([shade]) => shade);
+    const at = stops.split(',').map((stop) => Math.round(Number(stop) * 100));
+    const [, loading] = /background: linear-gradient\((.+)\); \}/.exec(build)!;
+    // The first and the last stop are the edges, so the page leaves them out.
+    expect(loading).toBe(shades.map((shade, i) => (at[i] === 0 || at[i] === 100 ? shade : `${shade} ${at[i]}%`)).join(', '));
+  });
+
   it("knows somebody new by the same key the app saves under", () => {
     const key = /const KEY = '([^']+)'/;
     expect(key.exec(build)![1]).toBe(key.exec(read('src/engine/store.ts'))![1]);
@@ -38,7 +51,7 @@ describe('the front door', () => {
     for (const name of web) expect(statSync(join(root, `assets/fonts/${name}.woff2`)).size).toBeLessThan(45_000);
   });
 
-  it('goes to the finished side while the clip still has most of its time left', () => {
+  it('goes to the finished side while the clip still has half of its time left', () => {
     const { rawSec } = /rawSec: (?<rawSec>[\d.]+),/.exec(read('src/lib/examples.ts'))!.groups!;
     expect(Number(rawSec)).toBeGreaterThan(1);
     expect(Number(rawSec)).toBeLessThan(2.5);

@@ -7,6 +7,7 @@ import type { Format, Project, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
 import { refreshAccount } from '@/live/account';
 import { chargeVideoNow, StudioError } from '@/live/client';
+import { catchUp } from '@/live/memory';
 import { forProject, paidOnServer, upscaleServer, useServer } from '@/live/session';
 import { upscaleVideo, type UpscalePhase } from '@/live/upscale';
 import { songUrl } from '@/media/audio';
@@ -16,13 +17,15 @@ import { keepAudio } from '@/media/keepAudio';
 import { saveMedia } from '@/media/library';
 
 import { stayAwake } from './awake';
-import { directorCredit } from './credit';
+import { finishing } from './credit';
 
 // Renders the finished video on this device, one format at a time, then for 1440p and 4K has Topaz
 // upscale each one on the studio server. It lives outside any screen, so the render keeps going if
 // the artist looks at something else in the app.
 
 const running = new Map<string, AbortController>();
+/** Called off by the app, to start over with something changed: nobody needs to hear about it. */
+const quietly = new WeakSet<AbortController>();
 
 const FORMAT_FILE: Record<Format, string> = { '16:9': 'youtube', '9:16': 'reels', '1:1': 'square', '4:5': 'feed' };
 
@@ -88,8 +91,17 @@ export function exportFileName(title: string, format: Format, extension: string,
   return `${version ? versionSlug(title, version) : slug}-${FORMAT_FILE[format]}.${extension}`;
 }
 
-export function cancelExport(projectId: string): void {
-  running.get(projectId)?.abort();
+/** `quiet`: it's about to run again, so the artist isn't told it stopped. */
+export function cancelExport(projectId: string, opts: { quiet?: boolean } = {}): void {
+  const now = running.get(projectId);
+  if (now && opts.quiet) quietly.add(now);
+  now?.abort();
+}
+
+/** Stops the one that's running, if there is one, and waits until it has let go. */
+export async function exportOver(projectId: string): Promise<void> {
+  cancelExport(projectId, { quiet: true });
+  for (let i = 0; i < 400 && running.has(projectId); i++) await new Promise((r) => setTimeout(r, 25));
 }
 
 export type ExportOutcome = 'done' | 'unpaid' | 'needServer' | 'failed' | 'cancelled' | 'busy';
@@ -114,8 +126,11 @@ async function settleOnServer(project: Project): Promise<'ok' | 'unpaid' | 'unre
   return 'unreachable';
 }
 
-/** `audio` is the song player woken up inside the tap; one player carries every format. */
-export async function runExport(projectId: string, audio?: ExportAudio): Promise<ExportOutcome> {
+/**
+ * `audio` is the song player woken up inside the tap; one player carries every format. `behind`: something's playing on
+ * the screen while it runs, so it makes room for that.
+ */
+export async function runExport(projectId: string, audio?: ExportAudio, opts: { behind?: boolean } = {}): Promise<ExportOutcome> {
   const app = useApp.getState();
   const project = app.projects[projectId];
   if (!project || !project.song || project.job || running.has(projectId)) return 'busy';
@@ -140,10 +155,13 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
   // A signed-in artist's video is paid on the server (when its live work started, or here before it
   // renders); the server charges any bigger size or max detail as the upscale starts.
   const onServer = paidOnServer(project);
+  const controller = new AbortController();
   if (onServer) {
-    running.set(projectId, new AbortController());
+    running.set(projectId, controller);
     const settled = await settleOnServer(project).finally(() => running.delete(projectId));
     if (settled === 'unpaid') return 'unpaid';
+    // Called off while the studio was being asked: it's settled, and the next go settles nothing new.
+    if (controller.signal.aborted) return 'cancelled';
     if (settled === 'unreachable') {
       app.apply(projectId, exportNotSettled);
       return 'failed';
@@ -153,7 +171,6 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
   if (cost === null) return 'unpaid';
   const exportId = `${projectId}-${Date.now()}`;
   const formats = project.exportState.formats;
-  const controller = new AbortController();
   running.set(projectId, controller);
   const sleep = stayAwake('export');
   app.apply(projectId, (p) => exportVideo(p, cost, { external: true }));
@@ -177,13 +194,14 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     const rendered: { format: Format; blob: Blob; extension: string }[] = [];
     for (let i = 0; i < formats.length; i++) {
       const format = formats[i];
-      const comp = buildComposition(project, { format, effects: true, credit: project.exportState.noCredit ? undefined : directorCredit() });
+      const comp = buildComposition(project, { format, effects: true, ...finishing(project) });
       if (!comp) throw new Error('There is nothing to render yet.');
       const label = formats.length === 1 ? 'Rendering your video. Keep this tab open.' : `Rendering format ${i + 1} of ${formats.length}. Keep this tab open.`;
       const result = await exportComposition(comp, url, {
         size: renderLong,
         audio,
         signal: controller.signal,
+        behind: opts.behind,
         onProgress: (f) => report(((i + f) / formats.length) * renderShare, label),
       });
       rendered.push({ format, blob: result.blob, extension: result.extension });
@@ -248,11 +266,13 @@ export async function runExport(projectId: string, audio?: ExportAudio): Promise
     const state = useApp.getState();
     state.addToBalance(cost);
     const back = cost > 0 ? ` Your ${usd(cost)} is back.` : '';
-    state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`, { stopped: cancelled }));
+    state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`, { stopped: cancelled, quiet: cancelled && quietly.has(controller) }));
     return cancelled ? 'cancelled' : 'failed';
   } finally {
     running.delete(projectId);
     sleep();
+    // One more video the director knows about.
+    catchUp();
     // The server may have charged a bigger size or max detail: show the balance it has now.
     if (onServer) void refreshAccount();
   }

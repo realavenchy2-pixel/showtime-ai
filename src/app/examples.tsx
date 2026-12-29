@@ -6,20 +6,19 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { Button } from '@/components/Button';
 import { CameraLookPicker } from '@/components/camera/CameraLookPicker';
 import { Clapperboard, Film, Scissors, Share2, Video, type LucideIcon } from '@/components/icons';
+import { Flash, type FlashSide } from '@/components/Flash';
 import { LoopVideo } from '@/components/LoopVideo';
 import { Press } from '@/components/Press';
 import { Header, Screen, SectionTitle } from '@/components/Screen';
 import { BeforeAfter } from '@/components/showcase/BeforeAfter';
 import { T } from '@/components/T';
-import { ANIME_STYLES } from '@/engine/anime';
 import { REF_QUALITY_NOTE } from '@/engine/production';
 import { SAMPLE_IDS } from '@/engine/sampleProjects';
 import { useApp } from '@/engine/store';
 import type { CameraLookId } from '@/engine/types';
-import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { FINISHED_SNIPPETS, SWITCH_EXAMPLES } from '@/lib/examples';
 import { firstName } from '@/lib/names';
-import { useAnimeOn, useSwitchOpens } from '@/live/account';
+import { useSwitchOpens } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -31,18 +30,18 @@ const today = (director?: string): { icon: LucideIcon; title: string; line: stri
   { icon: Share2, title: 'Ready to post', line: 'Saved for TikTok, Reels and YouTube. Change anything after, free.' },
 ];
 
-/** See it before you pay: real snippets, real before-and-afters, the camera looks and a demo project. */
+/** See it before you pay: the phone take and what it turns into, new places under it, the camera looks and a demo project. */
 export default function ExamplesScreen() {
   const [look, setLook] = useState<CameraLookId>('fx3');
+  const [side, setSide] = useState<FlashSide>();
   const markWelcomed = useApp((s) => s.markWelcomed);
   const opens = useSwitchOpens();
-  const anime = useAnimeOn();
   const director = useDirector();
   const places = (
     <>
       <View style={styles.block}>
-        <SectionTitle detail={opens ? 'Shot in a bedroom on a phone, then put somewhere new. These are real, and this part opens for everyone then.' : 'Snippets from finished Showtime videos.'}>
-          {opens ? `Coming in ${opens}: new places` : 'Finished videos'}
+        <SectionTitle detail={opens ? `Shot in a bedroom on a phone, then put somewhere new. These are real. It opens for everyone in ${opens}.` : 'Snippets from finished Showtime videos.'}>
+          {opens ? 'New places, not open yet' : 'Finished videos'}
         </SectionTitle>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
           {FINISHED_SNIPPETS.map((s) => (
@@ -58,7 +57,7 @@ export default function ExamplesScreen() {
 
       {SWITCH_EXAMPLES.map((ex) => (
         <View key={ex.id} style={styles.block}>
-          <SectionTitle detail={ex.line}>{`Switch the location: ${ex.title}`}</SectionTitle>
+          <SectionTitle detail={ex.line}>{`${ex.title}${opens ? ' (not open yet)' : ''}`}</SectionTitle>
           <BeforeAfter before={ex.before} after={ex.after} />
           <View style={styles.refRow}>
             <Image source={ex.ref} style={styles.ref} contentFit="cover" />
@@ -91,13 +90,20 @@ export default function ExamplesScreen() {
         />
       }>
       <View style={styles.block}>
-        <T v="title">{opens ? 'What you can make today' : 'See it before you pay'}</T>
+        <T v="title">One take on your phone</T>
         <T v="body" c="smoke">
-          {opens
-            ? 'A real music video, shot where you are with your phone. Your first one is free.'
-            : 'Every example here is real: one phone video shot in a bedroom, switched by Showtime.'}
+          Two seconds the way the phone saw it, then the same take finished. Your first one is free.
         </T>
+        <View style={styles.phone}>
+          <Flash style={StyleSheet.absoluteFill} onSide={setSide} />
+          <View style={styles.snippetLabel}>
+            <T v="micro">{side === 'finished' ? 'Same take, finished' : 'Straight from the phone'}</T>
+          </View>
+        </View>
       </View>
+
+      {/* Where the phone take can go next, right under it, and plainly not here yet while it isn't. */}
+      {places}
 
       {opens ? (
         <View style={styles.today}>
@@ -114,24 +120,6 @@ export default function ExamplesScreen() {
               </View>
             </View>
           ))}
-        </View>
-      ) : (
-        places
-      )}
-
-      {anime ? (
-        <View style={styles.block}>
-          <SectionTitle detail="Fifteen or thirty seconds of your song, made from your lyrics and cut on the beat. A hero made for it, or you.">No camera? Make it anime, or a video game</SectionTitle>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-            {ANIME_STYLES.map((s) => (
-              <View key={s.id} style={styles.drawing}>
-                <Image source={ANIME_PICTURE[s.id]} style={StyleSheet.absoluteFill} contentFit="cover" accessibilityLabel={`${s.name}. ${s.feel}`} />
-                <View style={styles.snippetLabel}>
-                  <T v="micro">{s.name}</T>
-                </View>
-              </View>
-            ))}
-          </ScrollView>
         </View>
       ) : null}
 
@@ -150,9 +138,6 @@ export default function ExamplesScreen() {
         </View>
       </Press>
 
-      {/* What isn't here yet goes under what is, with its date. */}
-      {opens ? places : null}
-
       <View style={styles.note}>
         <T v="caption">Every video shows its full price before anything renders.</T>
       </View>
@@ -165,10 +150,10 @@ const styles = StyleSheet.create({
   block: { gap: space.m },
   row: { gap: space.m },
   snippet: { width: 120, aspectRatio: 9 / 16, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
-  drawing: { width: 168, aspectRatio: 0.8, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
   snippetLabel: { position: 'absolute', left: space.s, bottom: space.s, paddingHorizontal: 6, paddingVertical: 2, borderRadius: radius.s, backgroundColor: color.scrim },
   refRow: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   ref: { width: 96, height: 54, borderRadius: radius.s },
+  phone: { width: '64%', alignSelf: 'center', aspectRatio: 9 / 16, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong, marginTop: space.s },
   wipe: { width: '60%', alignSelf: 'center', aspectRatio: 9 / 16, borderRadius: radius.l, overflow: 'hidden' },
   demo: { flexDirection: 'row', alignItems: 'center', gap: space.m, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
   today: { gap: space.l, padding: space.l, borderRadius: radius.l, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },

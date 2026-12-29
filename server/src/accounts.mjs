@@ -9,6 +9,7 @@
 // only charged once, however many times the same request arrives.
 
 import { ProviderError } from './beeble.mjs';
+import { cleanMemory } from './memory.mjs';
 import { LOADS, MAKING_SHARE, minutesOf, PRICES, SIZE_SEC, TALKING_SHARE } from './prices.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -54,6 +55,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS ledger_user ON ledger (user_id)`,
   // The artist's Stripe customer, for the Manage subscription link.
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS billing_ref text`,
+  // What the director calls them, off their Google sign-in, and what it remembers about them (memory.mjs). Theirs to see and clear.
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name text`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS memory jsonb`,
   // What each video actually used and what it cost us, by provider: the switched seconds that set
   // the price, and the cost log for margins. A ref counts once, so retries never count twice.
   `CREATE TABLE IF NOT EXISTS usage (
@@ -94,6 +98,8 @@ const SCHEMA = [
 const JOB_STALE_MS = 5 * 60 * 1000;
 /** Of the studio's day, what artists who haven't paid yet can use up, so there's always room for the ones who have. */
 const FREE_SHARE = 2 / 3;
+/** How many times a day somebody who isn't signed in can have the words of their hook heard. */
+const GUEST_GOES = 12;
 
 function b64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -126,7 +132,7 @@ export const GOOGLE_RETURN = '/v1/auth/google/return';
 
 /** What the app is told about an artist: never ids or payment details. */
 export function publicUser(u) {
-  return { email: u.email ?? undefined, balance: num(u.credits) };
+  return { email: u.email ?? undefined, ...(u.first_name ? { name: u.first_name } : {}), balance: num(u.credits) };
 }
 
 /**
@@ -194,7 +200,11 @@ export function createAccounts(cfg) {
     const email = cleanEmail(info?.email);
     if (!res.ok || info?.aud !== env.GOOGLE_CLIENT_ID || !issuer || !fresh || String(info?.email_verified) !== 'true' || !email || !info?.sub)
       throw new ProviderError('Google sign-in didn’t go through. Try again.', 401, 'GOOGLE_FAILED');
-    return userForEmail(email, String(info.sub));
+    const user = await userForEmail(email, String(info.sub));
+    const name = String(info.given_name ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!name || name === user.first_name) return user;
+    await q('UPDATE users SET first_name = $1 WHERE id = $2', [name, user.id]);
+    return { ...user, first_name: name };
   }
 
   /** What Google said about each address, and when. */
@@ -236,7 +246,7 @@ export function createAccounts(cfg) {
    * studio can do. The app prices a video from this, so it has to be whole the first time.
    */
   async function describe(user) {
-    return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}) };
+    return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}), ...(user.memory ? { memory: cleanMemory(user.memory) } : {}) };
   }
 
   const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
@@ -313,6 +323,27 @@ export function createAccounts(cfg) {
 
   async function giveBack(holds) {
     for (const [key, usd] of holds) if (usd) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
+  }
+
+  /**
+   * Sets money aside under each of these, or none of it. A limit is `[key, most, what to say when it's full, status,
+   * code, cost]`. The check and the count are one statement, so two at once can't both take the last of it.
+   */
+  async function setAside(limits, cost) {
+    const holds = [];
+    for (const [key, limit, message, status = 429, code = 'SPEND_LIMIT', each = cost] of limits) {
+      const rows = await q(
+        `INSERT INTO budgets (key, usd) SELECT $1, $2 WHERE $2::numeric <= $3::numeric
+         ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + EXCLUDED.usd WHERE budgets.usd + EXCLUDED.usd <= $3::numeric RETURNING usd`,
+        [key, each, Math.round(limit * 100) / 100],
+      );
+      if (!rows[0]) {
+        await giveBack(holds);
+        throw new ProviderError(message, status, code);
+      }
+      holds.push([key, each]);
+    }
+    return holds;
   }
 
   /** A call turned out shorter (or longer) than what was set aside for it. */
@@ -424,20 +455,26 @@ export function createAccounts(cfg) {
         [`day:${user.id}:${today()}`, day, "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
         [`studio:${today()}`, studio, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
       ];
-      const holds = [];
-      for (const [key, limit, message, status = 429, code = 'SPEND_LIMIT'] of limits) {
-        const rows = await q(
-          `INSERT INTO budgets (key, usd) SELECT $1, $2 WHERE $2::numeric <= $3::numeric
-           ON CONFLICT (key) DO UPDATE SET usd = budgets.usd + EXCLUDED.usd WHERE budgets.usd + EXCLUDED.usd <= $3::numeric RETURNING usd`,
-          [key, cost, Math.round(limit * 100) / 100],
-        );
-        if (!rows[0]) {
-          await giveBack(holds);
-          throw new ProviderError(message, status, code);
-        }
-        holds.push([key, cost]);
-      }
-      return holds;
+      return setAside(limits, cost);
+    },
+
+    /**
+     * The same for somebody who isn't signed in yet: so many goes a day from one address, SPEND_GUEST_DAY_USD for
+     * all of them together, and never past what the studio's day has for people who haven't paid. The address is
+     * only kept scrambled, and only good for that day.
+     */
+    async holdGuest(address, usd) {
+      const who = (await hashToken(`${today()}:${address || 'somewhere'}`)).slice(0, 24);
+      const cost = Math.max(0, Number(usd) || 0);
+      const full = 'Sign in to keep going.';
+      return setAside(
+        [
+          [`guest:${today()}:${who}`, GUEST_GOES, full, 429, 'SPEND_LIMIT', 1],
+          [`guests:${today()}`, dollars('SPEND_GUEST_DAY_USD', 4), full],
+          [`studio:${today()}`, dollars('SPEND_STUDIO_DAY_USD', 60) * FREE_SHARE, full],
+        ],
+        cost,
+      );
     },
 
     giveBack,
@@ -535,6 +572,13 @@ export function createAccounts(cfg) {
         [await hashToken(token), new Date(now()).toISOString()],
       );
       return rows[0];
+    },
+
+    /** What the director remembers about them, the way the app has it now: both devices' halves are put together there. */
+    async remember(user, raw) {
+      const memory = cleanMemory(raw);
+      await q('UPDATE users SET memory = $1 WHERE id = $2', [JSON.stringify(memory), user.id]);
+      return { memory };
     },
 
     async signOut(token) {

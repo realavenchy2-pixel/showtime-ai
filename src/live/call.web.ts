@@ -13,6 +13,7 @@ import { onToSomethingElse } from '@/engine/shown';
 import { recentChat } from '@/engine/summary';
 import type { Project } from '@/engine/types';
 import { plainWords } from '@/engine/whitelabel';
+import { cameraAllowed, sayWhy } from '@/lib/allowCamera';
 import { audioContext, primeElement } from '@/media/audio.web';
 import { CallTape } from '@/media/callTape.web';
 import { frameOf } from '@/media/frames';
@@ -20,6 +21,7 @@ import { removeMedia, saveMedia } from '@/media/library';
 import { readyTakePlayer } from '@/media/takeAudio.web';
 
 import { CaptionClock, stripCues } from './captions';
+import { catchUp, keepInMind, knownNow } from './memory';
 import { IDLE, spoken, useCall, type CallEnd, type CallState } from './callState';
 import { directorRef, pickDirector } from './cast';
 import { directorLive, endDirectorCall, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
@@ -253,6 +255,9 @@ async function openInputs(camera: boolean, facing: 'user' | 'environment'): Prom
 
 /** The same, with the artist told what the browser is waiting for, and a way to go on without it. */
 async function askForInputs(camera: boolean, facing: 'user' | 'environment', mine: number): Promise<{ audio?: MediaStreamTrack; video?: MediaStreamTrack }> {
+  // Why, before the browser's own question covers the screen.
+  await sayWhy(() => mine === run && useCall.setState({ asking: true }));
+  if (mine !== run) return {};
   const slow = setTimeout(() => mine === run && useCall.setState({ asking: true }), 1800);
   const opened = openInputs(camera, facing);
   let skipped = false;
@@ -386,6 +391,7 @@ function remember(turn: Turn): void {
   log.push(turn);
   if (log.length > 60) log = log.slice(-60);
   logAt = Date.now();
+  if (turn.from === 'director') useCall.setState({ lastLine: turn.text });
 }
 
 /**
@@ -533,6 +539,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
         ...who,
         cues: token?.expressive,
         image: still(),
+        known: knownNow(p?.id),
       },
       mine.abort.signal,
     );
@@ -543,6 +550,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
       } else {
         commands = piece.commands;
         set = piece.set;
+        if (piece.remember) keepInMind(piece.remember);
         const { plan } = piece;
         // The plan fills in while the director's still talking.
         if (plan && p) {
@@ -1011,6 +1019,16 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
     return fail(err instanceof Error && err.message ? plainWords(err.message) : 'Your director could not get on the call. Try again in a minute.', fix);
   }
   const own = inputs.status === 'fulfilled' ? inputs.value : {};
+  if (own.video) cameraAllowed();
+  // A hook is one take on this camera, and they said no to it: there's nothing for the director to see and nothing to
+  // shoot with. So nobody's put on the line, and the recorder says how to turn it back on.
+  const p = project();
+  if (camera && !own.video && p?.hook && onSet(p)?.step === 'roll') {
+    letGo();
+    teardown();
+    useCall.setState({ ...IDLE, noCamera: p.id });
+    return;
+  }
 
   cfg = got.value.cfg;
   token = got.value.token;
@@ -1191,6 +1209,7 @@ export function endCall(end: CallEnd = 'hangup'): void {
   const kept = wrap();
   const ran = teardown();
   void kept;
+  catchUp();
   // Never got going, or already just a face in the corner: nothing to wrap up.
   const card = status === 'live' && view === 'full';
   // Cut off rather than hung up: calling back, they're as they were.
@@ -1284,6 +1303,22 @@ export function resumeCall(): void {
   resumeTo = undefined;
   if (!back || useCall.getState().status !== 'paused') return;
   void startCall({ ...back, resume: true });
+}
+
+/** What's next is the video, not a talk: a call that was on hold for the recorder doesn't come back on over it. */
+export function letCallGo(): void {
+  resumeTo = undefined;
+  if (useCall.getState().status === 'paused') useCall.setState({ ...IDLE });
+}
+
+/** Call from a tap when a call will start by itself after it, once a song's been read: phones only let a voice play later if it was touched by one. */
+export function readyCall(): void {
+  if (!callSupported() || useCall.getState().status !== 'off') return;
+  primeElement(voiceElement());
+  audioContext();
+  picture('face');
+  picture('lens');
+  readyTakePlayer();
 }
 
 /** The walkaround starts: what the artist says is kept to go with the frames, and it needs the camera. */

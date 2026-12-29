@@ -17,5 +17,7 @@ export interface PlayerProps {
   maxHeight?: number;
   /** Signed at the end, the way the file will be. */
   credit?: { by: string; where: string };
+  /** Opens the way the file will: on the raw take, or with the first line up right away. */
+  opens?: 'raw' | 'clean';
   style?: StyleProp<ViewStyle>;
 }

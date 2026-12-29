@@ -4,7 +4,8 @@ import { buildCues } from './fx';
 import { cleanPlay } from './game';
 import { quickPart } from './quickstart';
 import { barSec } from './samples';
-import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, GameActionId, GameCityId, LyricLine, Project, Song } from './types';
+import type { AnimePlan, AnimeShot, AnimeStyleId, FxCue, FxPlan, GameActionId, GameCityId, Project, Song } from './types';
+import { EARLY, rewrite, videoLines } from './words';
 
 // Anime snippets: a part of the song, original action drawn to its words, cut on the beat. No camera. The
 // director writes it, the studio draws one hero and a frame for each shot, and each frame moves for as long
@@ -43,8 +44,6 @@ export const ANIME_FPS = 12;
 const SHOT_SEC = 2.6;
 const MOST_SHOTS = 10;
 const FEWEST_SHOTS = 4;
-/** A word that starts right on a cut belongs to the shot after it. */
-const EARLY = 0.08;
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
 /** The nearest spot on the song's own grid, `unit` seconds apart from the first downbeat. */
@@ -165,43 +164,13 @@ export function rethinkAnime(p: Project): Project {
   return edit(p, { title: undefined, world: undefined, note: undefined, error: undefined, hero: { ...a.hero, look: undefined, error: undefined, tries: undefined, second: undefined }, shots: layOut(p) });
 }
 
-/** What's sung in this part, a line a line. */
-function partLines(p: Project): { text: string; start: number; end: number }[] {
-  if (!p.song) return [];
-  const range = videoRange(p);
-  return p.song.lyrics.flatMap((l) => {
-    const words = l.words.filter((w) => w.t >= range.start - EARLY && w.t < range.end - EARLY);
-    return words.length ? [{ text: words.map((w) => w.text).join(' '), start: words[0].t, end: words[words.length - 1].t }] : [];
-  });
-}
+export const animeWords = (p: Project): string => videoLines(p).map((l) => l.text).join('\n');
 
-export const animeWords = (p: Project): string => partLines(p).map((l) => l.text).join('\n');
-
-/**
- * The words in this part, typed or fixed by the artist, a line a line. Fixing a word in lines that were heard
- * keeps each line where it was sung; new lines are spread over the part evenly, which is close enough to put
- * each one with its shot and on screen.
- */
+/** The words in this part, typed or fixed by the artist, a line a line (words.ts). Each shot gets the ones that are sung over it. */
 export function setAnimeWords(p: Project, text: string): Project {
-  const song = p.song;
-  if (!p.anime || !song || p.anime.writing || animeStarted(p.anime)) return p;
-  const typed = text.split('\n').map((l) => l.trim().split(/\s+/).filter(Boolean)).filter((l) => l.length).slice(0, 40);
-  if (typed.map((l) => l.join(' ')).join('\n') === animeWords(p)) return p;
-  const range = videoRange(p);
-  const before = partLines(p);
-  const same = before.length === typed.length;
-  const total = typed.reduce((n, l) => n + l.length, 0);
-  let said = 0;
-  const mine: LyricLine[] = typed.map((words, i) => {
-    const [start, end] = same ? [before[i].start, before[i].end] : [range.start + (said / total) * (range.end - range.start), range.start + ((said + words.length - 1) / total) * (range.end - range.start)];
-    said += words.length;
-    const step = words.length > 1 ? Math.max(0.05, (end - start) / (words.length - 1)) : 0;
-    return { sectionId: song.sections.find((s) => start < s.end)?.id ?? song.sections[0]?.id ?? '', words: words.map((w, j) => ({ text: w, t: round(start + j * step) })) };
-  });
-  // The rest of the song keeps the words it had.
-  const others = song.lyrics.filter((l) => !l.words.some((w) => w.t >= range.start - EARLY && w.t < range.end - EARLY));
-  const lyrics = [...others, ...mine].sort((a, b) => (a.words[0]?.t ?? 0) - (b.words[0]?.t ?? 0));
-  return relineAnime({ ...p, song: { ...song, lyrics } });
+  if (!p.anime || !p.song || p.anime.writing || animeStarted(p.anime)) return p;
+  const song = rewrite(p.song, videoRange(p), text.split('\n').filter((l) => l.trim()));
+  return song ? relineAnime({ ...p, song }) : p;
 }
 
 /** The song's words came in, or changed: each shot gets the ones that are sung over it. */

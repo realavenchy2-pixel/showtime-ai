@@ -46,6 +46,8 @@ export interface CallState {
   holding: boolean;
   /** What's being said right now, a few words at a time. */
   caption?: { from: 'user' | 'director'; text: string };
+  /** The last thing the director said, all of it: it comes up in pieces while they talk, and this is what's left to read after. */
+  lastLine?: string;
   /** The artist's own camera, for the corner of the call. */
   me?: MediaStream;
   /** The camera is on and the director can see. */
@@ -60,6 +62,8 @@ export interface CallState {
   noMic: boolean;
   /** The browser is asking if it can use the camera and mic, and nobody has answered it yet. */
   asking: boolean;
+  /** They said no to the camera right before a hook, which is one take on that camera: the recorder says how to turn it on. The video it was for. */
+  noCamera?: string;
   /** The browser won't play the director's voice until the artist taps something. */
   tapForSound: boolean;
   /** The director's face. Web only. */
@@ -98,6 +102,7 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   loud: false,
   holding: false,
   caption: undefined,
+  lastLine: undefined,
   me: undefined,
   camera: false,
   facing: 'user',
@@ -105,6 +110,7 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   typing: false,
   noMic: false,
   asking: false,
+  noCamera: undefined,
   tapForSound: false,
   video: undefined,
   since: undefined,

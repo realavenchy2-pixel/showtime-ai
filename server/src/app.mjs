@@ -32,6 +32,7 @@
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
+//   POST /v1/song/words             the words of one part of it, fifteen or thirty seconds of WAV: for the screen     (public, so many a day)
 //
 // Accounts and payments (when DATABASE_URL is set; see accounts.mjs and stripe.mjs):
 //   GET  /v1/account/options        how artists can sign in, and whether payments are on        (public)
@@ -40,7 +41,8 @@
 //   POST /v1/auth/google            trade a Google ID token for a session                        (public)
 //   POST /v1/auth/google/return     Google brings a phone back here in the same tab, on to the app  (public)
 //   POST /v1/stripe/webhook         Stripe's events: the only way a balance goes up               (public, signed)
-//   GET  /v1/me                     the signed-in artist: email, balance, whether the free video is still there
+//   GET  /v1/me                     the signed-in artist: email, balance, whether the free video is still there, what the director remembers
+//   PUT  /v1/me/memory              what the director remembers about them, all of it at once: an empty one forgets everything
 //   POST /v1/auth/signout           end this session
 //   POST /v1/billing/checkout       a Stripe Checkout page to add to their balance
 //   GET  /v1/billing/session        back from it: did that payment go through
@@ -70,7 +72,7 @@ import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
 import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
 import { lookPrompt } from './look.mjs';
-import { createSongRead } from './songread.mjs';
+import { createSongRead, MAX_PART, MAX_PART_SEC, wavSeconds } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 import { aboutLink, CANT_OPEN, cleanWatch, watchBrief, watchLink } from './watch.mjs';
 
@@ -115,10 +117,10 @@ function allowedHost(url) {
   }
 }
 
-/** Routes anyone may call: health, sign-in and Stripe's webhook. */
-const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', GOOGLE_RETURN, '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options']);
+/** Routes anyone may call: health, sign-in, Stripe's webhook, and the words of a hook, which come before signing in does. */
+const PUBLIC = new Set(['/', '/v1/health', '/v1/account/options', '/v1/auth/email', '/v1/auth/verify', '/v1/auth/google', GOOGLE_RETURN, '/v1/stripe/webhook', '/v1/director/cast', '/v1/director/options', '/v1/song/words']);
 /** Routes that only make sense for a signed-in artist. */
-const ACCOUNT = new Set(['/v1/me', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/session']);
+const ACCOUNT = new Set(['/v1/me', '/v1/me/memory', '/v1/auth/signout', '/v1/billing/checkout', '/v1/billing/session']);
 /** Steps that spend real money on a video: the first one charges it. */
 const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/, /^\/v1\/anime\/(draw|move)$/];
 /** What a video can be charged as (prices.mjs). */
@@ -129,7 +131,7 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
 /** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
-const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12, watch: 0.08 };
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12, watch: 0.08, words: 0.005 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
@@ -230,6 +232,34 @@ export function createApp(env, deps = {}) {
     } catch (err) {
       console.error('studio: back from Google', err instanceof Error ? err.message : err);
       return go('/signin?by=google&problem=1');
+    }
+  }
+
+  /**
+   * What's said in one part of a song, for the screen. It's the only thing here that costs anything before somebody
+   * signs in, because their first video has their words on it before it asks who they are. So it only takes a short
+   * piece of sound, and there are only so many a day.
+   */
+  async function partWords(request) {
+    const refuse = (status, message = 'Send one part of a song, up to half a minute, as WAV.') => new ProviderError(message, status, 'BAD_PART');
+    if (!songRead.caps()) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+    if (Number(request.headers.get('content-length')) > MAX_PART) throw refuse(413);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.length > MAX_PART) throw refuse(413);
+    const seconds = wavSeconds(bytes);
+    if (!(seconds >= 1)) throw refuse(400);
+    if (seconds > MAX_PART_SEC) throw refuse(413);
+    const given = request.headers.get('x-showtime-key');
+    const session = bearer(request);
+    const account = accounts && session ? await accounts.sessionUser(session) : undefined;
+    const free = !accounts || (!!env.SHOWTIME_APP_KEY && given === env.SHOWTIME_APP_KEY) || (!!account && accounts.isOwner(account));
+    const address = request.headers.get('x-real-ip') ?? (request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+    const holds = free ? [] : account ? await accounts.hold(account, undefined, LIGHT_USD.words) : await accounts.holdGuest(address, LIGHT_USD.words);
+    try {
+      return await songRead.part(bytes, seconds);
+    } catch (err) {
+      if (holds.length) await accounts.giveBack(holds).catch(() => undefined);
+      throw err;
     }
   }
 
@@ -527,6 +557,7 @@ export function createApp(env, deps = {}) {
         }
         // So can building one of your own.
         if (method === 'GET' && path === '/v1/director/options') return json(request, avatar ? await avatar.options() : { faces: [], voices: [], styles: [] });
+        if (method === 'POST' && path === '/v1/song/words') return json(request, await partWords(request));
         const acc = need(accounts, 'Accounts');
         if (method === 'POST' && path === '/v1/auth/email') return json(request, await acc.startEmail(await body(request), appUrl(request, url)));
         if (method === 'POST' && path === '/v1/auth/verify') return json(request, await acc.verifyEmail(await body(request)));
@@ -557,6 +588,7 @@ export function createApp(env, deps = {}) {
       if (ACCOUNT.has(path)) {
         if (!account) throw new ProviderError('Sign in first.', 401, 'SIGN_IN');
         if (method === 'GET' && path === '/v1/me') return json(request, { user: await accounts.describe(account), payments: !!billing });
+        if (method === 'PUT' && path === '/v1/me/memory') return json(request, await accounts.remember(account, (await body(request)).memory));
         if (method === 'GET' && path === '/v1/billing/session') return json(request, await need(billing, 'Payments').returned(account, url.searchParams.get('id')));
         if (method === 'POST' && path === '/v1/auth/signout') return json(request, await accounts.signOut(session));
         if (method === 'POST' && path === '/v1/billing/checkout') return json(request, await need(billing, 'Payments').checkout(account, await body(request), appUrl(request, url)));
@@ -910,7 +942,7 @@ export function createApp(env, deps = {}) {
         const brain = need(claude, 'The director');
         const out = await thinking('review', async () => review(brain, { project: input.project ?? {}, take: input.take, images: input.images, persona: await personaFor(input) }));
         // No clear verdict comes back as null: the take stays unreviewed rather than a silent keep.
-        return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.frame ? { frame: out.frame } : {}), ...(out.face ? { face: out.face } : {}) });
+        return json(request, { verdict: out.verdict, note: plainWords(out.note), ...(out.fix ? { fix: plainWords(out.fix) } : {}), ...(out.frame ? { frame: out.frame } : {}), ...(out.face ? { face: out.face } : {}) });
       }
 
       if (method === 'POST' && path === '/v1/director/watch/upload') return json(request, await upscale.uploadClip(await body(request)));
@@ -971,6 +1003,7 @@ export function createApp(env, deps = {}) {
             persona: await personaFor(input),
             cues: input.cues === true,
             image: input.image,
+            known: input.known,
           },
           // Hang up or cut the director off and the thinking stops too.
           { signal: request.signal, clean: plainWords, onUsage: (...x) => (used = x) },

@@ -81,6 +81,8 @@ function seed(): Pick<AppState, 'projects' | 'order' | 'balance' | 'seenWelcome'
     .map((p) => (p.job?.external ? { ...p, job: undefined } : p))
     .map(settleAnime)
     .map(settleShown)
+    // Whoever was listening went away with the page: it gets listened to again when it's needed.
+    .map((p) => (p.songReadState === 'reading' || p.partRead ? { ...p, partRead: undefined, songReadState: p.songReadState === 'reading' ? undefined : p.songReadState } : p))
     // Exported before versions existed: that export is v1.
     .map((p) => (p.exportState.done && !p.versions?.length ? recordVersion(p, p.createdAt) : p))
     // Set guides from before shot calls get a pose, an angle and a move; their framing and distances stay.

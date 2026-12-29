@@ -5,10 +5,13 @@ import type { AnimeShot, GameActionId, GameCityId, GameMode, GamePlay, Project, 
 // A game snippet plays like a mission in an open world city, because that's what makes it look like somebody's
 // playing it and not like a film about a city: you get a job, you go do it, it goes wrong, they come after you, you
 // get out and you get paid. The director writes every shot in those terms (server/src/anime.mjs). This turns them
-// into what the game's screen says at every moment: the map, the task, the heat, the money and the song on the
-// radio. media/gameHud.ts draws it over the finished shots, so it's sharp, on the beat and free to change.
+// into what the game's screen says at every moment: the map and how far it is, the texts that come in, where they
+// just got to, the heat, the money and the song on the radio. media/gameHud.ts draws it over the finished shots, so
+// it's sharp, on the beat and free to change.
 //
-// The screen is Showtime's own. The parts are what every game like this has; how they look is nobody else's.
+// Only the map stays up. Everything else comes in when it has something to say and goes again, because that's what
+// a new game looks like: mostly the picture. The screen is Showtime's own. The parts are what every game like this
+// has; how they look is nobody else's.
 
 /** What each one's called, whether you're playing in it (a cutscene has no screen), and how many blocks go by in a bar. */
 export const GAME_MODES: Record<GameMode, { name: string; played: boolean; blocks: number }> = {
@@ -56,8 +59,18 @@ const PAYDAY = 250_000;
 export function cleanPlay(play: Partial<GamePlay> | undefined): GamePlay | undefined {
   if (!play?.mode || !Object.hasOwn(GAME_MODES, play.mode)) return undefined;
   const whole = (n: unknown, most: number) => Math.max(0, Math.min(most, Math.round(Number(n) || 0)));
-  const task = String(play.task ?? '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').slice(0, 36);
-  return { mode: play.mode, task, heat: whole(play.heat, MOST_HEAT), cash: whole(play.cash, 100_000_000) };
+  const words = (said: unknown, most: number) => String(said ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
+  const task = words(words(play.task, 200).replace(/[.!]+$/, ''), 36);
+  const [from, text, area] = [words(play.from, 14), words(play.text, 64), words(play.area, 20)];
+  return {
+    mode: play.mode,
+    task,
+    heat: whole(play.heat, MOST_HEAT),
+    cash: whole(play.cash, 100_000_000),
+    ...(from ? { from } : {}),
+    ...(text ? { text } : {}),
+    ...(area ? { area } : {}),
+  };
 }
 
 const SIGNS: [GameMode, RegExp][] = [
@@ -108,6 +121,14 @@ export interface GameMoment {
   goal: number;
 }
 
+/** A text while they play: a job, a warning, somebody proud. With nobody's name on it, it's the mission talking. */
+export interface GameText {
+  at: number;
+  until: number;
+  from?: string;
+  says: string;
+}
+
 /** Everything the game's screen says, start to finish. */
 export interface GameScreen {
   /** What the mission's called. */
@@ -119,19 +140,25 @@ export interface GameScreen {
   seed: number;
   bar: number;
   moments: GameMoment[];
+  /** What comes in on their phone, one at a time. */
+  texts: GameText[];
+  /** The parts of the city they get to, and how long each one's name is up over the map. */
+  areas: { at: number; until: number; name: string }[];
   /** The mission's name is up from the first frame until here. */
   openUntil: number;
   /** The radio comes on: the first time they're in something that has one. */
   radio: { at: number; until: number; car: boolean };
   /** Mission complete, and what it paid. */
   done: { at: number; paid: number };
-  /** Nonstop action counts itself: one more on every beat it doesn't let up. */
-  combo: boolean;
 }
 
-/** How long the mission's name and the radio are up, about. */
+/** How long things are up, about: the mission's name, the radio, a text to read once without hurrying, and where they are. */
 const OPEN_SEC = 2.4;
 const RADIO_SEC = 4;
+const TEXT_SEC = 3.2;
+const AREA_SEC = 2.8;
+/** The least time a text gets before the next one can take its place. */
+const LEAST_TEXT = 1.3;
 
 const seedOf = (id: string) => [...id].reduce((n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0, 7);
 
@@ -153,17 +180,57 @@ function momentsOf(song: Song, shots: AnimeShot[], plays: GamePlay[]): GameMomen
   return moments;
 }
 
+/** The texts, in turn. A new thing to do comes in as one, in the words of whoever's sending them. */
+function textsOf(moments: GameMoment[], plays: GamePlay[], from: number, until: number): GameText[] {
+  const texts: GameText[] = [];
+  moments.forEach((m, i) => {
+    const { text, from: who } = plays[i];
+    const says = text || (m.fresh ? m.task : '');
+    if (!says || !GAME_MODES[m.mode].played) return;
+    const last = texts[texts.length - 1];
+    const at = Math.max(m.start, from, last ? last.at + LEAST_TEXT : 0) + 0.12;
+    // Nothing comes in that there's no time to read.
+    if (at > until - 1) return;
+    if (last) last.until = Math.min(last.until, at - 0.06);
+    texts.push({ at, until: Math.min(until, at + TEXT_SEC), ...(who ? { from: who } : {}), says });
+  });
+  return texts;
+}
+
+/** Where they get to, each one said once. Somewhere new in a cutscene is said when they're playing again. */
+function areasOf(moments: GameMoment[], plays: GamePlay[], city: string): GameScreen['areas'] {
+  const areas: GameScreen['areas'] = [];
+  let [name, was] = [city, ''];
+  moments.forEach((m, i) => {
+    name = plays[i].area || name;
+    if (!name || name === was || !GAME_MODES[m.mode].played) return;
+    const last = areas[areas.length - 1];
+    if (last) last.until = Math.min(last.until, m.start);
+    areas.push({ at: m.start, until: m.start + AREA_SEC, name });
+    was = name;
+  });
+  return areas;
+}
+
 /** What the screen says, or nothing when it isn't a game or it's switched off. */
 export function gameScreen(p: Pick<Project, 'song' | 'title' | 'anime'>): GameScreen | undefined {
   const { song, anime: a } = p;
   if (!a || !song || a.style !== 'game' || a.hud === false || !a.shots.length) return undefined;
   const beat = 60 / song.bpm;
-  const moments = momentsOf(song, a.shots, playsOf(p));
+  const plays = playsOf(p);
+  const moments = momentsOf(song, a.shots, plays);
   const [first, last] = [moments[0], moments[moments.length - 1]];
   const doneAt = last.start + beat / 2;
+  // Gone on a beat, or with the first cut.
+  const openUntil = Math.min(first.end, first.start + Math.max(3, Math.floor(OPEN_SEC / beat)) * beat);
+  const texts = textsOf(moments, plays, openUntil, doneAt);
   const inCar = moments.find((m) => m.mode === 'drive' || m.mode === 'chase');
   const on = inCar ?? moments.find((m) => GAME_MODES[m.mode].played) ?? first;
-  const radioAt = on.start + beat / 2;
+  // One thing at a time: not over the mission's name, and a text that's up is read first, when there's time after it.
+  const ready = Math.max(on.start + beat / 2, openUntil + 0.1);
+  const reading = texts.find((x) => ready < x.until && x.at < ready + 1);
+  const radioAt = reading && reading.until < doneAt - 2 ? reading.until + 0.1 : ready;
+  const city = a.city && a.city !== 'song' ? (GAME_CITIES.find((c) => c.id === a.city)?.name ?? '') : '';
   return {
     title: a.title || p.title,
     song: a.radio?.song ?? song.title,
@@ -171,20 +238,12 @@ export function gameScreen(p: Pick<Project, 'song' | 'title' | 'anime'>): GameSc
     seed: seedOf(a.shots[0].id),
     bar: barSec(song.bpm),
     moments,
-    // Gone on a beat, or with the first cut.
-    openUntil: Math.min(first.end, first.start + Math.max(3, Math.floor(OPEN_SEC / beat)) * beat),
+    texts,
+    areas: areasOf(moments, plays, city),
+    openUntil,
     radio: { at: radioAt, until: Math.min(doneAt, radioAt + RADIO_SEC), car: !!inCar },
     done: { at: doneAt, paid: last.cashTo },
-    combo: !!a.action,
   };
-}
-
-/** How many beats in a row it hasn't let up, and how long ago the last one landed. */
-export function comboAt(game: GameScreen, t: number): { count: number; since: number } {
-  const beat = game.bar / 4;
-  // A hair early still counts as on the beat.
-  const along = Math.max(0, (t - game.moments[0].start) / beat + 0.001);
-  return { count: Math.floor(along) + 1, since: (along % 1) * beat };
 }
 
 export function momentAt(game: GameScreen, t: number): GameMoment {
@@ -268,4 +327,20 @@ export function whereAt(game: GameScreen, { way }: GameMap, t: number): { x: num
   const before = way[Math.max(0, i - 1)].turn;
   const turned = ease(Math.min(1, (u * game.bar) / CORNER_SEC));
   return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, turn: before + (a.turn - before) * turned, i };
+}
+
+/** Miles to a block. It's a big city. */
+const BLOCK_MILES = 0.14;
+
+/** How far it still is to where this one ends, the way they're going, as a map says it. */
+export function farTo(game: GameScreen, map: GameMap, t: number): string {
+  const here = whereAt(game, map, t);
+  const { goal } = momentAt(game, t);
+  let blocks = 0;
+  for (let [i, x, y] = [here.i + 1, here.x, here.y]; i <= goal && i < map.way.length; i++) {
+    blocks += Math.abs(map.way[i].x - x) + Math.abs(map.way[i].y - y);
+    [x, y] = [map.way[i].x, map.way[i].y];
+  }
+  const miles = blocks * BLOCK_MILES;
+  return miles < 0.1 ? `${Math.round(miles * 528) * 10} ft` : `${miles.toFixed(2)} mi`;
 }

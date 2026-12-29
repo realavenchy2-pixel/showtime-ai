@@ -28,9 +28,11 @@ function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
   });
 }
 
-export async function pickSong(): Promise<ImportedSong | null> {
+/** `onFile`: they picked one, and it's about to be read. That takes a few seconds, so the screen can say so. */
+export async function pickSong(onFile?: (name: string) => void): Promise<ImportedSong | null> {
   const [file] = await pickFiles('audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', false);
   if (!file) return null;
+  onFile?.(file.name);
   return importSong(file);
 }
 

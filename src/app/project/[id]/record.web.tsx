@@ -6,8 +6,6 @@ import { Button } from '@/components/Button';
 import { DirectorAvatar } from '@/components/director/DirectorAvatar';
 import { Reveal } from '@/components/director/Reveal';
 import { TakeVerdict } from '@/components/director/TakeVerdict';
-import { useTalk } from '@/components/director/useTalk';
-import { Press } from '@/components/Press';
 import { useProCamera } from '@/components/record/proCamera';
 import { RecorderChrome, type RecorderPhase } from '@/components/record/RecorderChrome';
 import { useLight } from '@/components/record/useLight';
@@ -16,24 +14,24 @@ import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { friendFilms, moveLine } from '@/engine/crew';
 import { cssFilter } from '@/engine/cameraLooks';
-import { LIGHT_LINE } from '@/engine/light';
-import { videoRange } from '@/engine/actions';
+import { hookCall } from '@/engine/hook';
 import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
 import type { CameraLookId, Song } from '@/engine/types';
+import { hasSaved } from '@/engine/versions';
+import { cameraAllowed, howToAllow, sayWhy, WHY } from '@/lib/allowCamera';
 import { stayAwake } from '@/lib/awake';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
-import { firstName } from '@/lib/names';
+import { hearPart } from '@/lib/hear';
 import { nextStep } from '@/lib/runSet';
 import { pauseCall, resumeCall } from '@/live/call';
-import { useDirector } from '@/live/cast';
 import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
 import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
 import { dropParts, markRolling, rollingTake, savePart } from '@/media/library.web';
 import { cameraSupported, CameraSession, grabStill, recordingMime, type Facing } from '@/media/recorder.web';
-import { takePlayer } from '@/media/takeAudio.web';
+import { holdTakePlayer } from '@/media/takeAudio.web';
 import { saveRecording } from '@/media/takes.web';
 import { isUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
@@ -42,10 +40,18 @@ const NO_CAMERA = {
   title: "The camera can't open here",
   body: 'Open the app in Chrome or Safari and allow the camera. You can also upload clips you already shot from the Shoot stage.',
 };
-const DENIED = {
-  title: 'Camera access is off',
-  body: 'Allow the camera and microphone for this site in your browser, then open the recorder again. The mic is only used to line your take up with the song.',
-};
+/** They said no, or it was off already. One line for how to turn it on, and a button that asks again. */
+const denied = () => ({
+  title: "Your camera's off for this site",
+  body: howToAllow(navigator.userAgent),
+  onRetry: () => {
+    // Once it's been told no, a page has to be opened again before the browser asks again. Everything's saved. A take
+    // that was going to start by itself waits for the button this time.
+    const url = new URL(window.location.href);
+    url.searchParams.delete('roll');
+    window.location.replace(url.href);
+  },
+});
 
 /** Started without a tap, the artist's on their mark already: at least this long before the count. */
 const GET_SET_SEC = 2.4;
@@ -84,7 +90,9 @@ export default function RecordScreen() {
   const runRef = useRef(0);
   const takeRef = useRef<{ startedPerf: number; samples: number[]; from: number } | null>(null);
   const [phase, setPhase] = useState<RecorderPhase>(() => (cameraSupported() ? 'opening' : 'blocked'));
-  const [blocked, setBlocked] = useState<{ title: string; body: string } | undefined>(() => (cameraSupported() ? undefined : NO_CAMERA));
+  const [blocked, setBlocked] = useState<{ title: string; body: string; onRetry?: () => void } | undefined>(() => (cameraSupported() ? undefined : NO_CAMERA));
+  /** The browser's about to ask for the camera. */
+  const [asking, setAsking] = useState(false);
   const [beat, setBeat] = useState(4);
   const [songTime, setSongTime] = useState(0);
   const [facing, setFacing] = useState<Facing>(lens);
@@ -107,8 +115,9 @@ export default function RecordScreen() {
   const n = project?.takes.length ?? 0;
   const hook = !!project?.hook;
   const light = useLight(videoRef, hook && phase === 'idle' && !revealing);
-  const director = useDirector();
-  const { can, signIn, talk } = useTalk();
+  // Their first one: the picture, one line and the red button. The camera's own controls come once they've made one.
+  const firstEver = useApp((s) => !hasSaved(Object.values(s.projects)));
+  const bare = hook && firstEver;
   const pro = useProCamera({
     videoRef,
     stream,
@@ -141,9 +150,17 @@ export default function RecordScreen() {
       el.srcObject = next;
       void el.play().catch(() => {});
     };
-    CameraSession.open(lens).then(
+    const open = async () => {
+      await sayWhy(() => live && setAsking(true));
+      if (!live) return undefined;
+      return CameraSession.open(lens);
+    };
+    open().then(
       (session) => {
+        if (!session) return;
+        cameraAllowed();
         if (!live) return session.close();
+        setAsking(false);
         sessionRef.current = session;
         session.onStream = attach;
         attach(session.stream);
@@ -151,7 +168,8 @@ export default function RecordScreen() {
       },
       (err: DOMException) => {
         if (!live) return;
-        setBlocked(err?.name === 'NotAllowedError' || err?.name === 'SecurityError' ? DENIED : NO_CAMERA);
+        setAsking(false);
+        setBlocked(err?.name === 'NotAllowedError' || err?.name === 'SecurityError' ? denied() : NO_CAMERA);
         setPhase('blocked');
       },
     );
@@ -170,7 +188,8 @@ export default function RecordScreen() {
     if (!audioId || !source) return;
     const track = { audioId, source } as Song;
     let live = true;
-    const audio = takePlayer();
+    const hold = holdTakePlayer();
+    const audio = hold.el;
     audioRef.current = audio;
     void songUrl(track).then((url) => {
       if (!live || !url) return;
@@ -183,9 +202,7 @@ export default function RecordScreen() {
       .catch(() => {});
     return () => {
       live = false;
-      audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
+      hold.release();
       audioRef.current = null;
     };
   }, [audioId, source]);
@@ -214,6 +231,8 @@ export default function RecordScreen() {
       const clockStart = median(take.samples) ?? take.from;
       const rec = await saveRecording(raw, song, clockStart, still, outputLag());
       apply(project.id, (p) => addRecorded(p, rec, take.from, false, sceneIndex));
+      // They slid it to another part of the song: that part's words get heard now, while they watch the take.
+      if (hook) hearPart(project.id);
       settled();
       haptic.success();
       // The director watches it and says keep it or run it back.
@@ -475,11 +494,12 @@ export default function RecordScreen() {
         onAgain={again}
         onKeep={() => {
           // A hook's one take is the whole video. A scene's is locked on its page, or on the call.
-          if (hook) nextStep(project.id);
+          if (hook) nextStep(project.id, played.id);
           else goBack(`/project/${project.id}`);
         }}
-        // Called by voice, nobody's near the phone: the director comes back on and asks.
-        onOver={hands ? () => goBack(`/project/${project.id}`) : undefined}
+        // Called by voice, nobody's near the phone: the director comes back on and asks. A hook stays up: it's the
+        // whole video, and it's theirs to say yes to.
+        onOver={hands && !hook ? () => goBack(`/project/${project.id}`) : undefined}
       />
     );
   }
@@ -547,37 +567,30 @@ export default function RecordScreen() {
         sceneLabel={sceneIndex !== undefined && !hook ? recordLabel(project, sceneIndex) : undefined}
         cue={friendFilms(project) && sceneIndex !== undefined && project.guides?.[sceneIndex] ? moveLine(project.guides[sceneIndex]) : undefined}
         takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
-        camera={{
-          value: project.cameraLook,
-          // The viewfinder turns with the dial; the project gets the one it stops on.
-          onPass: setPassing,
-          onPick: (id) => apply(project.id, (p) => setCameraLook(p, id)),
-        }}
-        viewfinder={pro.viewfinder}
-        status={pro.status}
-        tools={pro.tools}
-        readout={pro.readout}
+        camera={
+          bare
+            ? undefined
+            : {
+                value: project.cameraLook,
+                // The viewfinder turns with the dial; the project gets the one it stops on.
+                onPass: setPassing,
+                onPick: (id) => apply(project.id, (p) => setCameraLook(p, id)),
+              }
+        }
+        viewfinder={bare ? undefined : pro.viewfinder}
+        status={bare ? undefined : pro.status}
+        tools={bare ? undefined : pro.tools}
+        readout={bare ? undefined : pro.readout}
         simple={hook}
+        bare={bare}
+        why={asking ? WHY : undefined}
         says={
           hook ? (
-            <View style={styles.says}>
-              <DirectorAvatar size={40} />
-              <View style={styles.flex}>
-                <T v="callout" accessibilityLiveRegion="polite">
-                  {light ? LIGHT_LINE[light] : `${Math.round(videoRange(project).end - videoRange(project).start)} seconds, one take. Let me see your light.`}
-                </T>
-                {can && director && !hands ? (
-                  <Press
-                    onPress={() => {
-                      talk(project.id);
-                      if (!signIn) goBack(`/project/${project.id}`);
-                    }}
-                    hitSlop={8}
-                    accessibilityLabel={`Get ${firstName(director.name)}, your director, on the line first`}>
-                    <T v="caption" c="accentText">{`Get ${firstName(director.name)}, your director, on the line`}</T>
-                  </Press>
-                ) : null}
-              </View>
+            <View style={[styles.says, bare && styles.saysBare]}>
+              <DirectorAvatar size={bare ? 48 : 40} />
+              <T v={bare ? 'heading' : 'callout'} style={styles.flex} accessibilityLiveRegion="polite">
+                {hookCall(project, light)}
+              </T>
             </View>
           ) : undefined
         }>
@@ -608,5 +621,6 @@ export default function RecordScreen() {
 
 const styles = StyleSheet.create({
   says: { flexDirection: 'row', alignItems: 'center', gap: space.m, width: '100%', maxWidth: 420, padding: space.m, borderRadius: radius.m, backgroundColor: 'rgba(7,7,10,0.72)', borderWidth: 1, borderColor: color.hairlineStrong },
-  flex: { flex: 1, minWidth: 0, gap: 4 },
+  saysBare: { alignSelf: 'center', marginBottom: space.s },
+  flex: { flex: 1, minWidth: 0 },
 });

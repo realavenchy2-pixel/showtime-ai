@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { addTake, connectLive, createProject, finishJob, setTakeReview } from '../actions';
+import { addTake, connectLive, createProject, finishJob, markSaved, setTakeReview } from '../actions';
 import { runAgent, settleAuto } from '../agent';
 import { anglesOver, cutsAngles, setAngles } from '../angles';
 import { nextActions } from '../director';
 import { buildComposition } from '../../media/composition';
-import { HOOK_SECONDS, setUpHook, wrapHook } from '../hook';
-import { nextOnSet, onSet } from '../onSet';
+import { behindOnWords, fixHook, HOOK_SECONDS, hookCall, nextUp, openingFlash, reopenHook, setUpHook, setUpNext, wrapHook } from '../hook';
+import { nextOnSet, onSet, quietLimits } from '../onSet';
 import { scenesOf } from '../production';
 import { songFromImport, withScenes } from '../samples';
 import { currentStage } from '../stages';
 import { summarize } from '../summary';
 import { makeFullSong, reshootScene, touchUpBroll } from '../touchup';
 import type { LiveCaps, Project } from '../types';
+import { setPartWords } from '../words';
 
 const song = (bpm = 120, durationSec = 170) => {
   const peaks = Array.from({ length: 170 }, (_, i) => (i >= 60 && i < 90 ? 1 : 0.4));
@@ -22,7 +23,7 @@ const fresh = (bpm?: number) => createProject({ song: song(bpm), formats: ['9:16
 const hook = (opts?: Parameters<typeof setUpHook>[1], bpm?: number) => setUpHook(fresh(bpm), opts);
 
 function shoot(p: Project, over: { start?: number; end?: number } = {}): Project {
-  const range = p.range!;
+  const range = p.range ?? { start: 0, end: p.song!.durationSec };
   const start = over.start ?? range.start;
   const end = over.end ?? range.end + 0.6;
   return addTake(p, { source: 'record', fromSec: start, durationSec: end - start, mediaOffsetSec: 0.3, fps: 24, width: 1080, height: 1920, mediaId: `take-${p.takes.length + 1}`, scene: 0 });
@@ -191,5 +192,192 @@ describe('angles on one take', () => {
     expect(cutsAngles(setAngles(p, false))).toBe(false);
     const locked = wrapHook(shoot(p));
     expect(setAngles(locked, false)).toBe(locked);
+  });
+});
+
+/** Exported, on this device. */
+const exported = (p: Project): Project => finishJob({ ...p, job: { id: 'j', stage: 'export', label: '', progress: 0, elapsedMs: 0, durationMs: 1, external: true } });
+
+describe('what the director says before the first take', () => {
+  it('is one line: the part they picked and one mark to hit', () => {
+    const p = hook({ from: 20 });
+    expect(hookCall(p)).toBe('0:21 to 0:37 is the part: phone at eye level, light on your face.');
+    expect(hookCall(p, 'behind')).toBe("0:21 to 0:37 is the part: turn around, the light's behind you.");
+    // It doesn't change its mind when the light turns out fine.
+    expect(hookCall(p, 'good')).toBe(hookCall(p));
+    expect(summarize(p)).toMatchObject({ hookPart: { from: '0:21', to: '0:37' } });
+  });
+
+  it('opens on the spot and the one thing from the last take when they have done it before', () => {
+    let last = shoot(hook());
+    last = wrapHook(setTakeReview(last, last.takes[0].id, { verdict: 'keep', note: 'That look at the end.', fix: 'Chin up a little' }));
+    const p = setUpHook(fresh(), { last: { ...last, cameraLook: 'red' as Project['cameraLook'] } });
+    expect(p.lastTime).toEqual({ fix: 'Chin up a little' });
+    expect(p.cameraLook).toBe('red');
+    expect(hookCall(p)).toBe('Same spot as last time. Chin up a little.');
+    expect(p.messages.at(-1)?.text).toBe(hookCall(p));
+    // Light that would ruin it comes first.
+    expect(hookCall(p, 'dark')).toMatch(/is the part: turn until/);
+    expect(summarize(p)).toMatchObject({ lastTime: { fix: 'Chin up a little' } });
+    expect(hookCall(setUpHook(fresh(), { last: wrapHook(shoot(hook())) }))).toBe('Same spot as last time. One take, all the way through.');
+  });
+
+  it('then leaves them alone longer than anywhere else', () => {
+    expect(quietLimits(hook()).nudge).toBeGreaterThan(quietLimits(undefined).nudge);
+    expect(quietLimits(shoot(hook()))).toEqual(quietLimits(undefined));
+  });
+});
+
+describe('the take they said keep it to', () => {
+  it('is the one in the video, whatever anybody else thought of it', () => {
+    let p = shoot(shoot(hook()));
+    p = setTakeReview(p, p.takes[0].id, { verdict: 'keep', note: 'That one.' });
+    p = setTakeReview(p, p.takes[1].id, { verdict: 'again', note: 'You looked away.' });
+    const kept = nextOnSet(p, p.takes[1].id);
+    expect(new Set(kept.cut.segments.map((s) => s.takeId))).toEqual(new Set([p.takes[1].id]));
+    expect(kept.takes.map((t) => !!t.kept)).toEqual([false, true]);
+  });
+});
+
+describe('a hook opens on a blink of the raw take', () => {
+  it('a few frames, and the flash is on the beat or halfway to it, at any tempo', () => {
+    for (const bpm of [60, 72, 90, 100, 120, 140, 155, 170]) {
+      const p = hook({ from: 40 }, bpm);
+      const start = p.range!.start;
+      const at = openingFlash(p.song!, start);
+      expect(at - start).toBeGreaterThanOrEqual(0.23);
+      expect(at - start).toBeLessThanOrEqual(0.51);
+      const half = ((at - 0.5) * bpm) / 30;
+      expect(half).toBeCloseTo(Math.round(half), 3);
+    }
+    expect(hook().exportState.rawFirst).toBe(true);
+  });
+});
+
+describe("what's next after a hook is on their phone", () => {
+  const saved = () => markSaved(exported(wrapHook(shoot(hook()))));
+
+  it('is the next part of the same song, until it is shot', () => {
+    const last = saved();
+    const up = nextUp([last])!;
+    expect(up.last).toBe(last);
+    expect(up.id).toBeUndefined();
+    expect(up.end - up.start).toBeCloseTo(last.range!.end - last.range!.start, 1);
+    expect(up.start >= last.range!.end - 2 || up.end <= last.range!.start + 2).toBe(true);
+    // Set up and walked away from: the same one is waiting, and nobody makes it twice.
+    const waiting = setUpNext({ ...fresh(), id: 'next' }, last, up.start);
+    expect(nextUp([waiting, last])).toMatchObject({ id: 'next', start: up.start, end: up.end });
+    // Shot but not saved yet: the video comes first.
+    expect(nextUp([wrapHook(shoot(waiting)), last])).toBeUndefined();
+    expect(nextUp([exported(wrapHook(shoot(waiting))), last])).toBeUndefined();
+    const second = markSaved(exported(wrapHook(shoot(waiting))));
+    const third = nextUp([second, last])!;
+    expect(Math.abs(third.start - up.start)).toBeGreaterThan(10);
+  });
+
+  it('is nothing before one is saved, after something else, or when the song is used up', () => {
+    expect(nextUp([])).toBeUndefined();
+    expect(nextUp([hook()])).toBeUndefined();
+    expect(nextUp([exported(wrapHook(shoot(hook())))])).toBeUndefined();
+    expect(nextUp([fresh(), saved()])).toBeUndefined();
+    expect(nextUp([{ ...saved(), isSample: true }])).toBeUndefined();
+    const short = withScenes(songFromImport({ audioId: 'a2', title: 'Short', durationSec: 16, bpm: 120, downbeatSec: 0, peaks: [], sections: [] }, true));
+    const all = setUpHook(createProject({ song: short, formats: ['9:16'], path: 'ai' }));
+    expect(nextUp([markSaved(exported(wrapHook(shoot(all))))])).toBeUndefined();
+  });
+
+  it('looks like the same shoot, down to how it opens and signs off', () => {
+    const last = saved();
+    const p = setUpNext(fresh(), { ...last, exportState: { ...last.exportState, rawFirst: undefined, noCredit: true } }, 20);
+    expect(p.exportState).toMatchObject({ rawFirst: undefined, noCredit: true });
+    expect(p.lastTime).toEqual({});
+  });
+
+  it('is said once, with the times on it', () => {
+    const done = exported(wrapHook(shoot(hook())));
+    const p = markSaved(done, { start: 20.5, end: 36.5 });
+    expect(p.exportState.saved).toBe(1);
+    expect(p.messages.at(-1)?.text).toContain('0:21 to 0:37');
+    expect(markSaved(p)).toBe(p);
+    expect(markSaved(hook())).toMatchObject({ exportState: { done: false } });
+  });
+});
+
+describe('fixing the words on a finished hook', () => {
+  const lines = ['came up from nothing', 'now they know my name'];
+  const kept = () => fixHook(wrapHook(shoot(hook())), { lines });
+
+  it('replaces the one nobody saved, and makes a new version of one they did', () => {
+    const v1 = exported(kept());
+    expect(v1.versions).toHaveLength(1);
+    const again = fixHook(v1, { lines: ['came up from mudd', lines[1]] });
+    expect(again.versions).toHaveLength(0);
+    expect(again.exportState.done).toBe(false);
+    expect(currentStage(again)?.id).toBe('export');
+    expect(exported(again).versions).toHaveLength(1);
+    const after = fixHook(markSaved(v1), { lines: ['came up from mudd', lines[1]] });
+    expect(after.versions).toHaveLength(1);
+    expect(after.final.locked).toBe(true);
+    const v2 = exported(after);
+    expect(v2.versions!.map((v) => v.n)).toEqual([1, 2]);
+    expect(v2.versions![1].changes).toEqual(['The words fixed']);
+  });
+
+  it('takes a new title too, and the next part of the song goes by it', () => {
+    const p = fixHook(kept(), { title: '  Broke   Lil Thing ' });
+    expect(p.title).toBe('Broke Lil Thing');
+    expect(p.song!.title).toBe('Broke Lil Thing');
+    expect(fixHook(p, { title: 'Broke Lil Thing', lines })).toBe(p);
+    expect(fixHook(p, { title: '   ' })).toBe(p);
+    expect(fixHook(exported(p), { title: 'Broke' }).exportState.done).toBe(false);
+  });
+
+  it('knows when the words came in after it was made', () => {
+    const v1 = exported(wrapHook(shoot(hook())));
+    expect(behindOnWords(v1)).toBe(false);
+    const late = setPartWords(v1, v1.range!, [{ start: v1.range!.start + 1, text: 'came up from nothing' }]);
+    expect(behindOnWords(late)).toBe(true);
+    expect(behindOnWords(exported(reopenHook(late)))).toBe(false);
+  });
+});
+
+describe('the hook as a post', () => {
+  const by = { by: 'Nova', where: 'AI director' };
+  const kept = () => fixHook(wrapHook(shoot(hook())), { lines: ['came up from nothing at all', 'now they know my name'] });
+
+  it('has their face finished and a line to read inside the first second', () => {
+    const p = kept();
+    const comp = buildComposition(p, { effects: true, credit: by, opens: 'raw' })!;
+    expect(comp.rawUntil! - comp.startSec).toBeLessThanOrEqual(0.51);
+    // What the camera saw, then the same frame of it, finished: nothing cuts under the flash.
+    expect(comp.segments[0]).toMatchObject({ kind: 'take', start: comp.startSec });
+    expect(comp.segments[0].end).toBeGreaterThan(comp.rawUntil! + 0.4);
+    expect(comp.segments[0].crop?.zoom ?? 1).toBe(1);
+    expect(comp.leadIn).toBe(comp.rawUntil);
+    expect(comp.leadIn! - comp.startSec).toBeLessThan(0.75);
+    expect(comp.kineticLyrics).toBe(true);
+    expect(comp.look).toBe(p.cameraLook);
+  });
+
+  it('signs off in under a second, the title big and the rest small', () => {
+    const quick = buildComposition(kept(), { effects: true, credit: by, opens: 'raw' })!;
+    expect(quick.durationSec - quick.credit!.at).toBeLessThan(1);
+    expect(quick.credit).toMatchObject({ quick: true, title: 'Broke', by: 'Nova' });
+    const long = buildComposition(kept(), { effects: true, credit: by })!;
+    expect(long.durationSec - long.credit!.at).toBeGreaterThan(1.5);
+    expect(long.credit!.quick).toBeUndefined();
+    expect(long.rawUntil).toBeUndefined();
+  });
+
+  it('can open on the finished picture, and never shows raw where the take is not what is up first', () => {
+    const clean = buildComposition(kept(), { effects: true, opens: 'clean' })!;
+    expect(clean.rawUntil).toBeUndefined();
+    expect(clean.leadIn! - clean.startSec).toBeLessThan(0.3);
+    const p = kept();
+    const start = p.range!.start;
+    const switched = { ...p, handSwitches: [{ id: 'h', takeId: p.takes[0].id, start, end: start + 4, mediaId: 'm' }] } as unknown as Project;
+    const comp = buildComposition(switched, { effects: true, opens: 'raw' })!;
+    expect(comp.rawUntil).toBeUndefined();
+    expect(comp.leadIn).toBeDefined();
   });
 });

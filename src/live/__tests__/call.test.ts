@@ -12,6 +12,8 @@ import { useApp } from '@/engine/store';
 import { markBoardSeen } from '@/engine/storyboard';
 import type { Project } from '@/engine/types';
 
+import { setUpHook } from '@/engine/hook';
+
 import * as callModule from '../call.web';
 import type { LiveTurnInput } from '../client';
 import { onSetCall, type SetCall } from '../setCalls';
@@ -25,6 +27,8 @@ const { rig, Events } = vi.hoisted(() => ({
   rig: {
     anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number; lines: number; stops: number; sent: string[] },
     turns: [] as { kind: string; text?: string }[],
+    /** Who the director was told it's talking to. */
+    known: undefined as unknown,
     /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
     taped: false,
     kept: [] as unknown[],
@@ -32,10 +36,13 @@ const { rig, Events } = vi.hoisted(() => ({
     /** What the director was handed to watch off the camera. */
     shown: [] as [string, unknown][],
     /** What the director answers, by kind of turn. */
-    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; plan?: unknown; commands?: unknown[] },
+    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; plan?: unknown; commands?: unknown[]; remember?: { name?: string; note?: string } },
   },
 }));
 
+/** What the director knows about them (its own tests are in memory.test.ts), and what it asked to have kept. */
+const mind = vi.hoisted(() => ({ kept: [] as unknown[], caughtUp: 0 }));
+vi.mock('../memory', () => ({ knownNow: (except?: string) => ({ name: 'Avery', videos: [], notes: [`not ${except}`] }), keepInMind: (said: unknown) => mind.kept.push(said), catchUp: () => (mind.caughtUp += 1) }));
 vi.mock('@anam-ai/js-sdk', () => {
   let made = 0;
   class Fake {
@@ -84,9 +91,10 @@ vi.mock('../client', async (original) => ({
   endDirectorCall: () => {},
   directorLive: async function* (_cfg: unknown, input: LiveTurnInput) {
     rig.turns.push({ kind: input.kind, text: input.text });
-    const { text, set, plan, commands } = rig.answer(input);
+    rig.known = input.known;
+    const { text, set, plan, commands, remember } = rig.answer(input);
     if (text) yield { text };
-    yield { commands: commands ?? [], ...(set ? { set } : {}), ...(plan ? { plan } : {}) };
+    yield { commands: commands ?? [], ...(set ? { set } : {}), ...(plan ? { plan } : {}), ...(remember ? { remember } : {}) };
   },
 }));
 vi.mock('@/media/audio.web', () => ({
@@ -108,7 +116,7 @@ vi.mock('@/media/takeAudio.web', () => ({ readyTakePlayer: () => {} }));
 vi.mock('@/media/frames', () => ({ frameOf: () => `frame-${++files}` }));
 vi.mock('../showing', () => ({ showDirector: async (id: string, what: unknown) => (rig.shown.push([id, what]), true) }));
 
-const { endCall, holdToTalk, onErrand, pauseCall, resumeCall, setMuted, setShowing, setTogether, setTyping, setView, startCall, startFilming, stopFilming, say, stillTyping, useCall } = callModule;
+const { endCall, holdToTalk, letCallGo, onErrand, pauseCall, resumeCall, setMuted, setShowing, setTogether, setTyping, setView, startCall, startFilming, stopFilming, say, stillTyping, useCall } = callModule;
 
 const track = (kind: 'audio' | 'video') => ({ kind, enabled: true, onended: null, stop: vi.fn() });
 let blocked = false;
@@ -185,7 +193,8 @@ beforeEach(() => {
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
-  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => allow() } });
+  // Allowed on an earlier visit, so nothing's asked. What's said before it is asked has its own test (lib/allowCamera).
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => allow() }, permissions: { query: async () => ({ state: 'granted' }) } });
   vi.stubGlobal('window', { innerHeight: 800, innerWidth: 400, addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal('document', { visibilityState: 'visible', createElement: () => new El(), body: { appendChild() {} }, addEventListener: (e: string, fn: () => void) => e === 'pointerup' && taps.push(fn), removeEventListener() {} });
   rig.turns = [];
@@ -812,5 +821,66 @@ describe('what the browser holds back', () => {
     await wait(50);
     expect(late.audio.stop).toHaveBeenCalled();
     expect(late.video.stop).toHaveBeenCalled();
+  });
+});
+
+describe('before a hook', () => {
+  const hook = () => {
+    const p = setUpHook(settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai', approveEachStep: false })), { from: 20 });
+    useApp.setState({ projects: { [p.id]: p }, order: [p.id] });
+    return p;
+  };
+
+  it('says one line and leaves it there, longer than anywhere else', async () => {
+    const p = hook();
+    await wait(20);
+    await startCallNow({ projectId: p.id });
+    await voice(300);
+    await wait(1500);
+    expect(rig.turns.map((t) => t.kind)).toEqual(['open']);
+    await wait(40_000);
+    expect(rig.turns.map((t) => t.kind)).toEqual(['open']);
+    await wait(16_000);
+    expect(rig.turns.map((t) => t.kind)).toEqual(['open', 'nudge']);
+  });
+
+  it('with no camera there is nobody on the line and nothing to look at: the recorder takes it from there', async () => {
+    const p = hook();
+    allow = async () => {
+      throw Object.assign(new Error('no'), { name: 'NotAllowedError' });
+    };
+    void startCall({ projectId: p.id });
+    await wait(50);
+    expect(useCall.getState()).toMatchObject({ status: 'off', noCamera: p.id });
+    expect(rig.turns).toEqual([]);
+  });
+
+  it('once they keep it, nobody comes back on over their video', async () => {
+    const p = hook();
+    await startCallNow({ projectId: p.id });
+    pauseCall();
+    expect(useCall.getState().status).toBe('paused');
+    letCallGo();
+    resumeCall();
+    await wait(200);
+    expect(useCall.getState().status).toBe('off');
+  });
+});
+
+describe('somebody the director knows', () => {
+  it('goes into every turn, keeps what they say about themselves, and is caught up when they hang up', async () => {
+    const p = settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai', approveEachStep: false }));
+    useApp.setState({ projects: { [p.id]: p }, order: [p.id] });
+    mind.kept.length = 0;
+    mind.caughtUp = 0;
+    await onTheLine(p.id);
+    // The one they're on isn't something from before.
+    expect(rig.known).toEqual({ name: 'Avery', videos: [], notes: [`not ${p.id}`] });
+    rig.answer = () => ({ text: 'Bet.', remember: { note: 'Hates smiling on camera' } });
+    say("I don't smile on camera");
+    await wait(600);
+    expect(mind.kept).toEqual([{ note: 'Hates smiling on camera' }]);
+    endCall();
+    expect(mind.caughtUp).toBe(1);
   });
 });

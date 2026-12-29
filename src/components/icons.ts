@@ -67,3 +67,4 @@ export { default as Pencil } from 'lucide-react-native/icons/pencil';
 export { default as Trash } from 'lucide-react-native/icons/trash';
 export { default as Brush } from 'lucide-react-native/icons/brush';
 export { default as Undo } from 'lucide-react-native/icons/undo-2';
+export { default as Ellipsis } from 'lucide-react-native/icons/ellipsis';

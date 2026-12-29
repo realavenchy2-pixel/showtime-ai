@@ -143,13 +143,14 @@ export function approvePhone(p: Project): Project {
 /**
  * "Next." From the storyboard it's on to scene one. Then it locks the scene that's up when there's a take
  * of it, and wraps the shoot after the last one. With nothing shot yet there's nothing to move on from.
+ * `takeId`: the take they were watching when they said keep it.
  */
-export function nextOnSet(p: Project): Project {
+export function nextOnSet(p: Project, takeId?: string): Project {
   const now = onSet(p);
   if (!now) return p;
   if (now.step === 'board') return markBoardSeen(p);
   // Keeping a hook's take is the whole shoot, and the video.
-  if (p.hook) return wrapHook(p);
+  if (p.hook) return wrapHook(p, takeId);
   if (now.step === 'wrap') return finishShooting(p);
   if (!ownTakes(p, now.scene).length || isSceneLocked(p, now.scene)) return p;
   return lockScene(p, now.scene);
@@ -158,11 +159,13 @@ export function nextOnSet(p: Project): Project {
 /**
  * How long a call can be quiet before the director says something, and before they hop off, in seconds.
  * Face time is billed, so it isn't long, except when hands are busy: walking to the spot, standing the
- * phone up, or typing instead of talking.
+ * phone up, or typing instead of talking. Before a hook they say their one line and leave it there: getting
+ * set takes a minute, and the button's right there.
  */
 export function quietLimits(p: Project | undefined, typing = false): { nudge: number; leave: number } {
   const step = p && onSet(p)?.step;
   if (step === 'spot' || step === 'phone') return { nudge: 45, leave: 150 };
+  if (p?.hook && step === 'roll') return { nudge: 50, leave: 100 };
   return typing ? { nudge: 45, leave: 120 } : { nudge: 24, leave: 55 };
 }
 

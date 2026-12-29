@@ -13,7 +13,7 @@ import { firstName } from '@/lib/names';
 import { inApp } from '@/lib/paying';
 import { finishEmailSignIn, finishGoogleSignIn, googleReturn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
 import { useDirector } from '@/live/cast';
-import { useUnsaved } from '@/media/unsaved';
+import { lostByLeaving, useUnsaved } from '@/media/unsaved';
 import { color, radius, space, type } from '@/theme/tokens';
 
 // Sign in with an email link or Google. No passwords. The link opens this screen again with its
@@ -53,7 +53,7 @@ export default function SignInScreen() {
   const [width, setWidth] = useState(320);
   const verifying = useRef(false);
   const director = useDirector();
-  const loose = useUnsaved((s) => s.items.length > 0);
+  const loose = useUnsaved((s) => lostByLeaving(s.items).length > 0);
   // Their face takes what's left over, so the button is on screen without scrolling.
   const faceHeight = Math.max(160, Math.min(width, useWindowDimensions().height - 400));
 
@@ -111,7 +111,7 @@ export default function SignInScreen() {
     );
 
   const unavailable = status === 'none';
-  // One tab on a phone. Not with footage that's only in this one: leaving would lose it.
+  // One tab on a phone. Not with footage that leaving would lose.
   const backTo = options?.signIn.sameTab && onPhone() && !loose ? googleReturn() : undefined;
   // The director's here too. If they were about to talk, or about to lock a plan, it picks up right there.
   const host = !sent && !unavailable ? director : undefined;

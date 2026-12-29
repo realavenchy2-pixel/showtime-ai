@@ -9,6 +9,11 @@ export interface Unsaved {
   id: string;
   kind: MediaKind;
   at: number;
+  /**
+   * A private Safari tab: it's here for as long as the tab is, so it gets through a trip to Google or to checkout and
+   * back. Without this, leaving the page at all loses it.
+   */
+  tab?: boolean;
 }
 
 export const useUnsaved = create<{ items: Unsaved[] }>(() => ({ items: [] }));
@@ -16,10 +21,13 @@ export const useUnsaved = create<{ items: Unsaved[] }>(() => ({ items: [] }));
 /** What nobody can make again: what the artist shot, brought or finished. A picture the app made can be made again. */
 const ORIGINALS: MediaKind[] = ['take', 'clip', 'song', 'export'];
 
-export function markUnsaved(id: string, kind: MediaKind): void {
+export function markUnsaved(id: string, kind: MediaKind, tab?: boolean): void {
   if (!ORIGINALS.includes(kind)) return;
-  useUnsaved.setState((s) => ({ items: [...s.items.filter((x) => x.id !== id), { id, kind, at: Date.now() }] }));
+  useUnsaved.setState((s) => ({ items: [...s.items.filter((x) => x.id !== id), { id, kind, at: Date.now(), ...(tab ? { tab } : {}) }] }));
 }
+
+/** What wouldn't be here after going to another page and coming back, like signing in or paying. */
+export const lostByLeaving = (items: Unsaved[]): Unsaved[] => items.filter((x) => !x.tab);
 
 /** It's on the device now, one way or another, or it was thrown away. */
 export function settleUnsaved(id: string): void {

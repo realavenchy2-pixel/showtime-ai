@@ -6,7 +6,7 @@ import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
 import { planReady } from '@/engine/planTalk';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
-import { setShowing, setView, useCall } from '@/live/call';
+import { letCallGo, setShowing, setView, useCall } from '@/live/call';
 import type { SetCall } from '@/live/setCalls';
 
 import { haptic } from './haptics';
@@ -32,18 +32,23 @@ export function rollTake(projectId: string): void {
   router.push(`/project/${projectId}/record?scene=${now.scene}&roll=1${back ? '&cam=back' : ''}`);
 }
 
-/** The next step, whatever it is: keep this scene and set up the next one, lock the plan, or the one button on the screen. */
-export function nextStep(projectId: string): void {
+/**
+ * The next step, whatever it is: keep this scene and set up the next one, lock the plan, or the one button on the
+ * screen. `takeId`: the take they were watching when they said keep it.
+ */
+export function nextStep(projectId: string, takeId?: string): void {
   const { projects, apply } = useApp.getState();
   const p = projects[projectId];
   if (!p) return;
   const now = onSet(p);
   if (now && now.step !== 'background') {
-    if (nextOnSet(p) === p) return;
+    if (nextOnSet(p, takeId) === p) return;
     haptic.success();
-    apply(projectId, nextOnSet);
-    // The shoot's over, so the video itself is what to look at while it's cut. A hook's done already.
+    apply(projectId, (x) => nextOnSet(x, takeId));
+    // The shoot's over, so the video itself is what to look at while it's cut. A hook's done already: it plays, on the
+    // whole screen, with nobody on a call over it.
     if (p.hook) {
+      letCallGo();
       setView('mini');
       router.dismissTo(`/project/${projectId}`);
       router.push(`/project/${projectId}/export`);

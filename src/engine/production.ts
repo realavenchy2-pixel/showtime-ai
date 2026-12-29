@@ -2,7 +2,8 @@ import { bandOf, cleanBand, player } from "./band";
 import { cameraLook } from "./cameraLooks";
 import { modeOf, formatSummary, presetOf } from "./formats";
 import { locationPreset, locationTitle } from "./samples";
-import { linesFromHeard, moodWords, readSong, referenceIdea, storyIdea } from "./songread";
+import { moodWords, readSong, referenceIdea, storyIdea } from "./songread";
+import { heardAll } from "./words";
 import {
   buildGuide,
   callShot,
@@ -228,8 +229,9 @@ export function startSongRead(p: Project): Project {
 /** This song was heard already, for another video: its words and what they made of it come with it. */
 export function setHeardSong(p: Project, from: Project): Project {
   if (!p.song || !from.song || !from.songRead || from.songRead.source !== "live") return p;
-  const lyrics = p.song.lyrics.length ? p.song.lyrics : from.song.lyrics;
-  return pitchIdeas({ ...p, song: { ...p.song, lyrics }, songRead: from.songRead, songReadState: undefined });
+  const mine = p.song.lyrics.length > 0;
+  const { lyrics, known } = mine ? p.song : from.song;
+  return pitchIdeas({ ...p, song: { ...p.song, lyrics, ...(known ? { known } : {}) }, songRead: from.songRead, songReadState: undefined });
 }
 
 /**
@@ -282,9 +284,10 @@ export function setLiveSongRead(
     })),
   };
   // An uploaded song comes with no words: the ones heard fill them in, so the shot calls, the
-  // scenes and the captions all read the real lyrics. Words the artist already has stay theirs.
-  const heard = !p.song.lyrics.length && live.lyrics?.length ? linesFromHeard(p.song, live.lyrics) : [];
-  const song = heard.length ? { ...p.song, lyrics: heard } : p.song;
+  // scenes and the captions all read the real lyrics. Words the artist already has stay theirs, and so do
+  // the ones that were listened to up close.
+  const heard = live.lyrics?.length ? heardAll(p.song, live.lyrics) : p.song.lyrics;
+  const song = heard === p.song.lyrics ? p.song : { ...p.song, lyrics: heard };
   return pitchIdeas({ ...p, song, songRead: read, songReadState: undefined });
 }
 
@@ -1310,7 +1313,7 @@ function rankTakes(p: Project, sceneIndex: number): Take[] {
     Math.max(0.001, end - start);
   // The director watched it: a keeper climbs, "run it back" drops like a flagged take.
   const review = (t: Take) => (t.review?.verdict === "keep" ? 5 : t.review?.verdict === "again" ? -25 : 0);
-  const score = (t: Take) => cover(t) * 100 - (t.flag ? 30 : 0) + review(t) + t.n * 0.01;
+  const score = (t: Take) => (t.kept ? 1000 : 0) + cover(t) * 100 - (t.flag ? 30 : 0) + review(t) + t.n * 0.01;
   return takes.slice().sort((a, b) => score(b) - score(a));
 }
 

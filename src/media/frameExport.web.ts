@@ -319,10 +319,8 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
         stamp?.(g, width, height, t);
       }
       await within(picture.add((lead + i) / fps, 1 / fps));
-      if (i % 6 === 0) {
-        progress(lead + i);
-        await breathe();
-      }
+      if (i % 6 === 0) progress(lead + i);
+      if (opts.behind || i % 6 === 0) await breathe();
     }
     picture.close();
     await audio.add(sound);

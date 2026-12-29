@@ -10,6 +10,7 @@ export interface ExportOptions {
   onProgress?: (fraction: number) => void;
   signal?: AbortSignal;
   audio?: ExportAudio;
+  behind?: boolean;
 }
 
 export type ExportAudio = never;

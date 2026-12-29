@@ -48,6 +48,19 @@ Answer only with JSON in exactly this shape:
 - soundsLike: up to 6 released songs by real artists with a similar sound, energy and era, that have an official music video. Only songs you are sure exist. Never this artist's own song.
 - saysLike: up to 5 released songs by real artists whose lyrics are about the same thing as this song, any sound, that have an official music video; theme = the shared idea in under 8 words. Only songs you are sure exist and are sure are about that. Never this artist's own song, and none already in soundsLike.`;
 
+/** The longest part anybody can send to have its words heard: a hook runs thirty seconds, give or take a bar. */
+export const MAX_PART_SEC = 36;
+/** That much sound as the app sends it: one channel, 16 bits, up to 24,000 times a second, and room for a header. */
+export const MAX_PART = MAX_PART_SEC * 48_000 + 4096;
+
+const PART = (seconds) => `This is ${seconds} seconds cut out of a song. Write down what the lead vocal says, for the words on the screen of a music video.
+Answer only with JSON: {"lines": [{"start": number, "end": number, "text": string}]}
+- One line for each phrase, the way captions break: where they breathe or the bar ends, 2 to 8 words each, in order.
+- start = seconds into this clip when the first word of the line starts. end = when its last word starts. Both to a tenth of a second, going by the vocal and not by the beat.
+- Only what's really said, spelled how the artist says it ("tryna", "finna", "ain't"), cursing included. No ad-libs from behind the lead, no brackets, nothing at the end of a line.
+- Can't make a word out? Leave it out, never guess at it. Where the clip starts or stops in the middle of a line, write only the words that are in it.
+- No vocal in it: {"lines": []}.`;
+
 const WATCH = `You are a music video director studying a reference video for inspiration.
 Answer only with JSON: {"takeaways": [string, string, string]}
 Three short lines, under 12 words each, about what the video does that another artist could take the feel of:
@@ -107,6 +120,34 @@ export function cleanRead(raw) {
       .map((s) => ({ title: s.title.trim().slice(0, 80), artist: s.artist.trim().slice(0, 60), theme: String(s.theme ?? '').trim().slice(0, 60) }))
       .slice(0, 5),
   };
+}
+
+/** The lines of one part, only the ones that are in it. */
+export function cleanPart(raw, seconds) {
+  const lines = Array.isArray(raw?.lines) ? raw.lines : [];
+  const tenth = (n) => Math.round(Number(n) * 100) / 100;
+  return lines
+    .filter((l) => l && typeof l.text === 'string' && /[\p{L}\p{N}]/u.test(l.text) && Number.isFinite(Number(l.start)) && Number(l.start) >= 0 && Number(l.start) < seconds)
+    .map((l) => ({ start: tenth(l.start), ...(Number(l.end) > Number(l.start) && Number(l.end) <= seconds + 0.5 ? { end: tenth(l.end) } : {}), text: l.text.replace(/\s+/g, ' ').replace(/^[\s"'“”]+|[\s"“”,.;:]+$/g, '').slice(0, 100) }))
+    .filter((l) => l.text)
+    .sort((a, b) => a.start - b.start)
+    .slice(0, 24);
+}
+
+/** How long a WAV file plays: all the sound that's in it, whatever its header says there is. Undefined for anything else. */
+export function wavSeconds(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at) => (at + 4 <= bytes.length ? String.fromCharCode(...bytes.subarray(at, at + 4)) : '');
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return undefined;
+  let rate = 0;
+  for (let at = 12; at + 8 <= bytes.length; ) {
+    if (tag(at) === 'data') return rate ? (bytes.length - at - 8) / rate : undefined;
+    // Channels, samples a second and bits in each: what one second of it takes.
+    if (tag(at) === 'fmt ' && at + 24 <= bytes.length) rate = (view.getUint16(at + 10, true) * view.getUint32(at + 12, true) * view.getUint16(at + 22, true)) / 8;
+    const size = view.getUint32(at + 4, true);
+    at += 8 + size + (size % 2);
+  }
+  return undefined;
 }
 
 /** The same song named twice, loosely: case, "feat." and punctuation aside. */
@@ -270,6 +311,20 @@ export function createSongRead(cfg) {
       };
       if (bytes.length <= CLIP_IN_REQUEST) return ask({ inline_data: { mime_type: mime, data: bytes.toString('base64') } });
       return withFile(bytes, mime, (uri) => ask({ file_data: { mime_type: mime, file_uri: uri } }));
+    },
+
+    /**
+     * The words of one part of a song, listened to up close: fifteen seconds of it come back in a few, and a
+     * lot closer to the beat than out of three minutes. `bytes` is that part, as WAV.
+     */
+    async part(bytes, seconds) {
+      if (!cfg.geminiKey) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      const parts = [{ inline_data: { mime_type: 'audio/wav', data: Buffer.from(bytes).toString('base64') } }, { text: PART(Math.round(seconds * 10) / 10) }];
+      const raw = await gemini(parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }).catch((err) => {
+        if (err?.status !== 400) throw err;
+        return gemini(parts, 25_000);
+      });
+      return { lines: cleanPart(raw, seconds) };
     },
 
     /**

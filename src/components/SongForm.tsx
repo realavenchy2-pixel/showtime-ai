@@ -14,6 +14,8 @@ import { pickSong } from '@/media/pick';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space } from '@/theme/tokens';
 
+import { AskForSong, type SongAsk } from './AskForSong';
+import { Button } from './Button';
 import { Chips } from './Chips';
 import { Press } from './Press';
 import { SectionTitle } from './Screen';
@@ -36,11 +38,19 @@ interface Props {
   /** The lengths it can be, when there's a choice. */
   lengths?: readonly number[];
   onSeconds?: (seconds: number) => void;
+  /** Until there's a song, the page is this: the director asking for it, and the one button. */
+  ask?: SongAsk;
+  /** The song's in and there's nothing more to ask about it: the page goes straight on. False when it couldn't. */
+  onSong?: (song: Song) => boolean | void;
+  /** Right in the tap that brings the song, before anything's picked or read. */
+  onTap?: () => void;
 }
 
 /** Stage 1: the track. Where it gets posted is picked at export. The video is laid out in scenes by time, not by verse and hook. */
-export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds }: Props) {
+export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds, ask, onSong, onTap }: Props) {
   const [busy, setBusy] = useState(false);
+  /** What's being read right now, by name. It stays up until the page it's for is there. */
+  const [listening, setListening] = useState<string | undefined>();
   /** The song the artist just picked here: it plays as soon as it's loaded. */
   const [fresh, setFresh] = useState<string | undefined>();
   const song = value.song;
@@ -50,24 +60,38 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
   const recent = recentSongs(order.map((id) => projects[id]).filter(Boolean).map((pr) => pr.song));
   const imported = song?.source === 'import' ? song : undefined;
 
+  /** It's in. Either the page goes on with it, or it's theirs to look at here. */
+  const has = (next: Song) => {
+    if (onSong) {
+      if (onSong(next) === false) setListening(undefined);
+      return;
+    }
+    setListening(undefined);
+    setFresh(next.audioId);
+    onChange({ ...value, song: next, from: undefined });
+  };
 
   const upload = async () => {
     if (busy) return;
-    setBusy(true);
+    onTap?.();
     try {
-      const picked = await pickSong();
+      // Only once there's a file: a browser doesn't always say when somebody backs out of picking one.
+      const picked = await pickSong((name) => {
+        setBusy(true);
+        setListening(name.replace(/\.[a-z0-9]+$/i, ''));
+      });
       if (!picked) return;
       if (picked.durationSec > 0 && picked.durationSec < 10) {
         showToast('That file is under 10 seconds. Pick the full song.');
+        setListening(undefined);
         return;
       }
       const bpm = picked.bpm > 0 ? picked.bpm : 120;
       // No guessing at verses and hooks: the director lays the video out in scenes on the beat.
-      const next = withScenes(songFromImport({ ...picked, bpm, sections: [] }, true));
-      setFresh(next.audioId);
-      onChange({ ...value, song: next, from: undefined });
       haptic.success();
+      has(withScenes(songFromImport({ ...picked, bpm, sections: [] }, true)));
     } catch {
+      setListening(undefined);
       showToast('That file could not be read. Try an MP3, WAV or M4A.');
     } finally {
       setBusy(false);
@@ -77,17 +101,66 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
   /** One from an earlier video. Mapped before the beat finder got better, it's mapped again first. */
   const again = async (r: Song) => {
     if (busy) return;
+    onTap?.();
     haptic.select();
     let next = r;
     if ((r.mappedBy ?? 1) < BEAT_FINDER) {
       setBusy(true);
+      setListening(r.title);
       const beat = await mapAgain(r).catch(() => undefined);
       if (beat) next = { ...r, ...beat, mappedBy: BEAT_FINDER };
       setBusy(false);
     }
-    setFresh(next.audioId);
-    onChange({ ...value, song: withScenes({ ...next, sections: [] }, undefined), from: undefined });
+    has(withScenes({ ...next, sections: [] }, undefined));
   };
+
+  const earlier = recent.length ? (
+    <>
+      <T v="micro" c="ash" style={styles.or}>
+        Recent songs
+      </T>
+      {recent.map((r) => {
+        const selected = song?.source === 'import' && song.audioId === r.audioId;
+        return (
+          <Press
+            key={r.audioId ?? r.id}
+            onPress={() => void again(r)}
+            disabled={busy}
+            scaleTo={0.99}
+            style={[styles.option, selected && styles.selected]}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={`${r.title}, ${formatTime(r.durationSec)}`}>
+            <Music size={20} color={selected ? color.chalk : color.smoke} />
+            <View style={styles.flex}>
+              <T v="callout" numberOfLines={1}>
+                {r.title}
+              </T>
+              <T v="caption" c="smoke">{`${formatTime(r.durationSec)} long`}</T>
+            </View>
+            {selected ? <Check size={20} color={color.chalk} /> : null}
+          </Press>
+        );
+      })}
+    </>
+  ) : null;
+
+  if (ask && (!song || onSong)) {
+    const reading = listening !== undefined;
+    return (
+      <View style={styles.wrap}>
+        <AskForSong {...ask} short={(ask.short || recent.length > 0) && !reading} listening={listening} />
+        {/* Being read, there's nothing to press: it goes on by itself. */}
+        <View style={[styles.block, reading && styles.gone]} pointerEvents={reading ? 'none' : 'auto'} accessibilityElementsHidden={reading} importantForAccessibility={reading ? 'no-hide-descendants' : 'auto'}>
+          <Button label="Upload a song" icon={Upload} disabled={busy} onPress={upload} />
+          <T v="caption" c="smoke" style={styles.kinds}>
+            {ask.under ?? 'MP3, WAV or M4A'}
+          </T>
+        </View>
+        {recent.length && !reading ? <View style={styles.block}>{earlier}</View> : null}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrap}>
@@ -106,36 +179,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
           {imported && !busy ? <Check size={20} color={color.chalk} /> : null}
         </Press>
 
-        {recent.length ? (
-          <>
-            <T v="micro" c="ash" style={styles.or}>
-              Recent songs
-            </T>
-            {recent.map((r) => {
-              const selected = song?.source === 'import' && song.audioId === r.audioId;
-              return (
-                <Press
-                  key={r.audioId ?? r.id}
-                  onPress={() => void again(r)}
-                  disabled={busy}
-                  scaleTo={0.99}
-                  style={[styles.option, selected && styles.selected]}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={`${r.title}, ${formatTime(r.durationSec)}`}>
-                  <Music size={20} color={selected ? color.chalk : color.smoke} />
-                  <View style={styles.flex}>
-                    <T v="callout" numberOfLines={1}>
-                      {r.title}
-                    </T>
-                    <T v="caption" c="smoke">{`${formatTime(r.durationSec)} long`}</T>
-                  </View>
-                  {selected ? <Check size={20} color={color.chalk} /> : null}
-                </Press>
-              );
-            })}
-          </>
-        ) : null}
+        {earlier}
       </View>
 
       {song ? (
@@ -144,7 +188,6 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
           {lengths && onSeconds ? <Chips label="How long" value={seconds} onChange={onSeconds} options={lengths.map((n) => ({ value: n, label: `${n} seconds` }))} /> : null}
         </View>
       ) : null}
-
     </View>
   );
 }
@@ -265,6 +308,12 @@ const styles = StyleSheet.create({
   },
   block: {
     gap: space.s,
+  },
+  kinds: {
+    textAlign: 'center',
+  },
+  gone: {
+    opacity: 0,
   },
   flex: {
     flex: 1,

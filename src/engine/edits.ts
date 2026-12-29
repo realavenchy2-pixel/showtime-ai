@@ -17,6 +17,18 @@ export function cleanTitle(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, LONGEST_TITLE).trim();
 }
 
+/** "Big_Keefing_V2 (Final Mix).mp3" is Big Keefing: which bounce it was isn't part of the title, and the title goes on the video. */
+export function titleFromFile(name: string): string {
+  const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const NOTES = [/[\s-]*[([](?:v\d+|final|master(?:ed)?|mix(?:down)?|rough|bounce|demo|prod\b|\d+\s?bpm)[^)\]]*[)\]]$/i, /[\s-]+v(?:er(?:sion)?)?\.?\s?\d+$/i, /[\s-]+(?:mastered|mixdown|final (?:mix|master|version)|rough mix|\d{2,3}\s?bpm)$/i];
+  let title = base;
+  for (let before = ''; before !== title; ) {
+    before = title;
+    for (const note of NOTES) title = title.replace(note, '').trim() || title;
+  }
+  return title || 'Untitled';
+}
+
 const EDIT_TITLE: Record<SavedEdit['kind'], string> = { reveal: 'Raw to finished', behind: 'How we shot it', again: 'Run it back', reel: 'Reel' };
 
 /** Not one they already have: "Raw to finished", then "Raw to finished 2". */

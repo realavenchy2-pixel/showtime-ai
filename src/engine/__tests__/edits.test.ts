@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { addTake, buildEdit, createProject, exportVideo, finishShooting, lockEdit, setAutonomy, settle, videoRange } from '../actions';
 import { settleAuto } from '../agent';
 import { lockPlan } from '../brief';
-import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, renameEdit, renameVersion, revealPlans } from '../edits';
+import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, renameEdit, renameVersion, revealPlans, titleFromFile } from '../edits';
 import { scenesOf } from '../production';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project } from '../types';
-import { versionSlug, versionTitle } from '../versions';
+import { hasSaved, versionSlug, versionTitle } from '../versions';
 
 /** Shot where they are, one take that runs the whole snippet, cut, edited and exported. */
 function finished(): Project {
@@ -72,6 +72,16 @@ describe('titles', () => {
   });
 });
 
+describe('a first video of their own', () => {
+  it("counts once it's exported, and a sample that came finished never does", () => {
+    const done = finished();
+    expect(hasSaved([])).toBe(false);
+    expect(hasSaved([{ ...done, versions: undefined }, { ...done, versions: [] }])).toBe(false);
+    expect(hasSaved([{ ...done, isSample: true }])).toBe(false);
+    expect(hasSaved([{ ...done, isSample: true }, done])).toBe(true);
+  });
+});
+
 describe('raw to finished', () => {
   const p = finished();
   const bar = barSec(p.song!.bpm);
@@ -118,5 +128,23 @@ describe('raw to finished', () => {
 
   it('has nothing raw to show for a part no take covers', () => {
     expect(revealPlans({ ...p, takes: [{ ...p.takes[0], mediaId: undefined }] })).toEqual({ one: undefined, each: undefined });
+  });
+});
+
+describe('a title from a file', () => {
+  it('drops which bounce it was, and never the title itself', () => {
+    const titles: [string, string][] = [
+      ['Big_Keefing_V2.mp3', 'Big Keefing'],
+      ['Big Keefing (Final Mix) v3.wav', 'Big Keefing'],
+      ['Broke Lil Thing - mastered.m4a', 'Broke Lil Thing'],
+      ['run it up 140bpm.mp3', 'run it up'],
+      ['Demo.mp3', 'Demo'],
+      ['V2.mp3', 'V2'],
+      ['The Final.mp3', 'The Final'],
+      ['Mask Off (feat. Somebody).mp3', 'Mask Off (feat. Somebody)'],
+      ['1999.mp3', '1999'],
+      ['.mp3', 'Untitled'],
+    ];
+    for (const [file, title] of titles) expect(titleFromFile(file)).toBe(title);
   });
 });

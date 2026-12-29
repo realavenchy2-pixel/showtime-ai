@@ -31,6 +31,8 @@ export function SaveBanner({ inset }: { inset?: boolean }) {
   const items = useUnsaved((s) => s.items);
   const [busy, setBusy] = useState(false);
   if (!failed && !items.length) return null;
+  // A private tab isn't short of room, so there's nothing to free up and no second go at it.
+  const tab = items.every((x) => x.tab);
 
   const originals = async () => {
     setBusy(true);
@@ -49,11 +51,11 @@ export function SaveBanner({ inset }: { inset?: boolean }) {
         <>
           <T v="callout">{unsavedLine(items)}</T>
           <T v="caption" c="smoke">
-            Your browser couldn&apos;t store it. Save the original before you close this page, or free up some space and store it again.
+            {tab ? "This looks like a private tab, so it's gone when you close it. Save the original to keep it." : "Your browser couldn't store it. Save the original before you close this page, or free up some space and store it again."}
           </T>
           <View style={styles.row}>
             <Button label={items.length === 1 ? 'Save original' : 'Save originals'} variant="secondary" busy={busy} onPress={() => void originals()} style={styles.half} />
-            <Button label="Store it again" variant="quiet" disabled={busy} onPress={() => void again()} style={styles.half} />
+            {tab ? null : <Button label="Store it again" variant="quiet" disabled={busy} onPress={() => void again()} style={styles.half} />}
           </View>
         </>
       ) : null}
