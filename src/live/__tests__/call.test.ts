@@ -27,6 +27,8 @@ const { rig, Events } = vi.hoisted(() => ({
   rig: {
     anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number; lines: number; stops: number; sent: string[] },
     turns: [] as { kind: string; text?: string }[],
+    /** Who the director was told it's talking to. */
+    known: undefined as unknown,
     /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
     taped: false,
     kept: [] as unknown[],
@@ -34,10 +36,13 @@ const { rig, Events } = vi.hoisted(() => ({
     /** What the director was handed to watch off the camera. */
     shown: [] as [string, unknown][],
     /** What the director answers, by kind of turn. */
-    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; plan?: unknown; commands?: unknown[] },
+    answer: (() => ({ text: 'Alright.' })) as (input: { kind: string; text?: string }) => { text?: string; set?: string; plan?: unknown; commands?: unknown[]; remember?: { name?: string; note?: string } },
   },
 }));
 
+/** What the director knows about them (its own tests are in memory.test.ts), and what it asked to have kept. */
+const mind = vi.hoisted(() => ({ kept: [] as unknown[], caughtUp: 0 }));
+vi.mock('../memory', () => ({ knownNow: (except?: string) => ({ name: 'Avery', videos: [], notes: [`not ${except}`] }), keepInMind: (said: unknown) => mind.kept.push(said), catchUp: () => (mind.caughtUp += 1) }));
 vi.mock('@anam-ai/js-sdk', () => {
   let made = 0;
   class Fake {
@@ -86,9 +91,10 @@ vi.mock('../client', async (original) => ({
   endDirectorCall: () => {},
   directorLive: async function* (_cfg: unknown, input: LiveTurnInput) {
     rig.turns.push({ kind: input.kind, text: input.text });
-    const { text, set, plan, commands } = rig.answer(input);
+    rig.known = input.known;
+    const { text, set, plan, commands, remember } = rig.answer(input);
     if (text) yield { text };
-    yield { commands: commands ?? [], ...(set ? { set } : {}), ...(plan ? { plan } : {}) };
+    yield { commands: commands ?? [], ...(set ? { set } : {}), ...(plan ? { plan } : {}), ...(remember ? { remember } : {}) };
   },
 }));
 vi.mock('@/media/audio.web', () => ({
@@ -858,5 +864,23 @@ describe('before a hook', () => {
     resumeCall();
     await wait(200);
     expect(useCall.getState().status).toBe('off');
+  });
+});
+
+describe('somebody the director knows', () => {
+  it('goes into every turn, keeps what they say about themselves, and is caught up when they hang up', async () => {
+    const p = settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai', approveEachStep: false }));
+    useApp.setState({ projects: { [p.id]: p }, order: [p.id] });
+    mind.kept.length = 0;
+    mind.caughtUp = 0;
+    await onTheLine(p.id);
+    // The one they're on isn't something from before.
+    expect(rig.known).toEqual({ name: 'Avery', videos: [], notes: [`not ${p.id}`] });
+    rig.answer = () => ({ text: 'Bet.', remember: { note: 'Hates smiling on camera' } });
+    say("I don't smile on camera");
+    await wait(600);
+    expect(mind.kept).toEqual([{ note: 'Hates smiling on camera' }]);
+    endCall();
+    expect(mind.caughtUp).toBe(1);
   });
 });

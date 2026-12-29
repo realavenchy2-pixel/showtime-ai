@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -63,6 +63,14 @@ export default function PaidScreen() {
     keepWayBack({});
     router.replace((way.back ?? '/') as never);
   };
+  // They were saving a video and it's paid for: straight back to it, which starts by itself.
+  const goOn = useEffectEvent(on);
+  const saving = where === 'ready' && way.doing === 'export' && !!way.back;
+  useEffect(() => {
+    if (!saving) return;
+    const timer = setTimeout(goOn, 900);
+    return () => clearTimeout(timer);
+  }, [saving]);
   const words: Record<Where, { title: string; body: string }> = {
     checking: { title: 'Confirming your payment', body: 'This takes a few seconds.' },
     ready: { title: "You're all set", body: user ? `You have ${usd(user.balance)} to spend.` : '' },

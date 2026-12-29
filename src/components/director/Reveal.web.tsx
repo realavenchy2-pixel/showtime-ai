@@ -40,7 +40,8 @@ export function Reveal({ project, take, watching, onKeep, onAgain, onOver }: Rev
   const director = useDirector();
   const name = director ? firstName(director.name) : 'Your director';
   const review = take.review;
-  const loose = useUnsaved((s) => s.items.some((x) => x.id === take.mediaId));
+  // In a private tab nothing can be stored, and it still finishes and saves to their phone: nothing to do about it here.
+  const loose = useUnsaved((s) => s.items.some((x) => x.id === take.mediaId && !x.tab));
   const over = useRef(onOver);
   useEffect(() => {
     over.current = onOver;

@@ -34,8 +34,8 @@ const SIDE: Record<FlashSide | 'both', string> = { raw: 'Straight from the phone
  * into a video, and the director in the corner the way they'd be on a call. One thing to do: Shoot my hook. The
  * call needs an account, so signed out it's a quiet link and not a wall.
  *
- * On a phone the video is the whole screen and says it by itself, so nothing's written over their face: which side
- * is up, the button, and that the first one's free. On a wide screen the words have their own half.
+ * The video says it by itself, so there's no headline and nothing's written over their face: which side is up, the
+ * button, and that the first one's free. On a wide screen the video's a phone, with the button next to it.
  *
  * `arriving`: the lineup's on its way. Everything's already where it's going to be, so nothing moves under a thumb.
  */
@@ -109,24 +109,13 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
         </>
       )}
       <View style={[styles.top, { paddingTop: insets.top + space.m }]} pointerEvents="box-none">
-        <View accessibilityRole={wide ? undefined : 'header'}>
-          <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel={wide ? 'Showtime AI' : 'Showtime AI: a director in your phone'} />
+        <View accessibilityRole="header">
+          <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Showtime AI: a director in your phone" />
         </View>
         {wide ? null : corner}
       </View>
       <View style={[wide ? styles.words : styles.bottom, wide ? null : { paddingBottom: insets.bottom + space.m }]}>
-        {wide ? (
-          <>
-            <T v="display" style={styles.center} accessibilityRole="header">
-              {'A director\nin your phone.'}
-            </T>
-            <T v="body" c="smoke" style={styles.center}>
-              {name ? `Do one take right where you are. ${name}, your AI director, calls it and cuts it on the beat.` : 'Do one take right where you are. It comes back cut on the beat, graded, with your words on it.'}
-            </T>
-          </>
-        ) : (
-          tag
-        )}
+        {wide ? null : tag}
         {stuck ? (
           <InsideApp app={stuck} />
         ) : (
