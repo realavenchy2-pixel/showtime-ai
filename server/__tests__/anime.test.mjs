@@ -320,6 +320,9 @@ describe('the video game', () => {
     }
     // No menus or maps on the ones a screen goes over.
     for (const d of drawn.slice(1)) expect(d.prompt).toMatch(/no menus, maps, health bars/);
+    // The light of a hot day, not of a poster.
+    expect(drawn[2].prompt).toMatch(/hard sun through humid haze/);
+    expect(drawn[2].prompt).toMatch(/no golden glow/);
     await move(session, 1, { style: 'game' });
     expect(moved[0].prompt).toMatch(/real gameplay footage/);
     expect(moved[0].prompt).not.toMatch(/Hand-drawn|stays 2D/);
@@ -329,14 +332,16 @@ describe('the video game', () => {
 
   it('says what is played in every shot, kept to what the screen can show', async () => {
     const session = await signIn('g@example.com', 40);
-    mission([played(1, { task: '  Get to   the block. ' }), played(2, { mode: 'chase', task: 'Lose them', heat: 44, cash: -5 }), played(3, { mode: 'fly', cash: 250000 })]);
+    mission([played(1, { task: '  Get to   the block. ', from: ' Cuz ', text: 'Everybody  outside already', area: 'The Low End' }), played(2, { mode: 'chase', task: 'Lose them', heat: 44, cash: -5, from: '', text: '', area: '' }), played(3, { mode: 'fly', cash: 250000 })]);
     const out = await (await write(session, { style: 'game' })).json();
-    expect(out.shots[0]).toEqual({ ...shot(1), play: { mode: 'drive', task: 'Get to the block', heat: 0, cash: 0 } });
+    expect(out.shots[0]).toEqual({ ...shot(1), play: { mode: 'drive', task: 'Get to the block', heat: 0, cash: 0, from: 'Cuz', text: 'Everybody outside already', area: 'The Low End' } });
     expect(out.shots[1].play).toEqual({ mode: 'chase', task: 'Lose them', heat: 5, cash: 0 });
     // Not something you can play: the app works that one out from its words.
     expect(out.shots[2]).toEqual(shot(3));
     const shape = asked[0].output_config.format.schema.properties.shots.items;
-    expect(shape.required.slice(0, 4)).toEqual(['mode', 'task', 'heat', 'cash']);
+    expect(shape.required.slice(0, 7)).toEqual(['mode', 'task', 'from', 'text', 'area', 'heat', 'cash']);
+    // The texts sound like somebody who knows them, and nobody real sends one.
+    expect(asked[0].system[0].text).toMatch(/a text on the hero's phone.*Never a real person/);
     expect(shape.properties.heat.enum).toEqual([0, 1, 2, 3, 4, 5]);
     // A drawn one isn't asked, and doesn't say.
     board = () => ({ title: 'T', hero: 'Somebody with hair', world: 'w', shots: [1, 2, 3].map((n) => played(n)), note: 'n', photoProblem: '' });

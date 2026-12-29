@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createProject, exportVideo, settle } from '../actions';
 import { actionOf, animeStarted, boardAsk, heroDrawn, redoShotOf, setAnimeBoard, setAnimeSetup, setGameRadio, setGameScreen, shotDrawn, shotMoved, shotWritten, startAnime, swapShot } from '../anime';
-import { cashAt, chance, cleanPlay, comboAt, counted, dollars, GAME_ACTIONS, GAME_CITIES, GAME_MODES, gameMap, gameScreen, momentAt, playsOf, whereAt, type GameScreen } from '../game';
+import { cashAt, chance, cleanPlay, counted, dollars, farTo, GAME_ACTIONS, GAME_CITIES, GAME_MODES, gameMap, gameScreen, momentAt, playsOf, whereAt, type GameScreen } from '../game';
 import { withScenes } from '../samples';
 import type { AnimeStyleId, GamePlay, Project, Song } from '../types';
 
@@ -96,12 +96,64 @@ describe("the game's screen", () => {
     expect(cleanPlay(undefined)).toBeUndefined();
     expect(cleanPlay({ mode: 'foot', task: 'x'.repeat(90), heat: Number.NaN, cash: 12.6 })).toMatchObject({ heat: 0, cash: 13 });
     expect(cleanPlay({ mode: 'foot', task: 'x'.repeat(90) } as GamePlay)!.task).toHaveLength(36);
+    // A text and a place, tidied up, and nothing where there's nothing.
+    const said = cleanPlay({ ...play('foot'), from: ' Big  Cuz ', text: `They   outside ${'x'.repeat(90)}`, area: ' ' })!;
+    expect(said).toMatchObject({ from: 'Big Cuz', text: expect.stringMatching(/^They outside x+$/) });
+    expect(said.text!.length).toBeLessThanOrEqual(64);
+    expect(said).not.toHaveProperty('area');
+  });
+
+  it('brings a new job in as a text, one at a time, once the name of the mission is gone', () => {
+    const g = screen(boarded(started(), [{ ...play('drive', 'Get to the block'), from: 'Cuz', text: 'Everybody outside. Pull up' }, play('foot', '', 0, 5000), play('scene', '', 2), play('chase', 'Lose them', 4), { ...play('stunt', 'Make the jump', 5), from: 'Mom', text: 'You eat yet?' }, play('scene', '', 0, 250000)]));
+    expect(g.texts.map((x) => [x.from, x.says])).toEqual([['Cuz', 'Everybody outside. Pull up'], [undefined, 'Lose them'], ['Mom', 'You eat yet?']]);
+    expect(g.texts[0].at).toBeGreaterThan(g.openUntil);
+    g.texts.forEach((x, i) => {
+      // Up long enough to read, and gone before the next one.
+      expect(x.until - x.at).toBeGreaterThan(1);
+      expect(x.until).toBeLessThanOrEqual(Math.min(g.done.at, g.texts[i + 1]?.at ?? Infinity));
+    });
+    // Nobody texts in a cutscene.
+    expect(screen(boarded(started(), [play('foot', 'Go'), { ...play('scene'), from: 'Cuz', text: 'Yo' }, ...MISSION.slice(2)])).texts.map((x) => x.says)).not.toContain('Yo');
+  });
+
+  it("the radio waits for a text that's up, when there's time after it", () => {
+    for (const bpm of [70, 97.3, 150]) {
+      const g = screen(boarded(started('game', song({ bpm })), [{ ...play('drive', 'Get to the block'), from: 'Cuz', text: 'Pull up' }, play('foot'), play('scene'), play('foot'), play('foot'), play('scene', '', 0, 1000)]));
+      if (g.texts[0].until < g.done.at - 2) expect(g.radio.at).toBeGreaterThan(g.texts[0].until);
+      expect(g.radio.until - g.radio.at).toBeGreaterThan(1);
+    }
+  });
+
+  it('says where they are when they get there, once, and after a cutscene when that is where it changed', () => {
+    const at = (plays: GamePlay[], city?: 'lake' | 'song') => screen(boarded(setAnimeSetup(started(), { city }), plays));
+    const g = at([{ ...play('drive', 'Go'), area: 'Lakeside' }, { ...play('foot'), area: 'Lakeside' }, { ...play('scene'), area: 'The Low End' }, play('chase', 'Lose them', 4), play('foot'), play('scene', '', 0, 1000)]);
+    expect(g.areas.map((x) => x.name)).toEqual(['Lakeside', 'The Low End']);
+    expect(g.areas.map((x) => x.at)).toEqual([g.moments[0].start, g.moments[3].start]);
+    for (const x of g.areas) expect(x.until).toBeGreaterThan(x.at + 1);
+    // One written before there were names has the city's own, when they picked one.
+    expect(at(MISSION, 'lake').areas.map((x) => x.name)).toEqual(['Lakefront']);
+    expect(at(MISSION, 'song').areas).toEqual([]);
   });
 });
 
 describe('the map', () => {
   const g = screen();
   const map = gameMap(g);
+
+  it('says how far it is, counting down until they get there', () => {
+    const miles = (said: string) => (said.endsWith('ft') ? Number(said.slice(0, -3)) / 5280 : Number(said.slice(0, -3)));
+    for (const [i, m] of g.moments.slice(0, -1).entries()) {
+      let last = Infinity;
+      for (let t = m.start; t < m.end; t += 1 / 24) {
+        const said = farTo(g, map, t);
+        expect(said).toMatch(/^(\d\.\d\d mi|\d{1,3} ft)$/);
+        // Rounded two ways, it can wobble by less than anybody sees.
+        expect(miles(said)).toBeLessThanOrEqual(last + 0.006);
+        last = miles(said);
+      }
+      if (g.moments[i + 1].fresh) expect(last).toBeLessThan(0.05);
+    }
+  });
 
   it('takes them through real streets, never straight back, and the same way every time', () => {
     for (const seed of [1, 7, 99, 12345]) {
@@ -196,20 +248,6 @@ describe('a game snippet from the setup on', () => {
     expect(boardAsk(setAnimeSetup(p, { action: null })).action).toBeUndefined();
     expect(boardAsk(started()).action).toBeUndefined();
     expect(new Set(GAME_ACTIONS.map((x) => x.id)).size).toBe(GAME_ACTIONS.length);
-  });
-
-  it('counts every beat it does not let up, and only then', () => {
-    expect(screen().combo).toBe(false);
-    const g = screen(boarded(setAnimeSetup(started(), { action: 'rampage' })));
-    expect(g.combo).toBe(true);
-    const from = g.moments[0].start;
-    const beat = g.bar / 4;
-    expect(comboAt(g, from).count).toBe(1);
-    expect(comboAt(g, from + beat * 0.98).count).toBe(1);
-    // Right on the beat it goes up, and that's when it lands.
-    for (const n of [1, 7, 20]) expect(comboAt(g, from + beat * n)).toMatchObject({ count: n + 1 });
-    expect(comboAt(g, from + beat * 7).since).toBeLessThan(0.01);
-    expect(comboAt(g, from + beat * 7.5).since).toBeCloseTo(beat / 2, 1);
   });
 
   it('keeps what is played with its shot, and drops it when the look is drawn', () => {

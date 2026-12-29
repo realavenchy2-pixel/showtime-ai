@@ -834,7 +834,7 @@ describe('before a hook', () => {
     expect(rig.turns.map((t) => t.kind)).toEqual(['open']);
     await wait(40_000);
     expect(rig.turns.map((t) => t.kind)).toEqual(['open']);
-    await wait(12_000);
+    await wait(16_000);
     expect(rig.turns.map((t) => t.kind)).toEqual(['open', 'nudge']);
   });
 

@@ -402,6 +402,11 @@ export interface GamePlay {
   heat: number;
   /** Dollars this shot earns. */
   cash: number;
+  /** A text that comes in as it starts: who it's from, and what they say. */
+  from?: string;
+  text?: string;
+  /** What this part of the city's called, when they've just got there. */
+  area?: string;
 }
 
 /** One shot of an anime snippet: a drawing, brought to life for as long as it's on screen. */
