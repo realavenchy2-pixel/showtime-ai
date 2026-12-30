@@ -25,7 +25,7 @@
 // works out what was really said (`settle.mjs`), and every word is put where it is in the sound (`align.mjs`), because
 // nobody who hears words can be trusted with when.
 
-import { onTheWord, soundsIn, stayClose } from './align.mjs';
+import { onlyIfSaid, onTheWord, soundsIn, stayClose } from './align.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
 import { settle, songName } from './settle.mjs';
@@ -277,6 +277,9 @@ export function unrushed(lines, seconds) {
 /** A word that starts right on a cut belongs to what comes after it. The app keeps to it too (`EARLY` in src/engine/words.ts). */
 const EARLY = 0.08;
 
+/** What's left of a line that started before the part is gone from the screen before anybody has read it. */
+const TAIL_SEC = 0.6;
+
 /**
  * Only what's said between two moments, counted from the first of them. A line that runs over one of the edges keeps
  * the words on this side of it, going by when each one is said, or by where they'd fall if it was said evenly.
@@ -289,8 +292,10 @@ export function inPart(lines, { from, to }) {
     const at = (i) => l.at?.[i] ?? (words.length > 1 ? l.start + ((last - l.start) * i) / (words.length - 1) : l.start);
     const mine = words.map((text, i) => ({ text, t: at(i) })).filter((w) => w.t >= from - EARLY && w.t < to - EARLY);
     if (!mine.length) return [];
-    // The last word or two of a line that started somewhere else is nothing to read.
-    if (mine.length < words.length && mine.length <= 2 && mine.length * 2 <= words.length) return [];
+    // A word or two of a line that starts or ends somewhere else is nothing to read, and neither is its tail end.
+    const cut = mine.length < words.length;
+    if (cut && mine.length <= 2 && mine.length * 2 <= words.length) return [];
+    if (cut && at(0) < from - EARLY && mine.at(-1).t < from + TAIL_SEC) return [];
     return [
       {
         start: round(mine[0].t - from),
@@ -664,7 +669,8 @@ export function createSongRead(cfg) {
       const settled = await settle(cfg.claude, base.lines, laid.filter((h) => h !== base).map((h) => h.lines), name, cfg.settleMs);
       const said = stayClose(base.lines, settled, sound);
       const lines = base.lines.flatMap((l, i) => (said[i] === undefined ? [] : [said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }]));
-      return { lines: inPart(onTheWord(lines, sound)?.lines ?? (base.timed ? lines : unrushed(lines, seconds)), want) };
+      const onTime = onTheWord(lines, sound)?.lines;
+      return { lines: inPart(onTime ? onlyIfSaid(onTime, laid.map((h) => h.lines), sound) : base.timed ? lines : unrushed(lines, seconds), want) };
     },
 
     /**

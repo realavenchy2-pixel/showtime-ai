@@ -240,8 +240,9 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
   if (effects && !solo && cutsAngles(p)) segments = withAngles(p, segments);
   if (!solo) segments = segments.map((seg) => onTheFace(p, seg));
   const opens = effects && !solo ? opts.opens : undefined;
+  const sign = signed(p.title, range.end, opts.credit, !!opens);
   return {
-    ...signed(p.title, range.end, opts.credit, !!opens),
+    ...sign,
     ...(opens ? opening(opens, song, range.start, segments) : {}),
     title: p.title,
     startSec: range.start,
@@ -255,7 +256,8 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
     // The camera look the artist picked, or the effects pack's grade on projects from before camera looks.
     ...(effects && p.cameraLook ? { look: cameraLook(p.cameraLook).science ? p.cameraLook : undefined, grade: lookGrade(p.cameraLook, pack?.grade) } : { grade: pack?.grade ?? NEUTRAL_GRADE }),
     letterbox: !!pack?.letterbox && (opts.format ?? previewFormat(p)) === '16:9',
-    lyrics: lyricsIn(song.lyrics, range),
+    // A line that's covered by the sign-off before anybody can read it doesn't come up at all.
+    lyrics: lyricsIn(song.lyrics, range).filter((l) => !sign.credit || l.words[0].t < sign.credit.at - READ_SEC),
     kineticLyrics: effects && !!p.fx.effects.kineticLyrics && song.lyrics.length > 0,
     sfx: p.fx.sfx
       ? cutawayWindows(p, 'shown').flatMap((w) => {
@@ -268,6 +270,9 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
 
 const signed = (title: string, end: number, credit: CompositionOptions['credit'], quick = false): Pick<Composition, 'credit'> =>
   credit ? { credit: { ...credit, title, at: end - (quick ? QUICK_CREDIT_SEC : CREDIT_SEC), ...(quick ? { quick } : {}) } } : {};
+
+/** The least time a line needs to be read. */
+const READ_SEC = 0.5;
 
 /** With no raw frames before it, the first line still comes up just after the picture does. */
 const LEAD_SEC = 0.15;

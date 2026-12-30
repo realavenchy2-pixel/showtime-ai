@@ -419,8 +419,12 @@ describe('putting the words where they go', () => {
     expect(inPart([line], { from: 9.98, to: 20 })).toEqual([{ start: 0.02, end: 0.82, text: 'three four five', at: [0.02, 0.52, 0.82] }]);
     expect(inPart([line], { from: 10.4, to: 20 })).toEqual([]);
     expect(inPart([line], { from: 5, to: 9.7 })).toEqual([]);
+    // Three words of it, all gone in half a second: nobody reads that either. At the other end they stay up.
+    const quick = { start: 9.2, end: 10.4, text: 'one two three four five six', at: [9.2, 9.5, 9.8, 10.1, 10.25, 10.4] };
+    expect(inPart([quick], { from: 10, to: 20 })).toEqual([]);
+    expect(inPart([quick], { from: 5, to: 9.95 })).toHaveLength(1);
     // Two words out of three are most of it.
-    expect(inPart([{ start: 1, text: 'run it up', at: [1, 1.3, 1.6] }], { from: 1.25, to: 9 })).toHaveLength(1);
+    expect(inPart([{ start: 1, text: 'run it up', at: [1, 1.5, 2] }], { from: 1.25, to: 9 })).toHaveLength(1);
   });
 
   it('cuts a line that runs over the edge, and leaves the rest alone', () => {
