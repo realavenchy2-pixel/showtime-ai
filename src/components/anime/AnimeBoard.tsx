@@ -51,7 +51,7 @@ export function AnimeBoard({ project }: { project: Project }) {
           />
           {needsAccount || price.state !== 'ready' ? null : <Button label="Just the pictures first" variant="quiet" disabled={changing} onPress={() => void makeAnime(project.id, true)} />}
           <T v="caption" c="ash" style={styles.center}>
-            {due ? `Real moving video, shot by shot. That covers all of it, redos too.` : `Real moving video, shot by shot. It takes a few minutes, and I ding you when it's done.`}
+            {due ? `Real moving video, shot by shot. That covers all of it, and a couple of redos.` : `Real moving video, shot by shot. It takes a few minutes, and I ding you when it's done.`}
           </T>
         </>
       }>

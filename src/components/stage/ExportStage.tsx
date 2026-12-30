@@ -121,7 +121,7 @@ function ExportPage({ project }: { project: Project }) {
           <>
             <Button label="Sign in and save it" onPress={() => router.push(`/signin?next=${encodeURIComponent(`/project/${project.id}/export`)}`)} />
             <T v="caption" c="ash" style={styles.center}>
-              Your first one&apos;s free. It stays right here while you do.
+              {project.hook ? "Your first one's free. It stays right here while you do." : 'It stays right here while you do.'}
             </T>
           </>
         ) : byItself ? (
@@ -175,7 +175,7 @@ function ExportPage({ project }: { project: Project }) {
           {anime ? (
             <View style={stageStyles.block}>
               <SectionTitle>Same song, no camera</SectionTitle>
-              <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={(make) => router.push(newAnime(project.song!, { from: project.range?.start, style: make === 'game' ? 'game' : undefined }) as never)} />
+              <SnippetDoors price={owner ? undefined : `From ${usd(PRICE.anime)}`} onPick={(make) => router.push(newAnime(project.song!, { from: project.range?.start, style: make === 'game' ? 'game' : undefined }) as never)} />
             </View>
           ) : null}
           <VersionsList project={project} skipLatest={!!latest} />

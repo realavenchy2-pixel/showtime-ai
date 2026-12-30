@@ -45,7 +45,7 @@ async function fetchFake(url, init = {}) {
   return new Response('no', { status: 404 });
 }
 
-const call = (path, { method = 'GET', body, session, project = 'proj-1', kind = 'video' } = {}) =>
+const call = (path, { method = 'GET', body, session, project = 'proj-1', kind = 'hook' } = {}) =>
   app(
     new Request(`https://x.app/api${path}`, {
       method,
@@ -65,7 +65,7 @@ const upscale = async (session, n, real, more = {}) => {
   lengths[`/in/${n}.mp4`] = real;
   return call('/v1/upscale', { method: 'POST', session, body: { videoUrl: `https://v3.fal.media/in/${n}.mp4`, factor: 2, look: 'clean', seconds: real, jobId: `job-${n}`, exportId: 'e1', ...more } });
 };
-const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, body: { kind: 'video', factor: 2, look: 'clean', ...body } })).json();
+const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, body: { kind: 'hook', factor: 2, look: 'clean', ...body } })).json();
 
 const start = (env = {}) => (app = createApp({ ...ENV, ...env }, { sql: db, fetch: fetchFake }));
 beforeEach(async () => {
@@ -242,10 +242,11 @@ describe('while the switch is closed', () => {
     const session = await signIn('a@example.com', 40);
     const made = await call('/v1/broll', { method: 'POST', session, project: 'proj-9', kind: 'switched', body: { prompt: 'rain', durationSec: 5, jobId: 'x:0' } });
     expect(made.status).toBe(200);
-    expect(await left(session)).toBe(40);
+    // It's a whole video shot where they are, and that's what it costs.
+    expect(await left(session)).toBe(23);
     // A picture of them somewhere else is the switch's, so it waits for the switch.
     expect((await call('/v1/preview', { method: 'POST', session, project: 'proj-9', kind: 'switched', body: { person: 'data:x', place: 'data:y' } })).status).toBeGreaterThanOrEqual(400);
-    expect(await left(session)).toBe(40);
+    expect(await left(session)).toBe(23);
   });
 });
 
@@ -259,7 +260,7 @@ describe('what a video can use up', () => {
   it('is set for each kind, so every one of them makes money', async () => {
     start({ SPEND_DAY_USD: '500', SPEND_STUDIO_DAY_USD: '500' });
     const session = await signIn('a@example.com', 100);
-    // The first one's free: it has its own ceiling, $1.50. A hook has $3, a whole video $7.50.
+    // The first one's free: it has its own ceiling, $1.50. A hook has $3, a whole video $7.25.
     expect(await cutaways(session, 'free-1', 'hook')).toBe(1.2);
     expect(await cutaways(session, 'hook-1', 'hook')).toBe(2.8);
     expect(await cutaways(session, 'video-1', 'video')).toBe(7.2);
@@ -267,13 +268,13 @@ describe('what a video can use up', () => {
     await call('/v1/videos/charge', { method: 'POST', session, project: 'hook-1', kind: 'video', body: {} });
     await db(`DELETE FROM jobs`);
     expect(await cutaways(session, 'hook-1', 'video')).toBe(4.4);
-    expect(await left(session)).toBe(100 - 9 - 19 - 10);
+    expect(await left(session)).toBe(100 - 9 - 17 - 8);
   });
   it('a day of sales makes room for the work they paid for', async () => {
     start({ SPEND_DAY_USD: '2', SPEND_STUDIO_DAY_USD: '2' });
     const session = await signIn('a@example.com', 60);
     await call('/v1/videos/charge', { method: 'POST', session, project: 'free-1', kind: 'hook', body: {} });
-    // $2 a day would stop it at five. $19 paid today brings $11.40 more, which is more than this one can use.
+    // $2 a day would stop it at five. $17 paid today brings $10.20 more, which is more than this one can use.
     expect(await cutaways(session, 'video-1', 'video')).toBe(7.2);
   });
 });

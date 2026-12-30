@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 
 import { relineAnime, seePicturesFirst, startAnime } from '@/engine/anime';
-import { PRICE } from '@/engine/pricing';
+import { PRICE, videoPrice } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimePlan, AnimeStyleId, GameCityId, Song } from '@/engine/types';
 import { owed, refreshAccount } from '@/live/account';
@@ -10,7 +10,7 @@ import type { ServerConfig } from '@/live/client';
 import { goLive, host, studioFor } from '@/live/session';
 
 import { stayAwake } from './awake';
-import { hearSong } from './hear';
+import { hearPart, hearSong } from './hear';
 import { openPaywall } from './paying';
 
 // The steps of an anime snippet as the artist's taps: each one runs on the studio on their account, keeps
@@ -31,7 +31,8 @@ async function run(projectId: string, step: (cfg: ServerConfig) => Promise<Anime
   const sleep = stayAwake(`anime-${projectId}`);
   try {
     const outcome = await step(cfg);
-    if (outcome === 'unpaid') openPaywall({ back: pageOf(projectId), doing: 'anime', due: PRICE.anime });
+    const made = useApp.getState().projects[projectId];
+    if (outcome === 'unpaid') openPaywall({ back: pageOf(projectId), doing: 'anime', due: made ? videoPrice(made) : PRICE.anime });
     if (outcome === 'signIn') toSignIn(projectId);
     return outcome;
   } finally {
@@ -81,6 +82,7 @@ export function newAnime(song: Song, input: { from?: number; seconds?: number; s
   app.apply(id, (p) => startAnime(p, { ...input, radio }));
   goLive(id);
   hearSong(id);
+  hearPart(id);
   app.apply(id, relineAnime);
   return pageOf(id);
 }

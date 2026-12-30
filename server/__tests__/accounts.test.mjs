@@ -62,7 +62,7 @@ const ENV = {
   STRIPE_SECRET_KEY: 'sk_live_showtime',
   STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET,
   APP_URL: 'https://www.showtimeai.app',
-  // The free first video has its own tests below; the rest test paying.
+  // The free first hook has its own tests below; the rest test paying.
   FREE_FIRST_VIDEO: 'off',
 };
 /** With the switch open, so a switched video has its price. What happens while it's closed is in margins.test.mjs. */
@@ -331,12 +331,14 @@ describe('payments', () => {
       await webhook('checkout.session.completed', { id: `cs_${n}`, mode: 'payment', payment_status: 'paid', payment_intent: `pi_x${n}`, metadata: metaOf(made) });
       return [Number(made['line_items[0][price_data][unit_amount]']) / 100, (await me(session)).balance];
     };
-    expect(await add({ item: 'add50' })).toEqual([50, 60]);
-    expect(await add({ item: 'add100' })).toEqual([100, 190]);
+    // Three hooks for $24.
+    expect(await add({ item: 'add24' })).toEqual([24, 27]);
+    expect(await add({ item: 'add50' })).toEqual([50, 82]);
+    expect(await add({ item: 'add100' })).toEqual([100, 202]);
     // What they're short of, rounded up to a whole dollar and never under $5.
-    expect(await add({ item: 'add', amount: 2 })).toEqual([5, 195]);
-    expect(await add({ item: 'add', amount: 18.5 })).toEqual([19, 214]);
-    expect(await add({ item: 'add', amount: 1e9 })).toEqual([500, 714]);
+    expect(await add({ item: 'add', amount: 2 })).toEqual([5, 207]);
+    expect(await add({ item: 'add', amount: 16.5 })).toEqual([17, 224]);
+    expect(await add({ item: 'add', amount: 1e9 })).toEqual([500, 724]);
     for (const item of ['pack1', 'standard', 'constructor', undefined]) expect((await call('/v1/billing/checkout', { method: 'POST', session, body: { item } })).status).toBe(400);
   });
 
@@ -346,7 +348,7 @@ describe('payments', () => {
     const free = { id: 'cs_gift', mode: 'payment', payment_status: 'no_payment_required', payment_intent: null, metadata: metaOf(lastCheckout()) };
     await webhook('checkout.session.completed', free);
     await webhook('checkout.session.completed', free);
-    expect((await me(session)).balance).toBe(60);
+    expect((await me(session)).balance).toBe(55);
   });
 
   it('takes a refund back off the balance once, never below zero', async () => {
@@ -355,11 +357,11 @@ describe('payments', () => {
     const meta = metaOf(lastCheckout());
     await webhook('checkout.session.completed', { id: 'cs_r', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_r', metadata: meta });
     expect((await call('/v1/videos/charge', { method: 'POST', session, project: 'proj-r', kind: 'hook', body: {} })).status).toBe(200);
-    expect((await me(session)).balance).toBe(51);
+    expect((await me(session)).balance).toBe(46);
     stripe.paymentIntents.pi_r = { id: 'pi_r', metadata: meta };
     // A partial refund changes nothing; a full one takes back what's left of it, once.
     await webhook('charge.refunded', { id: 'ch_r', refunded: false, payment_intent: 'pi_r', metadata: {} });
-    expect((await me(session)).balance).toBe(51);
+    expect((await me(session)).balance).toBe(46);
     await webhook('charge.refunded', { id: 'ch_r', refunded: true, payment_intent: 'pi_r', metadata: {} });
     await webhook('charge.refunded', { id: 'ch_r', refunded: true, payment_intent: 'pi_r', metadata: {} });
     expect((await me(session)).balance).toBe(0);
@@ -410,7 +412,7 @@ describe('practice mode: a test key, where anybody can look up a card number tha
     const session = await signIn();
     expect((await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add100' } })).status).toBe(200);
     await webhook('checkout.session.completed', await madeUp('cs_test_c'));
-    expect((await me(session)).balance).toBe(130);
+    expect((await me(session)).balance).toBe(120);
   });
 });
 
@@ -430,13 +432,13 @@ describe('paying for a video', () => {
   const quote = async (session, project, body) => (await call('/v1/quote', { method: 'POST', session, project, body })).json();
 
   it('takes each video’s own price, once', async () => {
-    const session = await withBalance(9 + 19 + 39);
+    const session = await withBalance(9 + 17 + 39);
     expect((await charge(session, 'proj-1', 'hook')).status).toBe(200);
-    expect((await me(session)).balance).toBe(58);
+    expect((await me(session)).balance).toBe(56);
     // The same video again, and checking on its jobs, cost nothing.
     await charge(session, 'proj-1', 'hook');
     await call('/v1/broll/abc', { session, project: 'proj-1', kind: 'hook' });
-    expect((await me(session)).balance).toBe(58);
+    expect((await me(session)).balance).toBe(56);
     // Two requests for a new video at the same moment charge it once.
     await Promise.all([charge(session, 'proj-2', 'video'), charge(session, 'proj-2', 'video')]);
     expect((await me(session)).balance).toBe(39);
@@ -453,16 +455,33 @@ describe('paying for a video', () => {
     const session = await withBalance(60);
     await charge(session, 'grow-1', 'hook');
     // The hook turns into the whole song.
-    expect(await quote(session, 'grow-1', { kind: 'video' })).toMatchObject({ kind: 'real', paid: 9, due: 10 });
+    expect(await quote(session, 'grow-1', { kind: 'video' })).toMatchObject({ kind: 'real', paid: 9, due: 8 });
     await charge(session, 'grow-1', 'video');
-    expect((await me(session)).balance).toBe(41);
+    expect((await me(session)).balance).toBe(43);
     expect(await quote(session, 'grow-1', { kind: 'hook' })).toMatchObject({ due: 0 });
     // Then one scene goes somewhere new.
-    expect(await quote(session, 'grow-1', { kind: 'switched', seconds: 30 })).toMatchObject({ paid: 19, due: 20 });
+    expect(await quote(session, 'grow-1', { kind: 'switched', seconds: 30 })).toMatchObject({ paid: 17, due: 22 });
     await charge(session, 'grow-1', 'switched');
     await charge(session, 'grow-1', 'switched');
     expect((await me(session)).balance).toBe(21);
     expect(await quote(session, 'grow-1', { kind: 'video' })).toMatchObject({ kind: 'video', paid: 39, due: 0 });
+  });
+
+  it('a snippet with no camera goes by how long it is, and a longer one pays the difference', async () => {
+    const session = await withBalance(30);
+    expect(await quote(session, 'game-1', { kind: 'anime' })).toMatchObject({ kind: null, due: 6, free: false });
+    expect(await quote(session, 'game-1', { kind: 'anime30' })).toMatchObject({ due: 10 });
+    await charge(session, 'game-1', 'anime');
+    await charge(session, 'game-1', 'anime');
+    expect((await me(session)).balance).toBe(24);
+    // Half a minute of it after all.
+    expect(await quote(session, 'game-1', { kind: 'anime30' })).toMatchObject({ kind: 'anime', paid: 6, due: 4 });
+    await Promise.all([charge(session, 'game-1', 'anime30'), charge(session, 'game-1', 'anime30')]);
+    expect((await me(session)).balance).toBe(20);
+    // And back to fifteen seconds: nothing more, nothing back.
+    expect(await (await charge(session, 'game-1', 'anime')).json()).toMatchObject({ charged: false, balance: 20 });
+    await charge(session, 'game-2', 'anime30');
+    expect((await me(session)).balance).toBe(10);
   });
 
   it('never charges a request that fails its own checks or has no provider', async () => {
@@ -480,7 +499,7 @@ describe('paying for a video', () => {
     const sw = await call('/v1/switch', { method: 'POST', session, project: 'real-1', kind: 'video', body: { sourceUri: 'beeble://uploads/1/a.mp4' } });
     expect(sw.status).toBe(409);
     expect((await sw.json()).error.code).toBe('REAL_VIDEO');
-    expect((await me(session)).balance).toBe(21);
+    expect((await me(session)).balance).toBe(23);
   });
 
   it('prices footage in new places by the minute, counts a shot once, and quotes the same price', async () => {
@@ -676,36 +695,57 @@ describe('face time with the director', () => {
   });
 });
 
-describe('the free first video (shot where you are, no switch)', () => {
+describe('the free first hook', () => {
   beforeEach(() => {
     app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined }, { sql: db, fetch: mail.fn });
   });
   const charge = (session, project, kind) => call('/v1/videos/charge', { method: 'POST', session, project, kind, body: {} });
   const quote = async (session, project, kind) => (await call('/v1/quote', { method: 'POST', session, project, body: { kind } })).json();
 
-  it('is free once, whichever kind it is and however long it gets', async () => {
+  it('is free once, and only for as long as it is a hook', async () => {
     const session = await signIn('new@example.com');
     expect((await me(session)).freeVideo).toBe(true);
-    // A video made all on the device records the free one as it exports.
+    // A whole video never is.
+    expect(await quote(session, 'whole-1', 'video')).toMatchObject({ free: false, due: PRICES.video });
+    expect((await charge(session, 'whole-1', 'video')).status).toBe(402);
+    expect((await me(session)).freeVideo).toBe(true);
+    // One made all on the device records the free one as it exports.
     expect(await (await charge(session, 'free-1', 'hook')).json()).toMatchObject({ free: true, kind: 'real', balance: 0 });
     expect(await me(session)).toMatchObject({ balance: 0, freeVideo: false });
-    // The hook turns into the whole song: still the free one.
-    expect(await quote(session, 'free-1', 'video')).toMatchObject({ free: true, due: 0 });
-    expect((await charge(session, 'free-1', 'video')).status).toBe(200);
-    expect(await me(session)).toMatchObject({ balance: 0 });
+    // Saved again, it's still the free one.
+    expect(await quote(session, 'free-1', 'hook')).toMatchObject({ free: true, due: 0 });
+    expect((await charge(session, 'free-1', 'hook')).status).toBe(200);
     // The next one says its price before anything is made.
     expect(await quote(session, 'free-2', 'hook')).toMatchObject({ free: false, due: PRICES.hook });
     expect((await charge(session, 'free-2', 'hook')).status).toBe(402);
+    // The hook turns into the whole song: that's a whole video, and it's paid for like one.
+    expect(await quote(session, 'free-1', 'video')).toMatchObject({ kind: 'real', free: false, due: PRICES.video });
+    expect((await charge(session, 'free-1', 'video')).status).toBe(402);
+    await db(`UPDATE users SET credits = 20 WHERE email = 'new@example.com'`);
+    await charge(session, 'free-1', 'video');
+    await charge(session, 'free-1', 'video');
+    expect((await me(session)).balance).toBe(20 - PRICES.video);
+    expect(await quote(session, 'free-1', 'video')).toMatchObject({ free: false, paid: PRICES.video, due: 0 });
+  });
+
+  it('what was given free while a whole video was the free one stays free', async () => {
+    const session = await signIn('early@example.com');
+    await charge(session, 'gift-1', 'hook');
+    await db(`UPDATE ledger SET created_at = '2026-12-28T12:00:00Z'`);
+    expect(await quote(session, 'gift-1', 'video')).toMatchObject({ free: true, due: 0 });
+    expect(await (await charge(session, 'gift-1', 'video')).json()).toMatchObject({ charged: false, balance: 0 });
+    // It was the one: nothing else is.
+    expect(await quote(session, 'gift-2', 'hook')).toMatchObject({ free: false, due: PRICES.hook });
   });
 
   it('never covers a video in new places, and two at once get one free', async () => {
     app = createApp({ ...OPEN, FREE_FIRST_VIDEO: '' }, { sql: db, fetch: mail.fn });
     const session = await signIn('switch@example.com');
-    expect(await quote(session, 'quote-1', 'video')).toMatchObject({ free: true, due: 0 });
+    expect(await quote(session, 'quote-1', 'hook')).toMatchObject({ free: true, due: 0 });
     expect(await quote(session, 'quote-1', 'switched')).toMatchObject({ free: false, due: PRICES.minute });
     expect((await charge(session, 'swap-1', 'switched')).status).toBe(402);
     expect((await me(session)).freeVideo).toBe(true);
-    const both = await Promise.all([charge(session, 'real-a', 'video'), charge(session, 'real-b', 'hook')]);
+    const both = await Promise.all([charge(session, 'real-a', 'hook'), charge(session, 'real-b', 'hook')]);
     expect(both.filter((r) => r.status === 402)).toHaveLength(1);
   });
 });

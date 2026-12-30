@@ -15,7 +15,7 @@ import type { Song } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { goShoot, nextHook } from '@/lib/hookRun';
 import { notNow } from '@/lib/nextUp';
-import { useBuying, useFreeVideo, useOwner } from '@/live/account';
+import { useBuying, useFreeHook, useOwner } from '@/live/account';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
 import { useTalk } from './director/useTalk';
@@ -34,7 +34,7 @@ export function NextFifteen({ up }: { up: NextUp }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const owner = useOwner();
-  const free = useFreeVideo();
+  const free = useFreeHook();
   const closed = useBuying() === 'closed';
   const projects = useApp((s) => s.projects);
   const { can, signIn, talk } = useTalk();

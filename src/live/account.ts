@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { exportCost } from '@/engine/actions';
 import { animeStarted } from '@/engine/anime';
 import { useApp } from '@/engine/store';
-import { finishedSeconds, kindOf, sizePrice, switchedSeconds, videoPrice, type ExportPrice, type SizePrice } from '@/engine/pricing';
+import { finishedSeconds, isDrawn, kindOf, sizePrice, switchedSeconds, videoPrice, type ExportPrice, type SizePrice } from '@/engine/pricing';
 import type { Project, UpscaleLook } from '@/engine/types';
 
 import { keepWayBack, type WayBack } from '@/lib/paying';
@@ -178,9 +178,9 @@ export function owed(p: Project | undefined): number {
   const s = useServer.getState();
   const a = useAccount.getState();
   if (!p || p.pipeline !== 'live' || s.config?.key || a.status !== 'in' || !a.user || a.user.owner) return 0;
-  // Paid for once, with its first drawing.
+  // Paid for once, with its first drawing, even one that didn't come out: from there on it's the studio that knows.
   const kind = kindOf(p);
-  if (kind === 'anime' ? animeStarted(p.anime!) : kind !== 'switched') return 0;
+  if (isDrawn(kind) ? animeStarted(p.anime!) || !!p.anime!.hero.tries : kind !== 'switched') return 0;
   const price = videoPrice(p);
   return a.user.balance < price ? price : 0;
 }
@@ -240,10 +240,10 @@ export function useExportPrice(p: Project, upscale?: { factor: number; look: Ups
 }
 
 /**
- * The artist's first video (shot where they are, no switch) is free and still there to make. Someone
- * who hasn't signed in yet gets it with their account, so they see it too.
+ * The artist's first hook is free and still there to make. Someone who hasn't signed in yet gets it with
+ * their account, so they see it too.
  */
-export function useFreeVideo(): boolean {
+export function useFreeHook(): boolean {
   const preview = useApp((s) => s.preview);
   return useAccount((s) => (s.status === 'in' && !!s.user?.freeVideo) || (s.status === 'out' && !preview));
 }

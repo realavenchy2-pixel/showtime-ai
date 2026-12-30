@@ -5,8 +5,8 @@
 //
 // Drawing the frame first and animating it after is how these come out best: the drawing decides how it
 // looks and the hero stays the same person, and motion models drift off a drawing after a few seconds, so
-// every shot is short. A drawing is moved by Kling 4.0 first (it holds a line best and it's the strongest on
-// fights), and a game by Muse Video 2 (real speed and weight: cars that go). Each one is the other's backup.
+// every shot is short. Muse Video 2 moves them (real speed and weight: cars that go), at half of what Kling 4.0
+// costs, and Kling is behind it for a shot it won't take or couldn't finish: it holds a drawn line best.
 //
 // Checked on 2026-12-25 against https://fal.ai/models/fal-ai/kling-video/v4/image-to-video/llms.txt
 // (start_image_url, prompt, duration 3 to 30 s, resolution 720p, 1080p or 4k; $0.157 a second at 720p) and
@@ -17,12 +17,13 @@ import { ProviderError } from './beeble.mjs';
 import { callJson, DEFAULT_SMART_MODEL, imageBlocks } from './claude.mjs';
 import { actionOf, cityOf, CUTSCENE_LOOK, GAME_CHARACTER, GAME_LOOK, gameSystem, isPlayed, playFields, playFrame, playMove, playOf, SCREENSHOT } from './game.mjs';
 
-/** What's set aside for a drawing (they come to less), and what a second of motion costs on each engine. */
+/** What's set aside for a drawing, by who's asked first (what it came to is what's logged), and what a second of motion costs on each engine. */
 export const DRAW_USD = 0.14;
+export const drawUsd = (style, hero) => (isGame(style) ? (hero ? 0.12 : 0.07) : 0.06);
 export const MOVE_USD = { kling: 0.157, muse: 0.08 };
 /** Who goes first for how it looks: at drawing it, and at moving it. A game is asked for as a screenshot, and one of them gives you one. */
 export const painterFor = (style) => (isGame(style) ? 'openai' : 'google');
-export const moverFor = (style) => (isGame(style) ? 'muse' : 'kling');
+export const moverFor = () => 'muse';
 /** The least each engine makes, however short the shot. */
 const LEAST_SEC = { kling: 3, muse: 4 };
 /** What a shot is going to cost to move: on the engine that suits it, or on the other one when that's who was asked for. */

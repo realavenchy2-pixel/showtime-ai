@@ -24,7 +24,7 @@ import { hasSaved } from '@/engine/versions';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
 import { firstName } from '@/lib/names';
-import { useAccount, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
+import { useAccount, useAnimeOn, useFreeHook, useNeedsAccount, useOwner } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { useTheirName } from '@/live/memory';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -46,13 +46,13 @@ export default function VideosScreen() {
   const { can, onCall, talk } = useTalk();
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
-  const freeVideo = useFreeVideo();
+  const freeHook = useFreeHook();
   // Somebody who's been here gets called by their name.
   const name = useTheirName();
   const hello = (line: string) => (name ? `${firstName(name)}. ${line}` : line);
   // The two that take no camera come after their first video. Until then there's one thing here: shoot the hook.
   // They're always under More ways on New video.
-  const doors = useAnimeOn() && (owner || !freeVideo || hasSaved(all));
+  const doors = useAnimeOn() && (owner || !freeHook || hasSaved(all));
   useRing(ring);
   // First open: show it working before anything else. Someone who came in another way and already has a
   // video lands on it instead.
@@ -80,9 +80,9 @@ export default function VideosScreen() {
                 <Press onPress={() => router.push('/signin')} style={styles.balance} accessibilityLabel="Sign in">
                   <T v="callout">Sign in</T>
                 </Press>
-              ) : freeVideo && !balance ? (
-                <Press onPress={() => router.push('/new')} style={styles.balance} accessibilityLabel="Your first video is free. Start it">
-                  <T v="callout">1 free video</T>
+              ) : freeHook && !balance ? (
+                <Press onPress={() => router.push('/new')} style={styles.balance} accessibilityLabel="Your first hook is free. Start it">
+                  <T v="callout">1 free hook</T>
                 </Press>
               ) : (
                 <Press onPress={() => router.push('/paywall')} style={styles.balance} accessibilityLabel={`You have ${usd(balance)} to spend. Add more`}>

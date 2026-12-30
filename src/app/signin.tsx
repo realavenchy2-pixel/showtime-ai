@@ -140,10 +140,10 @@ export default function SignInScreen() {
             : unavailable
               ? 'Sign-in isn’t on here yet. You can still try the demo.'
               : calling
-                ? `Sign in and they call you right away. Your first video is free. ${how}`
+                ? `Sign in and they call you right away. ${how}`
                 : planning
-                  ? `Sign in and ${name} locks your plan. Your first video is free. ${how}`
-                : `Your first video is free, and your balance follows you to any device. ${how}`}
+                  ? `Sign in and ${name} locks your plan. You pay when you save it, not before. ${how}`
+                : `Your first hook is free, and your balance follows you to any device. ${how}`}
         </T>
       </View>
 

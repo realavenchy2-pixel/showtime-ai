@@ -47,7 +47,7 @@ import { ScoutCard } from "./ScoutCard";
 import { SongReadCard } from "./SongReadCard";
 import { WhoFilms } from "./WhoFilms";
 import { useStepBack } from "./StepBack";
-import { useFreeVideo, useSwitchOpens } from "@/live/account";
+import { useSwitchOpens } from "@/live/account";
 import { T } from "./T";
 import { showToast } from "./Toast";
 import { Toggle } from "./Toggle";
@@ -92,7 +92,6 @@ export function PlanBrief({
   const { thinking, lock } = usePlanLock(project);
   const back = useStepBack(project);
   const opens = useSwitchOpens();
-  const freeVideo = useFreeVideo();
   // The director can look at the artist's spots when the studio is live.
   const canScout = useServer((s) => s.status === "on" && !!s.caps?.director?.eyes) && directorCanSee(project);
   const song = project.song;
@@ -154,7 +153,7 @@ export function PlanBrief({
   const real = project.backgrounds === "real";
   // The price of the part picked, said where it's picked.
   const partPrice = (seconds: number) =>
-    real ? (freeVideo ? " Your first one's free." : ` ${usd(PRICE.video)}, paid when you save it.`) : ` ${usd(PRICE.minute * minutesOf(seconds))} in new places, ${usd(PRICE.minute)} a minute.`;
+    real ? ` ${usd(PRICE.video)}, paid when you save it.` : ` ${usd(PRICE.minute * minutesOf(seconds))} in new places, ${usd(PRICE.minute)} a minute.`;
   const chooseWhere = (mode: "new" | "real") => {
     haptic.select();
     apply(project.id, (p) => setBackgrounds(p, mode));
@@ -383,7 +382,7 @@ export function PlanBrief({
           )}
           <Mode
             title="Shoot where I am"
-            detail={`Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, ${freeVideo ? "and your first one is free" : `for ${usd(PRICE.video)}`}.`}
+            detail={`Your real spots, as they are: the block, your car, the studio. No backgrounds to pick, no switch. Cut and edited on the beat, for ${usd(PRICE.video)}.`}
             on={real}
             onPress={() => chooseWhere("real")}
           />

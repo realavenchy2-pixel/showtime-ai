@@ -27,7 +27,7 @@ import {
   songReadFailed,
   startSongRead,
 } from "@/engine/production";
-import { kindOf } from "@/engine/pricing";
+import { drawnKind, kindOf } from "@/engine/pricing";
 import { songToSend } from "@/media/audio";
 import { frameAt, framesFromVideo } from "@/media/frames";
 import { mediaBlob, saveMedia } from "@/media/library";
@@ -115,7 +115,7 @@ export function forProject(
   p: (Pick<Project, "id" | "backgrounds"> & Partial<Project>) | undefined,
 ): ServerConfig | undefined {
   if (!cfg || !p) return cfg;
-  return { ...cfg, project: p.id, kind: p.song && p.looks ? kindOf(p as Project) : p.anime ? "anime" : p.backgrounds === "new" ? "switched" : "video" };
+  return { ...cfg, project: p.id, kind: p.song && p.looks ? kindOf(p as Project) : p.anime ? drawnKind(p.anime.seconds) : p.backgrounds === "new" ? "switched" : "video" };
 }
 
 /** Brings projects in line with the server: new work goes live, interrupted switches resume, live jobs get picked up. */

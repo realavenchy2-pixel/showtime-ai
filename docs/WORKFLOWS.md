@@ -27,6 +27,6 @@ with its keys; without one, the same steps run in the demo with stand-ins.
 2. Each scene is one take; the 3D guide shows exactly how to stand and where the phone goes.
 3. Cut, switch (if any), edit, export.
 
-## Free first video
+## Free first hook
 
-Any mode, shot where you are (or every scene kept as shot): no switch, so it's free once per account. The switch is the step up.
+One take of the part that hits, shot where you are: free once per account. A whole video, a game or an anime always costs, and the switch is the step up.

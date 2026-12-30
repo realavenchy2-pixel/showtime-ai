@@ -17,7 +17,7 @@ import { useApp } from '@/engine/store';
 import { ANIME_PICTURE, GAME_SCENE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
 import { amountToPay, keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
-import { pay, refreshAccount, useAccount, useAnimeOn, useBiggerOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { pay, refreshAccount, useAccount, useAnimeOn, useBiggerOn, useBuying, useFreeHook, useOwner, useSwitchOpens } from '@/live/account';
 import type { Payment } from '@/live/client';
 import { lostByLeaving, unsavedLine, useUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
@@ -34,8 +34,8 @@ interface Offer {
 
 const LOAD_OFFERS: Offer[] = LOADS.map((l) => ({
   payment: { item: l.item },
-  title: `${usd(l.gives)} to spend`,
-  note: `${buys(l.gives)}. ${usd(l.gives - l.pay)} extra on us`,
+  title: l.item === 'add24' ? '3 hooks' : `${usd(l.gives)} to spend`,
+  note: l.item === 'add24' ? `${usd(l.gives)} to spend on anything you make. ${usd(l.gives - l.pay)} extra on us` : `${buys(l.gives)}. ${usd(l.gives - l.pay)} extra on us`,
   button: `Pay ${usd(l.pay)}`,
 }));
 
@@ -54,7 +54,7 @@ export default function PaywallScreen() {
   const balance = useApp((s) => s.balance);
   const addToBalance = useApp((s) => s.addToBalance);
   const opens = useSwitchOpens();
-  const freeVideo = useFreeVideo();
+  const freeHook = useFreeHook();
   const owner = useOwner();
   const anime = useAnimeOn();
   const { possible } = useTalk();
@@ -111,7 +111,7 @@ export default function PaywallScreen() {
   const under = [
     balance > 0 ? `You have ${usd(balance)} already.` : '',
     spare >= 0.5 ? `${usd(spare)} of it stays on your balance.` : '',
-    way.doing === 'export' ? 'Touch-ups are free after.' : way.doing === 'anime' ? 'Redos are included.' : '',
+    way.doing === 'export' ? 'Touch-ups are free after.' : way.doing === 'anime' ? 'A couple of redos are included.' : '',
   ];
 
   return (
@@ -136,7 +136,7 @@ export default function PaywallScreen() {
           <LinearGradient colors={['rgba(7,7,10,0)', 'rgba(7,7,10,0.92)']} locations={[0.1, 0.72]} style={StyleSheet.absoluteFill} />
           <View style={styles.waitingText}>
             <T v="title">Your storyboard is saved</T>
-            <T v="body">{closed ? `Paying isn't open yet. When it is, ${usd(PRICE.anime)} makes all of it, every shot moving.` : `${usd(PRICE.anime)} makes all of it, every shot moving, redos included.`}</T>
+            <T v="body">{closed ? `Paying isn't open yet. When it is, ${usd(due)} makes all of it, every shot moving.` : `${usd(due)} makes all of it, every shot moving, a couple of redos included.`}</T>
           </View>
         </View>
       ) : short ? (
@@ -156,18 +156,18 @@ export default function PaywallScreen() {
         <View style={styles.head}>
           <T v="display">{owner ? 'What it costs' : balance > 0 ? `You have ${usd(balance)}` : 'No subscription'}</T>
           <T v="body" c="smoke">
-            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}${closed && freeVideo ? 'Your first video is free today. This is what the next ones cost, and you only pay when you save one.' : 'Pay for what you make, when you save it.'}`}
+            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}${closed && freeHook ? 'Your first hook is free today. This is what the next ones cost, and you only pay when you save one.' : 'Pay for what you make, when you save it.'}`}
           </T>
         </View>
       )}
       {/* Nobody should pay before they've had the free one. */}
-      {freeVideo && !owner && !due ? (
+      {freeHook && !owner && !due ? (
         <View style={styles.free}>
-          <T v="label">Your first video is free</T>
+          <T v="label">Your first hook is free</T>
           <T v="caption" c="smoke">
             Shoot it where you are and you don&apos;t need any of this yet.
           </T>
-          <Button label="Shoot my free video" onPress={() => router.replace('/new')} />
+          <Button label="Shoot my free hook" onPress={() => router.replace('/new')} />
         </View>
       ) : null}
 
@@ -204,7 +204,7 @@ export default function PaywallScreen() {
         <SectionTitle>What things cost</SectionTitle>
         <Price what="Hook" note="One take of the part that hits, up to 30 seconds" price={usd(PRICE.hook)} />
         <Price what="Full video" note="Shot where you are, any length. Comes with up to 6 reels chopped out of it" price={usd(PRICE.video)} />
-        {anime ? <Price what="Anime or game snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
+        {anime ? <Price what="Video game or anime" note={`No camera, 15 seconds, a couple of redos included. 30 seconds is ${usd(PRICE.anime30)}`} price={usd(PRICE.anime)} /> : null}
         {opens ? null : <Price what="New places" note="Puts you anywhere, the video included" price={`${usd(PRICE.minute)} a minute`} />}
         {bigger ? <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} /> : null}
         {possible ? <Price what="Your director" note={`On camera with you: ${FACE_MINUTES.start} minutes to start, then a minute for every dollar you add`} price="Included" /> : null}

@@ -107,7 +107,7 @@ const plain = `<noscript>
         <h1>Drop your song. Do one take. Post a music video.</h1>
         <p>Showtime AI makes music videos on your phone, right in the browser. Bring your song and shoot one take. Nova, your AI director, picks the part that hits and tells you how to stand. Then she turns the take into a finished post: stage lights behind you, angles cut to the beat, and the words on it.</p>
         <h2>What it costs</h2>
-        <p>Your first video, shot where you are, is free. No card needed. After that a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. No subscription.</p>
+        <p>Your first hook is free. No card needed. After that a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. A video game or an anime made from your song is $${PRICES.anime} for 15 seconds and $${PRICES.anime30} for 30. No subscription.</p>
         <h2>Your music and your videos</h2>
         <p>Your songs, takes and finished videos stay on your device. We only send out what a step needs, and nothing gets posted unless you post it.</p>
         <p>Made in Chicago by Avery Osby, rapper and founder.</p>
