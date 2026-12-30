@@ -390,7 +390,7 @@ export function onTheWord(lines, sound) {
     const near = mine.map((m, j) => m ?? mine.slice(0, j).findLast(Boolean) ?? mine.find(Boolean));
     if (!near[0]) return [];
     const at = near.map((m) => round(m.start * STEP_SEC));
-    return [{ start: at[0], ...(at.length > 1 ? { end: at.at(-1) } : {}), text: words.join(' '), at, till: near.map((m) => round(m.end * STEP_SEC)) }];
+    return [{ start: at[0], ...(at.length > 1 ? { end: at.at(-1) } : {}), text: words.join(' '), at, till: near.map((m) => round(m.end * STEP_SEC)), ...(lines[i].or ? { or: lines[i].or } : {}) }];
   });
   return { lines: timed, fit: laid.fit };
 }
@@ -439,17 +439,18 @@ const letters = (text) => text.replace(/[^\p{L}]/gu, '').length;
 const without = (some, all) => some.length < all.length && some.every(((k) => (w) => (k = all.indexOf(w, k) + 1) > 0)(0));
 
 /**
- * Nobody was there to settle it, so the sound does: every line's the way whoever is closest to it heard it. On Avery's
- * song it tells "guns" from "gone", "I might" from "I'ma", and "big chief" from another "Big Keefing".
+ * Every way somebody heard each line, the one that's closest to the sound first. On Avery's song it tells "guns" from
+ * "gone", "I might" from "I'ma", and "big chief" from another "Big Keefing".
  * @param {{ text: string, at?: number[], till?: number[] }[]} lines The hearing to go by, on the word.
- * @param {{ text: string, at?: number[] }[][]} others What the others heard, on the word where that worked out.
- * @returns {string[]}
+ * @param {{ lines: { text: string, at?: number[] }[], ahead?: number }[]} others What the others heard, on the word where
+ *   that worked out. `ahead`: how much closer it counts for than it is, for somebody who had a good reason.
+ * @returns {{ text: string, by: number }[][]}
  */
-export function bySound(lines, others, sound) {
-  if (!sound) return lines.map((l) => l.text);
-  const heard = others.map((o) => o.flatMap((l) => (l.at ? l.text.split(' ').map((text, i) => ({ text, at: l.at[i] })) : [])));
+export function waysToHear(lines, others, sound) {
+  if (!sound) return lines.map((l) => [{ text: l.text, by: 0 }]);
+  const heard = others.map((o) => ({ ahead: o.ahead ?? 0, words: o.lines.flatMap((l) => (l.at ? l.text.split(' ').map((text, i) => ({ text, at: l.at[i] })) : [])) }));
   return lines.map((l, i) => {
-    if (!l.at || !l.till) return l.text;
+    if (!l.at || !l.till) return [{ text: l.text, by: 0 }];
     const over = around(lines, i);
     const fits = (text) => fitOver(text, sound, ...over);
     const close = (text) => fits(text) + A_LETTER * letters(text);
@@ -457,24 +458,42 @@ export function bySound(lines, others, sound) {
     const [first, last] = [l.at[0], l.at.at(-1)];
     const from = Math.max(first - 0.2, ((lines[i - 1]?.at?.at(-1) ?? -Infinity) + first) / 2);
     const to = Math.min(last + 0.2, (last + (lines[i + 1]?.at?.[0] ?? Infinity)) / 2);
-    let best = { text: l.text, by: close(l.text) + CLOSER };
-    for (const words of heard) {
+    const ways = new Map([[plain(l.text), { text: l.text, by: close(l.text) + CLOSER }]]);
+    for (const { words, ahead } of heard) {
       const text = words.filter((w) => w.at > from && w.at < to).map((w) => w.text).join(' ');
-      if (!text || text === l.text) continue;
+      if (!text) continue;
+      const had = ways.get(plain(text));
       const [mine, theirs] = [l.text, text].map((t) => t.split(' ').map(spoken));
-      // The same line with a word left out isn't another way to hear it. Some of them leave out the ones they won't write.
-      if (without(theirs, mine)) continue;
-      if (without(mine, theirs) && theirs.some((w) => SLUR.test(w)) && !mine.some((w) => SLUR.test(w))) {
-        if (fits(l.text) - fits(text) <= NOT_THERE) return text;
-        continue;
+      if (!had) {
+        // The same line with a word left out isn't another way to hear it. Some of them leave out the ones they won't write.
+        if (without(theirs, mine)) continue;
+        if (without(mine, theirs) && theirs.some((w) => SLUR.test(w)) && !mine.some((w) => SLUR.test(w))) {
+          if (fits(l.text) - fits(text) <= NOT_THERE) ways.set(plain(text), { text, by: Infinity });
+          continue;
+        }
+        // A different amount of it is a line that breaks somewhere else.
+        if (Math.abs(letters(text) - letters(l.text)) > Math.max(3, letters(l.text) * 0.3)) continue;
       }
-      // A different amount of it is a line that breaks somewhere else.
-      if (Math.abs(letters(text) - letters(l.text)) > Math.max(3, letters(l.text) * 0.3)) continue;
-      const by = close(text);
-      if (by > best.by) best = { text, by };
+      const by = close(text) + ahead;
+      if (!had || by > had.by) ways.set(plain(text), { text: had?.text ?? text, by });
     }
-    return best.text;
+    return [...ways.values()].sort((a, b) => b.by - a.by);
   });
+}
+
+/** The same words, however they're written down. */
+const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/ing\b/g, 'in').replace(/ +/g, ' ').trim();
+
+/** Nobody was there to settle it, so the sound does: every line's the way whoever is closest to it heard it. */
+export const bySound = (lines, others, sound) => waysToHear(lines, others.map((o) => ({ lines: o })), sound).map((ways) => ways[0].text);
+
+/**
+ * The other ways it was heard, for somebody who sees it's wrong: a few of them, never the one that's up already, and
+ * only ones that are still this line.
+ */
+export function otherWays(ways, up) {
+  const mine = plain(up).split(' ');
+  return ways.filter((w) => plain(w.text) !== plain(up) && plain(w.text).split(' ').some((x) => mine.includes(x))).slice(0, 3).map((w) => w.text);
 }
 
 /** Words nobody wants on their video when they never said them. */

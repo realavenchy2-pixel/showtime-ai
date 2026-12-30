@@ -40,6 +40,8 @@ export interface LyricWord {
 export interface LyricLine {
   sectionId: string;
   words: LyricWord[];
+  /** What else it could be saying, the likeliest first. Gone once the artist has been over the words. */
+  or?: string[];
 }
 
 export interface Song {

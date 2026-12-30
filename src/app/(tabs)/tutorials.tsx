@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { DirectorCard } from '@/components/director/DirectorCard';
+import { useTalk } from '@/components/director/useTalk';
 import { ChevronRight } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { Screen } from '@/components/Screen';
@@ -24,6 +25,7 @@ export default function GuideScreen() {
   // A step that can't be done yet isn't one: it's back, in its place, the day it opens.
   const opens = useSwitchOpens();
   const steps = STAGES.filter((s) => s.id !== 'switch' || !opens);
+  const { can } = useTalk();
   return (
     <Screen>
       <View style={styles.head}>
@@ -48,7 +50,7 @@ export default function GuideScreen() {
         ))}
         <Button label="Shoot my hook" onPress={() => router.push('/new')} />
       </View>
-      <DirectorCard line="I'm there the whole way. Ask me anything." />
+      <DirectorCard line={can ? "I'm there the whole way. Ask me anything." : "I'm there the whole way, from your song to the last cut."} />
       <View style={styles.list}>
         <T v="heading" style={styles.more}>
           Or a full video, step by step

@@ -25,10 +25,10 @@
 // works out what was really said (`settle.mjs`), and every word is put where it is in the sound (`align.mjs`), because
 // nobody who hears words can be trusted with when.
 
-import { bySound, onlyIfSaid, onTheWord, soundsIn, stayClose } from './align.mjs';
+import { onlyIfSaid, onTheWord, otherWays, soundsIn, stayClose, waysToHear } from './align.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
-import { settle, songName } from './settle.mjs';
+import { againBrief, cleanAgain, settle, songName } from './settle.mjs';
 import { openWav, plainWav, voiceForward } from './sound.mjs';
 import { leadOnly, unstarred } from './unstar.mjs';
 import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
@@ -56,6 +56,8 @@ const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 const PATIENCE_MS = 6000;
 /** How long the first one back waits for the others. */
 const GRACE_MS = 6000;
+/** How long somebody gets to go over it again with the sound, when there's nobody to settle it by reading. */
+const AGAIN_MS = 14_000;
 /** Video searches one song read can use. */
 const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
@@ -249,6 +251,14 @@ export function phrases(text, seconds) {
   return out;
 }
 
+/**
+ * How much closer it counts for, what somebody made of a line who knew what everybody else heard, and how much less,
+ * what they said it could be instead. The model that says what's closest is a small one: "I swear there no arguing"
+ * sounds more like it to that than what's said.
+ */
+const CONSIDERED = 3;
+const COULD_BE = -10;
+
 /** Phrases into lines: broken where they really breathe, once it's known when every word is said. */
 const inBreaths = (lines) =>
   linesFromWords(
@@ -291,7 +301,7 @@ const TAIL_SEC = 0.6;
  */
 export function inPart(lines, { from, to }) {
   const round = (n) => Math.round(Math.max(0, n) * 100) / 100;
-  return lines.flatMap((l) => {
+  return lines.flatMap((l, i) => {
     const words = l.text.split(' ');
     const last = l.end ?? l.start + (words.length - 1) * 0.3;
     const at = (i) => l.at?.[i] ?? (words.length > 1 ? l.start + ((last - l.start) * i) / (words.length - 1) : l.start);
@@ -299,6 +309,9 @@ export function inPart(lines, { from, to }) {
     if (!mine.length) return [];
     // A word or two of a line that starts or ends somewhere else is nothing to read, and neither is its tail end.
     const cut = mine.length < words.length;
+    // The start of a sentence that goes on after the cut, with a breath in it, is the same thing.
+    const next = lines[i + 1];
+    if (mine.length <= 2 && l.till && next?.at && next.start >= to - EARLY && next.start - l.till.at(-1) < BREATH_SEC) return [];
     if (cut && mine.length <= 2 && mine.length * 2 <= words.length) return [];
     if (cut && at(0) < from - EARLY && mine.at(-1).t < from + TAIL_SEC) return [];
     return [
@@ -308,6 +321,8 @@ export function inPart(lines, { from, to }) {
         ...(mine.length > 1 && (l.end || mine.length < words.length) ? { end: round(mine.at(-1).t - from) } : {}),
         text: mine.map((w) => w.text).join(' '),
         ...(l.at ? { at: mine.map((w) => round(w.t - from)) } : {}),
+        // The other ways to hear it are of all of it.
+        ...(l.or && !cut ? { or: l.or } : {}),
       },
     ];
   });
@@ -396,7 +411,7 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, againMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
@@ -468,14 +483,40 @@ export function createSongRead(cfg) {
   }
 
   /**
-   * What was really said and when, out of what everybody heard. The hearing that fits the sound best is the one to go
-   * by; what the others heard goes along with it. Undefined when there's no sound to go by.
+   * Somebody goes over what was heard with the sound in front of them, and says what every line really is and what else
+   * it could be. Hearings like the others, the likeliest first. Nothing when nobody could.
    */
-  async function saidIn(base, others, sound, name, ms) {
+  async function hearAgain(base, others, wav, seconds, name) {
+    if (!cfg.geminiKey || !base.lines.length) return [];
+    const parts = [{ inline_data: { mime_type: 'audio/wav', data: wav } }, { text: againBrief(base.lines, others.map((h) => h.lines), name, seconds) }];
+    const until = Date.now() + (cfg.againMs ?? AGAIN_MS);
+    // The one that's best at it has been asked for the words already, and it only takes so many a day.
+    for (const model of [models[1], LITE[0]]) {
+      const left = until - Date.now();
+      if (left < 2000) break;
+      const raw = await askGemini(model, parts, left, { thinkingConfig: { thinkingLevel: 'medium' } }).catch((err) => (err?.status === 400 ? askGemini(model, parts, Math.max(1000, until - Date.now())).catch(() => undefined) : undefined));
+      const ways = raw && cleanAgain(base.lines, raw);
+      if (ways) return ways;
+    }
+    return [];
+  }
+
+  /**
+   * What was really said and when, out of what everybody heard. The hearing that fits the sound best is the one to go
+   * by; what the others heard goes along with it, and so do the other ways to hear each line. Undefined when there's no
+   * sound to go by. `again`: goes over it with the sound when nobody could settle it by reading.
+   */
+  async function saidIn(base, others, sound, name, ms, again) {
     const settled = await settle(cfg.claude, base.lines, others.map((h) => h.lines), name, ms);
-    // Nobody there to work it out: the sound picks, line by line, between what they heard.
-    const said = settled ? stayClose(base.lines, settled, sound) : bySound(base.lines, others.map((h) => h.lines), sound);
-    const lines = base.lines.flatMap((l, i) => (said[i] === undefined ? [] : [said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }]));
+    // Nobody there to work it out: the sound picks, line by line, between what they heard and what else it could be.
+    const more = settled || !sound || !again ? [] : await again();
+    const ways = waysToHear(base.lines, [...others, ...more.map((lines, i) => ({ lines: onTheWord(lines, sound)?.lines ?? [], ahead: i ? COULD_BE - i : CONSIDERED }))], sound);
+    const said = settled ? stayClose(base.lines, settled, sound) : ways.map((w) => w[0].text);
+    const lines = base.lines.flatMap((l, i) => {
+      if (said[i] === undefined) return [];
+      const or = sound ? otherWays(ways[i], said[i]) : [];
+      return [{ ...(said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }), ...(or.length ? { or } : {}) }];
+    });
     const onTime = onTheWord(lines, sound)?.lines;
     return { lines, onTime: onTime && onlyIfSaid(onTime, [base, ...others].map((h) => h.lines), sound) };
   }
@@ -688,7 +729,8 @@ export function createSongRead(cfg) {
       const laid = heard.map((h) => placed(h, sound));
       const best = laid.reduce((a, b) => ((b.fit ?? -Infinity) > (a.fit ?? -Infinity) ? b : a));
       const base = best.fit === undefined ? (laid.find((h) => h.timed) ?? laid.find((h) => !h.rough) ?? laid[0]) : best;
-      const { lines, onTime } = await saidIn(base, laid.filter((h) => h !== base), sound, name, cfg.settleMs);
+      const rest = laid.filter((h) => h !== base);
+      const { lines, onTime } = await saidIn(base, rest, sound, name, cfg.settleMs, () => hearAgain(base, rest, forward, long, name));
       return { lines: inPart(onTime ?? (base.timed ? lines : unrushed(lines, seconds)), want) };
     },
 
