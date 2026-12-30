@@ -62,6 +62,9 @@ export default function ExamplesScreen() {
             <T v="micro">{side === 'finished' ? 'Same take, finished' : 'Straight from the phone'}</T>
           </View>
         </View>
+        <T v="caption" c="smoke" style={styles.him}>
+          {"That's Avery Osby, who made Showtime. A Chicago rapper with 200 songs."}
+        </T>
       </View>
 
       <View style={styles.block}>
@@ -132,6 +135,7 @@ export default function ExamplesScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  him: { textAlign: 'center' },
   block: { gap: space.m },
   row: { gap: space.m },
   snippet: { width: 120, aspectRatio: 9 / 16, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },

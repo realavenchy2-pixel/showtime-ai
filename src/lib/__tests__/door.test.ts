@@ -3,6 +3,8 @@ import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import { MADE_BY } from '../founder';
+
 const root = join(__dirname, '../../..');
 const read = (path: string) => readFileSync(join(root, path), 'utf8');
 
@@ -45,8 +47,9 @@ describe('the front door', () => {
     // No number typed by hand: they come from where the server charges from.
     expect(plain.replace(/\$\$\{/g, '')).not.toMatch(/\$\d/);
     // The same first line somebody sees when the app opens.
-    expect(read('src/components/FrontDoor.tsx').replace(/\s+/g, ' ')).toContain('Do one take.');
-    expect(plain).toContain('Do one take. Post a music video.');
+    expect(read('src/components/FrontDoor.tsx').replace(/\s+/g, ' ')).toContain('Drop your song. Do one take.');
+    expect(plain).toContain('Drop your song. Do one take. Post a music video.');
+    expect(plain).toContain(MADE_BY);
   });
 
   it("knows somebody new by the same key the app saves under", () => {

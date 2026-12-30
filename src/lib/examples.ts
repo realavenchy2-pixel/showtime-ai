@@ -58,8 +58,8 @@ export const SAME_TAKE: { id: string; title: string; source: number }[] = [
 ];
 
 /**
- * The first screen: one shot of his, two seconds the way the phone saw it, a flash, and the same two seconds
- * finished, drawn by the same picture engine an export uses. It says "Same take, finished" over it, so it has to
+ * The first screen: one shot of his, two seconds the way the phone saw it, a flash, and two bars of it finished: all
+ * of him, then in close, a line of his song on each. It's drawn by the same picture engine an export uses. It says "Same take, finished" over it, so it has to
  * be: one take, never a cut to another. `still` is half and half, for before it plays. When there's a better one,
  * scripts/make-first-flash.py makes all of it from a "Raw to finished" export, and `rawSec` is how long it's raw.
  */

@@ -774,7 +774,7 @@ describe('the words of a hook, before signing in', () => {
     expect(heard).toBe(39);
     // The address itself is never written down.
     expect(await db(`SELECT key FROM budgets WHERE key LIKE '%1.2.3.4%'`)).toEqual([]);
-    expect((await budget('guests:%'))[0]).toBeCloseTo(13 * 0.03, 6);
+    expect((await budget('guests:%'))[0]).toBeCloseTo(13 * 0.07, 6);
   });
 
   it('comes from another company when the first is busy, for the same go and the same money', async () => {
@@ -794,7 +794,7 @@ describe('the words of a hook, before signing in', () => {
     expect(await res.json()).toEqual({ lines: [{ start: 0.4, end: 0.6, text: 'Came up' }] });
     expect(asked.slice(0, 3)).toEqual(['first', 'first', 'other']);
     expect(await budget('guest:%')).toEqual([1]);
-    expect(await budget('guests:%')).toEqual([0.03]);
+    expect(await budget('guests:%')).toEqual([0.07]);
     // Asked again after it didn't come out, the other one goes first.
     asked.length = 0;
     const again = await to(new Request('https://www.showtimeai.app/api/v1/song/words?again=1', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-real-ip': '9.9.9.9' }, body: wav(16) }));
@@ -823,20 +823,20 @@ describe('the words of a hook, before signing in', () => {
   });
 
   it('everybody who is not signed in shares one ceiling, inside the day of the studio', async () => {
-    const to = studio({ SPEND_GUEST_DAY_USD: '0.06' });
+    const to = studio({ SPEND_GUEST_DAY_USD: '0.14' });
     expect((await send(to, wav(16), { from: 'a' })).status).toBe(200);
     expect((await send(to, wav(16), { from: 'b' })).status).toBe(200);
     expect((await send(to, wav(16), { from: 'c' })).status).toBe(429);
     // Turned away, it took nothing: not a go, not a cent.
     expect(await budget('guest:%')).toEqual(expect.arrayContaining([1, 1, 0]));
-    expect(await budget('studio:%')).toEqual([0.06]);
+    expect(await budget('studio:%')).toEqual([0.14]);
   });
 
   it('signed in it comes out of their own time, and the owner has no limit', async () => {
     const to = studio();
     const session = await signIn();
     expect((await send(to, wav(16), { session })).status).toBe(200);
-    expect(await budget('talk:%')).toEqual([0.03]);
+    expect(await budget('talk:%')).toEqual([0.07]);
     for (let i = 0; i < 14; i++) expect((await send(to, wav(16), { key: 'owner-code' })).status).toBe(200);
     expect(await budget('guest%')).toEqual([]);
   });

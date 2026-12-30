@@ -7,6 +7,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useApp } from '@/engine/store';
+import { MADE_BY } from '@/lib/founder';
 import { firstName } from '@/lib/names';
 import { useAccount } from '@/live/account';
 import type { CastMember } from '@/live/client';
@@ -121,13 +122,14 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
       </View>
       <View style={[wide ? styles.words : styles.bottom, wide ? null : { paddingBottom: insets.bottom + space.m }]}>
         <T v={wide ? 'display' : 'title'} accessibilityRole="header" style={wide ? styles.saysWide : [styles.says, short && styles.saysShort]}>
-          {short ? 'Do one take. Post a music video.' : 'Do one take.\nPost a music video.'}
+          {wide ? 'Drop your song.\nDo one take.\nPost a music video.' : 'Drop your song. Do one take.\nPost a music video.'}
         </T>
-        {wide ? (
-          <T v="body" c="smoke" style={styles.saysWide}>
-            {`Bring your song and your phone. ${name ?? 'Your AI director'}${name ? ', your AI director,' : ''} finds the part that hits, sets the shot, and cuts it with your words on the screen.`}
+        {/* What comes back, in one line. On a small phone the clip above it says so. */}
+        {short ? null : (
+          <T v={wide ? 'body' : 'caption'} c="smoke" style={wide ? styles.saysWide : styles.center}>
+            {wide ? `Your phone films it. ${name ?? 'An AI director'}${name ? ', your AI director,' : ''} finds the part that hits, tells you where to stand, cuts it on the beat and puts your words on it.` : 'It comes back cut on the beat, with your words on it.'}
           </T>
-        ) : null}
+        )}
         {stuck ? (
           <InsideApp app={stuck} />
         ) : (
@@ -144,6 +146,12 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
           <Button label="Examples" variant="quiet" onPress={() => router.push('/examples')} />
           {signedOut && !stuck ? <Button label="Sign in" variant="quiet" onPress={() => router.push('/signin')} /> : null}
         </View>
+        {/* On a small phone the clip needs the room. It's on Examples and the Account page too. */}
+        {short ? null : (
+          <T v="caption" c="ash" style={wide ? undefined : styles.center}>
+            {MADE_BY}
+          </T>
+        )}
         {wide ? (
           <View style={styles.scan}>
             <Image source={require('../../assets/images/qr-nova.png')} style={styles.code} contentFit="contain" accessibilityLabel="A code that opens Showtime on your phone" />
@@ -182,7 +190,8 @@ const styles = StyleSheet.create({
   linksWide: { justifyContent: 'flex-start', marginLeft: -space.m },
   center: { textAlign: 'center' },
   brand: { alignItems: 'flex-start', gap: space.s },
-  says: { textAlign: 'center' },
+  // The song and the take fit on one line of the narrowest phone.
+  says: { textAlign: 'center', fontSize: 21, lineHeight: 28, letterSpacing: -0.4 },
   saysShort: { fontSize: 20, lineHeight: 26, letterSpacing: -0.3 },
   saysWide: { maxWidth: 460 },
   scan: { flexDirection: 'row', alignItems: 'center', gap: space.m, marginTop: space.l },
