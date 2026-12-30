@@ -29,7 +29,8 @@ import { onlyIfSaid, onTheWord, otherWays, soundsIn, stayClose, waysToHear } fro
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
 import { againBrief, cleanAgain, SETTLE, settle, settleBrief, songName } from './settle.mjs';
-import { openWav, plainWav, slower, voiceForward } from './sound.mjs';
+import { openWav, pieceOf, plainWav, shaped, slower, voiceForward } from './sound.mjs';
+import { SONGS } from './alike.mjs';
 import { leadOnly, unstarred } from './unstar.mjs';
 import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 
@@ -518,16 +519,26 @@ export function createSongRead(cfg) {
       const out = await askGemini(model, [{ text: `${SETTLE}\n\nAnswer only with JSON: {"lines": [{"n": number, "text": string}]}\n\n${settleBrief(base.lines, rest.map((h) => h.lines).filter((l) => l.length), name)}` }], 40_000, { thinkingConfig: { thinkingLevel: level } });
       return { lines: (out?.lines ?? []).map((l) => ({ text: String(l?.text ?? '') })) };
     };
+    const cut = (from, to, by = (x) => x) => b64(by(pieceOf(bytes, from, to)));
+    const lines = base.lines.filter((l) => l.at && l.start >= want.from - 0.3 && l.start < want.to - 0.3);
+    const big = SONGS.split(/\s+/).filter(Boolean);
     const tries = {
-      'forward, no list': words(forward, []),
-      'forward, again': words(forward),
-      'plain, slower': words(b64(slower(bytes))),
-      'forward, a lot slower': words(b64(slower(voiceForward(bytes), 0.75))),
-      '1, medium': listens(models[0], forward, 'medium'),
-      '2, medium': listens(models[1], forward, 'medium'),
-      'reads 1': reads(models[0], 'medium'),
-      'reads 2': reads(models[1], 'medium'),
-      'reads 3': reads(LITE[0], 'medium'),
+      'plain 0.8': words(b64(slower(bytes, 0.8))),
+      'plain 0.94': words(b64(slower(bytes, 0.94))),
+      'plain 1.06': words(b64(slower(bytes, 1.06))),
+      'plain 1.14': words(b64(slower(bytes, 1.14))),
+      'plain, no list': words(plain, []),
+      'plain, long list': words(plain, big),
+      'forward, long list': words(forward, big),
+      'plain 0.88, long list': words(b64(slower(bytes, 0.88)), big),
+      'phone': words(b64(shaped(bytes, [['high', 300, 0.71], ['low', 3400, 0.71]]))),
+      'crisp': words(b64(shaped(bytes, [['high', 220, 0.71], ['peak', 3500, 0.9, 8]]))),
+      'only the part': words(cut(want.from, want.to)),
+      'only the part, long list': words(cut(want.from, want.to), big),
+      'the part and a little': words(cut(want.from - 3, want.to + 1.5)),
+      'reads 2': reads(models[1], 'low'),
+      'reads 1': reads(models[0], 'low'),
+      ...Object.fromEntries(lines.slice(0, 9).map((l, i) => [`line ${i + 1}`, words(cut(l.start - 0.25, (l.till?.at(-1) ?? l.start + 1.5) + 0.25))])),
     };
     await Promise.allSettled(Object.entries(tries).map(([by, ask]) => named(by, ask)()));
   }
