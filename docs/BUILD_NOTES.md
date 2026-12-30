@@ -349,3 +349,8 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
   - What a month costs with nobody on it: Anam's Explorer $49 and Vercel Pro $20, so nine hooks cover it
   - Left, and it's Avery's call: 4K with max detail paid out of the $100 load can lose 43 cents a half minute at the very worst. $120 to spend instead of $130 closes it. Bigger sizes aren't open yet
 - [x] A new Claude key (Dec 30, 2026), on an account of its own (showtimemusicapp@gmail.com), $5 on it to start. A minute of the director's thinking is about 7 cents. Vercel asks for an emailed code to redeploy from its own page; anything merged to `main` picks up a new key the same
+- [x] One prepaid account is enough (Dec 30, 2026). Avery: "I really want everything working". Anime and the video game needed three: fal to move, and Google or OpenAI to draw, and both of those say there's nothing to pay with. The same painters are on fal, so now fal draws too (`falpaint.mjs`): whoever's own account says it's out isn't asked again for ten minutes, and the same painter does it there. Behind them both is Muse Image 2, fourth of 52 on arena.ai for editing with several pictures and a cent each
+  - Songs too: past Google's free asks for the day (25), the same model hears the whole song or the hook on fal (`askOnFal` in `songread.mjs`, `openrouter/router/audio`). So billing on Google's key isn't something anybody's waiting on anymore
+  - Muse Video 2 is $0.08 a second on fal, the same as Meta's own API, and half that there until January 1, 2027. A Muse or Meta AI plan is for their app and can't be used from here
+  - Left: the first real drawing and the first real move on his key. Links and clips the director watches are still on Google's key only
+

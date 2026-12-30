@@ -60,6 +60,34 @@ function mockFetch({ youtube = true } = {}) {
 }
 
 describe('the live song read', () => {
+  it("is heard by the same model on fal when the day's free asks are used up", async () => {
+    const calls = [];
+    const QUOTA = { error: { message: 'You exceeded your current quota, please check your plan and billing details. limit: 20' } };
+    const fetch = (dry) => async (url, init) => {
+      const u = String(url);
+      const body = init?.body ? JSON.parse(init.body) : undefined;
+      calls.push({ url: u, body, key: init?.headers?.authorization });
+      if (u.startsWith('https://v3.fal.media/')) return new Response(new Uint8Array(2000), { headers: { 'content-type': 'audio/mpeg' } });
+      if (u.includes('generativelanguage')) return Response.json(QUOTA, { status: 429 });
+      if (u === 'https://fal.run/openrouter/router/audio') return dry ? Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 }) : Response.json({ output: '```json\n' + JSON.stringify(LISTENED) + '\n```', usage: { cost: 0.01 } });
+      return new Response('no', { status: 404 });
+    };
+    const song = { audioUrl: 'https://v3.fal.media/files/song.mp3', videos: false, title: 'Big Keefing' };
+    const read = await createSongRead({ geminiKey: 'g', falKey: 'f', fetch: fetch(false) }).read(song);
+    expect(read).toMatchObject({ bpm: 79, key: 'C minor' });
+    const asked = calls.find((c) => c.url.includes('openrouter'));
+    expect(asked).toMatchObject({ key: 'Key f', body: { model: 'google/gemini-3.8-flash' } });
+    expect(asked.body.audio_url).toMatch(/^data:audio\/mpeg;base64,/);
+    expect(asked.body.prompt).toMatch(/called "Big Keefing"/);
+    // With nothing on that one either, or no account there, it says so like it always has.
+    for (const cfg of [{ falKey: 'f', fetch: fetch(true) }, { fetch: fetch(false) }]) await expect(createSongRead({ geminiKey: 'g', ...cfg }).read(song)).rejects.toThrow();
+    // Google being busy is Google being busy: the other model of theirs is asked, not somebody else's account.
+    calls.length = 0;
+    const busy = createSongRead({ geminiKey: 'g', falKey: 'f', fetch: async (url, init) => (String(url).includes('generativelanguage') ? Response.json({ error: { message: 'The model is overloaded.' } }, { status: 503 }) : fetch(false)(url, init)) });
+    await expect(busy.read(song)).rejects.toThrow('overloaded');
+    expect(calls.some((c) => c.url.includes('openrouter'))).toBe(false);
+  });
+
   it('reads JSON with or without a code fence, and keeps only what the app uses', () => {
     expect(parseJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(parseJson('nothing here')).toBeUndefined();

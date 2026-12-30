@@ -10,8 +10,10 @@ import { ACTION_IDS, CITY_IDS, isPlayed, MODE_IDS } from '../src/game.mjs';
 const ENV = { SHOWTIME_APP_KEY: 'owner-code', GOOGLE_CLIENT_ID: 'gid', FAL_KEY: 'fal', ANTHROPIC_API_KEY: 'ak', GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o' };
 const JPEG = `data:image/jpeg;base64,${btoa('a picture')}`;
 const PNG = btoa('a drawing');
+/** Whose own account was asked, and had nothing on it. */
+const tried = [];
 
-let app, db, asked, drawn, moved, stored, broken, board;
+let app, db, asked, drawn, moved, stored, broken, board, waited, inline;
 
 const shot = (n) => ({ beat: `Beat ${n}`, frame: `The hero leaps, ${n}`, motion: `They land hard, ${n}`, camera: 'Low and wide, push in' });
 const words = (out) => Response.json({ content: [{ type: 'text', text: JSON.stringify(out) }], stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 1500 } });
@@ -25,12 +27,14 @@ async function fetchFake(url, init = {}) {
   }
   if (u.includes('generativelanguage')) {
     if (broken.has('google')) return Response.json({ error: { message: 'Gemini is overloaded' } }, { status: 503 });
+    if (broken.has('free plan')) return tried.push('google'), Response.json({ error: { message: 'You exceeded your current quota, please check your plan and billing details. limit: 0' } }, { status: 429 });
     const b = JSON.parse(init.body);
     drawn.push({ by: 'google', model: b.model, prompt: b.input[0].text, pictures: b.input.slice(1).map((x) => atob(x.data)), aspect: b.response_format.aspect_ratio });
     return Response.json({ steps: [{ content: [{ type: 'image', data: PNG, mime_type: 'image/png' }] }] });
   }
   if (u.includes('api.openai.com/v1/images')) {
     if (broken.has('openai')) return Response.json({ error: { message: 'no' } }, { status: 500 });
+    if (broken.has('free plan')) return tried.push('openai'), Response.json({ error: { message: 'You exceeded your current quota, please check your plan and billing details.' } }, { status: 429 });
     const f = init.body;
     const said = typeof f === 'string' ? JSON.parse(f) : Object.fromEntries(['prompt', 'model', 'size', 'quality'].map((k) => [k, f.get(k)]));
     drawn.push({ by: 'openai', prompt: said.prompt, model: said.model, size: said.size, quality: said.quality, pictures: typeof f === 'string' ? [] : f.getAll('image[]').length });
@@ -38,6 +42,16 @@ async function fetchFake(url, init = {}) {
   }
   if (u.includes('/storage/upload/initiate')) return Response.json({ upload_url: `https://up.fal.test/${stored.length}`, file_url: `https://v3.fal.media/stills/${stored.length}.jpg` });
   if (u.startsWith('https://up.fal.test/')) return stored.push(init.body.length), new Response('ok');
+  const paints = /queue\.fal\.run\/(openai|google|meta)\/(?:gpt-image|nano-banana|muse-image)/.exec(u)?.[1];
+  if (paints) {
+    if (broken.has(`fal ${paints}`)) return Response.json({ detail: 'At capacity' }, { status: 503 });
+    const b = JSON.parse(init.body);
+    drawn.push({ by: `fal ${paints}`, model: u.replace('https://queue.fal.run/', ''), ...b, pictures: (b.image_urls ?? []).map((x) => atob(x.split(',')[1])) });
+    const at = `https://queue.fal.run/pictures/requests/p${drawn.length}`;
+    return Response.json({ status_url: `${at}/status`, response_url: at });
+  }
+  if (u.includes('/pictures/requests/')) return u.endsWith('/status') ? Response.json({ status: (waited += 1) % 3 ? 'IN_PROGRESS' : 'COMPLETED' }) : Response.json({ images: [{ url: inline ? `data:image/jpeg;base64,${PNG}` : 'https://v3.fal.media/files/p.jpg' }] });
+  if (u === 'https://v3.fal.media/files/p.jpg') return new Response('a drawing', { headers: { 'content-type': 'image/jpeg' } });
   if (u.includes('queue.fal.run') && init.method === 'POST') {
     const model = u.includes('kling') ? 'kling' : 'muse';
     if (broken.has(model)) return Response.json({ detail: 'Kling 4.0 is at capacity' }, { status: 503 });
@@ -77,8 +91,10 @@ beforeEach(async () => {
   db = async (text, params) => (await pg.query(text, params)).rows;
   [asked, drawn, moved, stored] = [[], [], [], []];
   broken = new Set();
+  [waited, inline] = [0, true];
   board = (req) => (req.output_config.format.schema.properties.shots ? { title: 'Red coat', hero: 'Tall, long locs, a red coat', world: 'A city of bridges at dusk', shots: SLOTS.map((_, i) => shot(i + 1)), note: 'You run the city one bridge at a time.', photoProblem: '' } : { ...shot(9), note: 'New one.' });
-  app = createApp(ENV, { sql: db, fetch: fetchFake });
+  tried.length = 0;
+  app = createApp(ENV, { sql: db, fetch: fetchFake, askMs: 1 });
 });
 
 describe('the storyboard', () => {
@@ -205,11 +221,45 @@ describe('the drawings', () => {
   it('when one painter is down the other draws it, and a redo starts with the other one', async () => {
     broken.add('google');
     expect((await drawHero(undefined, {})).status).toBe(401);
-    expect((await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h' } })).status).toBe(200);
+    // Down at home, the same painter's still there on fal. Down there too, it's the other one.
+    const hero = () => call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h' } });
+    expect((await hero()).status).toBe(200);
+    expect(drawn.at(-1).by).toBe('fal google');
+    broken.add('fal google');
+    expect((await hero()).status).toBe(200);
     expect(drawn.at(-1).by).toBe('openai');
     broken.clear();
     await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h', redo: true } });
     expect(drawn.at(-1).by).toBe('openai');
+  });
+
+  it('draws with nothing on anybody but fal: the same painters are on there', async () => {
+    broken.add('free plan');
+    const one = await (await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(1), heroArt: JPEG, aspect: '9:16' } })).json();
+    expect(drawn).toHaveLength(1);
+    // The anime painter, from the same picture, and nothing of it is kept over there.
+    expect(drawn[0]).toMatchObject({ by: 'fal google', model: 'google/nano-banana-3/edit', pictures: ['a picture'], aspect_ratio: '9:16', num_images: 1, output_format: 'jpeg', sync_mode: true });
+    expect(JSON.stringify(one)).toContain(PNG);
+    expect(JSON.stringify(one)).not.toMatch(/fal|google|nano|banana/i);
+    // A game's first drawing has nothing to go by, and it's the painter that does screenshots.
+    await call('/v1/anime/draw', { owner: true, body: { what: 'hero', style: 'game', hero: 'h', aspect: '9:16' } });
+    expect(drawn[1]).toMatchObject({ by: 'fal openai', model: 'openai/gpt-image-2.5/sunburst/text-to-image', image_size: { width: 1792, height: 1008 }, quality: 'xhigh' });
+    expect(drawn[1].image_urls).toBeUndefined();
+    // Whoever said there's nothing to pay with isn't asked again for a while.
+    await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(2), heroArt: JPEG } });
+    expect(tried).toEqual(['google', 'openai']);
+  });
+
+  it("goes to Meta's when both of them are full, and takes a file as well as a picture in the answer", async () => {
+    for (const x of ['google', 'openai', 'fal google', 'fal openai']) broken.add(x);
+    inline = false;
+    const session = await signIn('a@example.com', 19);
+    const out = await (await drawShot(session, 1)).json();
+    expect(drawn[0]).toMatchObject({ by: 'fal meta', model: 'meta/muse-image-2/edit', aspect_ratio: '9:16' });
+    expect(JSON.stringify(out)).toContain(PNG);
+    expect(Number((await db(`SELECT usd FROM usage WHERE provider = 'image'`))[0].usd)).toBeCloseTo(0.01, 4);
+    broken.add('fal meta');
+    expect((await drawShot(session, 2)).status).toBeGreaterThanOrEqual(500);
   });
 });
 
@@ -281,6 +331,11 @@ describe('what this server can do', () => {
       expect(await caps()).toBe(false);
     }
     expect((await call('/v1/anime/board', { owner: true, body: { shots: SLOTS } })).status).toBe(501);
+    // The painters are on fal too, so nobody else has to be here.
+    app = createApp({ ...ENV, GEMINI_API_KEY: undefined, OPENAI_API_KEY: undefined }, { sql: db, fetch: fetchFake, askMs: 1 });
+    expect(await caps()).toBe(true);
+    await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h' } });
+    expect(drawn.at(-1).by).toBe('fal google');
   });
 });
 
