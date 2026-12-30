@@ -2,11 +2,12 @@ import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
 import { DirectorCard } from '@/components/director/DirectorCard';
+import { useTalk } from '@/components/director/useTalk';
 import { Header, Screen } from '@/components/Screen';
 import { T } from '@/components/T';
 import { STAGE_BY_ID } from '@/engine/stages';
 import type { StageId } from '@/engine/types';
-import { GUIDE } from '@/lib/guide';
+import { GUIDE, stepsFor } from '@/lib/guide';
 import { useSwitchOpens } from '@/live/account';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -15,8 +16,10 @@ export default function GuideStepScreen() {
   const { stage, project } = useLocalSearchParams<{ stage: StageId; project?: string }>();
   const def = STAGE_BY_ID[stage as StageId];
   const opens = useSwitchOpens();
+  const { possible } = useTalk();
   if (!def) return null;
-  const { line, steps } = GUIDE[def.id];
+  const { line } = GUIDE[def.id];
+  const steps = stepsFor(def.id, possible);
   // The switch isn't one of the steps until it's open, so the ones after it move up.
   const n = opens && def.n > STAGE_BY_ID.switch.n ? def.n - 1 : def.n;
   return (

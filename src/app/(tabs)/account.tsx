@@ -57,7 +57,7 @@ export default function AccountScreen() {
         <View style={styles.balance}>
           <T v="title">Your first video is free</T>
           <T v="caption" c="smoke">
-            Sign in to make it and to talk to your director. After that you pay for what you make, no subscription.
+            {`${possible ? 'Sign in to save it and to talk to your director.' : 'Sign in to save it.'} After that you pay for what you make, no subscription.`}
           </T>
           <Button label="Sign in" onPress={() => router.push('/signin')} />
         </View>
@@ -97,8 +97,9 @@ export default function AccountScreen() {
 
       <View>
         {owner ? null : <Row icon={FileText} label="What things cost" detail="Pay as you go, no subscription" onPress={() => router.push('/paywall')} />}
-        {director ? <Row icon={SlidersHorizontal} label={made ? `Change ${director.id === OWN_ID ? director.name : 'the director you made'}` : 'Make your own director'} detail="Face, voice, attitude, name and what they call you" onPress={() => router.push('/director')} /> : null}
-        <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
+        {/* Who they are is mostly how they talk: with nobody to call, there's nothing to change. */}
+        {director && (possible || made || owner) ? <Row icon={SlidersHorizontal} label={made ? `Change ${director.id === OWN_ID ? director.name : 'the director you made'}` : 'Make your own director'} detail="Face, voice, attitude, name and what they call you" onPress={() => router.push('/director')} /> : null}
+        {possible || owner ? <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} /> : null}
         <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
         <Row icon={Mail} label="Email us" detail="A question, a problem or a payment" onPress={() => void Linking.openURL(`mailto:${CONTACT_EMAIL}`)} />
       </View>

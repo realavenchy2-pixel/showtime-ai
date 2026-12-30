@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 
 import { canCut, pictureSize, TOO_UNSURE } from './cutNet';
+import { packCuts, unpackCuts } from './cutPack';
 import type { CutFrame, CutterAnswer, CutterAsk } from './cutter.worker';
 import type { CutPage, Cuts, Stretch } from './cutouts';
 import type { Glance } from './faces';
-import { mediaBlob } from './library';
+import { keepBeside, keptBeside, mediaBlob } from './library.web';
 
 // Who's in front and what's the room, in every frame of a take, found on this device while the artist's still watching
 // it. No picture of them goes anywhere for it, and there's nothing to pay. It's worked through in order from the part
@@ -144,8 +145,29 @@ function sureOf(mediaId: string): boolean | undefined {
   return frames < FEW ? undefined : mine.reduce((n, r) => n + r.unsure, 0) / frames < TOO_UNSURE;
 }
 
+/** Says what's known about a file by now. */
+function learn(mediaId: string): void {
+  const sure = sureOf(mediaId);
+  if (sure !== undefined && useKnown.getState().sure[mediaId] !== sure) useKnown.setState((s) => ({ sure: { ...s.sure, [mediaId]: sure } }));
+  tell();
+}
+
+/**
+ * All of it was cut out before this page opened: signing in and paying take them off it and back, and the post they come
+ * back to is the one they left, light and all.
+ */
+async function fromBefore(run: Run): Promise<boolean> {
+  if (run.t.length) return false;
+  const had = await keptBeside(run.mediaId).then((bytes) => bytes && unpackCuts(bytes), () => undefined);
+  if (!had || had.from > run.from + 0.05 || had.to < run.to - 0.05) return false;
+  Object.assign(run, had, { state: 'done' });
+  learn(run.mediaId);
+  return true;
+}
+
 /** Goes through one stretch. What's there already stays, and it goes on from the end of it. */
 async function cut(run: Run): Promise<void> {
+  if (await fromBefore(run)) return;
   const { to } = run;
   const [blob, code, body] = await Promise.all([mediaBlob(run.mediaId), cutFile(), Promise.race([bodyFile(), new Promise<undefined>((r) => setTimeout(r, BODY_WAIT_MS))])]);
   if (!blob || !code) throw new Error('Nothing to cut out.');
@@ -175,9 +197,7 @@ async function cut(run: Run): Promise<void> {
       }
       const made = run.t.length - had;
       if (made > 1) run.speed = (run.t[run.t.length - 1] - run.t[had]) / ((performance.now() - begun) / 1000);
-      const sure = sureOf(run.mediaId);
-      if (sure !== undefined && useKnown.getState().sure[run.mediaId] !== sure) useKnown.setState((s) => ({ sure: { ...s.sure, [run.mediaId]: sure } }));
-      tell();
+      learn(run.mediaId);
     };
     const jobs: Promise<void>[] = [];
     // It starts a few frames before the first one that's needed, or before where it left off: by then it knows where to
@@ -195,7 +215,10 @@ async function cut(run: Run): Promise<void> {
     if (called(run)) return;
     keep(await hand.ask({ do: 'end' }));
     // Unless somebody wants more of it by now.
-    if (run.to < to + 0.05) run.state = 'done';
+    if (run.to < to + 0.05) {
+      run.state = 'done';
+      void keepBeside(run.mediaId, packCuts(run)).catch(() => false);
+    }
   } finally {
     hand.close();
     input.dispose();
