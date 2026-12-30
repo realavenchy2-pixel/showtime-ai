@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { ChevronRight, Flame, FileText, LifeBuoy, SlidersHorizontal, type LucideIcon } from '@/components/icons';
-import { StyleSheet, View } from 'react-native';
+import { ChevronRight, Flame, FileText, LifeBuoy, Mail, SlidersHorizontal, type LucideIcon } from '@/components/icons';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { CheckupCard } from '@/components/CheckupCard';
@@ -9,6 +9,7 @@ import { DirectorCard } from '@/components/director/DirectorCard';
 import { MemoryCard } from '@/components/director/MemoryCard';
 import { TalkingSwitch } from '@/components/director/TalkingSwitch';
 import { useTalk } from '@/components/director/useTalk';
+import { CONTACT_EMAIL } from '@/components/LegalPage';
 import { Press } from '@/components/Press';
 import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
@@ -16,7 +17,7 @@ import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { PRICE, usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import { signOut, useAccount, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { signOut, useAccount, useFreeVideo, useOwner } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import { OWN_ID } from '@/live/ownDirector';
 import { directorTone, setUnfiltered, useServer } from '@/live/session';
@@ -30,7 +31,6 @@ export default function AccountScreen() {
   const [showCode, setShowCode] = useState(false);
   const owner = useOwner();
   const freeVideo = useFreeVideo();
-  const opens = useSwitchOpens();
   const director = useDirector();
   const made = useCast((s) => !!s.own);
   const { possible } = useTalk();
@@ -99,11 +99,12 @@ export default function AccountScreen() {
         {director ? <Row icon={SlidersHorizontal} label={made ? `Change ${director.id === OWN_ID ? director.name : 'the director you made'}` : 'Make your own director'} detail="Face, voice, attitude, name and what they call you" onPress={() => router.push('/director')} /> : null}
         <Row icon={Flame} label="Unfiltered director" detail={unfiltered ? 'On: real set talk, explicit language' : 'Off: clean language'} onPress={() => { setUnfiltered(!unfiltered); setUnfilteredState(!unfiltered); }} />
         <Row icon={LifeBuoy} label="Help" detail="How every step works" onPress={() => router.push('/tutorials')} />
+        <Row icon={Mail} label="Email us" detail="A question, a problem or a payment" onPress={() => void Linking.openURL(`mailto:${CONTACT_EMAIL}`)} />
       </View>
 
       <T v="caption" c="ash">
         {account === 'in' || account === 'out'
-          ? `Payments are secure with Stripe, and nothing renews.${opens ? ` Putting you somewhere new opens in ${opens}.` : ''}`
+          ? 'Payments are secure with Stripe, and nothing renews.'
           : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
       </T>
       <View style={styles.legal}>

@@ -32,10 +32,10 @@ function Rows({ rows }: { rows: Change[] }) {
 
 /**
  * What the switch keeps, changes and adds, said in one line with all of it a tap away, so nobody's surprised by
- * what happened to the mic or to the people behind them. `opens`: when new places do. `byHand`: for the owner,
- * who picks what stays himself.
+ * what happened to the mic or to the people behind them. `byHand`: for the owner, who picks
+ * what stays himself.
  */
-export function WhatChanges({ project, opens, byHand }: { project: Project; opens?: string; byHand?: boolean }) {
+export function WhatChanges({ project, byHand }: { project: Project; byHand?: boolean }) {
   const [open, setOpen] = useState(false);
   const Chevron = open ? ChevronDown : ChevronRight;
   const summary = byHand ? BY_HAND_SUMMARY : CHANGES_SUMMARY;
@@ -65,7 +65,7 @@ export function WhatChanges({ project, opens, byHand }: { project: Project; open
         <>
           <T v="label">Where you are</T>
           <Rows rows={[NOTHING_CHANGES]} />
-          <T v="label">{opens ? `Somewhere new, from ${opens}` : 'Somewhere new'}</T>
+          <T v="label">Somewhere new</T>
           <Rows rows={whatChanges(project)} />
         </>
       )}

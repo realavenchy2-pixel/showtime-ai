@@ -15,6 +15,11 @@ export async function mapAgain(_song: Song): Promise<Pick<Song, 'bpm' | 'downbea
   return undefined;
 }
 
+/** So does making one small enough to send. */
+export async function songToSend(_song: Song): Promise<Blob | undefined> {
+  return undefined;
+}
+
 /** So does cutting a part out of one. */
 export async function cutPart(_song: Song, _from: number, _to: number): Promise<Blob | undefined> {
   return undefined;

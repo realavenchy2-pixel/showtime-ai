@@ -1,7 +1,7 @@
 import { videoRange } from '@/engine/actions';
 import { setHeardSong } from '@/engine/production';
 import { useApp } from '@/engine/store';
-import { knownOver, partReadFailed, setPartWords, startPartRead } from '@/engine/words';
+import { around, knownOver, partReadFailed, setPartWords, startPartRead } from '@/engine/words';
 import { hearWords, sameOriginServer } from '@/live/client';
 import { readSong, useServer } from '@/live/session';
 import { cutPart } from '@/media/audio';
@@ -43,9 +43,10 @@ export function hearPart(projectId: string): void {
   const again = p.partRead === 'failed';
   apply(projectId, startPartRead);
   void (async () => {
-    const wav = await cutPart(song, over.start, over.end);
+    const wide = around(over, song.durationSec);
+    const wav = await cutPart(song, wide.start, wide.end);
     if (!wav) throw new Error("The song isn't on this device.");
-    const { lines } = await hearWords(to, wav, again);
+    const { lines } = await hearWords(to, wav, { from: over.start - wide.start, to: over.end - wide.start, title: song.title, again });
     const at = (t: number) => Math.round((over.start + t) * 100) / 100;
     if (useApp.getState().projects[projectId]?.song?.audioId !== song.audioId) return;
     apply(projectId, (x) => setPartWords(x, over, lines.map((l) => ({ text: l.text, start: at(l.start), ...(l.end ? { end: at(l.end) } : {}) }))));

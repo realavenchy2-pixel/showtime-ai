@@ -23,6 +23,7 @@ import { cameraAllowed, howToAllow, sayWhy, WHY } from '@/lib/allowCamera';
 import { stayAwake } from '@/lib/awake';
 import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
+import { aimTake } from '@/lib/aim';
 import { hearPart } from '@/lib/hear';
 import { nextStep } from '@/lib/runSet';
 import { pauseCall, resumeCall } from '@/live/call';
@@ -239,6 +240,7 @@ export default function RecordScreen() {
       const latest = useApp.getState().projects[project.id];
       const saved = latest?.takes.at(-1);
       const seen = !!saved && directorCanSee(latest);
+      if (saved) void aimTake(project.id, saved.id);
       if (saved && seen) {
         setWatched({ takeId: saved.id, watching: true });
         void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));

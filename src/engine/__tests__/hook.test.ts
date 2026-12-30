@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { addTake, connectLive, createProject, finishJob, markSaved, setTakeReview } from '../actions';
 import { runAgent, settleAuto } from '../agent';
-import { anglesOver, cutsAngles, setAngles } from '../angles';
+import { anglesOver, cutsAngles, faceIn, faceOver, setAngles, setFaces } from '../angles';
 import { nextActions } from '../director';
 import { buildComposition } from '../../media/composition';
 import { behindOnWords, fixHook, HOOK_SECONDS, hookCall, nextUp, openingFlash, reopenHook, setUpHook, setUpNext, wrapHook } from '../hook';
@@ -173,8 +173,38 @@ describe('angles on one take', () => {
 
   it('leaves a short stretch alone, and centers on their face when the director saw where it is', () => {
     expect(anglesOver(song(), 60, 63)).toEqual([{ start: 60, end: 63 }]);
-    const tight = anglesOver(song(), 60.5, 76.5, { x: 0.3, y: 0.2 }).find((c) => c.crop);
+    const tight = anglesOver(song(), 60.5, 76.5, () => ({ x: 0.3, y: 0.2 })).find((c) => c.crop);
     expect(tight!.crop).toMatchObject({ x: 0.3, y: 0.2 });
+  });
+
+  it('follows them: every close-up is on where their face is right then', () => {
+    // Left at first, and over to the right by the end. A second and a half of it with a hand in front.
+    const faces = Array.from({ length: 17 }, (_, i) => ({ t: i, x: 0.25 + i * 0.03, y: 0.3 })).filter((f) => f.t < 8 || f.t > 9);
+    const at = (from: number, to: number) => faceIn({ faces }, from, to);
+    expect(at(0, 2).x).toBeCloseTo(0.28, 2);
+    expect(at(14, 16).x).toBeCloseTo(0.7, 2);
+    // A little over the middle, so their hands are in it too.
+    expect(at(0, 2).y).toBeCloseTo(0.36, 2);
+    // Nobody seen in it: the moments next to it say.
+    expect(at(8.2, 8.8).x).toBeGreaterThan(0.45);
+    expect(at(8.2, 8.8).x).toBeLessThan(0.56);
+    // Swaying: both ends of it stay in the picture.
+    const sway = [0.2, 0.2, 0.2, 0.2, 0.6].map((x, t) => ({ t, x, y: 0.3 }));
+    expect(faceIn({ faces: sway }, 0, 4).x).toBeCloseTo(0.3, 2);
+    // Nobody looked: where the director saw them, or the middle.
+    expect(faceIn({ review: { verdict: 'keep', note: '', at: 0, face: { x: 0.7, y: 0.2 } } }, 0, 2)).toEqual({ x: 0.7, y: 0.2 });
+    expect(faceIn({ faces: [] }, 0, 2)).toEqual({ x: 0.5, y: 0.34 });
+    expect(faceOver({ faces: [] })).toBeUndefined();
+
+    const p = shoot(hook());
+    const [take] = p.takes;
+    const seen = setFaces(p, take.id, Array.from({ length: 20 }, (_, i) => ({ t: take.mediaOffsetSec + i, x: i < 8 ? 0.3 : 0.7, y: 0.3 })));
+    const crops = buildComposition(wrapHook(seen))!.segments.filter((s) => s.crop && s.crop.zoom > 1);
+    expect(crops.length).toBeGreaterThan(1);
+    for (const s of crops) if (s.source!.mediaAt - take.mediaOffsetSec + (s.end - s.start) < 7) expect(s.crop!.x).toBeCloseTo(0.3, 2);
+    for (const s of crops) if (s.source!.mediaAt - take.mediaOffsetSec > 8) expect(s.crop!.x).toBeCloseTo(0.7, 2);
+    // Only ever for a take that's there, and once.
+    expect(setFaces(p, 'nope', [])).toBe(p);
   });
 
   it('frames the whole shot around their face too, so another shape never crops them out', () => {

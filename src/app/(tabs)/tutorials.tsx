@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
+import { Button } from '@/components/Button';
 import { DirectorCard } from '@/components/director/DirectorCard';
 import { ChevronRight } from '@/components/icons';
 import { Press } from '@/components/Press';
@@ -9,11 +10,20 @@ import { T } from '@/components/T';
 import { STAGES } from '@/engine/stages';
 import { GUIDE } from '@/lib/guide';
 import { useSwitchOpens } from '@/live/account';
-import { color, space } from '@/theme/tokens';
+import { color, radius, space } from '@/theme/tokens';
+
+/** The fastest way in, and what most people came for. */
+const HOOK_STEPS = [
+  { title: 'Upload your song', line: 'Your director finds the part that hits.' },
+  { title: 'Do one take', line: 'The song plays, the words come up, and you perform it to your phone.' },
+  { title: 'Save your post', line: 'It comes back cut on the beat, with your words on the screen.' },
+];
 
 /** How a video gets made, step by step, with the director there to ask. */
 export default function GuideScreen() {
+  // A step that can't be done yet isn't one: it's back, in its place, the day it opens.
   const opens = useSwitchOpens();
+  const steps = STAGES.filter((s) => s.id !== 'switch' || !opens);
   return (
     <Screen>
       <View style={styles.head}>
@@ -21,17 +31,37 @@ export default function GuideScreen() {
           How it works
         </T>
       </View>
-      <DirectorCard line="Song to finished video, and I'm there the whole way. Ask me anything." />
+      <View style={styles.hook}>
+        <T v="label">Shoot a hook</T>
+        {HOOK_STEPS.map((step, i) => (
+          <View key={step.title} style={styles.step}>
+            <T v="label" c="smoke" style={styles.count}>
+              {i + 1}
+            </T>
+            <View style={styles.text}>
+              <T v="callout">{step.title}</T>
+              <T v="caption" c="smoke">
+                {step.line}
+              </T>
+            </View>
+          </View>
+        ))}
+        <Button label="Shoot my hook" onPress={() => router.push('/new')} />
+      </View>
+      <DirectorCard line="I'm there the whole way. Ask me anything." />
       <View style={styles.list}>
-        {STAGES.map((s) => (
-          <Press key={s.id} onPress={() => router.push(`/tutorial/${s.id}`)} scaleTo={0.99} style={styles.row} accessibilityLabel={`Step ${s.n}, ${s.title}`}>
+        <T v="heading" style={styles.more}>
+          Or a full video, step by step
+        </T>
+        {steps.map((s, i) => (
+          <Press key={s.id} onPress={() => router.push(`/tutorial/${s.id}`)} scaleTo={0.99} style={styles.row} accessibilityLabel={`Step ${i + 1}, ${s.title}`}>
             <T v="label" c="smoke" style={styles.num}>
-              {String(s.n).padStart(2, '0')}
+              {String(i + 1).padStart(2, '0')}
             </T>
             <View style={styles.text}>
               <T v="callout">{s.title}</T>
               <T v="caption" c="smoke" numberOfLines={2}>
-                {s.id === 'switch' && opens ? `${s.summary}. Opens in ${opens}.` : GUIDE[s.id].line}
+                {GUIDE[s.id].line}
               </T>
             </View>
             <ChevronRight size={20} color={color.ash} />
@@ -60,6 +90,24 @@ const styles = StyleSheet.create({
   },
   num: {
     width: 30,
+  },
+  hook: {
+    gap: space.l,
+    padding: space.l,
+    borderRadius: radius.l,
+    backgroundColor: color.curtain,
+    borderWidth: 1,
+    borderColor: color.hairlineStrong,
+  },
+  step: {
+    flexDirection: 'row',
+    gap: space.m,
+  },
+  count: {
+    width: 18,
+  },
+  more: {
+    paddingTop: space.m,
   },
   text: {
     flex: 1,

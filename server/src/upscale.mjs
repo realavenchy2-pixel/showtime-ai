@@ -70,9 +70,9 @@ export function createUpscale(cfg) {
   }
 
   return {
-    /** Which upscale looks this server can run. */
+    /** Which upscale looks this server can run. None while the account it runs on is empty (`purse.mjs`). */
     looks() {
-      return cfg.falKey ? ['clean', 'detail'] : [];
+      return cfg.falKey && !cfg.dry?.() ? ['clean', 'detail'] : [];
     },
 
     /** A signed slot in fal's storage for the rendered video. The app uploads to `uploadUrl` itself. */

@@ -33,9 +33,7 @@ export function ShootTimeline({ project }: { project: Project }) {
   const summary = real
     ? canFlip
       ? 'Shot where you are. Want a scene somewhere new? Tap its tag.'
-      : opens
-        ? `Shot where you are. Scenes in new places open in ${opens}.`
-        : 'Shot where you are: no switch on this video.'
+      : 'Every scene is shot where you are.'
     : nothingToSwitch(project)
       ? 'Every scene stays as shot, so the switch is skipped.'
       : switched === scenes.length

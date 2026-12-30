@@ -24,7 +24,7 @@ import { hasSaved } from '@/engine/versions';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
 import { firstName } from '@/lib/names';
-import { useAnimeOn, useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
+import { useAccount, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { useTheirName } from '@/live/memory';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -34,9 +34,11 @@ export default function VideosScreen() {
   const order = useApp((s) => s.order);
   const projects = useApp((s) => s.projects);
   const balance = useApp((s) => s.balance);
-  // Your own videos first, the newest on top; the samples sit under them as demos.
+  // Your own videos, the newest on top. The samples are drawings, for looking around without a studio: next to real
+  // videos they'd only make somebody wonder what's real.
   const all = order.map((id) => projects[id]).filter(Boolean);
-  const items = [...all.filter((p) => !p.isSample), ...all.filter((p) => p.isSample)];
+  const studio = useAccount((a) => !!a.options?.accounts);
+  const items = [...all.filter((p) => !p.isSample), ...(studio ? [] : all.filter((p) => p.isSample))];
   const last = items.find((p) => !p.isSample);
   const seenWelcome = useApp((s) => s.seenWelcome);
   const { ring } = useLocalSearchParams<{ ring?: string }>();
@@ -116,9 +118,11 @@ export default function VideosScreen() {
                 See what it can do
               </T>
             </Press>
-            <T v="heading" style={styles.sectionTitle}>
-              {last ? 'Your videos' : 'Try a demo'}
-            </T>
+            {last || !studio ? (
+              <T v="heading" style={styles.sectionTitle}>
+                {last ? 'Your videos' : 'Try a demo'}
+              </T>
+            ) : null}
           </View>
         }
         ListEmptyComponent={

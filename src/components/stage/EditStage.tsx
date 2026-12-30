@@ -176,9 +176,9 @@ export function EditStage({ project }: { project: Project }) {
 
       <View style={stageStyles.block}>
         <SectionTitle>Effects</SectionTitle>
-        {FX_EFFECTS.map((fx) => {
+        {FX_EFFECTS.filter((fx) => !fx.usesMatte || hasMatte || !opens).map((fx) => {
           const blocked = (fx.usesMatte && !hasMatte) || (fx.id === 'kineticLyrics' && !hasLyrics);
-          const why = fx.usesMatte && !hasMatte ? opens ? `Needs a scene in a new place. Those open in ${opens}` : 'Needs a scene switched somewhere new' : fx.id === 'kineticLyrics' && !hasLyrics ? 'Needs timed lyrics for this song' : fx.trigger;
+          const why = fx.usesMatte && !hasMatte ? 'Needs a scene switched somewhere new' : fx.id === 'kineticLyrics' && !hasLyrics ? 'Needs timed lyrics for this song' : fx.trigger;
           return (
             <View key={fx.id} style={styles.row}>
               <View style={stageStyles.flex}>

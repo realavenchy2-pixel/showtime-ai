@@ -269,6 +269,13 @@ export function useAnimeOn(): boolean {
   return caps || (asked && !preview);
 }
 
+/** 1440p and 4K can be made right now. Not known yet counts as yes: it only goes away when the studio says so. */
+export function useBiggerOn(): boolean {
+  const caps = useServer((s) => (s.status === 'on' ? s.caps : undefined));
+  const asked = useAccount((s) => s.options?.bigger);
+  return caps ? !!caps.upscale?.length : asked !== false;
+}
+
 /** When scenes can be switched into new places, if they can't yet. Undefined when they can, and in the demo. */
 export function useSwitchOpens(): string | undefined {
   const preview = useApp((s) => s.preview);

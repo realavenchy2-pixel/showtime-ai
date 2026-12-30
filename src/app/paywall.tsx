@@ -15,7 +15,7 @@ import { useApp } from '@/engine/store';
 import { ANIME_PICTURE, GAME_SCENE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
 import { amountToPay, keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
-import { pay, refreshAccount, useAccount, useAnimeOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { pay, refreshAccount, useAccount, useAnimeOn, useBiggerOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
 import type { Payment } from '@/live/client';
 import { lostByLeaving, unsavedLine, useUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
@@ -55,6 +55,7 @@ export default function PaywallScreen() {
   const freeVideo = useFreeVideo();
   const owner = useOwner();
   const anime = useAnimeOn();
+  const bigger = useBiggerOn();
 
   // Real payments when the studio takes them: sign in, then Stripe Checkout. Only the demo pretends.
   const buying = useBuying();
@@ -152,7 +153,7 @@ export default function PaywallScreen() {
         <View style={styles.head}>
           <T v="display">{owner ? 'What it costs' : balance > 0 ? `You have ${usd(balance)}` : 'No subscription'}</T>
           <T v="body" c="smoke">
-            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}Pay for what you make, when you save it.${closed ? " Paying isn't open yet." : ''}`}
+            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}${closed && freeVideo ? 'Your first video is free today. This is what the next ones cost, and you only pay when you save one.' : 'Pay for what you make, when you save it.'}`}
           </T>
         </View>
       )}
@@ -201,10 +202,15 @@ export default function PaywallScreen() {
         <Price what="Hook" note="One take of the part that hits, up to 30 seconds" price={usd(PRICE.hook)} />
         <Price what="Full video" note="Shot where you are, any length. Comes with up to 6 reels chopped out of it" price={usd(PRICE.video)} />
         {anime ? <Price what="Anime or game snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
-        <Price what="New places" note={opens ? `Puts you anywhere. Opens in ${opens}` : 'Puts you anywhere, the video included'} price={`${usd(PRICE.minute)} a minute`} />
-        <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} />
+        {opens ? null : <Price what="New places" note="Puts you anywhere, the video included" price={`${usd(PRICE.minute)} a minute`} />}
+        {bigger ? <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} /> : null}
         <Price what="Your director" note="On camera with you: 20 minutes to start, then more than a minute for every dollar you add" price="Included" />
         <Price what="Touch-ups" note="New edits, new cuts, shooting a scene again" price="Free" last />
+        {closed && !owner ? (
+          <T v="caption" c="ash">
+            Paying opens soon. Until it does, nobody can be charged for anything here.
+          </T>
+        ) : null}
       </View>
 
       <Dialog
