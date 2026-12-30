@@ -46,7 +46,7 @@ const head = `
     <meta name="apple-mobile-web-app-title" content="Showtime" />
     <meta name="description" content="${manifest.description}" />
     <meta property="og:title" content="Showtime AI: a director in your phone" />
-    <meta property="og:description" content="Bring your song, do one take, post it tonight. Your first video is free." />
+    <meta property="og:description" content="Drop your song, do one take, post a music video. Your first one is free." />
     <meta property="og:image" content="https://www.showtimeai.app/icons/share.jpg" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -104,12 +104,13 @@ html = html.replace(
 const plain = `<noscript>
       <style>#boot { display: none !important; } main { max-width: 34rem; margin: 0 auto; padding: 3rem 1.25rem; color: #fff; font: 1.0625rem/1.5 system-ui, sans-serif; } a { color: inherit; }</style>
       <main>
-        <h1>Do one take. Post a music video.</h1>
+        <h1>Drop your song. Do one take. Post a music video.</h1>
         <p>Showtime AI makes music videos on your phone, right in the browser. Bring your song and shoot one take. Nova, your AI director, picks the part that hits and tells you how to stand. Then she turns the take into a finished post: angles cut to the beat, a cinema look, and the words on it.</p>
         <h2>What it costs</h2>
         <p>Your first video, shot where you are, is free. No card needed. After that a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. No subscription.</p>
         <h2>Your music and your videos</h2>
         <p>Your songs, takes and finished videos stay on your device. We only send out what a step needs, we never use any of it to train AI, and nothing gets posted unless you post it.</p>
+        <p>Made in Chicago by Avery Osby, rapper and founder.</p>
         <p><a href="${base}/privacy">Privacy</a> &middot; <a href="${base}/terms">Terms</a></p>
         <p>The app needs JavaScript. Turn it on in your browser&apos;s settings, then open this page again.</p>
       </main>

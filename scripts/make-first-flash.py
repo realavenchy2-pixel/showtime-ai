@@ -7,13 +7,13 @@ the way the app's own "Raw to finished" export does:
   assets/hero/flash.jpg   half raw, half finished: what's up before the loop plays, or when a phone won't play it
   public/icons/share.jpg  the picture a shared link shows
 
-  python3 scripts/make-first-flash.py raw-to-finished.mp4 --flash 2 [--start 0 --end 4] [--raw 0.5 --finished 2.5 --face 0.29]
+  python3 scripts/make-first-flash.py raw-to-finished.mp4 --flash 2 [--start 0 --end 4] [--raw 0.5 --finished 2.5 --face 0.29] [--shared 4.4 --middle 0.42]
 
 One take, start to finish: the screen says "Same take, finished" over the second half. About four seconds, and it
 should end where it starts, since it loops.
 
 Times are seconds into the clip that goes in. --raw and --finished are the two moments the still is cut from: the
-same move, before and after. --face is where their face is across the frame, 0 to 1: the still changes sides there.
+same move, before and after, with no words up yet. --face is where their face is across the frame, 0 to 1: the still changes sides there.
 Then put how long it stays raw in FIRST_FLASH (src/lib/examples.ts), and which part of it stays when the screen is
 another shape (`keep`, the same as in scripts/postbuild-web.mjs). Needs ffmpeg and Pillow.
 """
@@ -35,6 +35,8 @@ ask.add_argument('--end', type=float)
 ask.add_argument('--raw', type=float)
 ask.add_argument('--finished', type=float)
 ask.add_argument('--face', type=float, default=0.5)
+ask.add_argument('--shared', type=float, help='the finished side of the shared picture: a moment with words on it')
+ask.add_argument('--middle', type=float, help='what that side is centered on, across the frame, 0 to 1')
 ask.add_argument('--crf', type=int, default=27)
 at = ask.parse_args()
 raw_at = at.flash - 0.5 if at.raw is None else at.raw
@@ -70,24 +72,25 @@ card = Image.new('RGB', (W, H), 'black')
 half = (296, H)
 
 
-def upright(im):
+def upright(im, middle):
     """Them, from the hat down, at the height of the card."""
     k = 0.62
     im = im.resize((round(SIZE[0] * k), round(SIZE[1] * k)), Image.LANCZOS)
-    x = max(0, min(im.width - half[0], round(im.width * at.face) - half[0] // 2))
+    x = max(0, min(im.width - half[0], round(im.width * middle) - half[0] // 2))
     return im.crop((x, 40, x + half[0], 40 + H))
 
 
-card.paste(upright(raw), (W - half[0] * 2 - 4, 0))
-card.paste(upright(finished), (W - half[0], 0))
+card.paste(upright(raw, at.face), (W - half[0] * 2 - 4, 0))
+card.paste(upright(finished if at.shared is None else frame(at.shared), at.middle or at.face), (W - half[0], 0))
 draw = ImageDraw.Draw(card)
 draw.rectangle((W - half[0] - 4, 0, W - half[0] - 1, H), fill='white')
 font = lambda weight, name, px: ImageFont.truetype(f'{FONTS}/{weight}/{name}.ttf', px)
 logo = Image.open('public/icons/logo.png').convert('RGBA')
 logo = logo.resize((270, round(logo.height * 270 / logo.width)), Image.LANCZOS)
 card.paste(logo, (52, 56), logo)
-draw.multiline_text((56, 176), 'A director in\nyour phone.', font=font('700Bold', 'Sora_700Bold', 66), fill='white', spacing=10)
-draw.multiline_text((56, 366), 'One take in your room.\nPost it tonight.', font=font('600SemiBold', 'Sora_600SemiBold', 31), fill=(161, 161, 181), spacing=10)
+# The same words as the first screen (src/components/FrontDoor.tsx).
+draw.multiline_text((56, 168), 'Drop your song.\nDo one take.\nPost a music video.', font=font('700Bold', 'Sora_700Bold', 47), fill='white', spacing=14)
+draw.multiline_text((56, 390), 'Your first video is free.', font=font('600SemiBold', 'Sora_600SemiBold', 29), fill=(161, 161, 181), spacing=10)
 # Who's directing, the way she sits in the corner of a call.
 nova = Image.open('assets/directors/nova.jpg').convert('RGB')
 side = min(nova.size)

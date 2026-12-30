@@ -133,7 +133,7 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
 /** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
-const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.1, board: 0.12, watch: 0.08, words: 0.03 };
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.1, board: 0.12, watch: 0.08, words: 0.07 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */

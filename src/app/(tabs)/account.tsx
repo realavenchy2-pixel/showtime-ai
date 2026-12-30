@@ -15,6 +15,7 @@ import { Screen } from '@/components/Screen';
 import { ServerCard } from '@/components/ServerCard';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
+import { MADE_BY } from '@/lib/founder';
 import { PRICE, usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import { signOut, useAccount, useFreeVideo, useOwner } from '@/live/account';
@@ -106,6 +107,9 @@ export default function AccountScreen() {
         {account === 'in' || account === 'out'
           ? 'Payments are secure with Stripe, and nothing renews.'
           : 'Recording, the cut, effects and export are real. The switch and b-roll are simulated until a studio server is connected. Payments are simulated.'}
+      </T>
+      <T v="caption" c="ash">
+        {`${MADE_BY}.`}
       </T>
       <View style={styles.legal}>
         <T v="caption" c="smoke" onPress={() => router.push('/terms')} accessibilityRole="link">

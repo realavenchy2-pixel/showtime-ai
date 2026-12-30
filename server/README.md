@@ -28,7 +28,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FACE_MINUTES_START`, `FACE_MINUTES_PER_USD` | Call minutes an account gets in all: 20 to start, and 1.25 more for each dollar it has paid. | Optional |
 | `SPEND_TALK_USD` | What the director can cost us in talking, per account, before it has paid anything: $5. Each payment adds 30% of itself. | Optional |
 | `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full: 60, plus 60% of what was sold that day. A third of it is kept for artists who have paid. | Optional |
-| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about three cents each and 12 a day from one place. | Optional |
+| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about seven cents each and 12 a day from one place, so $4 is close to sixty hooks: raise it before you promote it. | Optional |
 | `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (15) and before (5), plus 60% of what they paid that day. | Optional |
 | `SPEND_PROJECT_FREE_USD` | The most the free first video can cost: $4. A paid one can cost 60% of its price (30% for new places, on top of the switch), set in `src/prices.mjs`. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
@@ -36,7 +36,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
 | `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings a drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and the other one (`meta/muse-video-2/image-to-video`, $0.08 a second). An anime starts with the first, a video game with the second, and each takes over when the other can't. `kling/v4/flash/image-to-video` takes the same request as the first for $0.094 a second. | Optional |
 | `FAL_WORDS_MODEL` | One of the two that hear a hook's words, next to Google (`fal-ai/elevenlabs/speech-to-text/scribe-v2`, $0.008 a minute). See The words of a hook. | Optional |
-| `CLAUDE_WORDS_MODEL` | Who works out what was really said when the two of them heard it differently. Defaults to `claude-sonnet-5-6`. | Optional |
+| `CLAUDE_WORDS_MODEL` | Who works out what was really said when the two of them heard it differently. Defaults to `claude-opus-5-6`. | Optional |
 | `OPENAI_DRAW_MODEL`, `OPENAI_DRAW_QUALITY`, `GEMINI_DRAW_MODEL` | Who paints the shots of a snippet: `gpt-image-2.5-sunburst` at `xhigh` (about 12 cents, first for a video game) and `gemini-nano-banana-3` (about 4 cents, first for an anime). | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |

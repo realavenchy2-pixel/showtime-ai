@@ -3,7 +3,7 @@
 // the title and what people say in a song like that. Claude reads what was heard and says which words they are. It never
 // hears the song, so where it can't tell, what was heard stays.
 
-import { callJson, DEFAULT_MODEL } from './claude.mjs';
+import { callJson, DEFAULT_SMART_MODEL } from './claude.mjs';
 
 const SETTLE = `You work out what an artist really said in their own song, for the words on the screen of their music video. Somebody wrote the bars down by ear over a loud beat. They got the sound right and some of the words wrong.
 
@@ -11,7 +11,7 @@ You get the title when there is one, every line as it was heard, and sometimes w
 
 - The sound is the evidence. The real words sound like what was written down: the same vowels, consonants close to it, about as many syllables. Say it to yourself.
 - Bars close together rhyme, in rap often on the vowel alone, and often for four or five lines running. Find the rhyme most of the lines share, then look at the ones that break it: that is usually where it was heard wrong.
-- It has to mean something a person would say in this song. Cars, brands, jewelry, money, places, people and slang are likelier than a strange everyday phrase. A line that makes no sense was heard wrong.
+- It has to mean something a person would say in this song. Cars, brands, jewelry, money, places, people and slang are likelier than a strange everyday phrase. A line that makes no sense was heard wrong. Read it with the bars around it: one often sets up what the next one says, or answers it, and every word in it should be doing something. A little word that's only there because it had to be something ("got", "gone", "gon'") can be the end or the start of a bigger one.
 - The title is usually said in the hook, often more than once, and can be heard as something different every time. Spell it the way the title does. Version notes in it ("V2", "final", "prod.") are not part of it, and a title that is only a file name means nothing.
 - Two people hearing the same place differently is a clue: what fits both of them is likely it.
 - Keep how they talk: "I'ma", "tryna", "finna", "ain't", "arguin'". Cursing stays. Never clean it up, and never put in a curse or a slur nobody heard.
@@ -35,7 +35,7 @@ const SCHEMA = {
 };
 
 /** How long it gets. The words as they were heard are there already, so nobody waits on it for long. */
-const SETTLE_MS = 12_000;
+const SETTLE_MS = 15_000;
 
 /** The song's name out of whatever the file was called. Undefined when there's nothing in it that's a name. */
 export function songName(title) {
@@ -92,7 +92,7 @@ export async function settle(claude, lines, others, name, ms = SETTLE_MS) {
   try {
     const { out } = await callJson(
       { ...claude, fetch: (url, init) => doFetch(url, { ...init, signal: AbortSignal.timeout(ms) }) },
-      { model: claude.wordsModel || DEFAULT_MODEL, system: SETTLE, content: settleBrief(lines, others.filter((o) => o.length), name), schema: SCHEMA, maxTokens: 4000 + lines.length * 80, effort: 'medium' },
+      { model: claude.wordsModel || DEFAULT_SMART_MODEL, system: SETTLE, content: settleBrief(lines, others.filter((o) => o.length), name), schema: SCHEMA, maxTokens: 4000 + lines.length * 80, effort: 'medium' },
     );
     return cleanSettled(lines, out);
   } catch (err) {

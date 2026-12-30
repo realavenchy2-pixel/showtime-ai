@@ -286,7 +286,7 @@ export function HookPost({ project }: { project: Project }) {
   const top = upright ? 0 : insets.top + 64;
   const loose = useUnsaved((s) => s.items.some((x) => !x.tab));
   const thumb = project.takes.find((t) => t.kept)?.thumb ?? project.takes.at(-1)?.thumb;
-  const wordsLabel = lines.length ? 'Fix the words' : project.partRead === 'reading' ? 'Hearing your words' : 'Add your words';
+  const wordsLabel = lines.length ? 'Wrong word? Tap to fix it' : project.partRead === 'reading' ? 'Hearing your words' : 'Add your words';
   const edit = () => {
     haptic.select();
     play(false);
