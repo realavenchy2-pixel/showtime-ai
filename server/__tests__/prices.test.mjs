@@ -35,6 +35,11 @@ describe('the price on the screen and the price taken', () => {
     expect(buys(server.LOADS.add50.gives)).toMatch(/6 hooks/);
   });
 
+  it('and so does a bigger size, paid as they go', () => {
+    // All 35 seconds a half minute covers, at what each one costs us, with the director's time the money brings.
+    for (const [price, second] of [[server.PRICES.size, 0.08], [server.PRICES.size + server.PRICES.detail, 0.26]]) expect(price - server.SIZE_SEC * second - price * server.TALKING_SHARE - stripe(price)).toBeGreaterThan(0.5);
+  });
+
   it('leave room to make it: the usual one never comes near its limit', () => {
     // Cutaways are 40 cents for five seconds, and at most a quarter of a video: two in a hook, nine in three minutes.
     expect(server.MAKING.hook).toBeGreaterThan(2 * 0.4 * 3);
