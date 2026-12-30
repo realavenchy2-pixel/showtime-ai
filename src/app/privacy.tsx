@@ -17,13 +17,14 @@ const SECTIONS: LegalSection[] = [
     title: 'What stays on your device',
     body: [
       'Your songs, takes, chat with your director and finished videos are saved in your browser on this device, not on our servers. Clear your browser data and they are gone, so save the videos you want to keep.',
+      'So a close-up lands on you, your device finds where a face is in your take. It only looks for a face, not whose it is, and nothing is sent anywhere for it. Where you were in the frame is saved here with your video, and goes when you delete it.',
     ],
   },
   {
     title: 'What gets sent to make your video',
     body: [
       'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, a photo of you when you ask to be drawn, the drawings so they can move, a video you show your director so they can watch it, and a render when you ask for a bigger size or a change to it.',
-      'The words on your screen come from listening to the few seconds of the song you are shooting. That happens as you shoot, even before you sign in, and that piece of sound is not kept.',
+      'The words on your screen come from listening to the part of the song you are shooting, with a few seconds on each side of it and the name of the song. That happens as you shoot, even before you sign in, and that piece of sound is not kept. Once you are signed in, the whole song is listened to the same way, so your director knows it.',
       'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them delete them on their own schedules.',
     ],
   },
@@ -49,5 +50,5 @@ const SECTIONS: LegalSection[] = [
 ];
 
 export default function PrivacyScreen() {
-  return <LegalPage title="Privacy" updated="December 28, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
+  return <LegalPage title="Privacy" updated="December 29, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
 }

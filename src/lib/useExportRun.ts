@@ -13,6 +13,7 @@ import { canMakeClips } from '@/media/reveal';
 
 import { type ExportOutcome, runExport, runs, upscaleFactor, upscalesOnServer } from './exportRun';
 import { haptic } from './haptics';
+import { aimAll, useAiming } from './aim';
 import { hearPart, hearSong } from './hear';
 import { openPaywall } from './paying';
 
@@ -79,7 +80,9 @@ export function useExportRun(project: Project, { post }: { post?: boolean } = {}
   const noAccounts = useAccount((a) => a.status === 'none');
   const joined = noAccounts || (open && (owner || paidOnServer(project)));
   const [late, setLate] = useState(false);
-  const hearing = !!project.hook && project.partRead === 'reading' && !late;
+  // The close-ups wait for where their face is too: that's a second or two, on this device.
+  const aiming = useAiming(project.takes.map((t) => t.id));
+  const hearing = !!project.hook && (project.partRead === 'reading' || aiming) && !late;
   useEffect(() => {
     if (!hearing) return;
     const timer = setTimeout(() => setLate(true), WORDS_MS);
@@ -88,6 +91,8 @@ export function useExportRun(project: Project, { post }: { post?: boolean } = {}
   useEffect(() => {
     if (!project.hook || latest) return;
     hearPart(project.id);
+    // One that came back after a crash, or from before this, hasn't been looked through.
+    void aimAll(project.id);
     if (joined) hearSong(project.id);
   }, [project.hook, project.id, latest, joined]);
 

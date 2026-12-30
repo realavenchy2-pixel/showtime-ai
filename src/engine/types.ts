@@ -185,6 +185,15 @@ export interface Take {
   review?: TakeReview;
   /** The artist watched it back and said keep it. Whatever anybody else thought of it, it's the one. */
   kept?: boolean;
+  /** Where their face was, moment by moment, found on this device: what a close-up is centered on. Empty when nobody could be found. */
+  faces?: FaceSeen[];
+}
+
+/** A face at one moment of a take: seconds into the file, and the middle of it, 0 to 1 from the left and the top. */
+export interface FaceSeen {
+  t: number;
+  x: number;
+  y: number;
 }
 
 /** The director watched a take: a keeper, or run it back, and one note in plain words. */

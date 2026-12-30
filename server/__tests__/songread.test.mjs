@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cleanPart, cleanRead, createSongRead, linesFromWords, looksLikeTheVideo, MAX_PART, MAX_PART_SEC, parseJson, videoSongTitle, wavSeconds } from '../src/songread.mjs';
+import { cleanSettled, songName } from '../src/settle.mjs';
+import { cleanPart, cleanRead, createSongRead, inPart, linesFromWords, listenAll, looksLikeTheVideo, MAX_PART, MAX_PART_SEC, parseJson, videoSongTitle, wavSeconds } from '../src/songread.mjs';
+import { openWav, voiceForward } from '../src/sound.mjs';
 import { wav } from './wav.mjs';
 
 const LISTENED = {
@@ -165,7 +167,8 @@ describe('the words of one part, up close', () => {
     };
     const out = await createSongRead({ geminiKey: 'g', fetch: answer(false) }).part(wav(16), 16);
     expect(out.lines.map((l) => l.text)).toEqual(['came up from nothing', 'now they know my name', 'run it up']);
-    expect(asked).toHaveLength(1);
+    // Two of them, at once.
+    expect(asked).toHaveLength(2);
     expect(asked[0].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
     expect(asked[0].contents[0].parts[0].inline_data.mime_type).toBe('audio/wav');
     expect(asked[0].contents[0].parts[1].text).toContain('16 seconds cut out of a song');
@@ -211,105 +214,232 @@ describe('the other pair of ears, when the first is busy', () => {
 
   const lines = (...text) => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: text.map((t, i) => ({ start: i + 1, text: t })) }) }] } }] });
   const busy = () => Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
+  const forever = (_who, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('let go'))));
   /** Who was asked, in order, and what each of them does. */
-  function studio({ gemini, scribe, whisper, patienceMs = 5000, ...cfg }) {
+  function studio({ gemini, scribe, whisper, claude, patienceMs = 5000, graceMs = 20, ...cfg }) {
     const asked = [];
     const fetch = async (url, init) => {
       const u = String(url);
-      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : /3\.\d-flash-lite/.test(u) ? 'lite' : u.includes('openai') ? 'third' : 'other';
+      const who = u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : /3\.\d-flash-lite/.test(u) ? 'lite' : u.includes('openai') ? 'third' : u.includes('anthropic') ? 'settle' : 'other';
       asked.push({ who, url: u, body: who === 'third' ? init.body : JSON.parse(init.body), auth: init.headers.authorization, signal: init.signal });
-      return who === 'other' ? scribe() : who === 'third' ? whisper() : gemini(who, init);
+      return who === 'other' ? scribe() : who === 'third' ? whisper() : who === 'settle' ? claude(init) : gemini(who, init);
     };
-    return { asked, read: createSongRead({ geminiKey: 'g', falKey: 'f', patienceMs, ...cfg, fetch }) };
+    return { asked, read: createSongRead({ geminiKey: 'g', falKey: 'f', patienceMs, graceMs, ...(claude ? { claude: { apiKey: 'c', fetch } } : {}), ...cfg, fetch }) };
   }
   const who = (s) => s.asked.map((a) => a.who);
   beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}));
   afterEach(() => vi.restoreAllMocks());
 
-  it('asks another company the moment the first says no, and stores nothing', async () => {
-    const s = studio({ gemini: busy, scribe: () => Response.json({ text: '', words: heard }) });
-    expect((await s.read.part(wav(16), 16)).lines).toEqual([
+  it('has two listen at once, from two companies: one with the voice brought forward, one with every word timed', async () => {
+    const s = studio({ gemini: () => lines('came up from nothing'), scribe: () => Response.json({ text: '', words: heard }) });
+    // The one that times every word is the one to go by.
+    const loud = wav(16);
+    loud.fill(37, 60);
+    expect((await s.read.part(loud, 16, { title: 'Big Keefing.mp3' })).lines).toEqual([
       { start: 0.4, end: 1.1, text: 'Came up from nothing' },
       { start: 2.2, end: 3, text: 'now they know my name' },
     ]);
     expect(who(s)).toEqual(['first', 'other']);
-    const { url, body, auth } = s.asked[1];
+    const [first, { url, body, auth }] = s.asked;
+    expect(first.body.contents[0].parts[1].text).toContain('called "Big Keefing", with the voice brought forward');
     expect(url).toBe('https://fal.run/fal-ai/elevenlabs/speech-to-text/scribe-v2');
     expect(auth).toBe('Key f');
-    expect(body).toMatchObject({ tag_audio_events: false, diarize: false });
+    // Nothing's stored: the sound goes along in the request. And it's told the title.
+    expect(body).toMatchObject({ tag_audio_events: false, diarize: false, keyterms: ['Big Keefing'] });
     expect(body.audio_url).toMatch(/^data:audio\/wav;base64,UklG/);
+    // The one it gets isn't the one with the voice brought forward.
+    expect(body.audio_url.endsWith(first.body.contents[0].parts[0].inline_data.data)).toBe(false);
   });
 
-  it("doesn't wait on a slow one: whoever has the words first wins, and the other is let go", async () => {
-    const forever = (_who, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('let go'))));
-    const s = studio({ gemini: forever, scribe: () => Response.json({ words: heard }), patienceMs: 20 });
-    expect((await s.read.part(wav(16), 16)).lines).toHaveLength(2);
-    expect(s.asked[0].signal.aborted).toBe(true);
+  it('puts the next one in the place of one that says no', async () => {
+    const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
+    const s = studio({ gemini: (w) => lines(w === 'first' ? 'came up from nothing' : 'came up from nothin'), scribe: down });
+    const loud = wav(16);
+    loud.fill(37, 60);
+    expect((await s.read.part(loud, 16)).lines).toEqual([{ start: 1, text: 'came up from nothing' }]);
+    expect(who(s)).toEqual(['first', 'other', 'backup']);
+    // The second pair of ears gets it the way it was sent.
+    expect(s.asked[2].body.contents[0].parts[1].text).not.toContain('brought forward');
+  });
+
+  it("doesn't wait long for the second: the words are on the screen while somebody's standing there", async () => {
+    const s = studio({ gemini: (w, init) => (w === 'first' ? lines('came up from nothing') : forever(w, init)), scribe: () => new Promise(() => {}), patienceMs: 20 });
+    expect((await s.read.part(wav(16), 16)).lines).toHaveLength(1);
     await new Promise((r) => setTimeout(r, 40));
     // Being let go isn't a reason to ask anybody else.
     expect(who(s)).toEqual(['first', 'other']);
+    expect(s.asked[0].signal.aborted).toBe(true);
   });
 
-  it('asks nobody else when the first is quick', async () => {
-    const s = studio({ gemini: () => lines('came up from nothing'), scribe: () => Response.json({ words: heard }), patienceMs: 20 });
-    expect((await s.read.part(wav(16), 16)).lines).toEqual([{ start: 1, text: 'came up from nothing' }]);
-    await new Promise((r) => setTimeout(r, 40));
-    expect(who(s)).toEqual(['first']);
+  it('asks somebody else as well when both are slow', async () => {
+    const s = studio({ gemini: (w, init) => (w === 'backup' ? lines('run it up') : forever(w, init)), scribe: () => new Promise(() => {}), patienceMs: 20 });
+    expect((await s.read.part(wav(16), 16)).lines).toHaveLength(1);
+    expect(who(s).slice(0, 3)).toEqual(['first', 'other', 'backup']);
   });
 
-  it("goes to the other one first when it didn't come out last time", async () => {
-    const s = studio({ gemini: busy, scribe: () => Response.json({ words: heard }) });
+  it("goes to the others first when it didn't come out last time", async () => {
+    const s = studio({ gemini: () => lines('run it up'), scribe: () => Response.json({ words: heard }) });
     expect((await s.read.part(wav(16), 16, { again: true })).lines).toHaveLength(2);
-    expect(who(s)).toEqual(['other']);
+    expect(who(s)).toEqual(['other', 'lite']);
   });
 
   it('gets to the last one when two are down, and to a plain answer when all are', async () => {
     const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
     const s = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: down });
     expect((await s.read.part(wav(16), 16)).lines.map((l) => l.text)).toEqual(['run it up']);
-    expect(who(s)).toEqual(['first', 'other', 'lite', 'backup']);
     // Google's small ones have room when the big ones don't.
     const small = studio({ gemini: (w) => (w === 'lite' ? lines('run it up') : busy()), scribe: down });
     expect((await small.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(small.asked.at(-1).url).toContain('gemini-3.5-flash-lite');
+    expect(small.asked.at(-1).url).toContain('flash-lite');
     const none = studio({ gemini: busy, scribe: down });
     await expect(none.read.part(wav(16), 16)).rejects.toMatchObject({ status: 502, code: 'NOT_HEARD', message: expect.not.stringMatching(/model|balance|demand/i) });
-    expect(who(none)).toEqual(['first', 'other', 'lite', 'backup', 'lite']);
+    expect([...who(none)].sort()).toEqual(['backup', 'first', 'lite', 'lite', 'other']);
   });
 
   it('has a third to ask when the second is out of money, until the day it goes', async () => {
     const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
     const whisper = () => Response.json({ text: 'Came up', words: [{ word: 'Came', start: 0.4, end: 0.6 }, { word: 'up', start: 0.6, end: 0.9 }, { word: 'again', start: 1.6, end: 1.9 }] });
     const s = studio({ gemini: busy, scribe: down, whisper, openaiKey: 'o' });
-    expect((await s.read.part(wav(16), 16)).lines).toEqual([{ start: 0.4, end: 0.6, text: 'Came up' }, { start: 1.6, text: 'again' }]);
-    expect(who(s)).toEqual(['first', 'other', 'third']);
-    const { url, auth, body } = s.asked[2];
+    expect((await s.read.part(wav(16), 16, { title: 'Big Keefing' })).lines).toEqual([{ start: 0.4, end: 0.6, text: 'Came up' }, { start: 1.6, text: 'again' }]);
+    const { url, auth, body } = s.asked.find((a) => a.who === 'third');
     expect([url, auth]).toEqual(['https://api.openai.com/v1/audio/transcriptions', 'Bearer o']);
     expect([body.get('model'), body.get('response_format'), body.getAll('timestamp_granularities[]')]).toEqual(['whisper-1', 'verbose_json', ['word']]);
+    expect(body.get('prompt')).toMatch(/^Big Keefing\. Rap lyrics/);
     expect(body.get('file').size).toBe(wav(16).length);
     vi.setSystemTime(new Date('2027-02-27T12:00:00Z'));
     const after = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: down, whisper, openaiKey: 'o' });
     expect((await after.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(who(after)).toEqual(['first', 'other', 'lite', 'backup']);
+    expect(who(after)).not.toContain('third');
     vi.useRealTimers();
   });
 
   it("takes it that nobody's singing only when nobody hears anything", async () => {
     const s = studio({ gemini: () => lines(), scribe: () => Response.json({ words: heard }) });
     expect((await s.read.part(wav(16), 16)).lines).toHaveLength(2);
-    const beat = studio({ gemini: () => lines(), scribe: () => Response.json({ words: [] }) });
+    const beat = studio({ gemini: () => lines(), scribe: () => Response.json({ words: [] }), claude: () => Response.json({}, { status: 500 }) });
     expect(await beat.read.part(wav(16), 16)).toEqual({ lines: [] });
+    // Nothing was heard, so there's nothing to settle.
+    expect(who(beat)).not.toContain('settle');
   });
 
   it('works with either one set up, and says so with neither', async () => {
     const alone = studio({ gemini: (w) => (w === 'backup' ? lines('run it up') : busy()), scribe: busy, falKey: undefined });
     expect((await alone.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(who(alone)).toEqual(['first', 'lite', 'backup']);
     const other = studio({ gemini: busy, scribe: () => Response.json({ words: heard }), geminiKey: undefined });
     expect(other.read.hears()).toBe(true);
     expect((await other.read.part(wav(16), 16)).lines).toHaveLength(2);
     expect(who(other)).toEqual(['other']);
     expect(createSongRead({}).hears()).toBe(false);
     await expect(createSongRead({}).part(wav(16), 16)).rejects.toMatchObject({ code: 'NOT_CONFIGURED' });
+  });
+
+  it('rejects only once everybody has said no', async () => {
+    const no = (why) => () => Promise.reject(new Error(why));
+    await expect(listenAll([no('one'), no('two'), no('three')], { want: 2, ms: 1000 })).rejects.toThrow('three');
+    await expect(listenAll([no('one'), async () => ({ lines: ['a'] })], { want: 2, ms: 1000, grace: 1000 })).resolves.toEqual([{ lines: ['a'] }]);
+    // In the order they're listed, whoever's back first.
+    const later = (l) => () => new Promise((r) => setTimeout(() => r({ lines: [l] }), 10));
+    await expect(listenAll([later('a'), async () => ({ lines: ['b'] })], { want: 2, ms: 1000, grace: 1000 })).resolves.toEqual([{ lines: ['a'] }, { lines: ['b'] }]);
+  });
+
+  const settled = (...text) => () => Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ lines: text.map((t, i) => ({ n: i + 1, text: t })) }) }] });
+
+  it('works out what was really said, from what both heard, the title and the rhyme', async () => {
+    const s = studio({ gemini: (w) => (w === 'first' ? lines('call me a big heathen', 'sold it at the cornice door') : lines('call me a big keefin')), falKey: undefined, claude: settled('call me Big Keefing', 'sold it at the corner store.') });
+    expect((await s.read.part(wav(16), 16, { title: 'Big Keefing' })).lines).toEqual([
+      { start: 1, text: 'call me Big Keefing' },
+      { start: 2, text: 'sold it at the corner store' },
+    ]);
+    const { url, body } = s.asked.at(-1);
+    expect(url).toBe('https://api.anthropic.com/v1/messages');
+    expect(body.messages[0].content).toContain('called "Big Keefing"');
+    expect(body.messages[0].content).toContain('1. [1.0s] call me a big heathen');
+    expect(body.messages[0].content).toContain('[1.0s] call me a big keefin');
+  });
+
+  it('keeps what was heard when nobody can settle it', async () => {
+    for (const claude of [() => Response.json({ error: { message: 'overloaded' } }, { status: 529 }), () => Response.json({ stop_reason: 'refusal', content: [] }), () => new Promise((_, no) => setTimeout(() => no(new Error('late')), 5))]) {
+      const s = studio({ gemini: () => lines('run it up'), falKey: undefined, claude });
+      expect((await s.read.part(wav(16), 16)).lines).toEqual([{ start: 1, text: 'run it up' }]);
+    }
+  });
+
+  it('gives back only the piece that goes on the screen, counted from where it starts', async () => {
+    // Eight seconds of it, six seconds in: what's before and after is only there to follow along.
+    const s = studio({ gemini: () => lines(...Array.from({ length: 15 }, (_, i) => `line ${i + 1}`)), falKey: undefined });
+    const { lines: got } = await s.read.part(wav(16), 16, { over: { from: 6, to: 14 } });
+    expect(got.map((l) => [l.start, l.text])).toEqual([6, 7, 8, 9, 10, 11, 12, 13].map((n) => [n - 6, `line ${n}`]));
+    expect(s.asked[0].body.contents[0].parts[1].text).toContain('between 6 and 14 seconds');
+  });
+});
+
+describe('putting the words where they go', () => {
+  it('cuts a line that runs over the edge, and leaves the rest alone', () => {
+    const line = { start: 9, end: 11, text: 'one two three four five' };
+    expect(inPart([line], { from: 10, to: 20 })).toEqual([{ start: 0, end: 1, text: 'three four five' }]);
+    expect(inPart([line], { from: 2, to: 10 })).toEqual([{ start: 7, end: 7.5, text: 'one two' }]);
+    expect(inPart([line], { from: 0, to: 20 })).toEqual([line]);
+    expect(inPart([line], { from: 12, to: 20 })).toEqual([]);
+    // A word right on the cut is in it.
+    expect(inPart([{ start: 9.95, text: 'go' }], { from: 10, to: 20 })).toEqual([{ start: 0, text: 'go' }]);
+  });
+
+  it("doesn't take an answer that wandered off", () => {
+    const heard = [{ start: 0, text: 'keefin' }, { start: 1, end: 2, text: 'call me a big heathen' }, { start: 3, text: 'I swear aint no argument' }, { start: 5, text: 'yo' }];
+    const say = (...text) => ({ lines: text.map((t, i) => ({ n: i + 1, text: t })) });
+    expect(cleanSettled(heard, say('', '"call me Big Keefing."', "I swear ain't no arguin'", '')).map((l) => l.text)).toEqual(['call me Big Keefing', "I swear ain't no arguin'"]);
+    // A whole line gone, a paragraph in place of five words, a note: that line stays the way it was heard.
+    expect(cleanSettled(heard, say('keefin', '', 'I swear there is no way that anybody could ever be arguing with me about this one', '[ad-lib]')).map((l) => l.text)).toEqual(heard.map((l) => l.text));
+    expect(cleanSettled(heard, { lines: [{ n: 3, text: "I swear ain't no arguin'" }, { n: 9, text: 'nowhere' }, null] }).map((l) => l.text)).toEqual(['keefin', 'call me a big heathen', "I swear ain't no arguin'", 'yo']);
+    expect(cleanSettled(heard, undefined)).toEqual(heard);
+  });
+
+  it("takes the song's name out of whatever the file was called", () => {
+    expect(songName('Big_Keefing_V2.mp3')).toBe('Big Keefing V2');
+    expect(songName(' "Run  It"\nUp ')).toBe('Run It Up');
+    for (const nothing of [undefined, '', '0142.wav', '...']) expect(songName(nothing)).toBeUndefined();
+    expect(songName('x y'.repeat(60)).length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe('the voice brought forward', () => {
+  /** A second of one tone, and how loud it still is after. */
+  const tone = (hz, rate = 22050) => {
+    const file = wav(1, { rate });
+    const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+    const { from } = openWav(file);
+    for (let i = 0; i < rate; i++) view.setInt16(from + i * 2, Math.sin((2 * Math.PI * hz * i) / rate) * 3000, true);
+    return file;
+  };
+  /** Two tones at once: how much louder the second one is than the first, before and after. */
+  const loud = (file, hz) => {
+    const { from, rate } = openWav(file);
+    const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+    let re = 0;
+    let im = 0;
+    for (let i = 4000; i < rate; i++) {
+      const v = view.getInt16(from + i * 2, true);
+      re += v * Math.cos((2 * Math.PI * hz * i) / rate);
+      im += v * Math.sin((2 * Math.PI * hz * i) / rate);
+    }
+    return Math.hypot(re, im);
+  };
+
+  it('takes the 808 out from under it and keeps every second', () => {
+    const both = tone(50);
+    const voice = tone(2000);
+    const [a, b] = [both, voice].map((f) => new DataView(f.buffer, f.byteOffset, f.byteLength));
+    const { from, rate } = openWav(both);
+    for (let i = 0; i < rate; i++) a.setInt16(from + i * 2, a.getInt16(from + i * 2, true) + b.getInt16(from + i * 2, true), true);
+    const out = voiceForward(both);
+    expect(openWav(out).seconds).toBeCloseTo(1, 3);
+    expect(openWav(out).rate).toBe(rate);
+    expect(loud(both, 2000) / loud(both, 50)).toBeCloseTo(1, 1);
+    expect(loud(out, 2000) / loud(out, 50)).toBeGreaterThan(20);
+  });
+
+  it("leaves alone what it can't work on", () => {
+    const words = new TextEncoder().encode('not a sound at all, just some words');
+    expect(voiceForward(words)).toBe(words);
   });
 });

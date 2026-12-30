@@ -129,14 +129,14 @@ export function cleanUrl(input: string): string {
   return url;
 }
 
-async function call<T>(cfg: ServerConfig, method: string, path: string, body?: unknown, timeoutMs = 30000): Promise<T> {
+async function call<T>(cfg: ServerConfig, method: string, path: string, body?: unknown, timeoutMs = 30000, more?: Record<string, string>): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const file = typeof Blob !== 'undefined' && body instanceof Blob ? body : undefined;
   try {
     const res = await fetch(`${cfg.url}${path}`, {
       method,
-      headers: { ...(body !== undefined ? { 'content-type': file ? file.type : 'application/json' } : {}), ...authHeaders(cfg) },
+      headers: { ...(body !== undefined ? { 'content-type': file ? file.type : 'application/json' } : {}), ...authHeaders(cfg), ...more },
       body: file ?? (body !== undefined ? JSON.stringify(body) : undefined),
       signal: controller.signal,
     });
@@ -572,19 +572,31 @@ export interface LiveSongRead {
 }
 
 /**
- * The words of one part of a song, listened to up close: a few seconds for fifteen of them. `wav` is that part, and
- * the times that come back count from where it starts. It's the one thing the studio does before somebody signs in.
+ * The words of one part of a song, listened to up close. `wav` is that part with some of the song around it: `from` and
+ * `to` say where in it the part is, and the times that come back count from there. The title goes along, because it's
+ * usually in the hook. It's the one thing the studio does before somebody signs in.
  */
-export function hearWords(cfg: ServerConfig, wav: Blob, again?: boolean): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
-  return call(cfg, 'POST', `/v1/song/words${again ? '?again=1' : ''}`, wav, 40000);
+export function hearWords(cfg: ServerConfig, wav: Blob, ask: { from: number; to: number; title?: string; again?: boolean }): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
+  return call(cfg, 'POST', `/v1/song/words?from=${ask.from.toFixed(2)}&to=${ask.to.toFixed(2)}${ask.again ? '&again=1' : ''}`, wav, 50000, called(ask.title));
+}
+
+/** What the song's called, for whoever listens to it. A header only takes plain letters, so it goes in encoded. */
+function called(title?: string): Record<string, string> | undefined {
+  const name = title?.trim();
+  return name && name !== 'Untitled' ? { 'x-showtime-song': encodeURIComponent(name.slice(0, 80)) } : undefined;
 }
 
 /**
  * Listens to the uploaded song, then finds and watches videos for songs like it. Takes up to a few minutes.
  * `videos: false`: only listen, no looking for videos like it.
  */
-export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string; videos?: boolean }): Promise<LiveSongRead> {
+export function readSongLive(cfg: ServerConfig, input: { audioUrl: string; mime: string; title?: string; videos?: boolean }): Promise<LiveSongRead> {
   return call(cfg, 'POST', '/v1/song/read', input, 290000);
+}
+
+/** The same, with the song in the request: it isn't put in storage anywhere. */
+export function readSongSent(cfg: ServerConfig, song: Blob, input: { title?: string; videos?: boolean }): Promise<LiveSongRead> {
+  return call(cfg, 'POST', `/v1/song/read${input.videos === false ? '?videos=0' : ''}`, song, 290000, called(input.title));
 }
 
 /** A signed slot in the server's storage for a rendered video; the file goes straight there, not through the server. */
@@ -617,6 +629,8 @@ export interface AccountOptions {
   switch?: { on: boolean; when?: string };
   /** Anime snippets can be made here. Missing on older servers. */
   anime?: boolean;
+  /** 1440p and 4K can be made right now. Missing on older servers. */
+  bigger?: boolean;
 }
 
 export interface AccountUser {

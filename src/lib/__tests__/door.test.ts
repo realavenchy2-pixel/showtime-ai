@@ -39,6 +39,16 @@ describe('the front door', () => {
     expect(loading).toBe(shades.map((shade, i) => (at[i] === 0 || at[i] === 100 ? shade : `${shade} ${at[i]}%`)).join(', '));
   });
 
+  it('says what it is and what it costs to anything that reads it without running it, at the prices that are charged', () => {
+    const [, plain] = /const plain = `([\s\S]+?)`;/.exec(build)!;
+    for (const said of ['${PRICES.hook}', '${PRICES.video}', 'is free', 'No subscription']) expect(plain).toContain(said);
+    // No number typed by hand: they come from where the server charges from.
+    expect(plain.replace(/\$\$\{/g, '')).not.toMatch(/\$\d/);
+    // The same first line somebody sees when the app opens.
+    expect(read('src/components/FrontDoor.tsx').replace(/\s+/g, ' ')).toContain('Do one take.');
+    expect(plain).toContain('Do one take. Post a music video.');
+  });
+
   it("knows somebody new by the same key the app saves under", () => {
     const key = /const KEY = '([^']+)'/;
     expect(key.exec(build)![1]).toBe(key.exec(read('src/engine/store.ts'))![1]);

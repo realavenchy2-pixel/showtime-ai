@@ -7,6 +7,7 @@ import { addTake, coverage, finishShooting, removeClip, removeTake, videoRange }
 import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import type { Clip, Project, Take } from '@/engine/types';
+import { aimAll } from '@/lib/aim';
 import { addImported } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
 import { pickVideos } from '@/media/pick';
@@ -52,6 +53,7 @@ export function ShootStage({ project }: { project: Project }) {
       const { videos, failed } = await pickVideos(song, (done, total) => setImporting(total ? `Lining up clip ${Math.min(total, done + 1)} of ${total} with the song` : null));
       for (const v of videos) apply(project.id, (p) => addImported(p, v));
       if (videos.length) haptic.success();
+      void aimAll(project.id);
       if (failed.length) showToast(`${failed.length === 1 ? `"${failed[0]}"` : `${failed.length} clips`} could not be read. MP4 and MOV work best.`);
     } catch {
       showToast('Those clips could not be added.');

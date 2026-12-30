@@ -48,6 +48,16 @@ export const FINISHED_SNIPPETS: { id: string; title: string; source: number }[] 
 ];
 
 /**
+ * The take on the first screen, finished three more ways: the app's own looks, drawn by the picture engine an export
+ * uses, with each style's own timing. Nothing's been touched anywhere else.
+ */
+export const SAME_TAKE: { id: string; title: string; source: number }[] = [
+  { id: 'bw', title: 'Black and white', source: require('../../assets/examples/take_bw.mp4') },
+  { id: 'night', title: 'Night film', source: require('../../assets/examples/take_night.mp4') },
+  { id: 'film', title: 'Warm film', source: require('../../assets/examples/take_film.mp4') },
+];
+
+/**
  * The first screen: one shot of his, two seconds the way the phone saw it, a flash, and the same two seconds
  * finished, drawn by the same picture engine an export uses. It says "Same take, finished" over it, so it has to
  * be: one take, never a cut to another. `still` is half and half, for before it plays. When there's a better one,

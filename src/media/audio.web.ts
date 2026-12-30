@@ -4,6 +4,7 @@ import type { Song } from '@/engine/types';
 import { analyzeTrack, envelopes, mixToMono, peaks, type Analysis } from './analyze';
 import { demoAudioUrl, mediaBlob, mediaUrl, mediaUrlNow, saveMedia } from './library';
 import type { ImportedSong } from './types';
+import { smallSong } from './ulaw';
 
 // Browser audio: decoding files, mapping an imported song, and the one shared AudioContext.
 
@@ -142,15 +143,24 @@ export function songWave(song: Song): Promise<number[]> {
   return songDetail(song).then((d) => d.peaks);
 }
 
+/** The sound of a song that's here, one channel of it. */
+async function monoOf(song: Song): Promise<{ mono: Float32Array; sampleRate: number } | undefined> {
+  const key = song.audioId ?? song.id;
+  if (decoded?.key === key) return decoded;
+  const data = await songData(song);
+  return data ? decodeMono(data) : undefined;
+}
+
+/** All of it, small enough to send to be listened to. Undefined when it isn't here, or it's too long. */
+export async function songToSend(song: Song): Promise<Blob | undefined> {
+  const have = await monoOf(song).catch(() => undefined);
+  return have && smallSong(have.mono, have.sampleRate);
+}
+
 /** One part of the song on its own, as a small WAV with one channel: what gets listened to for the words. */
 export async function cutPart(song: Song, from: number, to: number): Promise<Blob | undefined> {
-  const key = song.audioId ?? song.id;
-  let have = decoded?.key === key ? decoded : undefined;
-  if (!have) {
-    const data = await songData(song);
-    if (!data) return undefined;
-    have = { key, ...(await decodeMono(data)) };
-  }
+  const have = await monoOf(song);
+  if (!have) return undefined;
   return wavOf(have.mono.subarray(Math.max(0, Math.floor(from * have.sampleRate)), Math.ceil(to * have.sampleRate)), have.sampleRate);
 }
 

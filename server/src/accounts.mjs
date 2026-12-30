@@ -84,6 +84,10 @@ const SCHEMA = [
      holds text,
      created_at timestamptz NOT NULL DEFAULT now())`,
   `CREATE INDEX IF NOT EXISTS jobs_job ON jobs (job_id)`,
+  // What every copy of the server has to know at once: up while it's true, gone when it isn't (`purse.mjs`).
+  `CREATE TABLE IF NOT EXISTS flags (
+     name text PRIMARY KEY,
+     created_at timestamptz NOT NULL DEFAULT now())`,
   // Balances used to be credits, one for a minute in a new place or two videos at home. They're dollars now,
   // and what somebody had, or paid for a video, still buys what it did. Once each: new rows are in dollars.
   ...['users', 'ledger'].flatMap((table) => [
@@ -478,6 +482,16 @@ export function createAccounts(cfg) {
     },
 
     giveBack,
+
+    /** Something every copy of the server goes by, up or not. */
+    flags: {
+      async get(name) {
+        return (await q(`SELECT 1 AS up FROM flags WHERE name = $1`, [name])).length > 0;
+      },
+      async set(name, on) {
+        await (on ? q(`INSERT INTO flags (name) VALUES ($1) ON CONFLICT (name) DO NOTHING`, [name]) : q(`DELETE FROM flags WHERE name = $1`, [name]));
+      },
+    },
 
     /**
      * Runs a paid job once per `ref`. Asked for again (a retry, a lost answer, two taps), it hands back

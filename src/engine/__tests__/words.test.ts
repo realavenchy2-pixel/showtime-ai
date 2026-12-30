@@ -6,7 +6,7 @@ import { setLiveSongRead } from '../production';
 import { songFromImport, withScenes } from '../samples';
 import { linesFromHeard } from '../songread';
 import type { Project, Song } from '../types';
-import { heardAll, heardOver, knownOver, linesOver, partReadFailed, rewrite, setPartWords, startPartRead, videoLines } from '../words';
+import { around, heardAll, heardOver, knownOver, linesOver, partReadFailed, rewrite, setPartWords, startPartRead, videoLines } from '../words';
 
 const song = (): Song => withScenes(songFromImport({ audioId: 'a1', title: 'Broke', durationSec: 120, bpm: 120, downbeatSec: 0, peaks: [], sections: [] }, true));
 const part = { start: 40, end: 56 };
@@ -82,6 +82,21 @@ describe('the words on the screen', () => {
   it("an artist's own words are never written over by what was heard", () => {
     const mine = { ...song(), lyrics: [{ sectionId: 's', words: [{ text: 'mine', t: 5 }] }] };
     expect(heardAll(mine, [{ start: 1, text: 'theirs' }])).toBe(mine.lyrics);
+  });
+});
+
+describe('what goes along to be listened to', () => {
+  it('is the part with the bars before it, and never more than the studio takes', () => {
+    expect(around({ start: 74, end: 88 }, 143)).toEqual({ start: 64, end: 92 });
+    // The top of the song has nothing before it, and the end nothing after.
+    expect(around({ start: 0, end: 15 }, 143)).toEqual({ start: 0, end: 19 });
+    expect(around({ start: 128, end: 143 }, 143)).toEqual({ start: 118, end: 143 });
+    for (const over of [{ start: 60, end: 90 }, { start: 3, end: 33 }, { start: 100, end: 134.5 }]) {
+      const wide = around(over, 143);
+      expect(wide.end - wide.start).toBeLessThanOrEqual(35);
+      expect(wide.start).toBeLessThanOrEqual(over.start);
+      expect(wide.end).toBeGreaterThanOrEqual(over.end);
+    }
   });
 });
 

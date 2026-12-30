@@ -5,8 +5,8 @@
 // each one for what the video does: shots, pacing, places, color. The plan takes that as
 // inspiration for the feel only, never as shots to copy.
 //
-// The song itself goes to fal storage first (a signed upload, so a big file never passes through
-// this server); this server reads it from there and sends it to Gemini inline.
+// The song comes along in the request, so it isn't stored anywhere. One that's too long for that goes to fal storage
+// (a signed upload, so a big file never passes through this server), and this server reads it from there.
 //
 // Checked against https://ai.google.dev/gemini-api/docs/models and the audio and video
 // understanding guides on 2026-12-01: generateContent on gemini-3.8-flash (stable), with
@@ -17,9 +17,15 @@
 // client 1.11 and https://fal.ai/models/fal-ai/elevenlabs/speech-to-text/scribe-v2: $0.008 a minute, a data URI is fine).
 // After that it's OpenAI's whisper-1, $0.006 a minute and the only one of theirs that times every word. They switch it
 // off on February 26, 2027 (https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions).
+//
+// They have to be the right words too. Two of them listen at once, one with the voice brought forward (`sound.mjs`),
+// both with more of the song than goes on the screen and with its title, and then somebody who knows how rap goes works
+// out what was really said (`settle.mjs`).
 
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
+import { settle, songName } from './settle.mjs';
+import { openWav, plainWav, voiceForward } from './sound.mjs';
 import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -34,11 +40,15 @@ const OPENAI = 'https://api.openai.com/v1/audio/transcriptions';
 const LITE = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 /** The day whisper-1 goes. From then on it isn't asked. */
 const WHISPER_ENDS = Date.UTC(2027, 1, 26);
-/** How long the first one listening to a hook's words has before somebody else is asked too. It's usually back in four seconds. */
+/** How long whoever's listening to a hook's words has before somebody else is asked too. They're usually back in four seconds. */
 const PATIENCE_MS = 6000;
+/** How long the first one back waits for the second. */
+const GRACE_MS = 5000;
 /** Video searches one song read can use. */
 const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
+/** The biggest song that comes along in the request. The host stops at 4.5 MB, and the app keeps under it (`MOST_SONG_BYTES` in src/media/ulaw.ts). */
+export const MAX_SONG = 4.4 * 1024 * 1024;
 /** The biggest clip that gets watched. The app keeps to it too (`MOST_CLIP_MB` in src/live/showing.ts). */
 export const MAX_CLIP = 100 * 1024 * 1024;
 /** Past this a clip goes up as a file of its own: a request can be 20 MB, and what's in it grows by a third on the way. */
@@ -47,7 +57,7 @@ const MOODS = ['aggressive', 'energetic', 'uplifting', 'dark', 'sad', 'romantic'
 /** Where the app's uploads go. Nothing else is fetched from here. */
 const UPLOAD_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
 
-const LISTEN = `You are a music video director listening to an artist's song before planning the video.
+const LISTEN = (name) => `You are a music video director listening to an artist's song${name ? ` called "${name}"` : ''} before planning the video.
 Answer only with JSON in exactly this shape:
 {"genres": [string], "moods": [{"name": string, "score": number}], "bpm": number, "key": string,
  "energyLevel": "low" | "medium" | "high", "energyMoves": boolean, "voice": "low" | "medium" | "high",
@@ -60,7 +70,7 @@ Answer only with JSON in exactly this shape:
 - energyMoves: true if the energy rises and falls a lot, false if it holds steady.
 - voice: how much of the song the vocal carries.
 - band: the live band that would play this beat, 2 to 5 players, the most prominent part of the beat first, player only from: ${PLAYERS.join(', ')}. Only parts you really hear: an 808 is bass, a drum machine is drums, a synth line is keys or whatever it sounds closest to. plays = what they'd play in this song, under 8 words, like "The 808, long and heavy".
-- lyrics: every sung or rapped line as you hear it, in order, with start = seconds into the song when the line begins. Write only what is said; leave out ad-libs you can't make out. Empty if there are no words.
+- lyrics: every sung or rapped line as you hear it, in order, with start = seconds into the song when the line begins. Write only what is said; leave out ad-libs you can't make out. Only half hear a word? Go by how it sounds, then by the rhyme: bars close together rhyme, often on the vowel alone. Cars, brands, places, people and slang are likelier than a strange everyday phrase${name ? ', and the title is usually said in the hook, spelled the way it is here' : ''}. A hook says the same words every time it comes around. Empty if there are no words.
 - themes: 2 or 3 things the song is about, from its words, each under 6 words, plain, like "Coming up from nothing", "Loyalty to the day ones", "Missing someone who left".
 - soundsLike: up to 6 released songs by real artists with a similar sound, energy and era, that have an official music video. Only songs you are sure exist. Never this artist's own song.
 - saysLike: up to 5 released songs by real artists whose lyrics are about the same thing as this song, any sound, that have an official music video; theme = the shared idea in under 8 words. Only songs you are sure exist and are sure are about that. Never this artist's own song, and none already in soundsLike.`;
@@ -70,12 +80,17 @@ export const MAX_PART_SEC = 36;
 /** That much sound as the app sends it: one channel, 16 bits, up to 24,000 times a second, and room for a header. */
 export const MAX_PART = MAX_PART_SEC * 48_000 + 4096;
 
-const PART = (seconds) => `This is ${seconds} seconds cut out of a song. Write down what the lead vocal says, for the words on the screen of a music video.
+const PART = (seconds, { from, to }, name, forward) => `This is ${seconds} seconds cut out of a song${name ? ` called "${name}"` : ''}${forward ? ', with the voice brought forward' : ''}. Write down what the lead vocal says, for the words on the screen of a music video.
 Answer only with JSON: {"lines": [{"start": number, "end": number, "text": string}]}
 - One line for each phrase, the way captions break: where they breathe or the bar ends, 2 to 8 words each, in order.
-- start = seconds into this clip when the first word of the line starts. end = when its last word starts. Both to a tenth of a second, going by the vocal and not by the beat.
+- start = seconds into this clip when the first word of the line starts. end = when its last word starts. Both to a tenth of a second, going by the vocal and not by the beat.${
+  from > 0.2 || to < seconds - 0.2 ? `\n- Write down all of it. What's between ${from} and ${to} seconds goes on the screen, so take the most care there: the rest is so you can follow the song.` : ''
+}
 - Only what's really said, spelled how the artist says it ("tryna", "finna", "ain't"), cursing included. No ad-libs from behind the lead, no brackets, nothing at the end of a line.
-- Can't make a word out? Leave it out, never guess at it. Where the clip starts or stops in the middle of a line, write only the words that are in it.
+- Only half hear a word? Go by how it sounds, then by the rhyme: bars close together rhyme, often on the vowel alone, for a few lines running. Cars, brands, jewelry, places, people and slang are likelier than a strange everyday phrase.${
+  name ? "\n- The title, or part of it, is often said in the hook: spell it that way. A \"V2\" or \"final\" in it isn't said." : ''
+}
+- Still can't make a word out? Write what it sounds like. Where the clip starts or stops in the middle of a line, write only the words that are in it.
 - No vocal in it: {"lines": []}.`;
 
 const WATCH = `You are a music video director studying a reference video for inspiration.
@@ -195,65 +210,89 @@ export function linesFromWords(heard) {
   return runs.flatMap(short).map((run) => ({ start: run[0].start, ...(run.length > 1 ? { end: run.at(-1).start } : {}), text: run.map((w) => w.text).join(' ') }));
 }
 
+/** A word that starts right on a cut belongs to what comes after it. The app keeps to it too (`EARLY` in src/engine/words.ts). */
+const EARLY = 0.08;
+
 /**
- * Asks one, and the next one too as soon as that fails or `ms` goes by. Whoever has words first wins. Hearing none is
- * an answer as well, once nobody else has heard any.
+ * Only what's said between two moments, counted from the first of them. A line that runs over one of the edges keeps
+ * the words on this side of it, going by where they'd fall if it was said evenly.
+ */
+export function inPart(lines, { from, to }) {
+  const round = (n) => Math.round(Math.max(0, n) * 100) / 100;
+  return lines.flatMap((l) => {
+    const words = l.text.split(' ');
+    const last = l.end ?? l.start + (words.length - 1) * 0.3;
+    const at = (i) => (words.length > 1 ? l.start + ((last - l.start) * i) / (words.length - 1) : l.start);
+    const mine = words.map((text, i) => ({ text, t: at(i) })).filter((w) => w.t >= from - EARLY && w.t < to - EARLY);
+    if (!mine.length) return [];
+    if (mine.length === words.length) return [{ ...l, start: round(l.start - from), ...(l.end ? { end: round(l.end - from) } : {}) }];
+    return [{ start: round(mine[0].t - from), ...(mine.length > 1 ? { end: round(mine.at(-1).t - from) } : {}), text: mine.map((w) => w.text).join(' ') }];
+  });
+}
+
+/**
+ * Asks the first `want` of them at once, and the next one as soon as somebody fails, or when `ms` goes by and nobody's
+ * back. Everybody who heard words, in the order they're listed, once there's `want` of them or `grace` after the first.
+ * Hearing none is an answer as well, once nobody else has heard any.
  * @param {(() => Promise<{ lines: unknown[] }>)[]} asks
  */
-export function firstToHear(asks, ms) {
+export function listenAll(asks, { want = 1, ms, grace = 0 }) {
   return new Promise((resolve, reject) => {
-    let left = asks.length;
+    const heard = [];
     let next = 0;
+    let running = 0;
     let none;
     let last;
-    let timer;
+    let patience;
+    let waiting;
     let over = false;
     const end = (answer) => {
       over = true;
-      clearTimeout(timer);
+      clearTimeout(patience);
+      clearTimeout(waiting);
       answer();
     };
+    const finish = () => end(() => resolve(heard.sort((a, b) => a.turn - b.turn).map((h) => h.heard)));
     const ask = () => {
-      clearTimeout(timer);
-      const one = over ? undefined : asks[next++];
-      if (!one) return;
-      if (next < asks.length) timer = setTimeout(ask, ms);
-      one().then(
-        (heard) => {
-          if (heard.lines.length) return end(() => resolve(heard));
-          none = heard;
-          done();
+      clearTimeout(patience);
+      if (over || next >= asks.length) return;
+      const turn = next++;
+      running += 1;
+      if (next < asks.length && !heard.length) patience = setTimeout(ask, ms);
+      asks[turn]().then(
+        (one) => {
+          running -= 1;
+          if (over) return;
+          if (!one.lines.length) {
+            none = one;
+            return lost();
+          }
+          heard.push({ turn, heard: one });
+          clearTimeout(patience);
+          if (heard.length >= want) return finish();
+          waiting ??= setTimeout(finish, grace);
+          if (!running) lost();
         },
         (err) => {
+          running -= 1;
           last = err;
-          done();
+          if (!over) lost();
         },
       );
     };
-    const done = () => {
-      left -= 1;
-      if (left) return ask();
-      end(() => (none ? resolve(none) : reject(last)));
+    // One of them is no help: somebody takes their place, while there's anybody left.
+    const lost = () => {
+      if (next < asks.length) return ask();
+      if (running) return;
+      if (heard.length) return finish();
+      end(() => (none ? resolve([none]) : reject(last)));
     };
-    ask();
+    for (let i = Math.min(want, asks.length); i > 0; i--) ask();
   });
 }
 
 /** How long a WAV file plays: all the sound that's in it, whatever its header says there is. Undefined for anything else. */
-export function wavSeconds(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const tag = (at) => (at + 4 <= bytes.length ? String.fromCharCode(...bytes.subarray(at, at + 4)) : '');
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return undefined;
-  let rate = 0;
-  for (let at = 12; at + 8 <= bytes.length; ) {
-    if (tag(at) === 'data') return rate ? (bytes.length - at - 8) / rate : undefined;
-    // Channels, samples a second and bits in each: what one second of it takes.
-    if (tag(at) === 'fmt ' && at + 24 <= bytes.length) rate = (view.getUint16(at + 10, true) * view.getUint32(at + 12, true) * view.getUint16(at + 22, true)) / 8;
-    const size = view.getUint32(at + 4, true);
-    at += 8 + size + (size % 2);
-  }
-  return undefined;
-}
+export const wavSeconds = (bytes) => openWav(bytes)?.seconds;
 
 /** The same song named twice, loosely: case, "feat." and punctuation aside. */
 const songKey = (s) => `${s.artist.toLowerCase().split(/[,&]| feat\.? | ft\.? /)[0].replace(/\W/g, '')}|${s.title.toLowerCase().replace(/\(.*?\)|\W/g, '')}`;
@@ -274,7 +313,7 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
@@ -336,20 +375,21 @@ export function createSongRead(cfg) {
     }
   }
 
-  const scribe = (sound, signal) =>
+  /** It can be told what to listen for: up to fifty letters of it. */
+  const scribe = (sound, signal, name) =>
     wordForWord('scribe', `${FAL}${cfg.wordsModel || 'fal-ai/elevenlabs/speech-to-text/scribe-v2'}`, {
       headers: { authorization: `Key ${cfg.falKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}`, tag_audio_events: false, diarize: false }),
+      body: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}`, tag_audio_events: false, diarize: false, ...(name && name.length <= 50 ? { keyterms: [name] } : {}) }),
     }, signal);
 
-  async function whisper(bytes, signal) {
+  async function whisper(bytes, signal, name) {
     const form = new FormData();
     form.set('file', new Blob([bytes], { type: 'audio/wav' }), 'part.wav');
     form.set('model', 'whisper-1');
     form.set('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'word');
     // It spells the way it's spoken to.
-    form.set('prompt', "Rap lyrics, every word the way it's said, cursing included: tryna, finna, ain't, y'all.");
+    form.set('prompt', `${name ? `${name}. ` : ''}Rap lyrics, every word the way it's said, cursing included: tryna, finna, ain't, y'all.`);
     const words = await wordForWord('whisper', OPENAI, { headers: { authorization: `Bearer ${cfg.openaiKey}` }, body: form }, signal);
     return words.map((w) => ({ text: w.word, start: w.start, end: w.end }));
   }
@@ -471,50 +511,63 @@ export function createSongRead(cfg) {
 
     /**
      * The words of one part of a song, listened to up close: fifteen seconds of it come back in a few, and a
-     * lot closer to the beat than out of three minutes. `bytes` is that part, as WAV. When whoever's listening is
-     * busy or slow, somebody from another company is asked as well, and the first with the words wins. `again`: it
-     * didn't come out last time, so the others go first.
+     * lot closer to the beat than out of three minutes. `bytes` is that part, as WAV, with some of the song around it:
+     * `over` is the piece that's wanted, in seconds into it, and what comes back counts from there. Two of them listen
+     * at once, and somebody from another company takes the place of one that's busy or slow. `again`: it didn't come
+     * out last time, so the others go first.
      */
-    async part(bytes, seconds, { again } = {}) {
-      const sound = Buffer.from(bytes).toString('base64');
-      const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(Math.round(seconds * 10) / 10) }];
+    async part(bytes, seconds, { again, over, title } = {}) {
+      const want = over ?? { from: 0, to: seconds };
+      const name = songName(title);
+      const long = Math.round(seconds * 10) / 10;
+      const plain = Buffer.from(bytes).toString('base64');
+      const forward = Buffer.from(voiceForward(bytes)).toString('base64');
       const enough = new AbortController();
-      const listen = (model) => async () => {
+      const listen = (model, sound = forward) => async () => {
+        const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, sound === forward) }];
         const raw = await askGemini(model, parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }, enough.signal).catch((err) => {
           if (err?.status !== 400) throw err;
           return askGemini(model, parts, 25_000, undefined, enough.signal);
         });
         return { lines: cleanPart(raw, seconds) };
       };
-      const [first, lite, backup, last] = cfg.geminiKey ? [models[0], LITE[0], models[1], LITE[1]].map(listen) : [];
-      const inLines = (ask) => async () => ({ lines: cleanPart({ lines: linesFromWords(await ask()) }, seconds) });
-      const others = [
-        cfg.falKey && inLines(() => scribe(sound, enough.signal)),
-        cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal)),
-      ];
-      const ears = (again ? [...others, lite, first, backup, last] : [first, ...others, lite, backup, last]).filter(Boolean);
+      // Every word with a time of its own: theirs are the ones to go by.
+      const inLines = (ask) => async () => ({ lines: cleanPart({ lines: linesFromWords(await ask()) }, seconds), timed: true });
+      const g = !!cfg.geminiKey;
+      const first = g && listen(models[0]);
+      // The second pair of ears gets it the way it was sent: what one can't make out, the other might.
+      const backup = g && listen(models[1], plain);
+      const [lite, last] = g ? LITE.map((model) => listen(model)) : [];
+      const other = cfg.falKey && inLines(() => scribe(plain, enough.signal, name));
+      const third = cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal, name));
+      const ears = (again ? [other, third, lite, first, backup, last] : [first, other, backup, third, lite, last]).filter(Boolean);
       if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      let heard;
       try {
-        return await firstToHear(ears, cfg.patienceMs ?? PATIENCE_MS);
+        heard = await listenAll(ears, { want: 2, ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS });
       } catch {
         // What they said is in the log. It's about their service, so it means nothing to an artist.
         throw new ProviderError("The words didn't come through. Try again in a minute.", 502, 'NOT_HEARD');
       } finally {
         enough.abort();
       }
+      const best = heard.find((h) => h.timed) ?? heard[0];
+      const lines = await settle(cfg.claude, best.lines, heard.filter((h) => h !== best).map((h) => h.lines), name, cfg.settleMs);
+      return { lines: inPart(lines, want) };
     },
 
     /**
      * `videos: false`: only listen, for something quick that needs the words and the feel. No videos are
      * looked for or watched, so it's back in half the time and uses none of the day's searches.
-     * @param {{ audioUrl: string, mime?: string, videos?: boolean }} input
+     * @param {{ audioUrl?: string, bytes?: Uint8Array, mime?: string, videos?: boolean, title?: string }} input
      */
     async read(input) {
       if (!cfg.geminiKey) throw new ProviderError('The song read is not set up on this server yet.', 501, 'NOT_CONFIGURED');
-      const { bytes, type } = await fetched(input.audioUrl, MAX_AUDIO, 'That song file is too big to read. Try an MP3.', 'song');
+      const { bytes, type } = input.bytes ? { bytes: Buffer.from(plainWav(input.bytes)) } : await fetched(input.audioUrl, MAX_AUDIO, 'That song file is too big to read. Try an MP3.', 'song');
+      if (bytes.length < 1000 && input.bytes) throw new ProviderError('That song came through empty.', 400);
       const mime = /^audio\//.test(String(input.mime)) ? input.mime : type || 'audio/mpeg';
 
-      const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data: bytes.toString('base64') } }, { text: LISTEN }], 120_000));
+      const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data: bytes.toString('base64') } }, { text: LISTEN(songName(input.title)) }], 120_000));
 
       // The first three songs that sound like it and the first two that say the same thing, each
       // with a real video, all watched side by side.

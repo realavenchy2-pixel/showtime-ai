@@ -387,15 +387,7 @@ export function PlanBrief({
             on={real}
             onPress={() => chooseWhere("real")}
           />
-          {opens ? (
-            <View style={styles.soon}>
-              <T v="label" c="smoke">
-                Put me somewhere new
-              </T>
-              <T v="caption" c="ash">{`Rooftops, stages, the moon, from any room. Opens in ${opens}.`}</T>
-            </View>
-          ) : null}
-          <WhatChanges project={project} opens={opens} />
+          {opens ? null : <WhatChanges project={project} />}
         </View>
       ) : null}
 
@@ -867,7 +859,6 @@ const styles = StyleSheet.create({
   },
   back: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 2, minHeight: 36, paddingLeft: space.s, paddingRight: space.m, borderRadius: radius.pill, borderWidth: 1, borderColor: color.hairlineStrong },
   kept: { gap: space.s, padding: space.l, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
-  soon: { gap: 4, padding: space.m, borderRadius: radius.m, borderWidth: 1, borderColor: color.hairline, borderStyle: "dashed" },
   modes: { flexDirection: "row", gap: space.m },
   mode: {
     gap: 4,
@@ -1030,7 +1021,7 @@ function Lineup({ project, onChange, opens }: { project: Project; onChange: (pat
       </View>
       {opens ? (
         <T v="caption" c="smoke">
-          {`Got a band? Bring them and shoot it for real right now. No band yet? They get built behind you when new places open in ${opens}.`}
+          Bring your band and shoot it for real, one take.
         </T>
       ) : null}
     </>

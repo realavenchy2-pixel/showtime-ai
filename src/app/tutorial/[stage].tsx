@@ -17,8 +17,10 @@ export default function GuideStepScreen() {
   const opens = useSwitchOpens();
   if (!def) return null;
   const { line, steps } = GUIDE[def.id];
+  // The switch isn't one of the steps until it's open, so the ones after it move up.
+  const n = opens && def.n > STAGE_BY_ID.switch.n ? def.n - 1 : def.n;
   return (
-    <Screen header={<Header title={def.title} kicker={`How it works, step ${def.n}`} close fallback="/tutorials" />}>
+    <Screen header={<Header title={def.title} kicker={def.id === 'switch' && opens ? 'How it works' : `How it works, step ${n}`} close fallback="/tutorials" />}>
       <DirectorCard line={line} projectId={project} label="Ask me about it" />
       {def.id === 'switch' && opens ? (
         <View style={styles.note}>

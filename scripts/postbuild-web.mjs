@@ -3,6 +3,8 @@
 import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { PRICES } from '../server/src/prices.mjs';
+
 const dist = process.argv[2] ?? 'dist';
 const base = (process.argv[3] ?? '').replace(/\/$/, '');
 
@@ -57,7 +59,7 @@ const head = `
       #boot .door { display: none; }
       @media (max-width: 899px), (orientation: portrait) {
         [data-door] #boot .door { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 10% 20%; }
-        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 50%, rgba(0,0,0,0.88) 84%, rgba(0,0,0,0.98)); }
+        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 63%, rgba(0,0,0,0.88) 82%, rgba(0,0,0,0.98)); }
         [data-door] #boot .logo { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + 12px); left: 20px; width: 120px; animation: none; }
       }
       @keyframes boot { from { opacity: 0.55; } to { opacity: 1; } }
@@ -97,6 +99,22 @@ html = html.replace(
   /(<div id="root"><\/div>)/,
   (root) => `${root}\n    <div id="boot" role="status"><img class="logo" src="${base}/icons/logo.png" alt="Showtime AI is loading" width="560" height="168" /></div>\n    <script>${door}</script>`,
 );
+// What it is and what it costs, for anything that reads a page without running it: a search, an AI, a browser with
+// scripts turned off. The prices are the server's own.
+const plain = `<noscript>
+      <style>#boot { display: none !important; } main { max-width: 34rem; margin: 0 auto; padding: 3rem 1.25rem; color: #fff; font: 1.0625rem/1.5 system-ui, sans-serif; } a { color: inherit; }</style>
+      <main>
+        <h1>Do one take. Post a music video.</h1>
+        <p>Showtime AI makes music videos on your phone, right in the browser. Bring your song and shoot one take. Nova, your AI director, picks the part that hits and tells you how to stand. Then she turns the take into a finished post: angles cut to the beat, a cinema look, and the words on it.</p>
+        <h2>What it costs</h2>
+        <p>Your first video, shot where you are, is free. No card needed. After that a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. No subscription.</p>
+        <h2>Your music and your videos</h2>
+        <p>Your songs, takes and finished videos stay on your device. We only send out what a step needs, we never use any of it to train AI, and nothing gets posted unless you post it.</p>
+        <p><a href="${base}/privacy">Privacy</a> &middot; <a href="${base}/terms">Terms</a></p>
+        <p>The app needs JavaScript. Turn it on in your browser&apos;s settings, then open this page again.</p>
+      </main>
+    </noscript>`;
+html = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '').replace('<div id="root"></div>', (root) => `${plain}\n    ${root}`);
 writeFileSync(file, html);
 
 // A static host answers unknown paths with 404.html; serving the app there lets deep links and reloads work.

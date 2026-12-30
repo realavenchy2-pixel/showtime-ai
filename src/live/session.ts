@@ -28,6 +28,7 @@ import {
   startSongRead,
 } from "@/engine/production";
 import { kindOf } from "@/engine/pricing";
+import { songToSend } from "@/media/audio";
 import { frameAt, framesFromVideo } from "@/media/frames";
 import { mediaBlob, saveMedia } from "@/media/library";
 import { useApp } from "@/engine/store";
@@ -45,6 +46,7 @@ import {
   scoutSpots,
   putFile,
   readSongLive,
+  readSongSent,
   songUpload,
   sameOriginServer,
   savedSession,
@@ -517,14 +519,10 @@ export function readSong(projectId: string): void {
   const apply = useApp.getState().apply;
   apply(projectId, startSongRead);
   (async () => {
-    const blob = await mediaBlob(audioId);
-    if (!blob) throw new StudioError("The song file isn't on this device.", 0);
-    const type = /^audio\//.test(blob.type) ? blob.type : "audio/mpeg";
-    const ext = /wav/.test(type) ? "wav" : /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : /flac/.test(type) ? "flac" : "mp3";
-    const slot = await songUpload(cfg, { filename: `song.${ext}`, contentType: type });
-    await putFile(cfg, slot.uploadUrl, blob, type);
     // A snippet needs the words and the feel, not what other videos did.
-    const live = await readSongLive(cfg, { audioUrl: slot.fileUrl, mime: type, ...(project.anime ? { videos: false } : {}) });
+    const ask = { title: song.title, ...(project.anime ? { videos: false } : {}) };
+    const small = await songToSend(song);
+    const live = small ? await readSongSent(cfg, small, ask) : await readStored(cfg, audioId, ask);
     // Still the same song: the artist may have picked another one while it was being read.
     if (useApp.getState().projects[projectId]?.song?.audioId !== audioId) return;
     // The words are in: an anime snippet's shots get theirs.
@@ -532,6 +530,17 @@ export function readSong(projectId: string): void {
   })().catch(() => {
     if (useApp.getState().projects[projectId]?.song?.audioId === audioId) apply(projectId, songReadFailed);
   });
+}
+
+/** A song too long to send whole: it goes to storage first, and the studio reads it from there. */
+async function readStored(cfg: ServerConfig, audioId: string, ask: { title?: string; videos?: boolean }) {
+  const blob = await mediaBlob(audioId);
+  if (!blob) throw new StudioError("The song file isn't on this device.", 0);
+  const type = /^audio\//.test(blob.type) ? blob.type : "audio/mpeg";
+  const ext = /wav/.test(type) ? "wav" : /mp4|m4a|aac/.test(type) ? "m4a" : /ogg/.test(type) ? "ogg" : /flac/.test(type) ? "flac" : "mp3";
+  const slot = await songUpload(cfg, { filename: `song.${ext}`, contentType: type });
+  await putFile(cfg, slot.uploadUrl, blob, type);
+  return readSongLive(cfg, { audioUrl: slot.fileUrl, mime: type, ...ask });
 }
 
 /**

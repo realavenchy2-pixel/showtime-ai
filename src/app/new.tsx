@@ -148,7 +148,9 @@ export default function NewVideoScreen() {
 
   const price = (dollars: number) => (owner ? undefined : freeVideo ? 'Free' : usd(dollars));
   const costs = drawn ? PRICE.anime : make === 'hook' || make === 'part' ? PRICE.hook : make === 'new' ? PRICE.minute : PRICE.video;
-  const under = `MP3, WAV or M4A. ${owner ? 'Nothing is charged here.' : (needsAccount || freeVideo) && !drawn ? 'Your first one is free.' : `${usd(costs)}${drawn || make === 'new' ? '' : ' when you save it'}.`}`;
+  // Somebody who's never been here is about to hand over a song nobody's heard.
+  const theirs = needsAccount && !drawn ? "\nIt stays yours. Nothing gets posted unless you post it." : '';
+  const under = `MP3, WAV or M4A. ${owner ? 'Nothing is charged here.' : (needsAccount || freeVideo) && !drawn ? 'Your first one is free.' : `${usd(costs)}${drawn || make === 'new' ? '' : ' when you save it'}.`}${theirs}`;
 
   const [last] = videos;
   const hello = theirName ? `${firstName(theirName)}, drop` : 'Drop';
@@ -159,7 +161,7 @@ export default function NewVideoScreen() {
       : { line: "Drop the song.\nI'll take the hook." },
     part: { line: `${hello} the song.\nYou pick the part.` },
     video: { line: `${hello} the song.\nI hear it, then we plan it.`, detail: 'You say what you see, I say what I see, and we shoot it scene by scene. Up to 6 reels come out of it.' },
-    band: { line: `${hello} the song.\nI set up the band.`, detail: opens ? `You on the mic, your band behind you, one take. No band? I put one behind you from ${opens}.` : "You on the mic, a band behind you playing what's in your song. One take." },
+    band: { line: `${hello} the song.\nI set up the band.`, detail: opens ? 'You on the mic, your band behind you, one take.' : "You on the mic, a band behind you playing what's in your song. One take." },
     quick: { line: `${hello} the song.\nI plan all of it.`, detail: 'A few scenes, right where you are. Nothing to answer.' },
     self: { line: `${hello} the song.\nThe rest is your vision.`, detail: 'You type it, I lay it out.' },
     new: { line: `${hello} the song.\nI put you somewhere new.`, detail: 'Shoot in any room. I switch you into rooftops, stages, anywhere.' },
@@ -224,9 +226,9 @@ export default function NewVideoScreen() {
               <Door title="Pick the part myself" detail="Any 15 or 30 seconds of it. Same one take." price={price(PRICE.hook)} onPress={() => pick('part')} />
               <Door title={`Plan the full video with ${name}`} detail="A talk, a storyboard, and you shoot it together. Reels come out of it." price={price(PRICE.video)} onPress={() => pick('video')} />
               {anime ? <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={pick} /> : null}
-              <Door title="Live band" detail="You on the mic, a band behind you, one take." price={price(PRICE.video)} onPress={() => pick('band')} />
+              <Door title="Live band" detail={opens ? 'You on the mic, your band behind you, one take.' : 'You on the mic, a band behind you, one take.'} price={price(PRICE.video)} onPress={() => pick('band')} />
               <Door title="Plan it for me" detail="A few scenes, right where you are. Nothing to answer." price={price(PRICE.video)} onPress={() => pick('quick')} />
-              <Door title="Put me somewhere new" detail={opens ? `Rooftops, stages, anywhere, from any room. Opens in ${opens}.` : 'Shoot in any room. I switch you into rooftops, stages, anywhere.'} price={opens ? 'Soon' : owner ? undefined : usd(PRICE.minute)} disabled={!!opens} onPress={() => pick('new')} />
+              {opens ? null : <Door title="Put me somewhere new" detail="Shoot in any room. I switch you into rooftops, stages, anywhere." price={owner ? undefined : usd(PRICE.minute)} onPress={() => pick('new')} />}
               <Door title="I'll plan it myself" detail="Your vision, scene by scene." price={price(PRICE.video)} onPress={() => pick('self')} />
             </View>
           ) : null}

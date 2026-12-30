@@ -41,7 +41,7 @@ function once(el: HTMLMediaElement, event: string, timeoutMs: number): Promise<b
 }
 
 /** Opens a clip out of sight, for `look` to go through, and lets go of it after. */
-async function opened<T>(blob: Blob, look: (el: HTMLVideoElement, duration: number) => Promise<T>): Promise<T | undefined> {
+export async function opened<T>(blob: Blob, look: (el: HTMLVideoElement, duration: number) => Promise<T>): Promise<T | undefined> {
   if (typeof document === 'undefined') return undefined;
   const url = URL.createObjectURL(blob);
   const el = document.createElement('video');
@@ -67,7 +67,7 @@ async function opened<T>(blob: Blob, look: (el: HTMLVideoElement, duration: numb
   }
 }
 
-async function goTo(el: HTMLVideoElement, sec: number): Promise<boolean> {
+export async function goTo(el: HTMLVideoElement, sec: number): Promise<boolean> {
   el.currentTime = sec;
   return once(el, 'seeked', 4000);
 }

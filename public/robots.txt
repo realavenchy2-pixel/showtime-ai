@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /project/
+
+Sitemap: https://www.showtimeai.app/sitemap.xml

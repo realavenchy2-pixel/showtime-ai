@@ -1,5 +1,5 @@
 import { HOLD_SEC, videoRange } from '@/engine/actions';
-import { anglesOver, cutsAngles, type Crop } from '@/engine/angles';
+import { anglesOver, cutsAngles, faceIn, faceOver, type Crop } from '@/engine/angles';
 import { ANIME_FPS, animeCues } from '@/engine/anime';
 import { overHand } from '@/engine/byHand';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
@@ -284,19 +284,19 @@ function opening(how: 'raw' | 'clean', song: Song, start: number, segments: Comp
 /** A hair into the frame, so counting in seconds never lands on the one before it. */
 const SAME_FRAME = 0.004;
 
-/** Where the director saw their face in this footage, when they've watched it back. */
-function faceOf(p: Picture, sourceId: string): { x: number; y: number } | undefined {
+/** The take this footage is, whatever's been done to it since: nothing moves anybody. */
+function takeOf(p: Picture, sourceId: string): Take | undefined {
   const takeId = sourceId.startsWith('shot:')
     ? p.shots.find((s) => `shot:${s.id}` === sourceId)?.takeId
     : sourceId.startsWith('hand:')
       ? p.handSwitches?.find((h) => `hand:${h.id}` === sourceId)?.takeId
       : sourceId;
-  return p.takes.find((t) => t.id === takeId)?.review?.face;
+  return p.takes.find((t) => t.id === takeId);
 }
 
 /** A shape narrower than what was shot crops in around their face instead of the middle of the room. */
 function onTheFace(p: Picture, seg: CompSegment): CompSegment {
-  const face = seg.kind === 'take' && !seg.crop && seg.source ? faceOf(p, seg.source.id) : undefined;
+  const face = seg.kind === 'take' && !seg.crop && seg.source ? faceOver(takeOf(p, seg.source.id)) : undefined;
   return face ? { ...seg, crop: { zoom: 1, ...face } } : seg;
 }
 
@@ -313,7 +313,10 @@ function withAngles(p: Picture, segments: CompSegment[]): CompSegment[] {
   return joined.flatMap((seg) => {
     const { source } = seg;
     if (seg.kind !== 'take' || !source || source.id.startsWith('fill:')) return [seg];
-    return anglesOver(song, seg.start, seg.end, faceOf(p, source.id)).map((a) => ({ ...seg, start: a.start, end: a.end, source: { ...source, mediaAt: source.mediaAt + (a.start - seg.start) }, ...(a.crop ? { crop: a.crop } : {}) }));
+    const take = takeOf(p, source.id);
+    // Switched footage is cut to its shot, so its file starts somewhere else than the take's does.
+    const into = (t: number) => (take ? take.mediaOffsetSec + (t - take.start) : 0);
+    return anglesOver(song, seg.start, seg.end, (from, to) => faceIn(take, into(from), into(to))).map((a) => ({ ...seg, start: a.start, end: a.end, source: { ...source, mediaAt: source.mediaAt + (a.start - seg.start) }, ...(a.crop ? { crop: a.crop } : {}) }));
   });
 }
 

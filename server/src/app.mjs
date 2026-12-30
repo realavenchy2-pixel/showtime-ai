@@ -73,7 +73,8 @@ import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
 import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
 import { lookPrompt } from './look.mjs';
-import { createSongRead, MAX_PART, MAX_PART_SEC, wavSeconds } from './songread.mjs';
+import { createPurse } from './purse.mjs';
+import { createSongRead, MAX_PART, MAX_PART_SEC, MAX_SONG, wavSeconds } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 import { aboutLink, CANT_OPEN, cleanWatch, watchBrief, watchLink } from './watch.mjs';
 
@@ -132,7 +133,7 @@ const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^
 /** The longest one call runs. The face service's own plan can make it shorter. */
 const MAX_CALL_MINUTES = 10;
 /** What the light AI steps are set aside for before they run. What they really took replaces it right after. */
-const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12, watch: 0.08, words: 0.005 };
+const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.05, read: 0.03, board: 0.12, watch: 0.08, words: 0.02 };
 /** What a minute face to face costs us, their voice and face together. */
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
@@ -148,16 +149,18 @@ const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGL
  * @returns {(request: Request) => Promise<Response>}
  */
 export function createApp(env, deps = {}) {
-  const doFetch = deps.fetch ?? globalThis.fetch;
+  // Everything goes out through here, so it's noticed when the account the video work runs on is empty.
+  const purse = createPurse({ fetch: (url, init) => (deps.fetch ?? globalThis.fetch)(url, init), flags: { get: (name) => accounts?.flags.get(name) ?? Promise.resolve(purse.dry()), set: async (name, on) => accounts?.flags.set(name, on) } });
+  const doFetch = purse.fetch;
   // Off until the provider's API is ready, so nobody is ever charged for a switch that can't run.
   const switchAsked = (env.SWITCH ?? '').trim().toLowerCase() === 'on';
   const switchOn = switchAsked && !!env.BEEBLE_API_KEY;
   const switchWhen = env.SWITCH_WHEN?.trim() || 'early January';
   const beeble = switchOn ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
-  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, fetch: doFetch });
-  const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL });
-  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, fetch: doFetch });
+  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, dry: purse.dry, fetch: doFetch });
+  const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL, dry: purse.dry });
+  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
@@ -191,7 +194,7 @@ export function createApp(env, deps = {}) {
     return {
       'access-control-allow-origin': allow,
       'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-kind',
+      'access-control-allow-headers': 'content-type, authorization, x-showtime-key, x-showtime-project, x-showtime-kind, x-showtime-song',
       'access-control-max-age': '86400',
       vary: 'origin',
     };
@@ -236,6 +239,15 @@ export function createApp(env, deps = {}) {
     }
   }
 
+  /** A header only holds plain letters, so a title comes in one encoded. */
+  function spoken(header) {
+    try {
+      return header ? decodeURIComponent(header).slice(0, 200) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * What's said in one part of a song, for the screen. It's the only thing here that costs anything before somebody
    * signs in, because their first video has their words on it before it asks who they are. So it only takes a short
@@ -250,6 +262,10 @@ export function createApp(env, deps = {}) {
     const seconds = wavSeconds(bytes);
     if (!(seconds >= 1)) throw refuse(400);
     if (seconds > MAX_PART_SEC) throw refuse(413);
+    const asked = new URL(request.url).searchParams;
+    // The piece that goes on the screen, when there's some of the song around it. Left out, or wrong, it's all of it.
+    const [from, to] = ['from', 'to'].map((k) => Number.parseFloat(asked.get(k) ?? ''));
+    const over = from >= 0 && to > from + 0.5 && from < seconds ? { from, to: Math.min(to, seconds) } : undefined;
     const given = request.headers.get('x-showtime-key');
     const session = bearer(request);
     const account = accounts && session ? await accounts.sessionUser(session) : undefined;
@@ -257,7 +273,7 @@ export function createApp(env, deps = {}) {
     const address = request.headers.get('x-real-ip') ?? (request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
     const holds = free ? [] : account ? await accounts.hold(account, undefined, LIGHT_USD.words) : await accounts.holdGuest(address, LIGHT_USD.words);
     try {
-      return await songRead.part(bytes, seconds, { again: new URL(request.url).searchParams.has('again') });
+      return await songRead.part(bytes, seconds, { again: asked.has('again'), over, title: spoken(request.headers.get('x-showtime-song')) });
     } catch (err) {
       if (holds.length) await accounts.giveBack(holds).catch(() => undefined);
       throw err;
@@ -410,7 +426,7 @@ export function createApp(env, deps = {}) {
 
   const canDraw = () => !!claude && !!(painters.google || painters.openai) && broll.canAnimate();
   // The director only brings it up where it's there to make.
-  if (claude) claude.noCamera = canDraw();
+  if (claude) Object.defineProperty(claude, 'noCamera', { get: canDraw, enumerable: true });
 
   // Switch previews: the artist's frame from their best take, put into the scene's planned
   // background, so they see themselves switched before anything renders. Google's image model
@@ -493,6 +509,7 @@ export function createApp(env, deps = {}) {
   const personaFor = (input) => (avatar && typeof input.castId === 'string' ? avatar.persona(input.castId, input.own).catch(() => undefined) : Promise.resolve(undefined));
 
   async function capabilities() {
+    await purse.look();
     let sw;
     if (beeble) {
       try {
@@ -549,8 +566,10 @@ export function createApp(env, deps = {}) {
     try {
       // ---------- Public: sign-in and Stripe's webhook ----------
       if (PUBLIC.has(path)) {
-        if (method === 'GET' && path === '/v1/account/options')
-          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw() });
+        if (method === 'GET' && path === '/v1/account/options') {
+          await purse.look();
+          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw(), bigger: upscale.looks().length > 0 });
+        }
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
         if (method === 'GET' && path === '/v1/director/cast') {
           const cast = avatar ? await avatar.cast().catch((err) => (console.error('studio: cast', err instanceof Error ? err.message : err), [])) : [];
@@ -848,7 +867,15 @@ export function createApp(env, deps = {}) {
       }
       if (method === 'POST' && path === '/v1/song/upload') return json(request, await upscale.uploadAudio(await body(request)));
       if (method === 'POST' && path === '/v1/song/read') {
-        const input = await body(request);
+        // The song itself, when it's small enough to come along: then it's never stored anywhere. Otherwise, where it was put.
+        const sent = /^audio\//.test(request.headers.get('content-type') ?? '');
+        const tooBig = () => new ProviderError('That song file is too big to read. Try an MP3.', 413);
+        if (sent && Number(request.headers.get('content-length')) > MAX_SONG) throw tooBig();
+        const bytes = sent ? new Uint8Array(await request.arrayBuffer()) : undefined;
+        if (bytes?.length > MAX_SONG) throw tooBig();
+        const input = sent
+          ? { bytes, mime: request.headers.get('content-type'), title: spoken(request.headers.get('x-showtime-song')), videos: url.searchParams.get('videos') !== '0' }
+          : await body(request);
         const set = await light('read');
         try {
           return json(request, await songRead.read(input));

@@ -10,6 +10,23 @@ export interface Stretch {
   end: number;
 }
 
+/** What gets sent to be listened to, at the most: the studio takes 36 seconds (`MAX_PART_SEC` in server/src/songread.mjs). */
+const MOST_HEARD_SEC = 35;
+/** The bars before a hook say more about it than the ones after. */
+const BEFORE_SEC = 10;
+const AFTER_SEC = 4;
+
+/**
+ * The part with some of the song around it, for whoever's listening: a bar's easier to follow after the ones before
+ * it, and it takes a few to hear what they rhyme on.
+ */
+export function around(over: Stretch, durationSec: number): Stretch {
+  const room = Math.max(0, MOST_HEARD_SEC - (over.end - over.start));
+  const before = Math.min(BEFORE_SEC, over.start, (room * BEFORE_SEC) / (BEFORE_SEC + AFTER_SEC));
+  const after = Math.max(0, Math.min(AFTER_SEC, durationSec - over.end, room - before));
+  return { start: round(over.start - before), end: round(over.end + after) };
+}
+
 /** What's sung in a stretch, one line of it. */
 export interface SungLine extends Stretch {
   text: string;

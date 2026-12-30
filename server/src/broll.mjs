@@ -30,13 +30,16 @@ function unb64url(text) {
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
- * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, falAnimeModel?: string, falAnimeBackupModel?: string, fetch?: typeof fetch }} cfg
+ * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, falAnimeModel?: string, falAnimeBackupModel?: string, dry?: () => boolean, fetch?: typeof fetch }} cfg
+ *   `dry`: fal's account is empty, so nothing that runs there can be made (`purse.mjs`).
  */
 export function createBroll(cfg) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
   const h3 = cfg.falH3Model || 'minimax/h3/text-to-video';
   const muse = cfg.falMuseModel || 'meta/muse-video-2/text-to-video';
   const magi = cfg.magiModel || 'sand/magi-2/text-to-video';
+  /** Something that runs on fal can be made: there's a key, and money on it. */
+  const canFal = () => !!cfg.falKey && !cfg.dry?.();
 
   async function higgsfield(method, url, body) {
     if (!url.startsWith(HIGGSFIELD)) throw new ProviderError('Unexpected b-roll job address.', 400);
@@ -68,7 +71,7 @@ export function createBroll(cfg) {
   return {
     /** Premium sound effects run on fal: sound made from what's in the clip. */
     canSfx() {
-      return !!cfg.falKey;
+      return canFal();
     },
 
     /**
@@ -103,7 +106,7 @@ export function createBroll(cfg) {
 
     /** Change any part: redraw a marked box over a stretch of the finished video. Runs on fal. */
     canFill() {
-      return !!cfg.falKey;
+      return canFal();
     },
 
     /**
@@ -144,7 +147,7 @@ export function createBroll(cfg) {
 
     /** Brings a drawn frame to life. Runs on fal. */
     canAnimate() {
-      return !!cfg.falKey;
+      return canFal();
     },
 
     /**
@@ -179,10 +182,10 @@ export function createBroll(cfg) {
     models() {
       const out = [];
       // The first one is what runs when the one asked for isn't here.
-      if (cfg.falKey) out.push('muse');
+      if (canFal()) out.push('muse');
       if (cfg.higgsfieldKey) out.push('magi');
-      if (cfg.falKey) out.push('h3');
-      if ((cfg.falKey && cfg.falOmniModel) || cfg.geminiKey) out.push('omni');
+      if (canFal()) out.push('h3');
+      if ((canFal() && cfg.falOmniModel) || cfg.geminiKey) out.push('omni');
       return out;
     },
 
@@ -205,7 +208,7 @@ export function createBroll(cfg) {
         return { id: `h:${b64url(q.status_url)}`, status: 'queued', model };
       }
 
-      if (model === 'muse' || model === 'h3' || (model === 'omni' && cfg.falKey && cfg.falOmniModel)) {
+      if (model === 'muse' || model === 'h3' || (model === 'omni' && canFal() && cfg.falOmniModel)) {
         const endpoint = model === 'muse' ? muse : model === 'h3' ? h3 : cfg.falOmniModel;
         const input =
           model === 'muse'
