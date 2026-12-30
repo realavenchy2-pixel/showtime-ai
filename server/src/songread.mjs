@@ -15,6 +15,8 @@
 // The words of a hook go on the screen while somebody's standing there, so they don't hang on one company having a
 // good day: ElevenLabs' Scribe on fal is the other pair of ears (checked on 2026-12-29 against fal's published
 // client 1.11 and https://fal.ai/models/fal-ai/elevenlabs/speech-to-text/scribe-v2: $0.008 a minute, a data URI is fine).
+// Google's own key has only so many asks a day on its free plan. The same models are on fal, and the sound can go along
+// in the request there too, so past that it's them there (https://fal.ai/models/openrouter/router/audio/api, 2026-12-30).
 // After that it's OpenAI's whisper-1, $0.006 a minute and the only one of theirs that times every word. They switch it
 // off on February 26, 2027 (https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions).
 //
@@ -54,6 +56,8 @@ const TRANSCRIBE = 'gemini-3.5-transcribe';
 const RAP = ['finna', 'tryna', "ain't", "y'all", 'lil', 'opps', 'racks', 'bands', 'drip', 'shawty', 'twin', 'Harley', 'Wraith', 'Maybach', 'Lambo', 'Hellcat', 'Trackhawk', 'Urus', 'Bentley', 'Rollie', 'Patek', 'AP', 'VVS', 'Cuban', 'Glock', 'Draco', 'gnarly'];
 /** The day whisper-1 goes. From then on it isn't asked. */
 const WHISPER_ENDS = Date.UTC(2027, 1, 26);
+/** What Google says when a key's used up what its plan gives it. */
+const USED_UP = /quota|billing/i;
 /** How long whoever's listening to a hook's words has before somebody else is asked too. They're usually back in four seconds. */
 const PATIENCE_MS = 6000;
 /** How long the first one back waits for the others. */
@@ -445,9 +449,37 @@ export function createSongRead(cfg) {
       return json;
     } catch (err) {
       if (!signal?.aborted) console.error(`songread: ${model} failed`, err instanceof Error ? err.message : err);
+      // Today's asks are used up: that's their plan, not the model.
+      if (USED_UP.test(err?.message) && [403, 429].includes(err?.status) && !signal?.aborted) {
+        const out = await askOnFal(model, parts, timeoutMs, signal);
+        if (out) return out;
+      }
       throw err;
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /** The same model, off fal's account. Only for sound, and undefined when there's no account to ask. */
+  async function askOnFal(model, parts, timeoutMs, signal) {
+    const sound = parts.find((p) => /^audio\//.test(p.inline_data?.mime_type ?? ''))?.inline_data;
+    const prompt = parts.map((p) => p.text ?? '').join('\n').trim();
+    if (!cfg.falKey || !sound || !prompt) return undefined;
+    try {
+      const res = await doFetch(`${FAL}openrouter/router/audio`, {
+        method: 'POST',
+        headers: { authorization: `Key ${cfg.falKey}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ audio_url: `data:${sound.mime_type};base64,${sound.data}`, prompt, model: `google/${model}` }),
+        signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs),
+      });
+      const data = await res.json().catch(() => undefined);
+      if (!res.ok) throw new ProviderError(typeof data?.detail === 'string' ? data.detail : `It answered ${res.status}`, res.status);
+      const json = parseJson(data?.output);
+      if (!json) throw new ProviderError('The listener answered without a read.', 502);
+      return json;
+    } catch (err) {
+      if (!signal?.aborted) console.error(`songread: ${model} on fal failed`, err instanceof Error ? err.message : err);
+      throw err;
     }
   }
 

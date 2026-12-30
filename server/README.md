@@ -18,7 +18,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `SHOWTIME_APP_KEY` | An access code you make up, for testers. Whoever types it under Account is never charged. | Yes |
 | `ANTHROPIC_API_KEY` | Claude key. Claude is the director's brain: chat, the plan, the walkaround and the take checks. | For the director |
 | `ANAM_API_KEY` | Anam key. The director's face and voice on a live call, the lineup artists pick from, and the faces and voices they make their own from. Brain stays Claude. | For the talking director |
-| `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, anime shots coming to life, and the Topaz upscale for 1440p and 4K. | For b-roll, sound, changes, anime and 1440p/4K |
+| `FAL_KEY` | fal key. B-roll on Muse Video 2, sound effects on cutaways, change any part, anime and video game drawings and motion, the Topaz upscale for 1440p and 4K, and hearing songs once Google's free asks for the day are used up. With money on it, this and `ANTHROPIC_API_KEY` are enough for everything but the director's face and the switch. | For b-roll, sound, changes, anime and 1440p/4K |
 | `GEMINI_API_KEY` | Google key. Option 1 backgrounds (Nano Banana), switch previews, the song read, watching the video an artist shows their director, anime drawings (and the backup for video game pictures), and Omni as the b-roll backup. | For backgrounds, previews and anime |
 | `OPENAI_API_KEY` | OpenAI key. Option 2 backgrounds (GPT Image Sunburst), video game pictures, and the backup for previews and anime drawings. | For backgrounds and video games |
 | `CLAUDE_SMART_MODEL` | The model for the plan, the walkaround and take checks. Defaults to `claude-opus-5-6`. | Optional |
@@ -85,7 +85,7 @@ The server asks Beeble what the key can do. If the account has SwitchX 3.0 on th
 
 ## Anime snippets
 
-On when `ANTHROPIC_API_KEY`, `FAL_KEY` and one of `GEMINI_API_KEY` or `OPENAI_API_KEY` are set (`anime` in the capabilities and in `/v1/account/options`).
+On when `ANTHROPIC_API_KEY` and `FAL_KEY` are set and there's money on fal (`anime` in the capabilities and in `/v1/account/options`). The drawings are made on Google's and OpenAI's own keys when those can pay, on fal by the same two painters when they can't, and by Muse Image 2 (a cent each) when both are full (`src/falpaint.mjs`).
 
 - `POST /v1/anime/board` writes the storyboard, or one shot of it again with `change`. Nothing is charged. Before paying, 8 a day. For a video game (`style: "game"`, with the `city` they picked and the `ride` they drive) every shot comes with `play`: what's played (`mode`), the `task` on the screen, the `heat` and the `cash`. With `action` (`chase`, `shootout`, `rampage`, `getaway`, `race`, `roofs`, `air` or `any`) it's one wild scene start to finish instead of the words.
 - `POST /v1/anime/draw` draws the hero (`what: "hero"`) or a shot (`what: "shot"`, with the hero's picture). In a game, `mode` puts the camera where a game has it, here and in the next one. The first drawing of a video takes its $19.

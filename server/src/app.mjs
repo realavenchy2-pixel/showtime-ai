@@ -67,6 +67,7 @@ import { createHash } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
+import { FAL_PAINTERS, falPicture } from './falpaint.mjs';
 import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, painterFor, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
@@ -147,7 +148,8 @@ const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGL
 
 /**
  * @param {Record<string, string | undefined>} env
- * @param {{ fetch?: typeof fetch, sql?: (text: string, params?: unknown[]) => Promise<any[]> }} [deps]
+ * @param {{ fetch?: typeof fetch, sql?: (text: string, params?: unknown[]) => Promise<any[]>, askMs?: number }} [deps]
+ *   `askMs`: how long to wait between asking how a picture is coming along.
  * @returns {(request: Request) => Promise<Response>}
  */
 export function createApp(env, deps = {}) {
@@ -406,19 +408,38 @@ export function createApp(env, deps = {}) {
     return { b64, mime: 'image/jpeg' };
   }
 
-  /** One drawing, and what it cost. `first` is the painter that suits it; the other covers, and goes first on a redo. */
+  /** Painters whose own account said there's nothing to pay with, and when. They're asked on fal instead for a while. */
+  const outOfMoney = new Map();
+  const NO_MONEY = /quota|billing|insufficient|payment/i;
+  const BROKE_MS = 10 * 60 * 1000;
+
+  /** The ways to one painter, best first: their own account, then the same one on fal. */
+  function waysTo(name) {
+    const ways = [];
+    if (drawers[name] && !(Date.now() - (outOfMoney.get(name) ?? -BROKE_MS) < BROKE_MS)) ways.push({ name, usd: drawers[name].usd, run: name === 'google' ? drawGoogle : drawOpenAI });
+    if (broll.canAnimate()) ways.push({ name: `${name} on fal`, usd: FAL_PAINTERS[name].usd, run: (prompt, pictures, aspect, signal) => falPicture({ key: env.FAL_KEY, fetch: doFetch, askMs: deps.askMs }, { painter: name, prompt, pictures, aspect, signal }) });
+    return ways;
+  }
+
+  /**
+   * One drawing, and what it cost. `first` is the painter that suits it; the other covers, and goes first on a redo.
+   * Meta's is behind them both. The whole of it has to fit in one request, so whoever goes later has what's left.
+   */
   async function draw(prompt, pictures, aspect, { redo = false, first = 'google' } = {}) {
-    const order = ((first === 'openai') !== redo ? ['openai', 'google'] : ['google', 'openai']).filter((name) => drawers[name]);
+    const order = [...((first === 'openai') !== redo ? ['openai', 'google'] : ['google', 'openai']), 'muse'].flatMap(waysTo);
+    const end = Date.now() + 280_000;
     let last;
-    for (let i = 0; i < order.length; i++) {
+    for (const way of order) {
+      const most = Math.min(150_000, end - Date.now());
+      if (most < 15_000) break;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), i === 0 && order.length > 1 ? 150_000 : 120_000);
+      const timer = setTimeout(() => controller.abort(), most);
       try {
-        const made = await (order[i] === 'google' ? drawGoogle : drawOpenAI)(prompt, pictures, aspect, controller.signal);
-        return { ...made, usd: drawers[order[i]].usd };
+        return { ...(await way.run(prompt, pictures, aspect, controller.signal)), usd: way.usd };
       } catch (err) {
         last = err;
-        console.error(`anime: ${order[i]} would not draw it`, err instanceof Error ? err.message : err);
+        if (drawers[way.name] && err instanceof ProviderError && [400, 402, 403, 429].includes(err.status) && NO_MONEY.test(err.message)) outOfMoney.set(way.name, Date.now());
+        console.error(`anime: ${way.name} would not draw it`, err instanceof Error ? err.message : err);
       } finally {
         clearTimeout(timer);
       }
@@ -426,7 +447,8 @@ export function createApp(env, deps = {}) {
     throw last instanceof ProviderError ? last : new ProviderError('The drawing could not be made.', 502);
   }
 
-  const canDraw = () => !!claude && !purse.blank() && !!(painters.google || painters.openai) && broll.canAnimate();
+  // Everybody it takes to draw and move one is on fal, so the director and fal are all it needs.
+  const canDraw = () => !!claude && !purse.blank() && broll.canAnimate();
   // The director only brings it up where it's there to make.
   if (claude) Object.defineProperty(claude, 'noCamera', { get: canDraw, enumerable: true });
 
