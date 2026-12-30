@@ -31,6 +31,7 @@ export function useTalk(): Talk {
   const director = useDirector();
   const face = useDirectorFace();
   const out = useAccount((a) => a.status === 'out');
+  const awake = useAccount((a) => a.options?.talk !== false);
   const onCall = useCall((s) => s.status === 'live' || s.status === 'connecting');
   const supported = callSupported();
   const talking = useTalking();
@@ -38,7 +39,7 @@ export function useTalk(): Talk {
   // Their faces are there for everyone; talking takes an account, so the minutes have an owner. The
   // preview link is for reviewers: nothing paid runs there and nobody's asked to sign in.
   const signIn = !face && out && !!director && !preview;
-  const possible = supported && !!director && (face || signIn);
+  const possible = supported && !!director && awake && (face || signIn);
   return {
     can: possible && talking,
     possible,

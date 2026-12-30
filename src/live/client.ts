@@ -632,6 +632,8 @@ export interface AccountOptions {
   anime?: boolean;
   /** 1440p and 4K can be made right now. Missing on older servers. */
   bigger?: boolean;
+  /** The director can be talked to right now. Missing on older servers. */
+  talk?: boolean;
 }
 
 export interface AccountUser {

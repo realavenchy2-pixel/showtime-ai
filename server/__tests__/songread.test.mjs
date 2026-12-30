@@ -293,9 +293,13 @@ describe('the other pair of ears, when the first is busy', () => {
     const loud = wav(16);
     loud.fill(37, 60);
     expect((await s.read.part(loud, 16)).lines).toEqual([{ start: 1, text: 'came up from nothing' }]);
-    expect(who(s).slice(0, 4)).toEqual(['first', 'speech', 'other', 'backup']);
+    // The one that writes down speech gets it again with the voice brought forward: it hears some of it differently.
+    expect(who(s).slice(0, 5)).toEqual(['first', 'speech', 'other', 'speech', 'backup']);
+    const sent = (n) => s.asked[n].body.contents[0].parts[0].inline_data.data;
+    expect(sent(3)).toBe(sent(0));
+    expect(sent(1)).not.toBe(sent(0));
     // The others get it the way it was sent.
-    expect(s.asked[3].body.contents[0].parts[1].text).not.toContain('brought forward');
+    expect(s.asked[4].body.contents[0].parts[1].text).not.toContain('brought forward');
   });
 
   it("doesn't wait long for the second: the words are on the screen while somebody's standing there", async () => {
@@ -310,7 +314,7 @@ describe('the other pair of ears, when the first is busy', () => {
   it('asks somebody else as well when all of them are slow', async () => {
     const s = studio({ gemini: (w, init) => (w === 'backup' ? lines('run it up') : forever(w, init)), speech: () => new Promise(() => {}), scribe: () => new Promise(() => {}), patienceMs: 20 });
     expect((await s.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(who(s).slice(0, 4)).toEqual(['first', 'speech', 'other', 'backup']);
+    expect(who(s).slice(0, 5)).toEqual(['first', 'speech', 'other', 'speech', 'backup']);
   });
 
   it("goes to the others first when it didn't come out last time", async () => {
@@ -329,7 +333,7 @@ describe('the other pair of ears, when the first is busy', () => {
     expect(small.asked.at(-1).url).toContain('flash-lite');
     const none = studio({ gemini: busy, scribe: down });
     await expect(none.read.part(wav(16), 16)).rejects.toMatchObject({ status: 502, code: 'NOT_HEARD', message: expect.not.stringMatching(/model|balance|demand/i) });
-    expect([...who(none)].sort()).toEqual(['backup', 'first', 'lite', 'lite', 'other', 'speech']);
+    expect([...who(none)].sort()).toEqual(['backup', 'first', 'lite', 'lite', 'other', 'speech', 'speech']);
   });
 
   it('has a third to ask when the second is out of money, until the day it goes', async () => {

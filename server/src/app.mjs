@@ -62,6 +62,8 @@
 //     the switch. The light steps (song read, director, takes, calls) come out of the time their account has.
 // With no access code and no database the server is open, for local development.
 
+import { createHash } from 'node:crypto';
+
 import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
@@ -150,7 +152,7 @@ const AUTH_CODES = new Set(['BAD_ACCESS_CODE', 'SIGN_IN', 'LINK_EXPIRED', 'GOOGL
  */
 export function createApp(env, deps = {}) {
   // Everything goes out through here, so it's noticed when the account the video work runs on is empty.
-  const purse = createPurse({ fetch: (url, init) => (deps.fetch ?? globalThis.fetch)(url, init), flags: { get: (name) => accounts?.flags.get(name) ?? Promise.resolve(purse.dry()), set: async (name, on) => accounts?.flags.set(name, on) } });
+  const purse = createPurse({ fetch: (url, init) => (deps.fetch ?? globalThis.fetch)(url, init), brain: env.ANTHROPIC_API_KEY ? createHash('sha256').update(env.ANTHROPIC_API_KEY).digest('hex').slice(0, 8) : '', flags: { get: (name) => accounts?.flags.get(name) ?? Promise.resolve(name === 'fal-dry' ? purse.dry() : purse.blank()), set: async (name, on) => accounts?.flags.set(name, on) } });
   const doFetch = purse.fetch;
   // Off until the provider's API is ready, so nobody is ever charged for a switch that can't run.
   const switchAsked = (env.SWITCH ?? '').trim().toLowerCase() === 'on';
@@ -424,7 +426,7 @@ export function createApp(env, deps = {}) {
     throw last instanceof ProviderError ? last : new ProviderError('The drawing could not be made.', 502);
   }
 
-  const canDraw = () => !!claude && !!(painters.google || painters.openai) && broll.canAnimate();
+  const canDraw = () => !!claude && !purse.blank() && !!(painters.google || painters.openai) && broll.canAnimate();
   // The director only brings it up where it's there to make.
   if (claude) Object.defineProperty(claude, 'noCamera', { get: canDraw, enumerable: true });
 
@@ -531,7 +533,7 @@ export function createApp(env, deps = {}) {
       preview: switchOn && !!(painters.google || painters.openai),
       // eyes: it can look at the walkaround and the takes; face: it can talk face to face; watches: a clip they show it; links: a link too;
       // moving: a clip is watched as the video it is, not as stills of it.
-      director: claude ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar, watches: true, links: !!songRead.caps(), moving: !!songRead.caps() && !!upscale.looks().length } : null,
+      director: claude && !purse.blank() ? { model: claude.model || DEFAULT_MODEL, smartModel: claude.smartModel || DEFAULT_SMART_MODEL, eyes: true, face: !!avatar, watches: true, links: !!songRead.caps(), moving: !!songRead.caps() && !!upscale.looks().length } : null,
       references: !!((painters.openai || painters.google) && beeble),
       upscale: upscale.looks(),
       // Original anime drawn to a part of the song: it needs the director, a painter and the motion.
@@ -568,7 +570,7 @@ export function createApp(env, deps = {}) {
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options') {
           await purse.look();
-          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw(), bigger: upscale.looks().length > 0 });
+          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw(), bigger: upscale.looks().length > 0, talk: !!claude && !!avatar && !purse.blank() });
         }
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
         if (method === 'GET' && path === '/v1/director/cast') {

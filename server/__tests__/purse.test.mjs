@@ -42,6 +42,31 @@ describe('noticing the account is empty', () => {
     }
   });
 
+  it('knows when the director has nothing to think with, and a new key starts over', async () => {
+    let answer = () => Response.json({ error: { message: 'invalid x-api-key' } }, { status: 401 });
+    const flags = { up: new Set(), get: async (n) => flags.up.has(n), set: async (n, on) => void (on ? flags.up.add(n) : flags.up.delete(n)) };
+    const purse = createPurse({ fetch: async () => answer(), brain: 'aaaa', flags });
+    const think = (p) => p.fetch('https://api.anthropic.com/v1/messages', { method: 'POST' });
+    expect((await think(purse)).status).toBe(401);
+    expect([purse.blank(), purse.dry()]).toEqual([true, false]);
+    // Another copy of the server knows too. One with another key doesn't hold it against it.
+    for (const [brain, blank] of [['aaaa', true], ['bbbb', false]]) {
+      const other = createPurse({ fetch: async () => answer(), brain, flags });
+      await other.look();
+      expect(other.blank()).toBe(blank);
+    }
+    answer = () => Response.json({ content: [] });
+    await think(purse);
+    expect(purse.blank()).toBe(false);
+    expect(flags.up.size).toBe(0);
+    // Out of money is out. Busy, or something it was asked wrong, isn't.
+    for (const [status, message, blank] of [[400, 'Your credit balance is too low to access the Anthropic API.', true], [400, 'max_tokens: must be greater', false], [429, 'rate limited', false], [529, 'Overloaded', false], [500, 'invalid x-api-key', false]]) {
+      const p = createPurse({ fetch: async () => Response.json({ error: { message } }, { status }) });
+      await think(p);
+      expect(p.blank()).toBe(blank);
+    }
+  });
+
   it('asks the others now and then', async () => {
     let up = false;
     const purse = createPurse({ fetch: async () => LOCKED(), flags: { get: async () => up, set: async () => {} } });
@@ -93,6 +118,31 @@ describe('a studio with nothing left on it', () => {
     empty = false;
     await hear(other);
     expect(await get(studio(), '/v1/capabilities')).toMatchObject({ broll: ['muse', 'h3', 'omni'], anime: true, upscale: ['clean', 'detail'] });
+  });
+
+  it("doesn't offer a talk with a director who can't think, and does again with the first hook after", async () => {
+    let key = 'bad';
+    const make = () =>
+      createApp({ SHOWTIME_APP_KEY: 'owner-code', GEMINI_API_KEY: 'g', FAL_KEY: 'f', ANAM_API_KEY: 'a', ANTHROPIC_API_KEY: 'c' }, {
+        sql: async (text, params) => (await db.query(text, params)).rows,
+        sounds: async () => undefined,
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.includes('anthropic')) return key === 'bad' ? Response.json({ error: { message: 'invalid x-api-key' } }, { status: 401 }) : Response.json({ content: [{ type: 'text', text: '{"lines":[]}' }], stop_reason: 'end_turn', usage: {} });
+          if (u.includes('generativelanguage')) return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(HEARD) }] } }] });
+          return Response.json({ error: { message: 'no' } }, { status: 500 });
+        },
+      });
+    const app = make();
+    expect(await get(app, '/v1/account/options')).toMatchObject({ talk: true });
+    // The words of a hook still come. It's just nobody there to go over them.
+    expect((await (await hear(app)).json()).lines).toHaveLength(1);
+    expect(await get(app, '/v1/account/options')).toMatchObject({ talk: false, anime: false });
+    expect((await get(app, '/v1/capabilities')).director).toBeNull();
+    key = 'good';
+    await hear(app);
+    expect(await get(make(), '/v1/account/options')).toMatchObject({ talk: true });
+    expect((await get(app, '/v1/capabilities')).director).toMatchObject({ face: true });
   });
 
   it('listens to a whole song that comes along in the request, and puts it nowhere', async () => {

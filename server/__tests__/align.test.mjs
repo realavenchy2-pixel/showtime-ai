@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { layOver, onlyIfSaid, onTheWord, samplesOf, soundsIn, spoken, stayClose } from '../src/align.mjs';
+import { bySound, layOver, onlyIfSaid, onTheWord, samplesOf, soundsIn, spoken, stayClose } from '../src/align.mjs';
 import { hearing } from './hearing.mjs';
 import { wav } from './wav.mjs';
 
@@ -94,6 +94,21 @@ describe('laying words over what was heard', () => {
     // Any other word is left alone, however well it fits.
     const other = onTheWord(lines('so many people love me'), h).lines;
     expect(onlyIfSaid(other, [other], h)).toEqual(other);
+  });
+
+  it('picks the hearing the sound agrees with, line by line, when nobody can settle it', () => {
+    const h = hearing(100, { ' try': [4], ' me': [9], ' guns': [14], ' spark': [20], ing: [23], ' so': [40], ' many': [44], ' love': [52], ' me ': [56] });
+    const on = (...text) => onTheWord(lines(...text), h).lines;
+    const base = on('try me gone sparking', 'so many love me');
+    expect(bySound(base, [on('try me guns sparking', 'so many love me')], h)).toEqual(['try me guns sparking', 'so many love me']);
+    // What's right stays, whatever somebody else made of it.
+    const right = on('try me guns sparking', 'so many love me');
+    expect(bySound(right, [base], h)).toEqual(['try me guns sparking', 'so many love me']);
+    // A word one of them left out isn't gone, and one of them hearing less isn't a reason to say less.
+    expect(bySound(right, [on('try guns sparking', 'so many me')], h)).toEqual(['try me guns sparking', 'so many love me']);
+    // Nothing to go by: the way it was heard.
+    expect(bySound(lines('try me gone sparking'), [on('try me guns sparking')], h)).toEqual(['try me gone sparking']);
+    expect(bySound(base, [right], undefined)).toEqual(['try me gone sparking', 'so many love me']);
   });
 
   it('spells a word it has no sound for out of its letters', () => {

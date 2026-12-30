@@ -116,6 +116,8 @@ export class Cutter {
   private close: { x: number; y: number; size: number };
   private readonly waiting: { t: number; page: number }[] = [];
   private turn = 0;
+  /** Where their head is across the closer look, 0 to 1. */
+  private head = 0.5;
 
   private constructor(
     private readonly code: Code,
@@ -248,11 +250,14 @@ export class Cutter {
     this.think(whole.w, whole.h);
     c.lay(at.said, whole.w, whole.h, 0, 0, cw, ch, pageAt, cw, ch, 0.01);
     this.close = this.closer(pageAt, close);
-    const { x, y, size: side } = this.close;
+    // Every other frame it's a tighter look. What one of them wavers on the other's mostly sure of, and the frames around
+    // each one fill it in.
+    const tight = this.turn % 2 ? this.close.size : Math.round(this.close.size * 0.8);
+    const { x, y, size: side } = { ...this.close, x: this.close.x + Math.round((this.close.size - tight) * this.head), size: tight };
     c.shrink(at.picture, w, h, x * 2, y * 2, (side * 2) / CLOSE, (side * 2) / CLOSE, at.small, CLOSE, CLOSE);
     this.think(CLOSE, CLOSE);
     c.lay(at.said, CLOSE, CLOSE, x, y, side, side, pageAt, cw, ch, 0.12);
-    this.hat(pageAt, side);
+    this.hat(pageAt, this.close.size);
     c.clear(pageAt, light, at.tones, at.tones + size, at.empty, cw, ch);
   }
 
@@ -274,16 +279,23 @@ export class Cutter {
     const { cw, ch, bytes } = this;
     let top = 0;
     while (top < ch && this.across(pageAt, top, 200).n < 8) top += 2;
-    const brow = Math.min(ch - 1, top + Math.round(size * 0.07));
     if (top >= ch) return;
-    const { from, to } = this.across(pageAt, brow, 200);
-    // Wider than a head is, and it's a shoulder or a hand.
-    if (to - from > size * 0.5) return;
+    const brow = Math.min(ch - 1, top + Math.round(size * 0.07));
+    const sure = (x: number) => bytes[pageAt + brow * cw + x] > 200;
+    // Down from the top of them, and out to both sides from there: a hand up next to their head isn't part of it.
+    const { from: left, to: right } = this.across(pageAt, top, 200);
+    let from = Math.round((left + right) / 2);
+    let to = from;
+    while (from > 0 && sure(from - 1)) from -= 1;
+    while (to < cw && sure(to)) to += 1;
+    // Wider than a head is, and it's a shoulder.
+    if (to - from < 4 || to - from > size * 0.5) return;
+    this.head = Math.max(0, Math.min(1, ((from + to) / 2 - this.close.x) / this.close.size));
     const room = Math.round(size * 0.05);
     for (let y = Math.max(0, top - Math.round(size * 0.3)); y < Math.min(ch, top + size * 0.22); y++)
       for (let p = pageAt + y * cw + Math.max(0, from - room), end = pageAt + y * cw + Math.min(cw, to + room); p < end; p++) {
-        const sure = Math.max(0, Math.min(1, (bytes[p] - 26) / 50));
-        bytes[p] = Math.max(bytes[p], sure * sure * (3 - 2 * sure) * 255);
+        const maybe = Math.max(0, Math.min(1, (bytes[p] - 26) / 50));
+        bytes[p] = Math.max(bytes[p], maybe * maybe * (3 - 2 * maybe) * 255);
       }
   }
 

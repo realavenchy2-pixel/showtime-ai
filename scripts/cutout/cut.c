@@ -186,11 +186,11 @@ OUT void clear(u8* m, const u8* light, const u8* blue, const u8* red, u8* room, 
   u8 *L0 = room, *B0 = room + n, *R0 = room + n * 2, *seen = room + n * 3, *page = room + n * 4;
   unsigned short* sum = (unsigned short*)(room + n * 5);
   for (int i = 0; i < n; i++) page[i] = m[i] > 100;
-  around(page, sum, W, H, H / 32, H / 8, W / 12);
+  around(page, sum, W, H, H / 64, H / 8, W / 28);
   for (int i = 0; i < n; i++) {
     int d = away(light[i], L0[i]) + 2 * (away(blue[i], B0[i]) + away(red[i], R0[i])), same = seen[i] && d < 30;
     page[i] = seen[i] < 4 || d > 96 ? 96 : d;
-    if (m[i] >= 20 || sum[i]) continue;
+    if (m[i] >= 14 || sum[i]) continue;
     if (same) {
       L0[i] += (light[i] - L0[i]) / 4; B0[i] += (blue[i] - B0[i]) / 4; R0[i] += (red[i] - R0[i]) / 4;
       if (seen[i] < 255) seen[i]++;
