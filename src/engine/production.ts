@@ -2,7 +2,7 @@ import { bandOf, cleanBand, player } from "./band";
 import { cameraLook } from "./cameraLooks";
 import { modeOf, formatSummary, presetOf } from "./formats";
 import { locationPreset, locationTitle } from "./samples";
-import { moodWords, readSong, referenceIdea, storyIdea } from "./songread";
+import { moodWords, readSong, referenceIdea, storyIdea, type HeardLine } from "./songread";
 import { heardAll } from "./words";
 import {
   buildGuide,
@@ -248,7 +248,7 @@ export function setLiveSongRead(
     energyLevel: SongRead["energyLevel"];
     energyMoves: boolean;
     voice: SongRead["voice"];
-    lyrics?: { start: number; text: string }[];
+    lyrics?: HeardLine[];
     themes?: string[];
     band?: { player: string; plays: string }[];
     similar: { title: string; artist: string; videoUrl?: string; takeaways?: string[]; match?: "sound" | "words"; why?: string }[];

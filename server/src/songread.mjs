@@ -453,8 +453,29 @@ export function createSongRead(cfg) {
     }
   }
 
+  /** What's in the sound, listened for right here. It keeps this server busy for seconds at a time, so whoever else is being asked goes first. */
+  const sounds = (bytes) => new Promise((r) => setTimeout(r, cfg.sounds ? 0 : 700)).then(() => (cfg.sounds ?? soundsIn)(bytes));
+
+  /** What somebody heard, where it is in the sound, and how well it fits. `rough`: it came with no times at all. */
+  function placed(heard, sound) {
+    const lines = heard.rough ? inBreaths(onTheWord(heard.lines, sound)?.lines ?? heard.lines) : heard.lines;
+    return { ...heard, lines, ...onTheWord(lines, sound) };
+  }
+
+  /**
+   * What was really said and when, out of what everybody heard. The hearing that fits the sound best is the one to go
+   * by; what the others heard goes along with it. Undefined when there's no sound to go by.
+   */
+  async function saidIn(base, others, sound, name, ms) {
+    const settled = await settle(cfg.claude, base.lines, others.map((h) => h.lines), name, ms);
+    const said = stayClose(base.lines, settled, sound);
+    const lines = base.lines.flatMap((l, i) => (said[i] === undefined ? [] : [said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }]));
+    const onTime = onTheWord(lines, sound)?.lines;
+    return { lines, onTime: onTime && onlyIfSaid(onTime, [base, ...others].map((h) => h.lines), sound) };
+  }
+
   /** Google's one for speech: every word, in a row. */
-  async function transcribe(sound, name, signal) {
+  async function transcribe(sound, name, signal, ms = 25_000) {
     const res = await doFetch(`${GEMINI}/${cfg.transcribeModel || TRANSCRIBE}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -462,7 +483,7 @@ export function createSongRead(cfg) {
         contents: [{ parts: [{ inline_data: { mime_type: 'audio/wav', data: sound } }] }],
         generationConfig: { audioTranscriptionConfig: { mode: 'VERBATIM', customVocabulary: [...(name ? [name, ...name.split(' ').filter((w) => w.length > 3)] : []), ...RAP] } },
       }),
-      signal: AbortSignal.any([AbortSignal.timeout(25_000), signal]),
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms),
     });
     const data = await res.json().catch(() => undefined);
     if (!res.ok) throw new ProviderError(data?.error?.message ?? `It answered ${res.status}`, res.status);
@@ -616,8 +637,7 @@ export function createSongRead(cfg) {
       const long = Math.round(seconds * 10) / 10;
       const plain = Buffer.from(bytes).toString('base64');
       const forward = Buffer.from(voiceForward(bytes)).toString('base64');
-      // It can go on while the others are listening. It keeps this server busy for a few seconds, so they're asked first.
-      const sounds = new Promise((r) => setTimeout(r, cfg.sounds ? 0 : 700)).then(() => (cfg.sounds ?? soundsIn)(bytes));
+      const listening = sounds(bytes);
       const enough = new AbortController();
       const listen = (model, sound = forward) => async () => {
         const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, sound === forward) }];
@@ -657,20 +677,12 @@ export function createSongRead(cfg) {
       } finally {
         enough.abort();
       }
-      const sound = await sounds;
-      // Everybody's words where they are in the sound, and how well they fit it. The ones that fit best are what to go
-      // by; what the others heard goes along with them.
-      const laid = heard.map((h) => {
-        const lines = h.rough ? inBreaths(onTheWord(h.lines, sound)?.lines ?? h.lines) : h.lines;
-        return { ...h, lines, ...onTheWord(lines, sound) };
-      });
+      const sound = await listening;
+      const laid = heard.map((h) => placed(h, sound));
       const best = laid.reduce((a, b) => ((b.fit ?? -Infinity) > (a.fit ?? -Infinity) ? b : a));
       const base = best.fit === undefined ? (laid.find((h) => h.timed) ?? laid.find((h) => !h.rough) ?? laid[0]) : best;
-      const settled = await settle(cfg.claude, base.lines, laid.filter((h) => h !== base).map((h) => h.lines), name, cfg.settleMs);
-      const said = stayClose(base.lines, settled, sound);
-      const lines = base.lines.flatMap((l, i) => (said[i] === undefined ? [] : [said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }]));
-      const onTime = onTheWord(lines, sound)?.lines;
-      return { lines: inPart(onTime ? onlyIfSaid(onTime, laid.map((h) => h.lines), sound) : base.timed ? lines : unrushed(lines, seconds), want) };
+      const { lines, onTime } = await saidIn(base, laid.filter((h) => h !== base), sound, name, cfg.settleMs);
+      return { lines: inPart(onTime ?? (base.timed ? lines : unrushed(lines, seconds)), want) };
     },
 
     /**
@@ -684,7 +696,24 @@ export function createSongRead(cfg) {
       if (bytes.length < 1000 && input.bytes) throw new ProviderError('That song came through empty.', 400);
       const mime = /^audio\//.test(String(input.mime)) ? input.mime : type || 'audio/mpeg';
 
-      const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data: bytes.toString('base64') } }, { text: LISTEN(songName(input.title)) }], 120_000));
+      const name = songName(input.title);
+      const data = bytes.toString('base64');
+      // A song that came along in the request gets its words gone over like a hook's are. Its storage copy is an MP3 or
+      // whatever it was, and there's nothing here that opens those.
+      const listening = input.bytes ? sounds(bytes) : undefined;
+      const second = input.bytes ? transcribe(data, name, undefined, 90_000).catch((err) => void console.error('songread: transcribe failed', err instanceof Error ? err.message : err)) : undefined;
+      const read = cleanRead(await gemini([{ inline_data: { mime_type: mime, data } }, { text: LISTEN(name) }], 120_000));
+      const sound = read.lyrics.length ? await listening : undefined;
+      if (sound) {
+        const text = await second;
+        const base = placed({ lines: read.lyrics }, sound);
+        const others = text ? [placed({ lines: phrases(text, (sound.steps * 4) / 100), rough: true }, sound)] : [];
+        // Not in there, any of it: whoever heard them knows better than this does.
+        if (base.fit !== undefined) {
+          const { onTime } = await saidIn(base, others, sound, name, 60_000);
+          if (onTime) read.lyrics = onTime.map(({ start, end, text: said, at }) => ({ start, ...(end ? { end } : {}), text: said, at }));
+        }
+      }
 
       // The first three songs that sound like it and the first two that say the same thing, each
       // with a real video, all watched side by side.

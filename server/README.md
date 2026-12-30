@@ -72,7 +72,7 @@ Nobody who hears words can be trusted with when they're said, so the times come 
 
 `vercel.json` says which files the function needs for it (`includeFiles`).
 
-`POST /v1/song/read` takes the whole song in the request (`audio/wav`, 4.4 MB at most) or a `songUrl` in storage.
+`POST /v1/song/read` takes the whole song in the request (`audio/wav`, 4.4 MB at most) and goes over its words the same way, or an `audioUrl` in storage, where the times are the listener's own.
 
 ## When fal runs out of money
 
