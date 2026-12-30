@@ -13,6 +13,9 @@ const MASKED = /[\p{L}*'’]*\*[\p{L}*'’]*/gu;
 /** "f--k": the same thing done with lines. Only between letters, and only when it comes out to a word. */
 const LINED = /(?<![\p{L}-])\p{L}{1,3}[-–_]{2,}\p{L}{1,4}(?![\p{L}-])/gu;
 
+/** "b-tch": and with one line, where it stands for one letter. */
+const DASHED = /(?<![\p{L}-])\p{L}{1,3}-\p{L}{2,8}(?![\p{L}-])/gu;
+
 function word(token, exactly) {
   const [, core, rest] = /^(.*?)(['’](?:s|d|ll|re|ve|m)?)?$/su.exec(token);
   // *Like this* is somebody leaning on a word, not hiding it.
@@ -35,7 +38,8 @@ function word(token, exactly) {
 export function unstarred(text) {
   return String(text ?? '')
     .replace(MASKED, (token) => word(token) ?? '')
-    .replace(LINED, (token) => word(token.replace(/[-–_]/g, '*'), true) ?? token);
+    .replace(LINED, (token) => word(token.replace(/[-–_]/g, '*'), true) ?? token)
+    .replace(DASHED, (token) => word(token.replace('-', '*'), true) ?? token);
 }
 
 /** What somebody in the back says, and "[music]", isn't the lead. */

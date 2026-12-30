@@ -28,6 +28,10 @@ describe('words that came back with stars in them', () => {
       ['WHAT THE F***', 'WHAT THE Fuck'],
       ['what the f--k', 'what the fuck'],
       ['holy sh_t', 'holy sh_t'],
+      ['so many n-ggas', 'so many niggas'],
+      ["lil b-tch, don't judge me", "lil bitch, don't judge me"],
+      ['P-ssy', 'Pussy'],
+      ['f-cked up', 'fucked up'],
     ])
       expect(unstarred(heard).replace(/\s+/g, ' ').trim()).toBe(said);
     // However it was going to end, it goes on the screen the way it's said in a song.
@@ -35,7 +39,7 @@ describe('words that came back with stars in them', () => {
   });
 
   it('leaves everything else the way it was', () => {
-    for (const text of ["I might cop a Harley, picture me gnarly", 'A$AP', 'wait-- what', 'so--so', "ridin' 24/7", 'co-op', '']) expect(unstarred(text)).toBe(text);
+    for (const text of ["I might cop a Harley, picture me gnarly", 'A$AP', 'wait-- what', 'so--so', "ridin' 24/7", 'co-op', 'T-shirt', 're-up', 'A-list', 'the B-side', 'X-ray', 'lo-fi', 'so-so', 'Wu-Tang', '']) expect(unstarred(text)).toBe(text);
     // Somebody leaning on a word isn't hiding it.
     expect(unstarred('I *swear* and **swear**')).toBe('I swear and swear');
     expect(unstarred(undefined)).toBe('');

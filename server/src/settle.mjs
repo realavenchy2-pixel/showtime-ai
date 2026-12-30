@@ -7,7 +7,7 @@ import { alikeBrief } from './alike.mjs';
 import { callJson, DEFAULT_SMART_MODEL } from './claude.mjs';
 import { unstarred } from './unstar.mjs';
 
-export const SETTLE = `You work out what an artist really said in their own song, for the words on the screen of their music video. Somebody wrote the bars down by ear over a loud beat. They got the sound right and some of the words wrong.
+const SETTLE = `You work out what an artist really said in their own song, for the words on the screen of their music video. Somebody wrote the bars down by ear over a loud beat. They got the sound right and some of the words wrong.
 
 You get the title when there is one, every line as it was heard, sometimes what somebody else heard in the same place, and words out of songs that sound like one that was heard. Those are only there to remind you: most lines have none of them in it.
 
@@ -51,25 +51,14 @@ export function songName(title) {
   return /\p{L}{2}/u.test(name) ? name : undefined;
 }
 
-/** For somebody who can listen to it as well: the same job, and what else every line could be. The sound picks from it. */
-const AGAIN = (seconds, name) => `This is ${seconds} seconds of a song${name ? ` called "${name}"` : ''}, with the voice brought forward. Somebody wrote down what the lead vocal says, for the words on the screen of the artist's own music video. They got the sound of it right and some of the words wrong. Listen to it again, a line at a time, and write what's really said.
-
-- Every line gets "text", what it really says, and "or", up to three other things it could be saying there that sound nearly the same, the likeliest first. Different words, not another spelling. A line that's heard wrong usually has one wrong word in it: put the real one in one of these even when you're not sure.
-- The sound decides: the same vowels, consonants close to it, as many syllables.
-- Bars close together rhyme, in rap often on the vowel alone, for four or five lines running. The line that breaks the rhyme is usually the one that was heard wrong.
-- It has to mean something a person would say in this song. Cars, brands, jewelry, guns, money, places, people and slang are likelier than a strange everyday phrase. A little word that's only there because it had to be something ("got", "gone", "gon'") is often a real one that sounds like it.
-- The same line written twice in a row is often two lines that sound alike, and the second one answers the first.
-- The title is usually said in the hook: spell it the way the title does. "V2", "final" and "prod." aren't part of it.
-- There's a list of words out of songs that sound like ones that were heard. Listen for them, and only use one you can hear.
-- Keep how they talk: "tryna", "finna", "ain't", "arguin'". Cursing stays, never starred out. Never put in a curse or a slur nobody says.
-
-Answer only with JSON: {"lines": [{"n": number, "text": string, "or": [string]}]}, with the same line numbers, all of them, in order. No punctuation at the end of a line, no brackets.`;
-
 const heardAs = (lines) => lines.map((l, i) => `${i + 1}. [${l.start.toFixed(1)}s] ${l.text}`).join('\n');
 const count = (text) => text.split(' ').filter(Boolean).length;
 
-/** The brief: what was heard, a line a line, and what somebody else made of it. */
+/** The brief: what was heard, a line a line, and what somebody else made of it. Hearing the same thing says nothing new. */
 export function settleBrief(lines, others, name) {
+  const words = (o) => o.map((l) => l.text).join(' ').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '');
+  const known = new Set([words(lines)]);
+  others = others.filter((o) => !known.has(words(o)) && known.add(words(o)));
   return [
     name ? `The song is called "${name}".` : 'Nobody said what the song is called.',
     `What was heard:\n${heardAs(lines)}`,
@@ -96,20 +85,6 @@ export function cleanSettled(lines, out) {
     if (!is) return was <= 3 && (i === 0 || i === lines.length - 1) ? undefined : line.text;
     return is > was * 2 + 2 || is * 3 < was || /[[\]{}]/.test(text) ? line.text : text;
   });
-}
-
-/** The brief for somebody who's going to listen to it again. */
-export const againBrief = (lines, others, name, seconds) => `${AGAIN(seconds, name)}\n\n${settleBrief(lines, others.filter((o) => o.length), name)}`;
-
-/**
- * What they made of it, as hearings: what every line really says, and then the other things it could be, one hearing for
- * each. A line they had nothing else for is the way it was. Undefined when there's nothing in it.
- */
-export function cleanAgain(lines, out) {
-  const all = Array.isArray(out?.lines) ? out.lines.filter((l) => l && Number.isInteger(l.n)) : [];
-  if (!all.length) return undefined;
-  const nth = (k) => cleanSettled(lines, { lines: all.map((l) => ({ n: l.n, text: k ? (Array.isArray(l.or) ? l.or : [])[k - 1] : l.text })) }).map((text, i) => ({ ...lines[i], text: text ?? lines[i].text }));
-  return [0, 1, 2, 3].map(nth).filter((hearing, k) => !k || hearing.some((l, i) => l.text !== lines[i].text));
 }
 
 /**

@@ -275,7 +275,7 @@ export function createApp(env, deps = {}) {
     const address = request.headers.get('x-real-ip') ?? (request.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
     const holds = free ? [] : account ? await accounts.hold(account, undefined, LIGHT_USD.words) : await accounts.holdGuest(address, LIGHT_USD.words);
     try {
-      return await songRead.part(bytes, seconds, { again: asked.has('again'), why: asked.get('why') ?? undefined, over, title: spoken(request.headers.get('x-showtime-song')) });
+      return await songRead.part(bytes, seconds, { again: asked.has('again'), why: asked.has('why'), over, title: spoken(request.headers.get('x-showtime-song')) });
     } catch (err) {
       if (holds.length) await accounts.giveBack(holds).catch(() => undefined);
       throw err;
