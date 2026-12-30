@@ -11,7 +11,7 @@ import { paidOnServer, useServer, useUpscaleLooks } from '@/live/session';
 import { canExport, prepareExportAudio } from '@/media/exporter';
 import { canMakeClips } from '@/media/reveal';
 
-import { type ExportOutcome, runExport, runs, upscaleFactor, upscalesOnServer } from './exportRun';
+import { type ExportOutcome, makeAhead, runExport, runs, upscaleFactor, upscalesOnServer } from './exportRun';
 import { haptic } from './haptics';
 import { aimAll, useAiming } from './aim';
 import { hearPart, hearSong } from './hear';
@@ -102,6 +102,13 @@ export function useExportRun(project: Project, { post }: { post?: boolean } = {}
   useEffect(() => {
     if (byItself && !hearing) void go().then((outcome) => setStuck(outcome === 'failed'));
   }, [byItself, hearing]);
+
+  // Nobody's signed in yet: it gets made anyway, so it's there the moment they are. Whatever changes on it, again.
+  const early = !!project.hook && !!post && needsAccount && editable && !!writes && !hearing;
+  const { song, fx, title } = project;
+  useEffect(() => {
+    if (early) void makeAhead(project.id);
+  }, [early, project.id, song, fx, title]);
 
   return { owner, needsAccount, onDevice, looks, upscaling, latest, price, words, due, balance, editable, joined, writes, hearing, byItself, stuck, start, clear: () => setStuck(false) };
 }

@@ -27,7 +27,7 @@
 // Every word is put where it is in the sound (`align.mjs`), because nobody who hears words can be trusted with when.
 
 import { onlyIfSaid, onTheWord, otherWays, soundsIn, stayClose, waysToHear } from './align.mjs';
-import { midLine, songWords } from './alike.mjs';
+import { midLine, songWords, startLine } from './alike.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
 import { settle, songName } from './settle.mjs';
@@ -487,7 +487,8 @@ export function createSongRead(cfg) {
 
   /** What somebody heard, where it is in the sound, and how well it fits. `rough`: it came with no times at all. */
   function placed(heard, sound) {
-    const lines = heard.rough ? inBreaths(onTheWord(heard.lines, sound)?.lines ?? heard.lines) : heard.lines;
+    // Its commas aren't where the lines are, so neither are its big letters.
+    const lines = heard.rough ? inBreaths(onTheWord(heard.lines, sound)?.lines ?? heard.lines).map((l) => ({ ...l, text: startLine(l.text) })) : heard.lines;
     return { ...heard, lines, ...onTheWord(lines, sound) };
   }
 

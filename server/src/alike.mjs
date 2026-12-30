@@ -60,6 +60,9 @@ const LITTLE = new Set("a an the and or but so if of to in on at by up out off f
 /** A word that started a sentence for whoever wrote it down and doesn't start a line here: "boy. You swear" is one thing. */
 export const midLine = (word) => (/^[A-Z][a-z']*$/.test(word) && !/^I('|$)/.test(word) && LITTLE.has(plain(word)) ? word.toLowerCase() : word);
 
+/** The first letter of a line, big. */
+export const startLine = (text) => text.replace(/^([^\p{L}]*)(\p{Ll})/u, (_, before, letter) => before + letter.toUpperCase());
+
 // ---------- How they're said ----------
 
 let said;

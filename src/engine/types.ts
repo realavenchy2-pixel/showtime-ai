@@ -37,6 +37,14 @@ export interface LyricWord {
   t: number;
 }
 
+/** A hook's file that was made while they were looking at it, before they signed in. */
+export interface MadeAhead {
+  of: string;
+  size: number;
+  mediaId: string;
+  extension: string;
+}
+
 export interface LyricLine {
   sectionId: string;
   words: LyricWord[];
@@ -934,6 +942,8 @@ export interface Project {
     rawFirst?: boolean;
     /** The version they've put on their phone. From there it's the next part of the song, not this one again. */
     saved?: number;
+    /** The file, made before there was anybody to save it for. `of`: everything that's on it, `size`: its long side. */
+    ahead?: MadeAhead;
   };
   skipped: StageId[];
   /** Picked right after the song. Unset on projects made before paths existed. */
