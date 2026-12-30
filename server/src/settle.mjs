@@ -3,12 +3,13 @@
 // the title and what people say in a song like that. Claude reads what was heard and says which words they are. It never
 // hears the song, so where it can't tell, what was heard stays.
 
+import { alikeBrief } from './alike.mjs';
 import { callJson, DEFAULT_SMART_MODEL } from './claude.mjs';
 import { unstarred } from './unstar.mjs';
 
-const SETTLE = `You work out what an artist really said in their own song, for the words on the screen of their music video. Somebody wrote the bars down by ear over a loud beat. They got the sound right and some of the words wrong.
+export const SETTLE = `You work out what an artist really said in their own song, for the words on the screen of their music video. Somebody wrote the bars down by ear over a loud beat. They got the sound right and some of the words wrong.
 
-You get the title when there is one, every line as it was heard, and sometimes what somebody else heard in the same place.
+You get the title when there is one, every line as it was heard, sometimes what somebody else heard in the same place, and words out of songs that sound like one that was heard. Those are only there to remind you: most lines have none of them in it.
 
 - The sound is the evidence. The real words sound like what was written down: the same vowels, consonants close to it, about as many syllables. Say it to yourself.
 - Bars close together rhyme, in rap often on the vowel alone, and often for four or five lines running. Find the rhyme most of the lines share, then look at the ones that break it: that is usually where it was heard wrong.
@@ -59,6 +60,7 @@ const AGAIN = (seconds, name) => `This is ${seconds} seconds of a song${name ? `
 - It has to mean something a person would say in this song. Cars, brands, jewelry, guns, money, places, people and slang are likelier than a strange everyday phrase. A little word that's only there because it had to be something ("got", "gone", "gon'") is often a real one that sounds like it.
 - The same line written twice in a row is often two lines that sound alike, and the second one answers the first.
 - The title is usually said in the hook: spell it the way the title does. "V2", "final" and "prod." aren't part of it.
+- There's a list of words out of songs that sound like ones that were heard. Listen for them, and only use one you can hear.
 - Keep how they talk: "tryna", "finna", "ain't", "arguin'". Cursing stays, never starred out. Never put in a curse or a slur nobody says.
 
 Answer only with JSON: {"lines": [{"n": number, "text": string, "or": [string]}]}, with the same line numbers, all of them, in order. No punctuation at the end of a line, no brackets.`;
@@ -72,7 +74,10 @@ export function settleBrief(lines, others, name) {
     name ? `The song is called "${name}".` : 'Nobody said what the song is called.',
     `What was heard:\n${heardAs(lines)}`,
     ...others.map((o) => `What somebody else heard in the same part, with lines of their own:\n${o.map((l) => `[${l.start.toFixed(1)}s] ${l.text}`).join('\n')}`),
-  ].join('\n\n');
+    alikeBrief(lines, name),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 /**

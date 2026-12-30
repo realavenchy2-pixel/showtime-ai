@@ -196,8 +196,8 @@ describe('the words of one part, up close', () => {
     const sounds = async () => undefined;
     const out = await createSongRead({ geminiKey: 'g', sounds, fetch: answer(false) }).part(wav(16), 16);
     expect(out.lines.map((l) => l.text)).toEqual(['came up from nothing', 'now they know my name', 'run it up']);
-    // Three of them, at once.
-    expect(asked).toHaveLength(3);
+    // Four of them, at once.
+    expect(asked).toHaveLength(4);
     expect(asked[0].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low' });
     expect(asked[0].contents[0].parts[0].inline_data.mime_type).toBe('audio/wav');
     expect(asked[0].contents[0].parts[1].text).toContain('16 seconds cut out of a song');
@@ -260,7 +260,7 @@ describe('the other pair of ears, when the first is busy', () => {
   beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}));
   afterEach(() => vi.restoreAllMocks());
 
-  it('has three listen at once: one that follows the song, with the voice brought forward, and two that only write down speech', async () => {
+  it('has four listen at once: one that follows the song, with the voice brought forward, and the ones that only write down speech', async () => {
     const s = studio({ gemini: () => lines('came up from nothing'), speech: () => said('Came up from nothing.'), scribe: () => Response.json({ text: '', words: heard }) });
     // The one that times every word is the one to go by.
     const loud = wav(16);
@@ -269,9 +269,13 @@ describe('the other pair of ears, when the first is busy', () => {
       { start: 0.4, end: 1.1, text: 'Came up from nothing' },
       { start: 2.2, end: 3, text: 'now they know my name' },
     ]);
-    expect(who(s)).toEqual(['first', 'speech', 'other']);
-    const [first, speech, { url, body, auth }] = s.asked;
+    expect(who(s)).toEqual(['first', 'speech', 'speech', 'other']);
+    const [first, speech, nearer, { url, body, auth }] = s.asked;
     expect(first.body.contents[0].parts[1].text).toContain('called "Big Keefing", with the voice brought forward');
+    // The one that writes down speech gets it again with the voice brought forward: it hears some of it differently.
+    const sent = (a) => a.body.contents[0].parts[0].inline_data.data;
+    expect(sent(nearer)).toBe(sent(first));
+    expect(sent(speech)).not.toBe(sent(first));
     // Google's one for speech gets the sound, what to listen out for, and nothing to do.
     expect(speech.url).toContain('models/gemini-3.5-transcribe:generateContent');
     expect(speech.body.contents[0].parts).toHaveLength(1);
@@ -293,13 +297,11 @@ describe('the other pair of ears, when the first is busy', () => {
     const loud = wav(16);
     loud.fill(37, 60);
     expect((await s.read.part(loud, 16)).lines).toEqual([{ start: 1, text: 'came up from nothing' }]);
-    // The one that writes down speech gets it again with the voice brought forward: it hears some of it differently.
-    expect(who(s).slice(0, 5)).toEqual(['first', 'speech', 'other', 'speech', 'backup']);
-    const sent = (n) => s.asked[n].body.contents[0].parts[0].inline_data.data;
-    expect(sent(3)).toBe(sent(0));
-    expect(sent(1)).not.toBe(sent(0));
-    // The others get it the way it was sent.
-    expect(s.asked[4].body.contents[0].parts[1].text).not.toContain('brought forward');
+    // Then it gets it slower, and after that somebody else gets it, the way it was sent.
+    expect(who(s).slice(0, 6)).toEqual(['first', 'speech', 'speech', 'other', 'speech', 'backup']);
+    const rate = (n) => Buffer.from(s.asked[n].body.contents[0].parts[0].inline_data.data, 'base64').readUInt32LE(24);
+    expect(rate(4)).toBe(Math.round(rate(2) * 0.88));
+    expect(s.asked[5].body.contents[0].parts[1].text).not.toContain('brought forward');
   });
 
   it("doesn't wait long for the second: the words are on the screen while somebody's standing there", async () => {
@@ -307,20 +309,20 @@ describe('the other pair of ears, when the first is busy', () => {
     expect((await s.read.part(wav(16), 16)).lines).toHaveLength(1);
     await new Promise((r) => setTimeout(r, 40));
     // Being let go isn't a reason to ask anybody else.
-    expect(who(s)).toEqual(['first', 'speech', 'other']);
+    expect(who(s)).toEqual(['first', 'speech', 'speech', 'other']);
     expect(s.asked[0].signal.aborted).toBe(true);
   });
 
   it('asks somebody else as well when all of them are slow', async () => {
     const s = studio({ gemini: (w, init) => (w === 'backup' ? lines('run it up') : forever(w, init)), speech: () => new Promise(() => {}), scribe: () => new Promise(() => {}), patienceMs: 20 });
     expect((await s.read.part(wav(16), 16)).lines).toHaveLength(1);
-    expect(who(s).slice(0, 5)).toEqual(['first', 'speech', 'other', 'speech', 'backup']);
+    expect(who(s).slice(0, 6)).toEqual(['first', 'speech', 'speech', 'other', 'speech', 'backup']);
   });
 
   it("goes to the others first when it didn't come out last time", async () => {
     const s = studio({ gemini: () => lines('run it up'), speech: () => said('Run it up.'), scribe: () => Response.json({ words: heard }) });
     expect((await s.read.part(wav(16), 16, { again: true })).lines).toHaveLength(2);
-    expect(who(s)).toEqual(['other', 'speech', 'lite']);
+    expect(who(s)).toEqual(['other', 'speech', 'speech', 'lite']);
   });
 
   it('gets to the last one when two are down, and to a plain answer when all are', async () => {
@@ -333,7 +335,16 @@ describe('the other pair of ears, when the first is busy', () => {
     expect(small.asked.at(-1).url).toContain('flash-lite');
     const none = studio({ gemini: busy, scribe: down });
     await expect(none.read.part(wav(16), 16)).rejects.toMatchObject({ status: 502, code: 'NOT_HEARD', message: expect.not.stringMatching(/model|balance|demand/i) });
-    expect([...who(none)].sort()).toEqual(['backup', 'first', 'lite', 'lite', 'other', 'speech', 'speech']);
+    expect([...who(none)].sort()).toEqual(['backup', 'first', 'lite', 'lite', 'other', 'speech', 'speech', 'speech']);
+  });
+
+  it('says what everybody made of it when whoever is working on it asks, and never who they are', async () => {
+    const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
+    const s = studio({ gemini: (w) => (w === 'first' ? lines('run it up') : busy()), speech: () => Response.json({ error: { message: 'Quota exceeded for metric: per_day, limit: 20, model: gemini-3.5-transcribe' } }, { status: 429 }), scribe: down });
+    expect(await s.read.part(wav(16), 16)).toEqual({ lines: [{ start: 1, text: 'run it up' }] });
+    const { why } = await s.read.part(wav(16), 16, { why: true });
+    expect(why.notes).toEqual(expect.arrayContaining([{ by: 'first', ms: expect.any(Number), heard: ['run it up'] }, { by: 'nearer', ms: expect.any(Number), failed: '429, limit: 20' }, { by: 'other', ms: expect.any(Number), failed: '403' }]));
+    expect(JSON.stringify(why)).not.toMatch(/gemini|fal|quota|balance/i);
   });
 
   it('has a third to ask when the second is out of money, until the day it goes', async () => {

@@ -28,8 +28,8 @@
 import { onlyIfSaid, onTheWord, otherWays, soundsIn, stayClose, waysToHear } from './align.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
-import { againBrief, cleanAgain, settle, songName } from './settle.mjs';
-import { openWav, plainWav, voiceForward } from './sound.mjs';
+import { againBrief, cleanAgain, SETTLE, settle, settleBrief, songName } from './settle.mjs';
+import { openWav, plainWav, slower, voiceForward } from './sound.mjs';
 import { leadOnly, unstarred } from './unstar.mjs';
 import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 
@@ -259,6 +259,9 @@ export function phrases(text, seconds) {
 const CONSIDERED = 3;
 const COULD_BE = -10;
 
+/** Why somebody couldn't, in as few words as it takes: nobody's name, and nothing they said. */
+const whyNot = (err) => [err?.status ?? err?.name ?? 'no', /limit: (\d+)/.exec(err?.message ?? '')?.[0]].filter(Boolean).join(', ');
+
 /** Phrases into lines: broken where they really breathe, once it's known when every word is said. */
 const inBreaths = (lines) =>
   linesFromWords(
@@ -486,19 +489,47 @@ export function createSongRead(cfg) {
    * Somebody goes over what was heard with the sound in front of them, and says what every line really is and what else
    * it could be. Hearings like the others, the likeliest first. Nothing when nobody could.
    */
-  async function hearAgain(base, others, wav, seconds, name) {
+  async function hearAgain(base, others, wav, seconds, name, note) {
     if (!cfg.geminiKey || !base.lines.length) return [];
     const parts = [{ inline_data: { mime_type: 'audio/wav', data: wav } }, { text: againBrief(base.lines, others.map((h) => h.lines), name, seconds) }];
     const until = Date.now() + (cfg.againMs ?? AGAIN_MS);
     // The one that's best at it has been asked for the words already, and it only takes so many a day.
-    for (const model of [models[1], LITE[0]]) {
+    for (const [i, model] of [models[1], LITE[0]].entries()) {
       const left = until - Date.now();
       if (left < 2000) break;
-      const raw = await askGemini(model, parts, left, { thinkingConfig: { thinkingLevel: 'medium' } }).catch((err) => (err?.status === 400 ? askGemini(model, parts, Math.max(1000, until - Date.now())).catch(() => undefined) : undefined));
+      const from = Date.now();
+      let failed;
+      const raw = await askGemini(model, parts, left, { thinkingConfig: { thinkingLevel: 'medium' } })
+        .catch((err) => (err?.status === 400 ? askGemini(model, parts, Math.max(1000, until - Date.now())) : Promise.reject(err)))
+        .catch((err) => void (failed = whyNot(err)));
       const ways = raw && cleanAgain(base.lines, raw);
+      note?.({ by: `again ${i + 1}`, ms: Date.now() - from, ...(ways ? { heard: ways.map((w) => w.map((l) => l.text)) } : { failed: failed ?? 'nothing in it' }) });
       if (ways) return ways;
     }
     return [];
+  }
+
+  // TRYING THINGS OUT, not for keeping: other ways to ask, on the one song, side by side.
+  async function tryOut(bytes, forward, plain, base, rest, long, want, name, named) {
+    const b64 = (x) => Buffer.from(x).toString('base64');
+    const words = (sound, vocab) => async () => ({ lines: phrases(await transcribe(sound, name, undefined, 25_000, vocab), long) });
+    const listens = (model, sound, level) => async () => ({ lines: cleanPart(await askGemini(model, [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, sound === forward) }], 40_000, { thinkingConfig: { thinkingLevel: level } }), long) });
+    const reads = (model, level) => async () => {
+      const out = await askGemini(model, [{ text: `${SETTLE}\n\nAnswer only with JSON: {"lines": [{"n": number, "text": string}]}\n\n${settleBrief(base.lines, rest.map((h) => h.lines).filter((l) => l.length), name)}` }], 40_000, { thinkingConfig: { thinkingLevel: level } });
+      return { lines: (out?.lines ?? []).map((l) => ({ text: String(l?.text ?? '') })) };
+    };
+    const tries = {
+      'forward, no list': words(forward, []),
+      'forward, again': words(forward),
+      'plain, slower': words(b64(slower(bytes))),
+      'forward, a lot slower': words(b64(slower(voiceForward(bytes), 0.75))),
+      '1, medium': listens(models[0], forward, 'medium'),
+      '2, medium': listens(models[1], forward, 'medium'),
+      'reads 1': reads(models[0], 'medium'),
+      'reads 2': reads(models[1], 'medium'),
+      'reads 3': reads(LITE[0], 'medium'),
+    };
+    await Promise.allSettled(Object.entries(tries).map(([by, ask]) => named(by, ask)()));
   }
 
   /**
@@ -522,13 +553,13 @@ export function createSongRead(cfg) {
   }
 
   /** Google's one for speech: every word, in a row. */
-  async function transcribe(sound, name, signal, ms = 25_000) {
+  async function transcribe(sound, name, signal, ms = 25_000, list = RAP) {
     const res = await doFetch(`${GEMINI}/${cfg.transcribeModel || TRANSCRIBE}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         contents: [{ parts: [{ inline_data: { mime_type: 'audio/wav', data: sound } }] }],
-        generationConfig: { audioTranscriptionConfig: { mode: 'VERBATIM', customVocabulary: [...(name ? [name, ...name.split(' ').filter((w) => w.length > 3)] : []), ...RAP] } },
+        generationConfig: { audioTranscriptionConfig: { mode: 'VERBATIM', customVocabulary: [...(name ? [name, ...name.split(' ').filter((w) => w.length > 3)] : []), ...list] } },
       }),
       signal: signal ? AbortSignal.any([AbortSignal.timeout(ms), signal]) : AbortSignal.timeout(ms),
     });
@@ -678,7 +709,7 @@ export function createSongRead(cfg) {
      * at once, and somebody from another company takes the place of one that's busy or slow. `again`: it didn't come
      * out last time, so the others go first.
      */
-    async part(bytes, seconds, { again, over, title } = {}) {
+    async part(bytes, seconds, { again, over, title, why } = {}) {
       const want = over ?? { from: 0, to: seconds };
       const name = songName(title);
       const long = Math.round(seconds * 10) / 10;
@@ -708,17 +739,35 @@ export function createSongRead(cfg) {
         }
       };
       const speech = g && speaks(plain);
-      // The same one with the voice brought forward hears some of it differently. Only when one of the first three can't.
+      // The same one with the voice brought forward hears some of it differently, and slower, some more of it.
       const nearer = g && speaks(forward);
+      const slow = g && speaks(Buffer.from(slower(voiceForward(bytes))).toString('base64'));
       const backup = g && listen(models[1], plain);
       const [lite, last] = g ? LITE.map((model) => listen(model)) : [];
       const other = cfg.falKey && inLines(() => scribe(plain, enough.signal, name));
       const third = cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal, name));
-      const ears = (again ? [other, speech, lite, nearer, third, first, backup, last] : [first, speech, other, nearer, backup, third, lite, last]).filter(Boolean);
+      // What everybody made of it, for whoever's working on this: what the artist gets doesn't say.
+      const notes = [];
+      const named = (by, ask) =>
+        ask &&
+        (async () => {
+          const from = Date.now();
+          try {
+            const out = await ask();
+            notes.push({ by, ms: Date.now() - from, heard: out.lines.map((l) => l.text) });
+            return out;
+          } catch (err) {
+            notes.push({ by, ms: Date.now() - from, failed: whyNot(err) });
+            throw err;
+          }
+        });
+      const all = { first, speech, nearer, slow, other, backup, third, lite, last };
+      const order = again ? ['other', 'nearer', 'speech', 'lite', 'slow', 'third', 'first', 'backup', 'last'] : ['first', 'speech', 'nearer', 'other', 'slow', 'backup', 'third', 'lite', 'last'];
+      const ears = order.map((by) => named(by, all[by])).filter(Boolean);
       if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
       let heard;
       try {
-        heard = await listenAll(ears, { want: 3, ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS });
+        heard = await listenAll(ears, { want: 4, ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS });
       } catch {
         // What they said is in the log. It's about their service, so it means nothing to an artist.
         throw new ProviderError("The words didn't come through. Try again in a minute.", 502, 'NOT_HEARD');
@@ -730,8 +779,9 @@ export function createSongRead(cfg) {
       const best = laid.reduce((a, b) => ((b.fit ?? -Infinity) > (a.fit ?? -Infinity) ? b : a));
       const base = best.fit === undefined ? (laid.find((h) => h.timed) ?? laid.find((h) => !h.rough) ?? laid[0]) : best;
       const rest = laid.filter((h) => h !== base);
-      const { lines, onTime } = await saidIn(base, rest, sound, name, cfg.settleMs, () => hearAgain(base, rest, forward, long, name));
-      return { lines: inPart(onTime ?? (base.timed ? lines : unrushed(lines, seconds)), want) };
+      const { lines, onTime } = await saidIn(base, rest, sound, name, cfg.settleMs, () => hearAgain(base, rest, forward, long, name, (n) => notes.push(n)));
+      if (why === 'all') await tryOut(bytes, forward, plain, base, rest, long, want, name, named);
+      return { lines: inPart(onTime ?? (base.timed ? lines : unrushed(lines, seconds)), want), ...(why ? { why: { from: laid.indexOf(base), fits: laid.map((h) => h.fit), notes } } : {}) };
     },
 
     /**
