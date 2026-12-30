@@ -6,6 +6,7 @@ import { Linking, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Dialog } from '@/components/Dialog';
+import { useTalk } from '@/components/director/useTalk';
 import { CONTACT_EMAIL } from '@/components/LegalPage';
 import { goBack, Header, Screen, SectionTitle } from '@/components/Screen';
 import { SaveBanner, saveOriginals } from '@/components/SaveBanner';
@@ -56,6 +57,7 @@ export default function PaywallScreen() {
   const freeVideo = useFreeVideo();
   const owner = useOwner();
   const anime = useAnimeOn();
+  const { possible } = useTalk();
   const bigger = useBiggerOn();
 
   // Real payments when the studio takes them: sign in, then Stripe Checkout. Only the demo pretends.
@@ -205,7 +207,7 @@ export default function PaywallScreen() {
         {anime ? <Price what="Anime or game snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
         {opens ? null : <Price what="New places" note="Puts you anywhere, the video included" price={`${usd(PRICE.minute)} a minute`} />}
         {bigger ? <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} /> : null}
-        <Price what="Your director" note="On camera with you: 20 minutes to start, then more than a minute for every dollar you add" price="Included" />
+        {possible ? <Price what="Your director" note="On camera with you: 20 minutes to start, then more than a minute for every dollar you add" price="Included" /> : null}
         <Price what="Touch-ups" note="New edits, new cuts, shooting a scene again" price="Free" last />
         {closed && !owner ? (
           <T v="caption" c="ash">

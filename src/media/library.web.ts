@@ -208,13 +208,22 @@ export function mediaUrlNow(id: string): string | undefined {
   return urls.get(id);
 }
 
+// ---------- What was worked out about a file ----------
+
+/** Something small that took a while to work out about a file, kept next to it. It goes when the file does. */
+export const keepBeside = (id: string, bytes: Uint8Array): Promise<boolean> => write((s) => s.put(bytes, `${id}:beside`));
+export const keptBeside = (id: string): Promise<Uint8Array | undefined> => read<Uint8Array>(`${id}:beside`);
+
 export async function removeMedia(id: string): Promise<void> {
   memory.delete(id);
   const url = urls.get(id);
   if (url) URL.revokeObjectURL(url);
   urls.delete(id);
   settleUnsaved(id);
-  await write((s) => s.delete(id));
+  await write((s) => {
+    s.delete(id);
+    s.delete(`${id}:beside`);
+  });
 }
 
 const DEMO_AUDIO: Record<string, number> = {
