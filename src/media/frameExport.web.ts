@@ -1,4 +1,4 @@
-import type { AudioCodec, CanvasSink, Input, WrappedCanvas } from 'mediabunny';
+import type { CanvasSink, Input, WrappedCanvas } from 'mediabunny';
 
 import { decodeSong } from './audio.web';
 import { litStretches, segmentAt, type CompSegment, type CompSource, type Composition } from './composition';
@@ -7,36 +7,27 @@ import { followCuts } from './cutouts';
 import type { ExportOptions, ExportResult } from './exporter.web';
 import { mediaBlob } from './library';
 import { frameSize } from './player.web';
+import { canWriteSound, SOUND, soundOut } from './soundOut.web';
 
 // Renders the finished video one frame at a time: every frame is read from the footage at its exact
 // time, drawn, and written as H.264 with the song as AAC. Nothing is played, so nothing depends on how
 // fast the device is: a slow phone takes longer and still writes every frame. The recorder in
 // exporter.web.ts stands in where a browser can't write these.
 
-const SAMPLE_RATE = 48_000;
+const SAMPLE_RATE = SOUND.sampleRate;
 /** The song under the cutaways' own sound. */
 const SFX_GAIN = 0.5;
 /** A cut into the middle of a song clicks without a moment to come in and go out. */
 const FADE_IN = 0.004;
 const FADE_OUT = 0.03;
 
-/** Every phone and every app plays AAC. Browser tests can widen this list. */
-const soundCodecs = (): AudioCodec[] => (globalThis as { __SHOWTIME_SOUND_CODECS__?: AudioCodec[] }).__SHOWTIME_SOUND_CODECS__ ?? ['aac'];
-
 const bitrateFor = (pixels: number) => (pixels >= 1920 * 1080 ? 14_000_000 : pixels >= 1280 * 720 ? 9_000_000 : 5_000_000);
 
-/** This browser can write the video frame by frame at this size. */
-async function codecsFor(width: number, height: number): Promise<{ sound: AudioCodec } | undefined> {
-  if (typeof VideoEncoder === 'undefined' || typeof VideoDecoder === 'undefined' || typeof AudioEncoder === 'undefined') return undefined;
-  const { canEncodeVideo, getFirstEncodableAudioCodec } = await import('mediabunny');
-  if (!(await canEncodeVideo('avc', { width, height, bitrate: bitrateFor(width * height) }).catch(() => false))) return undefined;
-  const sound = await getFirstEncodableAudioCodec(soundCodecs(), { numberOfChannels: 2, sampleRate: SAMPLE_RATE, bitrate: 256_000 }).catch(() => null);
-  return sound ? { sound } : undefined;
-}
-
-/** Whether this browser can really write one: having the encoders isn't enough, some can't write the sound. */
+/** Whether this browser can write the video frame by frame at this size: having the encoder isn't enough, some say no to a size. */
 export async function canWriteFrames(width: number, height: number): Promise<boolean> {
-  return !!(await codecsFor(width, height));
+  if (typeof VideoEncoder === 'undefined' || typeof VideoDecoder === 'undefined') return false;
+  const { canEncodeVideo } = await import('mediabunny');
+  return (await canEncodeVideo('avc', { width, height, bitrate: bitrateFor(width * height) }).catch(() => false)) && canWriteSound();
 }
 
 /** Something that plays before the video starts: a clip, with its own sound. */
@@ -209,14 +200,14 @@ export interface FrameOptions extends ExportOptions {
 export async function exportFrames(comp: Composition, songUrl: string, opts: FrameOptions): Promise<ExportResult | undefined> {
   const { fps, opener, before, stamp } = opts;
   const { width, height } = frameSize(comp.aspect, opts.size);
-  const codecs = await codecsFor(width, height);
-  if (!codecs) return undefined;
+  if (!(await canWriteFrames(width, height))) return undefined;
   const { AudioBufferSource, BufferTarget, CanvasSource, Mp4OutputFormat, Output } = await import('mediabunny');
   const stopped = () => {
     if (opts.signal?.aborted) throw new DOMException('Export cancelled', 'AbortError');
   };
 
-  const sound = await mix(comp, songUrl, opener);
+  const [sound, codec] = await Promise.all([mix(comp, songUrl, opener), soundOut()]);
+  if (!codec) return undefined;
   stopped();
 
   // Who's in front in every frame there's a light on. Mostly it's done already, from when they watched the take.
@@ -254,7 +245,7 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
   const picture = new CanvasSource(page ?? video.canvas, { codec: 'avc', bitrate: bitrateFor(width * height), keyFrameInterval: 2 });
-  const audio = new AudioBufferSource({ codec: codecs.sound, bitrate: 256_000 });
+  const audio = new AudioBufferSource({ codec, bitrate: SOUND.bitrate });
   output.addVideoTrack(picture, { frameRate: fps });
   output.addAudioTrack(audio);
 

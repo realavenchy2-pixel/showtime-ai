@@ -1,25 +1,23 @@
-import type { AudioCodec, Input } from 'mediabunny';
+import type { Input } from 'mediabunny';
 
 import type { Project, Take } from '@/engine/types';
 
 import { decodeSong, songUrl } from './audio.web';
 import { mediaBlob } from './library';
+import { SOUND, soundOut } from './soundOut.web';
 import type { RawSound, RawTake } from './types';
 
 // A take the way the camera saw it: no look, no effects, no crop. The picture is copied out of the file
 // just as it was written, frame for frame, so nothing's lost and it's quick. Under it goes the song, lined up
 // the way it is in the video, or the sound the mic picked up in the room.
 
-const SAMPLE_RATE = 48_000;
+const SAMPLE_RATE = SOUND.sampleRate;
 /** Coming in or going out in the middle of a song clicks without a moment to do it in. */
 const FADE = 0.02;
 /** Bigger than this and a phone runs out of memory holding the file twice. */
 const MOST_BYTES = 500 * 1024 * 1024;
 /** What every phone and every app plays, so it can go over as it is. Anything else is written again as H.264. */
 const PLAYS_ANYWHERE = ['avc', 'hevc'];
-
-/** Browser tests can widen this list. */
-export const soundCodecs = (): AudioCodec[] => (globalThis as { __SHOWTIME_SOUND_CODECS__?: AudioCodec[] }).__SHOWTIME_SOUND_CODECS__ ?? ['aac'];
 
 /** The song under the whole file: its first frame is this far into the song, or that long before it. */
 export async function songUnder(p: Pick<Project, 'song'>, take: Pick<Take, 'start' | 'mediaOffsetSec'>, seconds: number): Promise<AudioBuffer> {
@@ -77,11 +75,11 @@ export async function makeRawTake(p: Project, take: Take, sound: RawSound, opts:
     stopped();
     opts.onProgress?.(0.2);
 
-    // AAC in an MP4 where the browser can write it. Where it can't, plain sound in a MOV: phones and editors play that too.
-    const codecOut = await mb.getFirstEncodableAudioCodec(soundCodecs(), { numberOfChannels: 2, sampleRate: SAMPLE_RATE, bitrate: 256_000 }).catch(() => null);
+    // AAC in an MP4. Without anything to write that, plain sound in a MOV: phones and editors play that too.
+    const codecOut = await soundOut();
     const target = new mb.BufferTarget();
     const output = new mb.Output({ format: codecOut ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.MovOutputFormat({ fastStart: 'in-memory' }), target });
-    const audio = heard && new mb.AudioBufferSource(codecOut ? { codec: codecOut, bitrate: 256_000 } : { codec: 'pcm-s16' });
+    const audio = heard && new mb.AudioBufferSource(codecOut ? { codec: codecOut, bitrate: SOUND.bitrate } : { codec: 'pcm-s16' });
     const moved = (n: number) => opts.onProgress?.(0.2 + 0.75 * Math.min(1, n / Math.max(0.1, seconds)));
     try {
       if (copies) {

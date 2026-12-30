@@ -1,4 +1,5 @@
 import type { ClipLook } from './frames';
+import { doneWith, playerFor } from './offstage.web';
 
 // Stills for the director's eyes: frames from the live camera during the walkaround, frames spread over a
 // take after it lands, and moments of a clip the artist shows them. Small JPEGs, so all of it fits in one request.
@@ -44,11 +45,7 @@ function once(el: HTMLMediaElement, event: string, timeoutMs: number): Promise<b
 export async function opened<T>(blob: Blob, look: (el: HTMLVideoElement, duration: number) => Promise<T>): Promise<T | undefined> {
   if (typeof document === 'undefined') return undefined;
   const url = URL.createObjectURL(blob);
-  const el = document.createElement('video');
-  el.muted = true;
-  el.playsInline = true;
-  el.preload = 'auto';
-  el.src = url;
+  const el = playerFor(url);
   try {
     if (!(await once(el, 'loadedmetadata', 8000))) return undefined;
     let duration = el.duration;
@@ -61,8 +58,7 @@ export async function opened<T>(blob: Blob, look: (el: HTMLVideoElement, duratio
     if (!Number.isFinite(duration) || duration <= 0) return undefined;
     return await look(el, duration);
   } finally {
-    el.removeAttribute('src');
-    el.load();
+    doneWith(el);
     URL.revokeObjectURL(url);
   }
 }
@@ -114,19 +110,22 @@ export async function lookOver(blob: Blob, onOpen?: (wide: boolean) => void, mom
 export async function frameAt(blob: Blob, sec: number, width = 1024): Promise<string | undefined> {
   if (typeof document === 'undefined') return undefined;
   const url = URL.createObjectURL(blob);
-  const el = document.createElement('video');
-  el.muted = true;
-  el.playsInline = true;
-  el.preload = 'auto';
-  el.src = url;
   try {
-    if (!(await once(el, 'loadeddata', 8000))) return undefined;
-    el.currentTime = Math.max(0, sec);
-    await once(el, 'seeked', 4000);
-    return frameOf(el, width, 0.85);
+    return await frameFrom(url, sec, width, 0.85);
   } finally {
-    el.removeAttribute('src');
-    el.load();
     URL.revokeObjectURL(url);
+  }
+}
+
+/** The same, for a clip that has an address. */
+export async function frameFrom(url: string, sec: number, width: number, quality: number): Promise<string | undefined> {
+  const el = playerFor(url);
+  try {
+    // Never wait for the first frame itself: an iPhone doesn't load one until it's asked to go somewhere.
+    if (!(await once(el, 'loadedmetadata', 8000))) return undefined;
+    await goTo(el, Math.max(0.001, sec));
+    return frameOf(el, width, quality);
+  } finally {
+    doneWith(el);
   }
 }

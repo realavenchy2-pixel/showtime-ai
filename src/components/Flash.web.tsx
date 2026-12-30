@@ -32,21 +32,25 @@ export function Flash({ style, onSide }: FlashProps) {
       frame = requestAnimationFrame(look);
     };
     const stop = () => cancelAnimationFrame(frame);
+    const play = () => void el.play().catch(() => {});
+    // A phone saving its battery won't start a video by itself. A tap anywhere does, and it counts when the finger
+    // comes off, not when it goes down.
+    const taps = ['touchend', 'click'] as const;
+    const enough = () => taps.forEach((type) => document.removeEventListener(type, play));
     const go = () => {
+      enough();
       stop();
       look();
     };
-    const play = () => void el.play().catch(() => {});
     el.addEventListener('playing', go);
     el.addEventListener('pause', stop);
+    taps.forEach((type) => document.addEventListener(type, play, { passive: true }));
     play();
-    // A phone saving its battery won't start a video by itself. The first touch anywhere does.
-    document.addEventListener('pointerdown', play, { once: true });
     return () => {
       stop();
+      enough();
       el.removeEventListener('playing', go);
       el.removeEventListener('pause', stop);
-      document.removeEventListener('pointerdown', play);
     };
   }, [still]);
   const picture = Asset.fromModule(FIRST_FLASH.still).uri;

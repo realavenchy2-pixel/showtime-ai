@@ -232,11 +232,28 @@ export function primeElement(el: HTMLMediaElement): void {
   }
 }
 
-/** Starts a player that was primed earlier, with sound. */
-export function playPrimed(el: HTMLMediaElement): Promise<void> {
+/** A player that hasn't started by now isn't going to. */
+const STUCK_MS = 5000;
+
+/** Starts a player that was primed earlier, with sound. One that gets stuck is stopped, and that's a no. */
+export async function playPrimed(el: HTMLMediaElement): Promise<void> {
   priming.set(el, (priming.get(el) ?? 0) + 1);
   el.muted = false;
-  return el.play();
+  let stuck: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      el.play(),
+      new Promise<never>((_, no) => {
+        stuck = setTimeout(() => no(new Error('The song never started.')), STUCK_MS);
+      }),
+    ]);
+  } catch (err) {
+    // It could still get going by itself later, with nobody waiting for it.
+    el.pause();
+    throw err;
+  } finally {
+    clearTimeout(stuck);
+  }
 }
 
 /** The song's URL when it is already known, without waiting. Lets a tap handler prime a player right away. */

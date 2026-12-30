@@ -4,7 +4,7 @@ import type { Fill, Project } from '@/engine/types';
 import { songUrl } from '@/media/audio.web';
 import { buildComposition, segmentAt } from '@/media/composition';
 import { exportComposition, type ExportAudio } from '@/media/exporter.web';
-import { frameOf } from '@/media/frames.web';
+import { frameFrom } from '@/media/frames.web';
 import { mediaBlob, saveMedia } from '@/media/library';
 
 import { fetchRender, fillStatus, putFile, startFill, StudioError, upscaleUpload } from './client';
@@ -29,29 +29,9 @@ export async function stillAt(p: Project, t: number): Promise<string | undefined
   const blob = src.mediaId ? await mediaBlob(src.mediaId) : undefined;
   const url = blob ? URL.createObjectURL(blob) : src.url;
   if (!url) return undefined;
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.crossOrigin = 'anonymous';
-  video.preload = 'auto';
   try {
-    video.src = url;
-    await new Promise<void>((resolve, reject) => {
-      video.onloadeddata = () => resolve();
-      video.onerror = () => reject(new Error('no frame'));
-      setTimeout(() => reject(new Error('no frame')), 8000);
-    });
-    video.currentTime = Math.max(0, seg!.source!.mediaAt + (t - seg!.start));
-    await new Promise<void>((resolve) => {
-      video.onseeked = () => resolve();
-      setTimeout(resolve, 3000);
-    });
-    return frameOf(video, 960, 0.8);
-  } catch {
-    return undefined;
+    return await frameFrom(url, seg!.source!.mediaAt + (t - seg!.start), 960, 0.8);
   } finally {
-    video.removeAttribute('src');
-    video.load();
     if (blob) URL.revokeObjectURL(url);
   }
 }

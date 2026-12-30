@@ -1,5 +1,7 @@
 import type { CopiedFx, FxEffectId } from '@/engine/types';
 
+import { goTo, opened } from './frames.web';
+
 /**
  * Watches a video the artist uploads and copies its effects: the color grade (warmth, tint,
  * contrast, saturation, crushed blacks), how fast it cuts, and its flashes and shakes.
@@ -8,12 +10,9 @@ import type { CopiedFx, FxEffectId } from '@/engine/types';
 export async function copyFxFromVideo(): Promise<CopiedFx | null> {
   const file = await pickFile();
   if (!file) return null;
-  const url = URL.createObjectURL(file);
-  try {
-    return await analyze(url, file.name.replace(/\.[^.]+$/, ''));
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  const copied = await opened(file, (video, length) => analyze(video, Math.min(length, 30), file.name.replace(/\.[^.]+$/, '')));
+  if (!copied) throw new Error('That video could not be read.');
+  return copied;
 }
 
 function pickFile(): Promise<File | null> {
@@ -27,29 +26,7 @@ function pickFile(): Promise<File | null> {
   });
 }
 
-function seek(video: HTMLVideoElement, t: number): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      video.removeEventListener('seeked', done);
-      resolve();
-    };
-    video.addEventListener('seeked', done);
-    video.currentTime = t;
-  });
-}
-
-async function analyze(url: string, name: string): Promise<CopiedFx> {
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'auto';
-  video.src = url;
-  await new Promise<void>((resolve, reject) => {
-    video.onloadeddata = () => resolve();
-    video.onerror = () => reject(new Error('That video could not be read.'));
-  });
-  const duration = Math.min(video.duration || 0, 30);
-  if (!duration) throw new Error('That video has no length.');
+async function analyze(video: HTMLVideoElement, duration: number, name: string): Promise<CopiedFx> {
   const W = 64;
   const H = 36;
   const canvas = document.createElement('canvas');
@@ -66,7 +43,7 @@ async function analyze(url: string, name: string): Promise<CopiedFx> {
   let r = 0, g = 0, b = 0, sat = 0, lumaSq = 0, n = 0;
   const darks: number[] = [];
   for (let i = 0; i < frames; i++) {
-    await seek(video, (i / frames) * duration);
+    await goTo(video, Math.max(0.001, (i / frames) * duration));
     ctx.drawImage(video, 0, 0, W, H);
     const px = ctx.getImageData(0, 0, W, H).data;
     let fl = 0, diff = 0;

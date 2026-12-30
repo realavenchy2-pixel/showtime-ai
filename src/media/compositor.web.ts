@@ -8,6 +8,8 @@ import { nextSource, segmentAt, type CompSegment, type Composition, type Credit,
 import { unpack } from './cutNet';
 import type { Cuts } from './cutouts';
 import { drawDone, drawHud, drawOpening, gameCard, hudShare, hudUp } from './gameHud';
+import { keepUp } from './keepUp';
+import { doneWith, playerFor } from './offstage.web';
 
 // Draws the video: the right footage for the moment, the camera look's own LUT, and every effect on the beat.
 // One WebGL pass per frame, so the preview and the export are the same pixels.
@@ -314,6 +316,21 @@ const SIGN_ROWS = 8;
 /** How long the light takes to come up. */
 const UP_SEC = 0.09;
 
+/** Closer together than this, it's one frame. */
+const SAME_FRAME = 0.012;
+
+/** Further off the song than this, a player's sent back to it. Closer, it catches up. */
+const JUMP_SEC = 0.3;
+/** How many times in a row a frame that's in the wrong place isn't drawn. After that something's better than nothing. */
+const PATIENCE = 30;
+
+/** How long a jump is taken to be before there's been one, and the longest one that's planned for. */
+const FIRST_TRIP = 0.08;
+const LONGEST_TRIP = 0.6;
+
+/** A second of a player's file it can be on: never past its last frame. */
+const placeIn = (video: HTMLVideoElement, sec: number): number => Math.max(0, Math.min(Number.isFinite(video.duration) ? video.duration - 0.05 : Infinity, sec));
+
 export class Compositor {
   private gl: WebGLRenderingContext;
   private loc = {} as Record<Uniform, WebGLUniformLocation | null>;
@@ -350,6 +367,8 @@ export class Compositor {
   private srcAt?: number;
   /** The frame each player's really showing: its clock runs a little ahead of it. */
   private readonly showing = new WeakMap<HTMLVideoElement, number>();
+  /** Who's listening for each player's frames. */
+  private readonly watching = new WeakMap<HTMLVideoElement, object>();
   /** The cutout that's in the texture, and the room it was unpacked in. */
   private themOf?: Uint8Array;
   private themPage = new Uint8Array(0);
@@ -357,6 +376,11 @@ export class Compositor {
   onFrame?: () => void;
   /** What's up is waiting for its cutout. */
   unlit = false;
+  /** How many times in a row the frame that was there wasn't worth drawing. */
+  private waited = 0;
+  /** When each player was last sent somewhere, and how many seconds getting there took. */
+  private readonly left = new WeakMap<HTMLVideoElement, number>();
+  private readonly took = new WeakMap<HTMLVideoElement, number>();
   /** Song time the light came up, while it's playing. Undefined while it's down. */
   private upFrom?: number;
   /** Width over height of whatever was last uploaded as the source. */
@@ -443,10 +467,8 @@ export class Compositor {
     this.urls = urls;
     for (const [id, video] of this.videos) {
       if (urls.get(id) !== video.dataset.url) {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
         this.videos.delete(id);
+        this.letGo(video);
       }
     }
     for (const [id, still] of this.stills) if (urls.get(id) !== still.dataset.url) this.stills.delete(id);
@@ -461,16 +483,8 @@ export class Compositor {
         this.stills.set(src.id, still);
         continue;
       }
-      const video = document.createElement('video');
-      video.muted = true;
-      video.playsInline = true;
-      // Older iPhones read these as attributes, not properties.
-      video.setAttribute('muted', '');
-      video.setAttribute('playsinline', '');
-      video.preload = 'auto';
-      video.crossOrigin = 'anonymous';
+      const video = playerFor(url);
       video.dataset.url = url;
-      video.src = url;
       this.watch(video);
       this.videos.set(src.id, video);
     }
@@ -487,10 +501,29 @@ export class Compositor {
     this.upFrom = undefined;
   }
 
+  private letGo(video: HTMLVideoElement): void {
+    this.watching.delete(video);
+    this.showing.delete(video);
+    this.left.delete(video);
+    this.took.delete(video);
+    delete video.dataset.url;
+    doneWith(video);
+  }
+
   /** Keeps up with which frame a player's on, where the browser says. */
   private watch(video: HTMLVideoElement): void {
+    video.onseeked = () => {
+      const left = this.left.get(video);
+      this.left.delete(video);
+      if (left !== undefined) this.took.set(video, Math.min(LONGEST_TRIP, (performance.now() - left) / 1000));
+      this.onFrame?.();
+    };
     if (!('requestVideoFrameCallback' in video)) return;
+    // A player gets used again for other clips: only the last one to ask gets to hear about it.
+    const mine = {};
+    this.watching.set(video, mine);
     const next = (_: number, frame: VideoFrameCallbackMetadata) => {
+      if (this.watching.get(video) !== mine) return;
       this.showing.set(video, frame.mediaTime);
       video.requestVideoFrameCallback(next);
       this.onFrame?.();
@@ -499,20 +532,39 @@ export class Compositor {
   }
 
   /**
-   * The second of the file the frame that's up is from. `exactly`: the frame itself gets asked, and it's never wrong.
-   * What the player says about it can be a frame behind: one in eight was, on a screen that's faster than the video.
+   * Puts the frame a player's on in the texture that's bound, and says which second of the file it's from. `exactly`: there's
+   * a cutout to lay on it, and the one from the frame next to it shows.
+   */
+  private draw(video: HTMLVideoElement, exactly: boolean): number {
+    const { gl } = this;
+    let at = this.frameAt(video, exactly);
+    for (let go = 1; ; go++) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
+      if (!exactly) return at;
+      const after = this.frameAt(video, exactly);
+      // It went on to the next one while it was being drawn, and there's no telling which of the two that is. Again.
+      if (Math.abs(after - at) < SAME_FRAME || go === 3) return at;
+      at = after;
+    }
+  }
+
+  /**
+   * The second of the file the frame that's up in a player is from. `exactly`: the frame itself gets asked, and it's never
+   * wrong. What the player says about it is from the last time the page had a moment: with a video being saved in the back,
+   * that was three frames ago.
    */
   private frameAt(video: HTMLVideoElement, exactly: boolean): number {
+    const clock = video.currentTime;
     const shown = this.showing.get(video);
     // What it said last holds while it plays. After a jump, its own clock is closer until it says something new.
-    const about = shown !== undefined && Math.abs(video.currentTime - shown) < 0.15 ? shown : video.currentTime;
+    const about = shown !== undefined && Math.abs(clock - shown) < 0.15 ? shown : clock;
     if (!exactly || typeof VideoFrame === 'undefined') return about;
     try {
       const frame = new VideoFrame(video);
       const at = (frame.timestamp ?? NaN) / 1e6;
       frame.close();
       // A browser that doesn't put the time on it says zero, or something from another clock.
-      return Math.abs(at - about) < 0.15 && (at > 0 || about < 0.02) ? at : about;
+      return Math.abs(at - clock) < 0.3 && (at > 0 || clock < 0.05) ? at : about;
     } catch {
       return about;
     }
@@ -546,7 +598,10 @@ export class Compositor {
       // There from the first finished frame, or on the next beat when it wasn't ready for that.
       this.upFrom = t - opened < 0.3 ? opened - 1 : comp.downbeatSec + Math.ceil((t - comp.downbeatSec) / beat - 0.05) * beat;
     }
-    return Math.max(0, Math.min(1, (t - this.upFrom) / UP_SEC));
+    const up = Math.max(0, Math.min(1, (t - this.upFrom) / UP_SEC));
+    // All the way up once, it's on from the first finished frame every time around.
+    if (up === 1) this.upFrom = opened - 1;
+    return up;
   }
 
   resize(width: number, height: number): void {
@@ -564,29 +619,31 @@ export class Compositor {
     const seg = this.comp && segmentAt(this.comp.segments, t);
     const video = seg?.source && this.videos.get(seg.source.id);
     const still = seg?.source && this.stills.get(seg.source.id);
-    return still ? still.complete : !video || video.readyState >= 2;
+    return still ? still.complete : !video || (video.readyState >= 2 && !video.seeking);
   }
 
-  private follow(video: HTMLVideoElement, target: number, playing: boolean): void {
-    const end = Number.isFinite(video.duration) ? video.duration - 0.05 : Infinity;
-    const at = Math.max(0, Math.min(end, target));
+  /** Keeps a player on this second of its file, or on its way there. */
+  private follow(video: HTMLVideoElement, at: number, playing: boolean): void {
     if (!playing) {
       if (!video.paused) video.pause();
-      if (Math.abs(video.currentTime - at) > 0.03 && !video.seeking) video.currentTime = at;
-      return;
-    }
-    if (video.paused) {
-      if (Math.abs(video.currentTime - at) > 0.05) video.currentTime = at;
-      void video.play().catch(() => {});
+      if (video.seeking) return;
+      // An iPhone that was never asked for a frame hasn't loaded one, even where it already is.
+      const asleep = video.readyState === 1 && video.currentTime === 0;
+      if (Math.abs(video.currentTime - at) > 0.03 || asleep) video.currentTime = Math.max(at, asleep ? 0.001 : 0);
       return;
     }
     const drift = video.currentTime - at;
-    if (Math.abs(drift) > 0.3) {
-      if (!video.seeking) video.currentTime = at;
-    } else {
-      // Nudge the speed instead of seeking: seeks drop frames, a 5% speed change is invisible.
-      video.playbackRate = Math.max(0.92, Math.min(1.08, 1 - drift * 0.6));
+    if (Math.abs(drift) > (video.paused ? 0.05 : JUMP_SEC)) {
+      // The song doesn't wait for it, so it aims for where the song will be by the time it gets there.
+      if (!video.seeking) {
+        this.left.set(video, performance.now());
+        video.currentTime = placeIn(video, at + (this.took.get(video) ?? FIRST_TRIP));
+      }
+    } else if (!video.paused) {
+      const rate = keepUp(drift);
+      if (video.playbackRate !== rate) video.playbackRate = rate;
     }
+    if (video.paused) void video.play().catch(() => {});
   }
 
   /**
@@ -622,7 +679,7 @@ export class Compositor {
     for (const [id, v] of this.videos) {
       if (v === video) continue;
       if (upcoming?.source?.id === id && upcoming.start - t < 0.6) {
-        this.follow(v, upcoming.source.mediaAt - (upcoming.start - t), playing);
+        this.follow(v, placeIn(v, upcoming.source.mediaAt - (upcoming.start - t)), playing);
       } else if (!v.paused) {
         v.pause();
       }
@@ -655,21 +712,27 @@ export class Compositor {
         hasSrc = !!this.lastSourceId;
       }
     } else if (video && seg?.source) {
-      this.follow(video, seg.source.mediaAt + (t - seg.start), playing);
       // On twos: between two drawings the one that's up stays up. Scrubbing always shows the frame asked for.
       const drawing = comp.stepFps && playing ? Math.floor((t - seg.start) * comp.stepFps + 1e-3) : -1;
       const held = drawing >= 0 && drawing === this.drawnStep && this.lastSourceId === seg.source.id;
-      if (video.readyState >= 2 && video.videoWidth > 0) {
+      const at = placeIn(video, seg.source.mediaAt + (t - seg.start));
+      // One that's nowhere near the song is about to be sent back to it, and one that's a hair ahead at the end is past
+      // the part anybody was cut out of the room in. The last good frame stays up, unless that's all there's been.
+      const lost = Math.abs(video.currentTime - at) > (playing ? JUMP_SEC : 0.1) || (seg.end > comp.durationSec - 0.02 && video.currentTime > placeIn(video, seg.source.mediaAt + (seg.end - seg.start)) + 0.05);
+      const astray = lost && this.lastSourceId === seg.source.id && this.waited < PATIENCE;
+      this.waited = astray ? this.waited + 1 : 0;
+      // On its way somewhere, it already says it's there and still has the old frame up. That one's been drawn.
+      if (video.readyState >= 2 && video.videoWidth > 0 && !video.seeking && !astray) {
         this.drawnStep = drawing;
         if (!hold && !held) {
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
+          this.srcAt = this.draw(video, !!seg.wash);
           this.srcAspect = video.videoWidth / video.videoHeight;
-          this.srcAt = this.frameAt(video, !!seg.wash);
         }
         hasSrc = true;
       } else if (this.lastSourceId) {
         hasSrc = true; // keep the previous frame up while this file's first frame decodes
       }
+      this.follow(video, at, playing);
     } else if (seg) {
       if (!hold) {
         const angle = seg.source ? comp.sources.find((s) => s.id === seg.source!.id)?.angle : undefined;
@@ -1009,11 +1072,7 @@ export class Compositor {
   }
 
   dispose(): void {
-    for (const video of this.videos.values()) {
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
-    }
+    for (const video of this.videos.values()) this.letGo(video);
     this.videos.clear();
     this.stills.clear();
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
