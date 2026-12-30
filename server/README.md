@@ -28,7 +28,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FACE_MINUTES_START`, `FACE_MINUTES_PER_USD` | Call minutes an account gets in all: 20 to start, and 1.25 more for each dollar it has paid. | Optional |
 | `SPEND_TALK_USD` | What the director can cost us in talking, per account, before it has paid anything: $5. Each payment adds 30% of itself. | Optional |
 | `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full: 60, plus 60% of what was sold that day. A third of it is kept for artists who have paid. | Optional |
-| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about two cents each and 12 a day from one place. | Optional |
+| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about three cents each and 12 a day from one place. | Optional |
 | `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (15) and before (5), plus 60% of what they paid that day. | Optional |
 | `SPEND_PROJECT_FREE_USD` | The most the free first video can cost: $4. A paid one can cost 60% of its price (30% for new places, on top of the switch), set in `src/prices.mjs`. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
@@ -66,7 +66,11 @@ Going live, once Stripe says the account can take payments: make that same webho
 
 ## The words of a hook
 
-`POST /v1/song/words` takes a WAV of the part being shot, with a few seconds on each side of it (`from` and `to` say where the part is in it, in seconds) and the song's title in the `x-showtime-song` header. Two of them hear it at once, Google with the voice pulled forward and Scribe with the title to listen for; anybody that fails or drags is followed by the next one. Claude settles what was said from what they heard, the title and the rhymes, and only the words of the part come back, each with its time. `again=1` starts with the other one. Without `ANTHROPIC_API_KEY` the first hearing goes back as it is.
+`POST /v1/song/words` takes a WAV of the part being shot, with a few seconds on each side of it (`from` and `to` say where the part is in it, in seconds) and the song's title in the `x-showtime-song` header. Three of them hear it at once: Google's Flash with the voice pulled forward, `gemini-3.5-transcribe`, and Scribe, both with the title to listen for. Anybody that fails or drags is followed by the next one.
+
+Nobody who hears words can be trusted with when they're said, so the times come from the sound itself (`src/align.mjs`): a small speech model that runs in the function (`models/ears.onnx`, 16 MB, about three seconds of work for half a minute) lays every word over it. The hearing that fits the sound best is the one to go by. Claude settles what was said from all of them, the title and the rhymes; a line that ends up nothing like the sound goes back to what was heard. Only the words of the part come back, each with its own time (`at`). `again=1` starts with Scribe. Without `ANTHROPIC_API_KEY` the best hearing goes back as it is, and where the model can't run the times are the listeners' own, spread out when nobody could have said it that fast.
+
+`vercel.json` says which files the function needs for it (`includeFiles`).
 
 `POST /v1/song/read` takes the whole song in the request (`audio/wav`, 4.4 MB at most) or a `songUrl` in storage.
 

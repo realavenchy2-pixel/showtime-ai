@@ -60,6 +60,7 @@ describe('a studio with nothing left on it', () => {
   const studio = () =>
     createApp({ SHOWTIME_APP_KEY: 'owner-code', GEMINI_API_KEY: 'g', FAL_KEY: 'f', ANTHROPIC_API_KEY: 'c' }, {
       sql: async (text, params) => (await db.query(text, params)).rows,
+      sounds: async () => undefined,
       fetch: async (url) => {
         const u = String(url);
         if (u.includes('fal.run')) return empty ? LOCKED() : Response.json({ words: [{ text: 'Came', start: 1, end: 1.2, type: 'word' }, { text: 'up', start: 1.2, end: 1.4, type: 'word' }] });

@@ -757,7 +757,7 @@ describe('the words of a hook, before signing in', () => {
   const LINES = { lines: [{ start: 0.4, end: 1.9, text: 'came up from nothing' }] };
   let heard;
   const studio = (env = {}, answer = () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify(LINES) }] } }] })) =>
-    createApp({ ...ENV, GEMINI_API_KEY: 'gk', ...env }, { sql: db, fetch: async (url, init) => (String(url).includes('generativelanguage') ? ((heard += 1), answer()) : mail.fn(url, init)) });
+    createApp({ ...ENV, GEMINI_API_KEY: 'gk', ...env }, { sql: db, sounds: async () => undefined, fetch: async (url, init) => (String(url).includes('generativelanguage') ? ((heard += 1), answer()) : mail.fn(url, init)) });
   const send = (to, body, { from = '1.2.3.4', session, key } = {}) =>
     to(new Request('https://www.showtimeai.app/api/v1/song/words', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-real-ip': from, ...(session ? { authorization: `Bearer ${session}` } : {}), ...(key ? { 'x-showtime-key': key } : {}) }, body }));
   const budget = async (like) => (await db(`SELECT key, usd::float AS usd FROM budgets WHERE key LIKE $1`, [like])).map((r) => r.usd);
@@ -770,17 +770,18 @@ describe('the words of a hook, before signing in', () => {
     const over = await send(to, wav(16));
     expect(over.status).toBe(429);
     expect((await over.json()).error.code).toBe('SPEND_LIMIT');
-    // Two of them listened to each one.
-    expect(heard).toBe(26);
+    // Three of them listened to each one.
+    expect(heard).toBe(39);
     // The address itself is never written down.
     expect(await db(`SELECT key FROM budgets WHERE key LIKE '%1.2.3.4%'`)).toEqual([]);
-    expect((await budget('guests:%'))[0]).toBeCloseTo(13 * 0.02, 6);
+    expect((await budget('guests:%'))[0]).toBeCloseTo(13 * 0.03, 6);
   });
 
   it('comes from another company when the first is busy, for the same go and the same money', async () => {
     const asked = [];
     const to = createApp({ ...ENV, GEMINI_API_KEY: 'gk', FAL_KEY: 'fk' }, {
       sql: db,
+      sounds: async () => undefined,
       fetch: async (url, init) => {
         const u = String(url);
         if (u.includes('generativelanguage')) return asked.push('first') && Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
@@ -791,9 +792,9 @@ describe('the words of a hook, before signing in', () => {
     const res = await send(to, wav(16));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ lines: [{ start: 0.4, end: 0.6, text: 'Came up' }] });
-    expect(asked.slice(0, 2)).toEqual(['first', 'other']);
+    expect(asked.slice(0, 3)).toEqual(['first', 'first', 'other']);
     expect(await budget('guest:%')).toEqual([1]);
-    expect(await budget('guests:%')).toEqual([0.02]);
+    expect(await budget('guests:%')).toEqual([0.03]);
     // Asked again after it didn't come out, the other one goes first.
     asked.length = 0;
     const again = await to(new Request('https://www.showtimeai.app/api/v1/song/words?again=1', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-real-ip': '9.9.9.9' }, body: wav(16) }));
@@ -805,9 +806,10 @@ describe('the words of a hook, before signing in', () => {
     const briefs = [];
     const to = createApp({ ...ENV, GEMINI_API_KEY: 'gk' }, {
       sql: db,
+      sounds: async () => undefined,
       fetch: async (url, init) => {
         if (!String(url).includes('generativelanguage')) return mail.fn(url, init);
-        briefs.push(JSON.parse(init.body).contents[0].parts[1].text);
+        briefs.push(JSON.parse(init.body).contents[0].parts[1]?.text ?? '');
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: [{ start: 2, text: 'before it' }, { start: 5.5, text: 'came up from nothing' }, { start: 15, text: 'after it' }] }) }] } }] });
       },
     });
@@ -821,20 +823,20 @@ describe('the words of a hook, before signing in', () => {
   });
 
   it('everybody who is not signed in shares one ceiling, inside the day of the studio', async () => {
-    const to = studio({ SPEND_GUEST_DAY_USD: '0.04' });
+    const to = studio({ SPEND_GUEST_DAY_USD: '0.06' });
     expect((await send(to, wav(16), { from: 'a' })).status).toBe(200);
     expect((await send(to, wav(16), { from: 'b' })).status).toBe(200);
     expect((await send(to, wav(16), { from: 'c' })).status).toBe(429);
     // Turned away, it took nothing: not a go, not a cent.
     expect(await budget('guest:%')).toEqual(expect.arrayContaining([1, 1, 0]));
-    expect(await budget('studio:%')).toEqual([0.04]);
+    expect(await budget('studio:%')).toEqual([0.06]);
   });
 
   it('signed in it comes out of their own time, and the owner has no limit', async () => {
     const to = studio();
     const session = await signIn();
     expect((await send(to, wav(16), { session })).status).toBe(200);
-    expect(await budget('talk:%')).toEqual([0.02]);
+    expect(await budget('talk:%')).toEqual([0.03]);
     for (let i = 0; i < 14; i++) expect((await send(to, wav(16), { key: 'owner-code' })).status).toBe(200);
     expect(await budget('guest%')).toEqual([]);
   });

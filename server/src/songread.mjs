@@ -18,10 +18,14 @@
 // After that it's OpenAI's whisper-1, $0.006 a minute and the only one of theirs that times every word. They switch it
 // off on February 26, 2027 (https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions).
 //
-// They have to be the right words too. Two of them listen at once, one with the voice brought forward (`sound.mjs`),
-// both with more of the song than goes on the screen and with its title, and then somebody who knows how rap goes works
-// out what was really said (`settle.mjs`).
+// They have to be the right words too, and right when they're said. Three of them listen at once: one that follows what a
+// song is about, with the voice brought forward (`sound.mjs`), and two that only write down speech, Google's
+// gemini-3.5-transcribe (https://ai.google.dev/gemini-api/docs/generate-content/transcribe, stable on 2026-11-02) and
+// Scribe. All of them get more of the song than goes on the screen, and its title. Then somebody who knows how rap goes
+// works out what was really said (`settle.mjs`), and every word is put where it is in the sound (`align.mjs`), because
+// nobody who hears words can be trusted with when.
 
+import { onTheWord, soundsIn, stayClose } from './align.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
 import { settle, songName } from './settle.mjs';
@@ -38,12 +42,16 @@ const OPENAI = 'https://api.openai.com/v1/audio/transcriptions';
  * own (both stable, https://ai.google.dev/gemini-api/docs/models on 2026-12-29).
  */
 const LITE = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+/** Google's one for speech, and nothing else. It writes down what's said, with no times and no lines. */
+const TRANSCRIBE = 'gemini-3.5-transcribe';
+/** What it can listen out for besides the title: what's in half of all rap, and gets written down as something else. */
+const RAP = ['finna', 'tryna', "I'ma", "ain't", "y'all", "gon'", 'lil', 'opps', 'racks', 'bands', 'drip', 'shawty', 'twin', 'Harley', 'Wraith', 'Maybach', 'Lambo', 'Hellcat', 'Trackhawk', 'Urus', 'Bentley', 'Rollie', 'Patek', 'AP', 'VVS', 'Cuban', 'Glock', 'Draco', 'gnarly'];
 /** The day whisper-1 goes. From then on it isn't asked. */
 const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 /** How long whoever's listening to a hook's words has before somebody else is asked too. They're usually back in four seconds. */
 const PATIENCE_MS = 6000;
-/** How long the first one back waits for the second. */
-const GRACE_MS = 5000;
+/** How long the first one back waits for the others. */
+const GRACE_MS = 6000;
 /** Video searches one song read can use. */
 const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
@@ -81,9 +89,9 @@ export const MAX_PART_SEC = 36;
 export const MAX_PART = MAX_PART_SEC * 48_000 + 4096;
 
 const PART = (seconds, { from, to }, name, forward) => `This is ${seconds} seconds cut out of a song${name ? ` called "${name}"` : ''}${forward ? ', with the voice brought forward' : ''}. Write down what the lead vocal says, for the words on the screen of a music video.
-Answer only with JSON: {"lines": [{"start": number, "end": number, "text": string}]}
+Answer only with JSON: {"lines": [{"start": number, "text": string}]}
 - One line for each phrase, the way captions break: where they breathe or the bar ends, 2 to 8 words each, in order.
-- start = seconds into this clip when the first word of the line starts. end = when its last word starts. Both to a tenth of a second, going by the vocal and not by the beat.${
+- start = seconds into this clip when the first word of the line starts, about.${
   from > 0.2 || to < seconds - 0.2 ? `\n- Write down all of it. What's between ${from} and ${to} seconds goes on the screen, so take the most care there: the rest is so you can follow the song.` : ''
 }
 - Only what's really said, spelled how the artist says it ("tryna", "finna", "ain't"), cursing included. No ad-libs from behind the lead, no brackets, nothing at the end of a line.
@@ -210,23 +218,88 @@ export function linesFromWords(heard) {
   return runs.flatMap(short).map((run) => ({ start: run[0].start, ...(run.length > 1 ? { end: run.at(-1).start } : {}), text: run.map((w) => w.text).join(' ') }));
 }
 
+/** About how many beats of the mouth it takes to say something. The e at the end of "one" isn't one. */
+const syllables = (text) => Math.max(1, (text.toLowerCase().replace(/([aeiouy][^aeiouy\W]+)e\b/g, '$1').match(/[aeiouy]+/g) ?? []).length);
+
+/**
+ * What was said by somebody who says nothing about when: a phrase at a time, commas and all, as if it was said evenly
+ * from start to finish.
+ */
+export function phrases(text, seconds) {
+  const said = String(text ?? '')
+    .split(/\n+/)
+    .map((l) => l.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)))
+    .filter((l) => l.length)
+    // Where they went to a new line is a place to stop, whatever's at the end of it.
+    .flatMap((l) => [...l.slice(0, -1), /[.!?]$/.test(l.at(-1)) ? l.at(-1) : `${l.at(-1).replace(/[,;:]$/, '')}.`]);
+  const total = said.reduce((n, w) => n + syllables(w), 0);
+  let before = 0;
+  const out = [];
+  for (const [i, w] of said.entries()) {
+    const start = Math.round(((seconds * before) / total) * 100) / 100;
+    before += syllables(w);
+    if (!i || /[.!?,;:]$/.test(said[i - 1])) out.push({ start, text: w });
+    else Object.assign(out.at(-1), { end: start, text: `${out.at(-1).text} ${w}` });
+  }
+  return out;
+}
+
+/** Phrases into lines: broken where they really breathe, once it's known when every word is said. */
+const inBreaths = (lines) =>
+  linesFromWords(
+    lines.flatMap((l) => {
+      const words = l.text.split(' ');
+      const step = words.length > 1 ? ((l.end ?? l.start) - l.start) / (words.length - 1) : 0;
+      return words.map((text, i) => ({ text, start: l.at?.[i] ?? l.start + i * step, end: l.till?.[i] ?? l.start + (i + 0.8) * step }));
+    }),
+  );
+
+/** Nobody says this many syllables in a second. */
+const TOO_FAST = 9;
+
+/**
+ * Lines with only somebody's word for when they are. When that can't be, because they'd all be said at a speed nobody
+ * can rap at, they're spread evenly over the whole sound instead: close enough to read along.
+ */
+export function unrushed(lines, seconds) {
+  const span = lines.length > 1 ? lines.at(-1).start - lines[0].start : 0;
+  const said = lines.slice(0, -1).reduce((n, l) => n + syllables(l.text), 0);
+  if (lines.length < 3 || said <= span * TOO_FAST) return lines;
+  const total = said + syllables(lines.at(-1).text);
+  let before = 0;
+  return lines.map(({ text }) => {
+    const start = (seconds * before) / total;
+    before += syllables(text);
+    return { start: Math.round(start * 100) / 100, text };
+  });
+}
+
 /** A word that starts right on a cut belongs to what comes after it. The app keeps to it too (`EARLY` in src/engine/words.ts). */
 const EARLY = 0.08;
 
 /**
  * Only what's said between two moments, counted from the first of them. A line that runs over one of the edges keeps
- * the words on this side of it, going by where they'd fall if it was said evenly.
+ * the words on this side of it, going by when each one is said, or by where they'd fall if it was said evenly.
  */
 export function inPart(lines, { from, to }) {
   const round = (n) => Math.round(Math.max(0, n) * 100) / 100;
   return lines.flatMap((l) => {
     const words = l.text.split(' ');
     const last = l.end ?? l.start + (words.length - 1) * 0.3;
-    const at = (i) => (words.length > 1 ? l.start + ((last - l.start) * i) / (words.length - 1) : l.start);
+    const at = (i) => l.at?.[i] ?? (words.length > 1 ? l.start + ((last - l.start) * i) / (words.length - 1) : l.start);
     const mine = words.map((text, i) => ({ text, t: at(i) })).filter((w) => w.t >= from - EARLY && w.t < to - EARLY);
     if (!mine.length) return [];
-    if (mine.length === words.length) return [{ ...l, start: round(l.start - from), ...(l.end ? { end: round(l.end - from) } : {}) }];
-    return [{ start: round(mine[0].t - from), ...(mine.length > 1 ? { end: round(mine.at(-1).t - from) } : {}), text: mine.map((w) => w.text).join(' ') }];
+    // The last word or two of a line that started somewhere else is nothing to read.
+    if (mine.length < words.length && mine.length <= 2 && mine.length * 2 <= words.length) return [];
+    return [
+      {
+        start: round(mine[0].t - from),
+        // Its last word where that's known, or where this side of the cut has one.
+        ...(mine.length > 1 && (l.end || mine.length < words.length) ? { end: round(mine.at(-1).t - from) } : {}),
+        text: mine.map((w) => w.text).join(' '),
+        ...(l.at ? { at: mine.map((w) => round(w.t - from)) } : {}),
+      },
+    ];
   });
 }
 
@@ -373,6 +446,22 @@ export function createSongRead(cfg) {
       if (!signal.aborted) console.error(`songread: ${name} failed`, err instanceof Error ? err.message : err);
       throw err;
     }
+  }
+
+  /** Google's one for speech: every word, in a row. */
+  async function transcribe(sound, name, signal) {
+    const res = await doFetch(`${GEMINI}/${cfg.transcribeModel || TRANSCRIBE}:generateContent?key=${encodeURIComponent(cfg.geminiKey)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ inline_data: { mime_type: 'audio/wav', data: sound } }] }],
+        generationConfig: { audioTranscriptionConfig: { mode: 'VERBATIM', customVocabulary: [...(name ? [name, ...name.split(' ').filter((w) => w.length > 3)] : []), ...RAP] } },
+      }),
+      signal: AbortSignal.any([AbortSignal.timeout(25_000), signal]),
+    });
+    const data = await res.json().catch(() => undefined);
+    if (!res.ok) throw new ProviderError(data?.error?.message ?? `It answered ${res.status}`, res.status);
+    return (data?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join(' ');
   }
 
   /** It can be told what to listen for: up to fifty letters of it. */
@@ -522,6 +611,8 @@ export function createSongRead(cfg) {
       const long = Math.round(seconds * 10) / 10;
       const plain = Buffer.from(bytes).toString('base64');
       const forward = Buffer.from(voiceForward(bytes)).toString('base64');
+      // It can go on while the others are listening. It keeps this server busy for a few seconds, so they're asked first.
+      const sounds = new Promise((r) => setTimeout(r, cfg.sounds ? 0 : 700)).then(() => (cfg.sounds ?? soundsIn)(bytes));
       const enough = new AbortController();
       const listen = (model, sound = forward) => async () => {
         const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, sound === forward) }];
@@ -531,29 +622,49 @@ export function createSongRead(cfg) {
         });
         return { lines: cleanPart(raw, seconds) };
       };
-      // Every word with a time of its own: theirs are the ones to go by.
+      // Every word with a time of its own: theirs are the ones to go by, where the sound itself can't say.
       const inLines = (ask) => async () => ({ lines: cleanPart({ lines: linesFromWords(await ask()) }, seconds), timed: true });
       const g = !!cfg.geminiKey;
       const first = g && listen(models[0]);
-      // The second pair of ears gets it the way it was sent: what one can't make out, the other might.
+      // The others get it the way it was sent: what one can't make out, the next might.
+      const speech =
+        g &&
+        (async () => {
+          try {
+            return { lines: phrases(await transcribe(plain, name, enough.signal), seconds), rough: true };
+          } catch (err) {
+            if (!enough.signal.aborted) console.error('songread: transcribe failed', err instanceof Error ? err.message : err);
+            throw err;
+          }
+        });
       const backup = g && listen(models[1], plain);
       const [lite, last] = g ? LITE.map((model) => listen(model)) : [];
       const other = cfg.falKey && inLines(() => scribe(plain, enough.signal, name));
       const third = cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal, name));
-      const ears = (again ? [other, third, lite, first, backup, last] : [first, other, backup, third, lite, last]).filter(Boolean);
+      const ears = (again ? [other, speech, lite, third, first, backup, last] : [first, speech, other, backup, third, lite, last]).filter(Boolean);
       if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
       let heard;
       try {
-        heard = await listenAll(ears, { want: 2, ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS });
+        heard = await listenAll(ears, { want: 3, ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS });
       } catch {
         // What they said is in the log. It's about their service, so it means nothing to an artist.
         throw new ProviderError("The words didn't come through. Try again in a minute.", 502, 'NOT_HEARD');
       } finally {
         enough.abort();
       }
-      const best = heard.find((h) => h.timed) ?? heard[0];
-      const lines = await settle(cfg.claude, best.lines, heard.filter((h) => h !== best).map((h) => h.lines), name, cfg.settleMs);
-      return { lines: inPart(lines, want) };
+      const sound = await sounds;
+      // Everybody's words where they are in the sound, and how well they fit it. The ones that fit best are what to go
+      // by; what the others heard goes along with them.
+      const laid = heard.map((h) => {
+        const lines = h.rough ? inBreaths(onTheWord(h.lines, sound)?.lines ?? h.lines) : h.lines;
+        return { ...h, lines, ...onTheWord(lines, sound) };
+      });
+      const best = laid.reduce((a, b) => ((b.fit ?? -Infinity) > (a.fit ?? -Infinity) ? b : a));
+      const base = best.fit === undefined ? (laid.find((h) => h.timed) ?? laid.find((h) => !h.rough) ?? laid[0]) : best;
+      const settled = await settle(cfg.claude, base.lines, laid.filter((h) => h !== base).map((h) => h.lines), name, cfg.settleMs);
+      const said = stayClose(base.lines, settled, sound);
+      const lines = base.lines.flatMap((l, i) => (said[i] === undefined ? [] : [said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }]));
+      return { lines: inPart(onTheWord(lines, sound)?.lines ?? (base.timed ? lines : unrushed(lines, seconds)), want) };
     },
 
     /**
