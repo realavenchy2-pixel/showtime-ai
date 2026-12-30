@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 
 /** What songs are made of: rap first, because that's who's here, and then everybody else. */
-const SONGS = `
+export const SONGS = `
 gun guns gunner glock glocks nine forty forties draco dracos uzi ruger rifle rifles shotgun pistol pistols revolver clip clips mag mags shell shells bullet bullets trigger beam beams scope pole poles tool tools stick sticks strap straps strapped heat burner burners switch switches chopper choppers choppa blicky ammo holster vest
 harley ferrari ferraris bentley bentleys lambo lamborghini rari maybach wraith phantom ghost benz mercedes beamer bimmer coupe coupes porsche corvette charger challenger mustang jeep tesla range rover audi cadillac escalade impala chevy camaro hellcat trackhawk hemi honda civic truck trucks yacht jet jets engine motor tank tint tints tinted seats leather whip whips foreign foreigns ride rides riding wheels rims swerve swerving speed speeding race racing lane lanes highway freeway drive driving
 cash cheese bread dough cake paper bag bags band bands rack racks stack stacks stacking check checks bank banks bankroll guap money dollars dollar million millions billion hundred hundreds hunnid hunnids thousand thousands grand coin coins fortune rich richer wealthy broke bill bills benjamins price paid pay payment profit

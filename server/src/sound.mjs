@@ -152,3 +152,30 @@ export function slower(bytes, by = 0.88) {
   }
   return bytes;
 }
+
+/** A piece of 16-bit sound, from one second to another. */
+export function pieceOf(bytes, from, to) {
+  const wav = openWav(bytes);
+  if (!wav || wav.bits !== 16) return bytes;
+  const step = 2 * wav.channels;
+  const at = (sec) => wav.from + Math.max(0, Math.min(Math.floor((bytes.length - wav.from) / step), Math.round(sec * wav.rate))) * step;
+  const mine = bytes.subarray(at(from), at(to));
+  const { out } = emptyWav(mine.length / 2, wav.rate, wav.channels);
+  out.set(mine, 44);
+  return out;
+}
+
+/** 16-bit sound through some filters, as loud as it goes. */
+export function shaped(bytes, filters) {
+  const wav = openWav(bytes);
+  if (!wav || wav.bits !== 16) return bytes;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const n = Math.floor((bytes.length - wav.from) / 2);
+  const x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = view.getInt16(wav.from + i * 2, true) / 32768;
+  for (const [kind, hz, q, db] of filters) pass(x, filter(kind, wav.rate, hz, q, db));
+  const peak = x.reduce((m, v) => Math.max(m, Math.abs(v)), 1e-6);
+  const { out, view: o } = emptyWav(n, wav.rate, wav.channels);
+  for (let i = 0; i < n; i++) o.setInt16(44 + i * 2, (x[i] / peak) * 0.92 * 32767, true);
+  return out;
+}
