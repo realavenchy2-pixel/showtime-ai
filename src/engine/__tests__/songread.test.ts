@@ -89,6 +89,13 @@ describe('the lyrics match', () => {
     expect(lines[0].words[1].t - lines[0].words[0].t).toBeLessThanOrEqual(0.46);
     expect(lines[1]).toMatchObject({ sectionId: song.sections[1].id });
   });
+
+  it('puts every word right where it was said, when that was heard too', () => {
+    const [line] = linesFromHeard(song, [{ start: 1, end: 2.4, text: 'call me Big Keefing', at: [1, 1.28, 1.52, 2.4] }]);
+    expect(line.words.map((w) => w.t)).toEqual([1, 1.28, 1.52, 2.4]);
+    // Not one for every word, or out of order: spread over the line, like one that came without them.
+    for (const at of [[1, 1.2], [1, 2.4, 1.5, 1.9]]) expect(linesFromHeard(song, [{ start: 1, end: 2.2, text: 'call me Big Keefing', at }])[0].words.map((w) => w.t)).toEqual([1, 1.4, 1.8, 2.2]);
+  });
 });
 
 describe('the live song read in the project', () => {

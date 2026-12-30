@@ -214,8 +214,10 @@ export function layOver(heard, steps, sounds, lines) {
   let gap = new Float64Array(L + 1).fill(NEVER);
   let on = new Float64Array(P).fill(NEVER);
   gap[0] = 0;
-  const gapFrom = new Int32Array(steps * (L + 1));
-  const onFrom = new Int32Array(steps * P);
+  // Half the room while it does the job: a whole song is a lot of words at a lot of moments.
+  const Table = P < 32_768 ? Int16Array : Int32Array;
+  const gapFrom = new Table(steps * (L + 1));
+  const onFrom = new Table(steps * P);
   const best = new Int32Array(L + 1);
   const second = new Int32Array(L + 1);
   for (let t = 0; t < steps; t++) {
@@ -313,14 +315,46 @@ function openEars() {
   return ears;
 }
 
+/** A whole song goes through a piece at a time. Both ends of a piece are heard again in the ones next to it, where there's more around them. */
+const PIECE_SEC = 36;
+const EDGE_SEC = 2;
+/** The longest song it goes through. */
+const MOST_SONG_SEC = 600;
+
 /**
- * Listens to a WAV for the sounds in it. It takes a second or two, and can go on while somebody else is still working
- * out the words. Undefined when it can't: too long, not sound, or it won't run here.
+ * Listens to a WAV for the sounds in it. It takes about a second for every ten of them, and can go on while somebody
+ * else is still working out the words. Undefined when it can't: too long, not sound, or it won't run here.
  */
 export async function soundsIn(bytes) {
+  const samples = samplesOf(bytes);
+  if (!samples || samples.length < RATE / 2 || samples.length > MOST_SONG_SEC * RATE) return undefined;
+  if (samples.length <= MOST_SEC * RATE) return heardIn(samples);
+  const pieces = [];
+  const step = STEP_SEC * RATE;
+  const edge = EDGE_SEC * RATE;
+  for (let from = 0; from < samples.length; from += (PIECE_SEC - 2 * EDGE_SEC) * RATE) {
+    const to = Math.min(samples.length, from + PIECE_SEC * RATE);
+    const piece = await heardIn(samples.subarray(from, to));
+    if (!piece) return undefined;
+    const kinds = piece.sounds.length;
+    const start = from ? edge / step : 0;
+    const end = to < samples.length ? Math.floor((to - from - edge) / step) : piece.steps;
+    pieces.push({ ...piece, heard: piece.heard.subarray(start * kinds, end * kinds), steps: end - start });
+    if (to >= samples.length) break;
+  }
+  const kinds = pieces[0].sounds.length;
+  const steps = pieces.reduce((n, p) => n + p.steps, 0);
+  const heard = new Float32Array(steps * kinds);
+  let at = 0;
+  for (const p of pieces) {
+    heard.set(p.heard, at);
+    at += p.heard.length;
+  }
+  return { heard, steps, sounds: pieces[0].sounds };
+}
+
+async function heardIn(samples) {
   try {
-    const samples = samplesOf(bytes);
-    if (!samples || samples.length < RATE / 2 || samples.length > MOST_SEC * RATE) return undefined;
     const { ort, session, sounds } = await openEars();
     const { bands, frames } = bandsOf(samples);
     const out = await session.run({

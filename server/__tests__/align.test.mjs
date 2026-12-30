@@ -35,13 +35,29 @@ describe('when every word is said', () => {
   }, 30_000);
 
   it("is nobody's guess when it can't be heard", async () => {
-    // Too long, too short, and not a sound.
-    expect(await soundsIn(wav(41, { rate: 16000 }))).toBeUndefined();
+    // Too short, too long, and not a sound.
     expect(await soundsIn(wav(0.1, { rate: 16000 }))).toBeUndefined();
+    expect(await soundsIn(wav(601, { rate: 1000 }))).toBeUndefined();
     expect(await soundsIn(new Uint8Array([1, 2, 3]))).toBeUndefined();
     expect(onTheWord(lines('run it up'), undefined)).toBeUndefined();
     expect(stayClose([{ text: 'run it up' }], ['ran it up'], undefined)).toEqual(['ran it up']);
   });
+
+  it('goes through a whole song a piece at a time, and the words are where they were', async () => {
+    // Half a minute of nothing, the sentence right across where two pieces meet, and nothing again.
+    const said = samplesOf(SENTENCE);
+    const song = wav(44, { rate: 16000 });
+    const view = new DataView(song.buffer);
+    const from = 32;
+    said.forEach((v, i) => view.setInt16(44 + (from * 16000 + i) * 2, Math.max(-1, Math.min(1, v)) * 32767, true));
+    const sound = await soundsIn(song);
+    expect(sound.steps).toBeGreaterThan(43.9 * 25);
+    expect(sound.steps).toBeLessThan(44.2 * 25);
+    expect(sound.heard).toHaveLength(sound.steps * sound.sounds.length);
+    onTheWord(lines(...SAID), sound)
+      .lines.flatMap((l) => l.at)
+      .forEach((t, i) => expect(Math.abs(t - from - STARTS[i])).toBeLessThan(0.17));
+  }, 30_000);
 
   it('takes sound at any speed', () => {
     expect(samplesOf(wav(2, { rate: 24000 }))).toHaveLength(32000);

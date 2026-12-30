@@ -92,7 +92,7 @@ export async function settle(claude, lines, others, name, ms = SETTLE_MS) {
   try {
     const { out } = await callJson(
       { ...claude, fetch: (url, init) => doFetch(url, { ...init, signal: AbortSignal.timeout(ms) }) },
-      { model: claude.wordsModel || DEFAULT_MODEL, system: SETTLE, content: settleBrief(lines, others.filter((o) => o.length), name), schema: SCHEMA, maxTokens: 4000, effort: 'medium' },
+      { model: claude.wordsModel || DEFAULT_MODEL, system: SETTLE, content: settleBrief(lines, others.filter((o) => o.length), name), schema: SCHEMA, maxTokens: 4000 + lines.length * 80, effort: 'medium' },
     );
     return cleanSettled(lines, out);
   } catch (err) {

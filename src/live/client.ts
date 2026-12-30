@@ -565,7 +565,7 @@ export interface LiveSongRead {
   energyMoves: boolean;
   voice: 'low' | 'medium' | 'high';
   /** The words as heard, each line with when it starts. */
-  lyrics?: { start: number; text: string }[];
+  lyrics?: HeardLine[];
   themes?: string[];
   /** Who a live band would need to play it. */
   band?: { player: string; plays: string }[];

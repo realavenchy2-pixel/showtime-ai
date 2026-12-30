@@ -2,10 +2,11 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 
 import { Button } from '@/components/Button';
 import { Dialog } from '@/components/Dialog';
+import { CONTACT_EMAIL } from '@/components/LegalPage';
 import { goBack, Header, Screen, SectionTitle } from '@/components/Screen';
 import { SaveBanner, saveOriginals } from '@/components/SaveBanner';
 import { T } from '@/components/T';
@@ -211,6 +212,9 @@ export default function PaywallScreen() {
             Paying opens soon. Until it does, nobody can be charged for anything here.
           </T>
         ) : null}
+        <T v="caption" c="smoke" style={styles.ask} onPress={() => void Linking.openURL(`mailto:${CONTACT_EMAIL}`)} accessibilityRole="link">
+          Questions? Email us
+        </T>
       </View>
 
       <Dialog
@@ -242,6 +246,7 @@ function Price({ what, note, price, last }: { what: string; note: string; price:
 }
 
 const styles = StyleSheet.create({
+  ask: { alignSelf: 'flex-start', paddingVertical: space.m },
   center: { textAlign: 'center' },
   head: { gap: space.s },
   waiting: { minHeight: 300, borderRadius: radius.l, overflow: 'hidden', justifyContent: 'flex-end', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },

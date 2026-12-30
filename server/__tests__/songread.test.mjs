@@ -127,6 +127,31 @@ describe('the live song read', () => {
     expect(m.calls.filter((c) => c.body?.contents?.[0]?.parts?.[0]?.file_data)).toHaveLength(0);
   });
 
+  it("goes over a whole song's words like a hook's: right, and when they're said", async () => {
+    const asked = [];
+    const HEARD = { ' came': [250], ' up': [254, 502], ' from': [258], ' nothing': [262], ' run': [494], ' it': [498] };
+    const fetch = async (url, init) => {
+      const u = String(url);
+      const body = JSON.parse(init.body);
+      asked.push(u.includes('anthropic') ? 'settle' : u.includes('transcribe') ? 'speech' : 'first');
+      if (u.includes('transcribe')) return Response.json({ candidates: [{ content: { parts: [{ text: 'Came up from nothing. Run it up.' }] } }] });
+      if (u.includes('anthropic')) return Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ lines: [{ n: 1, text: body.messages[0].content.includes('Came up from nothing') ? 'came up from nothing' : '?' }, { n: 2, text: 'run it up' }] }) }] });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ ...LISTENED, lyrics: [{ start: 2, text: 'gave up from nothing' }, { start: 4, text: 'run it up' }] }) }] } }] });
+    };
+    const read = (sounds) => createSongRead({ geminiKey: 'g', claude: { apiKey: 'c', fetch }, sounds, fetch }).read({ bytes: wav(30), mime: 'audio/wav', title: 'Run It Up', videos: false });
+    expect((await read(async () => hearing(750, HEARD))).lyrics).toEqual([
+      { start: 10, end: 10.48, text: 'came up from nothing', at: [10, 10.16, 10.32, 10.48] },
+      { start: 19.76, end: 20.08, text: 'run it up', at: [19.76, 19.92, 20.08] },
+    ]);
+    expect(asked.sort()).toEqual(['first', 'settle', 'speech']);
+    // Can't be listened to here, or it's some other song's words: the way they were heard.
+    const heard = [{ start: 2, text: 'gave up from nothing' }, { start: 4, text: 'run it up' }];
+    expect((await read(async () => undefined)).lyrics).toEqual(heard);
+    const loud = hearing(750, {});
+    for (let t = 0; t < 750; t++) loud.heard[(t + 1) * loud.sounds.length - 1] = -4;
+    expect((await read(async () => loud)).lyrics).toEqual(heard);
+  });
+
   it('only reads songs from its own upload storage, and says when it is not set up', async () => {
     const m = mockFetch();
     await expect(createSongRead({ geminiKey: 'g', fetch: m.fn }).read({ audioUrl: 'https://evil.example.com/a.mp3' })).rejects.toThrow(/uploaded file/);
