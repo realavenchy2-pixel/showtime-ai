@@ -28,14 +28,15 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FACE_MINUTES_START`, `FACE_MINUTES_PER_USD` | Call minutes an account gets in all: 20 to start, and 1.25 more for each dollar it has paid. | Optional |
 | `SPEND_TALK_USD` | What the director can cost us in talking, per account, before it has paid anything: $5. Each payment adds 30% of itself. | Optional |
 | `SPEND_STUDIO_DAY_USD` | The most the whole studio spends on AI in a day, in dollars, before it says it's full: 60, plus 60% of what was sold that day. A third of it is kept for artists who have paid. | Optional |
-| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about half a cent each and 12 a day from one place. | Optional |
+| `SPEND_GUEST_DAY_USD` | The most spent in a day on people who haven't signed in, in dollars, out of the studio's day: 4. It's only the words of a hook (`/v1/song/words`), about two cents each and 12 a day from one place. | Optional |
 | `SPEND_DAY_USD`, `SPEND_DAY_FREE_USD` | The same for one artist a day: after paying (15) and before (5), plus 60% of what they paid that day. | Optional |
 | `SPEND_PROJECT_FREE_USD` | The most the free first video can cost: $4. A paid one can cost 60% of its price (30% for new places, on top of the switch), set in `src/prices.mjs`. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
 | `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
 | `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings a drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and the other one (`meta/muse-video-2/image-to-video`, $0.08 a second). An anime starts with the first, a video game with the second, and each takes over when the other can't. `kling/v4/flash/image-to-video` takes the same request as the first for $0.094 a second. | Optional |
-| `FAL_WORDS_MODEL` | Who hears a hook's words when Google is busy or slow (`fal-ai/elevenlabs/speech-to-text/scribe-v2`, $0.008 a minute). Asked the moment Google fails, or after six seconds, and the first with the words wins. With `OPENAI_API_KEY` set, whisper-1 is asked after it. `POST /v1/song/words?again=1` asks these two first. | Optional |
+| `FAL_WORDS_MODEL` | One of the two that hear a hook's words, next to Google (`fal-ai/elevenlabs/speech-to-text/scribe-v2`, $0.008 a minute). See The words of a hook. | Optional |
+| `CLAUDE_WORDS_MODEL` | Who works out what was really said when the two of them heard it differently. Defaults to `claude-sonnet-5-6`. | Optional |
 | `OPENAI_DRAW_MODEL`, `OPENAI_DRAW_QUALITY`, `GEMINI_DRAW_MODEL` | Who paints the shots of a snippet: `gpt-image-2.5-sunburst` at `xhigh` (about 12 cents, first for a video game) and `gemini-nano-banana-3` (about 4 cents, first for an anime). | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first video (shot where you are, no switch). On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |
@@ -62,6 +63,16 @@ Stripe setup, once:
 3. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
 
 Going live, once Stripe says the account can take payments: make that same webhook again in live mode (test mode's doesn't come along), put the live key and the live signing secret on the host in place of the test ones, redeploy, and run the Studio checkup on the Account page. It says Live only when the key is live and Stripe is set to tell the studio about payments and refunds. Then buy one hook with a real card and refund it. Artists who tried checkout in test mode start over as new Stripe customers by themselves.
+
+## The words of a hook
+
+`POST /v1/song/words` takes a WAV of the part being shot, with a few seconds on each side of it (`from` and `to` say where the part is in it, in seconds) and the song's title in the `x-showtime-song` header. Two of them hear it at once, Google with the voice pulled forward and Scribe with the title to listen for; anybody that fails or drags is followed by the next one. Claude settles what was said from what they heard, the title and the rhymes, and only the words of the part come back, each with its time. `again=1` starts with the other one. Without `ANTHROPIC_API_KEY` the first hearing goes back as it is.
+
+`POST /v1/song/read` takes the whole song in the request (`audio/wav`, 4.4 MB at most) or a `songUrl` in storage.
+
+## When fal runs out of money
+
+fal locks an account with no balance. The first request it turns away for that is written down (`flags` in the database), and everything that only runs there is no longer offered: sound effects, change any part, 1440p and 4K, anime and video games. B-roll goes to Google. The first job it takes again clears it, and the words of every new hook ask it, so topping up is all there is to do. If there's no database it's remembered until the server restarts.
 
 ## Which SwitchX runs
 
