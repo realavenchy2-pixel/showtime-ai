@@ -16,7 +16,7 @@ import { color, radius, space } from '@/theme/tokens';
 const HOOK_STEPS = [
   { title: 'Upload your song', line: 'Your director finds the part that hits.' },
   { title: 'Do one take', line: 'The song plays, the words come up, and you perform it to your phone.' },
-  { title: 'Save your post', line: 'It comes back cut on the beat, with your words on the screen.' },
+  { title: 'Save your post', line: 'It comes back lit, cut on the beat, with your words on the screen.' },
 ];
 
 /** How a video gets made, step by step, with the director there to ask. */

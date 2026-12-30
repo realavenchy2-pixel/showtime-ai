@@ -80,14 +80,14 @@ export function cleanSettled(lines, out) {
 }
 
 /**
- * What each of the lines really says, in order. Undefined for a scrap that's better left off.
+ * What each of the lines really says, in order, undefined for a scrap that's better left off. Nothing at all when nobody
+ * was there to say.
  * @param {{ apiKey: string, fetch?: typeof fetch, base?: string, wordsModel?: string }} claude
  * @param {{ start: number, end?: number, text: string }[]} lines
  * @param {{ start: number, text: string }[][]} others
  */
 export async function settle(claude, lines, others, name, ms = SETTLE_MS) {
-  const heard = lines.map((l) => l.text);
-  if (!claude?.apiKey || !lines.length) return heard;
+  if (!claude?.apiKey || !lines.length) return undefined;
   const doFetch = claude.fetch ?? fetch;
   try {
     const { out } = await callJson(
@@ -97,6 +97,6 @@ export async function settle(claude, lines, others, name, ms = SETTLE_MS) {
     return cleanSettled(lines, out);
   } catch (err) {
     console.error('songread: settling the words failed', err instanceof Error ? err.message : err);
-    return heard;
+    return undefined;
   }
 }

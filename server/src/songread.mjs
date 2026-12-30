@@ -25,7 +25,7 @@
 // works out what was really said (`settle.mjs`), and every word is put where it is in the sound (`align.mjs`), because
 // nobody who hears words can be trusted with when.
 
-import { onlyIfSaid, onTheWord, soundsIn, stayClose } from './align.mjs';
+import { bySound, onlyIfSaid, onTheWord, soundsIn, stayClose } from './align.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
 import { settle, songName } from './settle.mjs';
@@ -471,7 +471,8 @@ export function createSongRead(cfg) {
    */
   async function saidIn(base, others, sound, name, ms) {
     const settled = await settle(cfg.claude, base.lines, others.map((h) => h.lines), name, ms);
-    const said = stayClose(base.lines, settled, sound);
+    // Nobody there to work it out: the sound picks, line by line, between what they heard.
+    const said = settled ? stayClose(base.lines, settled, sound) : bySound(base.lines, others.map((h) => h.lines), sound);
     const lines = base.lines.flatMap((l, i) => (said[i] === undefined ? [] : [said[i] === l.text ? l : { start: l.start, ...(l.end ? { end: l.end } : {}), text: said[i] }]));
     const onTime = onTheWord(lines, sound)?.lines;
     return { lines, onTime: onTime && onlyIfSaid(onTime, [base, ...others].map((h) => h.lines), sound) };
@@ -655,21 +656,22 @@ export function createSongRead(cfg) {
       const g = !!cfg.geminiKey;
       const first = g && listen(models[0]);
       // The others get it the way it was sent: what one can't make out, the next might.
-      const speech =
-        g &&
-        (async () => {
-          try {
-            return { lines: phrases(await transcribe(plain, name, enough.signal), seconds), rough: true };
-          } catch (err) {
-            if (!enough.signal.aborted) console.error('songread: transcribe failed', err instanceof Error ? err.message : err);
-            throw err;
-          }
-        });
+      const speaks = (sound) => async () => {
+        try {
+          return { lines: phrases(await transcribe(sound, name, enough.signal), seconds), rough: true };
+        } catch (err) {
+          if (!enough.signal.aborted) console.error('songread: transcribe failed', err instanceof Error ? err.message : err);
+          throw err;
+        }
+      };
+      const speech = g && speaks(plain);
+      // The same one with the voice brought forward hears some of it differently. Only when one of the first three can't.
+      const nearer = g && speaks(forward);
       const backup = g && listen(models[1], plain);
       const [lite, last] = g ? LITE.map((model) => listen(model)) : [];
       const other = cfg.falKey && inLines(() => scribe(plain, enough.signal, name));
       const third = cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal, name));
-      const ears = (again ? [other, speech, lite, third, first, backup, last] : [first, speech, other, backup, third, lite, last]).filter(Boolean);
+      const ears = (again ? [other, speech, lite, nearer, third, first, backup, last] : [first, speech, other, nearer, backup, third, lite, last]).filter(Boolean);
       if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
       let heard;
       try {

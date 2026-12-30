@@ -49,7 +49,7 @@ export const FINISHED_SNIPPETS: { id: string; title: string; source: number }[] 
 
 /**
  * The take on the first screen, finished three more ways: the app's own looks, drawn by the picture engine an export
- * uses, with each style's own timing. Nothing's been touched anywhere else.
+ * uses, with each style's own light behind him. Nothing's been touched anywhere else.
  */
 export const SAME_TAKE: { id: string; title: string; source: number }[] = [
   { id: 'bw', title: 'Black and white', source: require('../../assets/examples/take_bw.mp4') },
@@ -59,8 +59,9 @@ export const SAME_TAKE: { id: string; title: string; source: number }[] = [
 
 /**
  * The first screen: one shot of his, two seconds the way the phone saw it, a flash, and two bars of it finished: all
- * of him, then in close, a line of his song on each. It's drawn by the same picture engine an export uses. It says "Same take, finished" over it, so it has to
- * be: one take, never a cut to another. `still` is half and half, for before it plays. When there's a better one,
+ * of him with the song's name on the wall, then in close, a line of his song on each. It's drawn by the same picture
+ * engine an export uses, light and all. It says "Same take, finished" over it, so it has to be: one take, never a cut
+ * to another. `still` is half and half, for before it plays. When there's a better one,
  * scripts/make-first-flash.py makes all of it from a "Raw to finished" export, and `rawSec` is how long it's raw.
  */
 export const FIRST_FLASH: { clip: number; still: number; rawSec: number; keep: string } = {

@@ -32,6 +32,9 @@ const SHORT = 760;
 /** What's up right now. Both, before it plays. */
 const SIDE: Record<FlashSide | 'both', string> = { raw: 'Straight from the phone', finished: 'Same take, finished', both: 'One take, before and after' };
 
+/** What the director says over it: the mark before a take and the word after one, the way they do on a real shoot. */
+const SAYS: Record<FlashSide, string> = { raw: 'Phone at eye level. Light on your face.', finished: "That's the one." };
+
 /**
  * The first thing anybody sees, and where "Directed by Nova" on the end of a video leads: a bedroom take turning
  * into a video, and the director in the corner the way they'd be on a call. One thing to do: Shoot my hook. The
@@ -78,6 +81,12 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
   );
   const corner = director ? (
     <Animated.View entering={arriving ? undefined : FadeIn.duration(180)} style={styles.corner}>
+      {side && !arriving ? (
+        <Animated.View key={side} entering={FadeIn.duration(140)} style={styles.line} pointerEvents="none">
+          <T v="callout">{SAYS[side]}</T>
+          <View style={styles.tail} />
+        </Animated.View>
+      ) : null}
       <Press onPress={() => setPicking(true)} disabled={arriving} style={styles.face} accessibilityLabel={`${name}, your AI director. Pick a different one`}>
         <DirectorLoop member={director} style={StyleSheet.absoluteFill} />
         <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.85)']} locations={[0.5, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
@@ -127,7 +136,7 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
         {/* What comes back, in one line. On a small phone the clip above it says so. */}
         {short ? null : (
           <T v={wide ? 'body' : 'caption'} c="smoke" style={wide ? styles.saysWide : styles.center}>
-            {wide ? `Your phone films it. ${name ?? 'An AI director'}${name ? ', your AI director,' : ''} finds the part that hits, tells you where to stand, cuts it on the beat and puts your words on it.` : 'It comes back cut on the beat, with your words on it.'}
+            {wide ? `Your phone films it. ${name ?? 'An AI director'}${name ? ', your AI director,' : ''} finds the part that hits, tells you where to stand, lights it, cuts it on the beat and puts your words on it.` : 'It comes back lit, cut on the beat, your words on it.'}
           </T>
         )}
         {stuck ? (
@@ -174,6 +183,9 @@ const styles = StyleSheet.create({
   top: { paddingHorizontal: gutter, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   logo: { width: 120, height: 36 },
   corner: { alignItems: 'flex-end', gap: space.s },
+  // Next to their picture, over the ceiling and never over the artist's face.
+  line: { position: 'absolute', top: 82, right: 104 + 12, width: 'max-content' as never, maxWidth: 176, paddingHorizontal: space.m, paddingVertical: space.s, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairlineStrong },
+  tail: { position: 'absolute', right: -5, top: 16, width: 9, height: 9, backgroundColor: color.curtain, borderTopWidth: 1, borderRightWidth: 1, borderColor: color.hairlineStrong, transform: [{ rotate: '45deg' }] },
   // The same small picture as on a call.
   face: { width: 104, height: 146, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   who: { position: 'absolute', left: space.s, right: space.s, bottom: space.s },
