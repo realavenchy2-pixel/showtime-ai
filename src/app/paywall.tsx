@@ -17,7 +17,7 @@ import { useApp } from '@/engine/store';
 import { ANIME_PICTURE, GAME_SCENE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
 import { amountToPay, keptWayBack, paywallPath, readWayBack } from '@/lib/paying';
-import { pay, refreshAccount, useAccount, useAnimeOn, useBiggerOn, useBuying, useFreeVideo, useOwner, useSwitchOpens } from '@/live/account';
+import { pay, refreshAccount, useAccount, useAnimeOn, useBiggerOn, useBuying, useFreeVideo, useHooksFree, useOwner, useSwitchOpens } from '@/live/account';
 import type { Payment } from '@/live/client';
 import { lostByLeaving, unsavedLine, useUnsaved } from '@/media/unsaved';
 import { color, radius, space } from '@/theme/tokens';
@@ -55,6 +55,7 @@ export default function PaywallScreen() {
   const addToBalance = useApp((s) => s.addToBalance);
   const opens = useSwitchOpens();
   const freeVideo = useFreeVideo();
+  const hooksFree = useHooksFree();
   const owner = useOwner();
   const anime = useAnimeOn();
   const { possible } = useTalk();
@@ -156,18 +157,18 @@ export default function PaywallScreen() {
         <View style={styles.head}>
           <T v="display">{owner ? 'What it costs' : balance > 0 ? `You have ${usd(balance)}` : 'No subscription'}</T>
           <T v="body" c="smoke">
-            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}${closed && freeVideo ? 'Your first video is free today. This is what the next ones cost, and you only pay when you save one.' : 'Pay for what you make, when you save it.'}`}
+            {owner ? `Your studio: nothing you make is charged. ${closed ? "Nobody else can pay yet: the live key isn't in." : 'This is what your artists see.'}` : `${balance > 0 ? 'No subscription. ' : ''}${hooksFree ? "Hooks are free while we're in beta. This is what things cost after, and you only pay when you save one." : closed && freeVideo ? 'Your first video is free today. This is what the next ones cost, and you only pay when you save one.' : 'Pay for what you make, when you save it.'}`}
           </T>
         </View>
       )}
       {/* Nobody should pay before they've had the free one. */}
-      {freeVideo && !owner && !due ? (
+      {(freeVideo || hooksFree) && !owner && !due ? (
         <View style={styles.free}>
-          <T v="label">Your first video is free</T>
+          <T v="label">{hooksFree ? 'Hooks are free right now' : 'Your first video is free'}</T>
           <T v="caption" c="smoke">
-            Shoot it where you are and you don&apos;t need any of this yet.
+            {hooksFree ? `As many as you want.${freeVideo ? ' Your first full video is free too.' : ''}` : "Shoot it where you are and you don't need any of this yet."}
           </T>
-          <Button label="Shoot my free video" onPress={() => router.replace('/new')} />
+          <Button label={hooksFree ? 'Shoot my hook' : 'Shoot my free video'} onPress={() => router.replace('/new')} />
         </View>
       ) : null}
 
@@ -202,16 +203,16 @@ export default function PaywallScreen() {
 
       <View style={styles.block}>
         <SectionTitle>What things cost</SectionTitle>
-        <Price what="Hook" note="One take of the part that hits, up to 30 seconds" price={usd(PRICE.hook)} />
+        <Price what="Hook" note={`One take of the part that hits, up to 30 seconds${hooksFree ? `. ${usd(PRICE.hook)} after the beta` : ''}`} price={hooksFree ? 'Free' : usd(PRICE.hook)} />
         <Price what="Full video" note="Shot where you are, any length. Comes with up to 6 reels chopped out of it" price={usd(PRICE.video)} />
         {anime ? <Price what="Anime or game snippet" note="Up to 30 seconds, redos included" price={usd(PRICE.anime)} /> : null}
         {opens ? null : <Price what="New places" note="Puts you anywhere, the video included" price={`${usd(PRICE.minute)} a minute`} />}
         {bigger ? <Price what="1440p or 4K" note={`For each half minute. Max detail is ${usd(PRICE.detail)} more`} price={usd(PRICE.size)} /> : null}
         {possible ? <Price what="Your director" note="On camera with you: 20 minutes to start, then more than a minute for every dollar you add" price="Included" /> : null}
         <Price what="Touch-ups" note="New edits, new cuts, shooting a scene again" price="Free" last />
-        {closed && !owner ? (
+        {closed && !owner && !(hooksFree && freeVideo) ? (
           <T v="caption" c="ash">
-            Paying opens soon. Until it does, nobody can be charged for anything here.
+            {hooksFree ? 'A second full video can be saved once paying opens. Nobody gets charged before that.' : 'Paying opens soon. Until it does, nobody can be charged for anything here.'}
           </T>
         ) : null}
         <T v="caption" c="smoke" style={styles.ask} onPress={() => void Linking.openURL(`mailto:${CONTACT_EMAIL}`)} accessibilityRole="link">

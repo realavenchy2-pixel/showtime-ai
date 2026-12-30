@@ -16,6 +16,9 @@ import type { Project, Resolution } from './types';
 
 export const PRICE = { hook: 9, video: 19, anime: 19, minute: 39, size: 5, detail: 10 } as const;
 
+/** Hooks are on the house until paying opens (server/src/prices.mjs says why, and a test keeps the two in step). */
+export const HOOKS_FREE_TILL_PAYING = true;
+
 /** More at once, with extra on top. */
 export const LOADS = [
   { item: 'add50', pay: 50, gives: 60 },

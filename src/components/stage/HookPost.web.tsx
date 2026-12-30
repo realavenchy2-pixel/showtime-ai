@@ -19,6 +19,7 @@ import { haptic } from '@/lib/haptics';
 import { onPhone } from '@/lib/onPhone';
 import { payNow } from '@/lib/payNow';
 import { useExportRun } from '@/lib/useExportRun';
+import { useHooksFree } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { catchUp } from '@/live/memory';
 import { songUrl } from '@/media/audio.web';
@@ -62,6 +63,7 @@ export function HookPost({ project }: { project: Project }) {
   const run = useExportRun(project, { post: true });
   const { latest, due, balance, needsAccount, price, writes, hearing, stuck } = run;
   const director = useDirector();
+  const hooksFree = useHooksFree();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerRef = useRef<Player | null>(null);
   /** They paused it. Anything else that stops it doesn't count: the recorder's still putting itself away. */
@@ -253,7 +255,7 @@ export function HookPost({ project }: { project: Project }) {
   const pct = job ? Math.round(job.progress * 100) : 0;
   /** The one button, whatever stands between them and the file. With nothing to `do`, it's waiting on something. */
   const main: { label: string; note?: string; do?: 'signin' | 'save' | 'remake' | 'price' | 'make' | 'pay'; progress?: number } = needsAccount
-    ? { label: 'Save', do: 'signin', note: "Sign in to save it. Your first one's free." }
+    ? { label: 'Save', do: 'signin', note: `Sign in to save it. ${hooksFree ? "It's free while we're in beta." : "Your first one's free."}` }
     : job
       ? { label: `Finishing it, ${pct}%`, progress: job.progress, note: 'Keep this open for a few seconds.' }
       : done

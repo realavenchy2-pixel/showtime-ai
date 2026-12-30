@@ -140,7 +140,9 @@ export function publicUser(u) {
 }
 
 /**
- * @param {{ sql: (text: string, params?: unknown[]) => Promise<any[]>, env: Record<string, string | undefined>, fetch?: typeof fetch, now?: () => number }} cfg
+ * `hooksFree`: hooks are on the house right now, because nobody can pay yet.
+ *
+ * @param {{ sql: (text: string, params?: unknown[]) => Promise<any[]>, env: Record<string, string | undefined>, fetch?: typeof fetch, now?: () => number, hooksFree?: () => boolean }} cfg
  */
 export function createAccounts(cfg) {
   const { sql, env } = cfg;
@@ -149,6 +151,7 @@ export function createAccounts(cfg) {
   const ownerEmails = new Set((env.OWNER_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
   /** The free first video is on unless FREE_FIRST_VIDEO is "off". */
   const freeOffer = () => (env.FREE_FIRST_VIDEO ?? '').toLowerCase() !== 'off';
+  const house = (kind) => kind === 'hook' && !!cfg.hooksFree?.();
   let ready;
 
   /** The tables, made once per server start. */
@@ -245,6 +248,17 @@ export function createAccounts(cfg) {
     return !rows[0];
   }
 
+  /** Uses the free one up on a video, if there is one. Both rows in one statement: it can't be used up without a video to show for it. */
+  async function useFreeOne(userId, ref) {
+    if (!freeOffer()) return false;
+    const rows = await q(
+      `WITH f AS (INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free') ON CONFLICT (ref) DO NOTHING RETURNING ref)
+       INSERT INTO ledger (ref, user_id, delta, reason) SELECT $3, $2, 0, 'real' FROM f ON CONFLICT (ref) DO NOTHING RETURNING ref`,
+      [`free:${userId}`, userId, ref],
+    );
+    return !!rows[0];
+  }
+
   /**
    * An artist as the app sees them, the same from every door: signing in, coming back, asking what the
    * studio can do. The app prices a video from this, so it has to be whole the first time.
@@ -299,11 +313,13 @@ export function createAccounts(cfg) {
   async function standing(userId, project) {
     const refs = ['real', 'whole', 'video', 'upgrade', 'anime'].map((kind) => `${kind}:${userId}:${project}`);
     const minutes = `switchmin:${userId}:${project}:`;
-    const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [userId, refs, minutes]);
+    const rows = await q(`SELECT ref, delta, reason FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [userId, refs, minutes]);
     const has = (kind) => rows.some((r) => r.ref === `${kind}:${userId}:${project}`);
     const paid = Math.max(0, -rows.reduce((sum, r) => sum + num(r.delta), 0));
     const kind = has('anime') ? 'anime' : has('video') || has('upgrade') ? 'video' : has('real') ? 'real' : null;
-    return { kind, paid, free: kind === 'real' && paid === 0, minutes: rows.filter((r) => r.ref.startsWith(minutes)).length };
+    // A hook that was on the house is a hook: one that grows into the whole song pays for the song.
+    const onTheHouse = kind === 'real' && paid === 0 && rows.some((r) => r.reason === 'house') && !has('whole');
+    return { kind, paid, free: kind === 'real' && paid === 0 && !onTheHouse, onTheHouse, minutes: rows.filter((r) => r.ref.startsWith(minutes)).length };
   }
 
   /** Dollars spent on videos today, less what was given back: one artist's, or everybody's. */
@@ -449,7 +465,7 @@ export function createAccounts(cfg) {
       if (projectId) {
         const project = cleanProject(projectId);
         const now = await standing(user.id, project);
-        const free = !now.kind && (kind === 'hook' || kind === 'video') && (await freeVideoLeft(user));
+        const free = !now.kind && (house(kind) || ((kind === 'hook' || kind === 'video') && (await freeVideoLeft(user))));
         const price = now.kind ? now.paid : free ? 0 : (PRICES[kind === 'switched' ? 'minute' : kind] ?? 0);
         const share = now.kind === 'video' || (!now.kind && kind === 'switched') ? MAKING_SHARE.places : MAKING_SHARE.home;
         first = [`video:${user.id}:${project}`, Math.max(dollars('SPEND_PROJECT_FREE_USD', 4), price * share), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."];
@@ -651,20 +667,19 @@ export function createAccounts(cfg) {
       const price = PRICES[kind];
       if (now.kind === 'real') {
         // The free one is free however long it gets, and what's paid for stays paid for.
-        if (now.free || now.paid >= price) return { charged: false, kind: 'real' };
+        if (now.free || now.paid >= price || (now.onTheHouse && kind === 'hook')) return { charged: false, kind: 'real' };
+        // It grew into the whole song, and their free one's still there to use.
+        if (now.onTheHouse && (await useFreeOne(userId, ref('whole')))) return { charged: false, kind: 'real', free: true };
         return { ...(await spend(userId, ref('whole'), price - now.paid, 'whole')), kind: 'real' };
+      }
+      // On the house: it doesn't use up the free one, which can still be a whole video.
+      if (house(kind)) {
+        await q(`INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'house') ON CONFLICT (ref) DO NOTHING`, [ref('real'), userId]);
+        return { charged: false, kind: 'real', free: true };
       }
       // The offer: every artist's first video shot where they are is free, once. The ledger's unique ref
       // makes "once" hold even when two videos start at the same moment.
-      if (freeOffer()) {
-        // Both rows in one statement: the free video can't be used up without a video to show for it.
-        const free = await q(
-          `WITH f AS (INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free') ON CONFLICT (ref) DO NOTHING RETURNING ref)
-           INSERT INTO ledger (ref, user_id, delta, reason) SELECT $3, $2, 0, 'real' FROM f ON CONFLICT (ref) DO NOTHING RETURNING ref`,
-          [`free:${userId}`, userId, ref('real')],
-        );
-        if (free[0]) return { charged: false, kind: 'real', free: true };
-      }
+      if (await useFreeOne(userId, ref('real'))) return { charged: false, kind: 'real', free: true };
       return { ...(await spend(userId, ref('real'), price, kind)), kind: 'real' };
     },
 
@@ -792,7 +807,7 @@ export function createAccounts(cfg) {
       const more = (minutesOf(planned) - 1) * PRICES.minute;
       let due;
       if (want === 'anime') due = now.kind === 'anime' ? 0 : PRICES.anime;
-      else if (home) due = now.kind === 'video' || now.free || (!now.kind && freeLeft) ? 0 : Math.max(0, PRICES[want] - now.paid);
+      else if (home) due = now.kind === 'video' || now.free || (now.onTheHouse && (want === 'hook' || freeLeft)) || (!now.kind && (freeLeft || house(want))) ? 0 : Math.max(0, PRICES[want] - now.paid);
       else if (now.kind === 'video') due = Math.max(0, minutesOf(planned) - 1 - now.minutes) * PRICES.minute;
       else due = Math.max(0, PRICES.minute - now.paid) + more;
       // What a bigger size and max detail would add for this much finished video, by the same count the
@@ -803,7 +818,7 @@ export function createAccounts(cfg) {
       const detail = count.detail.due(finished) * PRICES.detail;
       const extras = Number(input.factor) > 1 ? size + (input.look === 'detail' ? detail : 0) : 0;
       // The free one is still the free one after its first paid step, so it keeps saying so.
-      const free = home && (now.kind ? now.free : freeLeft);
+      const free = home && (now.kind ? now.free || (now.onTheHouse && (want === 'hook' || freeLeft)) : freeLeft || house(want));
       return { kind: now.kind, free, paid: now.paid, due, extras, size, detail, switchedSeconds: used, balance: num(user.credits) };
     },
 

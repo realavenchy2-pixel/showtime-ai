@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '@/engine/store';
 import { MADE_BY } from '@/lib/founder';
 import { firstName } from '@/lib/names';
-import { useAccount } from '@/live/account';
+import { useAccount, useHooksFree } from '@/live/account';
 import type { CastMember } from '@/live/client';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
@@ -54,6 +54,7 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
   const markWelcomed = useApp((s) => s.markWelcomed);
   const preview = useApp((s) => s.preview);
   const signedOut = useAccount((a) => a.status === 'out') && !preview;
+  const hooksFree = useHooksFree();
   const { can, signIn, talk } = useTalk();
   // Opened from a link in TikTok or Instagram: getting out of there comes first.
   const stuck = useInsideApp();
@@ -153,7 +154,7 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
             <Button label="Shoot my hook" onPress={start} />
             {can && !signIn ? <Button label={`Talk to ${name}, your director`} variant="secondary" icon={Video} onPress={call} /> : null}
             <T v="callout" style={wide ? undefined : styles.center}>
-              Your first video is free. No card needed.
+              {hooksFree ? "Free while we're in beta. No card needed." : 'Your first video is free. No card needed.'}
             </T>
           </>
         )}

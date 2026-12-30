@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { exportCost } from '@/engine/actions';
 import { animeStarted } from '@/engine/anime';
 import { useApp } from '@/engine/store';
-import { finishedSeconds, kindOf, sizePrice, switchedSeconds, videoPrice, type ExportPrice, type SizePrice } from '@/engine/pricing';
+import { finishedSeconds, HOOKS_FREE_TILL_PAYING, kindOf, sizePrice, switchedSeconds, videoPrice, type ExportPrice, type SizePrice } from '@/engine/pricing';
 import type { Project, UpscaleLook } from '@/engine/types';
 
 import { keepWayBack, type WayBack } from '@/lib/paying';
@@ -246,6 +246,12 @@ export function useExportPrice(p: Project, upscale?: { factor: number; look: Ups
 export function useFreeVideo(): boolean {
   const preview = useApp((s) => s.preview);
   return useAccount((s) => (s.status === 'in' && !!s.user?.freeVideo) || (s.status === 'out' && !preview));
+}
+
+/** Hooks cost nothing right now, however many: nobody can pay yet, so nobody's asked to. Until the studio's said, it's what it was made with. */
+export function useHooksFree(): boolean {
+  const preview = useApp((s) => s.preview);
+  return useAccount((s) => !s.demo && s.status !== 'none' && (s.options ? !!s.options.hooksFree : HOOKS_FREE_TILL_PAYING)) && !preview;
 }
 
 /** Making a real video here takes an account, and this visitor doesn't have one yet. The preview link and the demo never ask. */

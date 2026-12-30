@@ -28,7 +28,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'What you pay',
     body: [
-      'You pay for what you make, as you make it. There is no subscription and nothing renews. Every video shows its price in dollars before anything is charged, and you pay for a video once. Your first video shot where you are is free. Touch-ups are free unless they make the video something that costs more, like a hook that grows into the whole song, and then you only pay the difference. Bigger sizes and max detail show their price where you pick them.',
+      'You pay for what you make, as you make it. There is no subscription and nothing renews. Every video shows its price in dollars before anything is charged, and you pay for a video once. Your first video shot where you are is free, and until paying opens so is every hook. Touch-ups are free unless they make the video something that costs more, like a hook that grows into the whole song, and then you only pay the difference. Bigger sizes and max detail show their price where you pick them.',
       'What you add to your balance stays there until you use it. It is only for making videos on Showtime: it cannot be turned back into cash or moved to somebody else, except where the law says so.',
       'Time on camera with your director comes with your account, and you get more of it with everything you pay for.',
       'If something you paid for does not finish on our side, what it cost goes back to your balance. For anything else about a payment, write to us.',

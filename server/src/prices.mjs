@@ -21,6 +21,13 @@ export const PRICES = {
   detail: 10,
 };
 
+/**
+ * Hooks are on the house until paying opens, so nobody's stopped at a door that isn't open yet. One costs us about seven
+ * cents: the listening. It ends by itself the day the live payment key goes in. The app has the same switch
+ * (src/engine/pricing.ts), and it's Avery's to turn.
+ */
+export const HOOKS_FREE_TILL_PAYING = true;
+
 /** What can be put on a balance: the exact amount (`add`, whole dollars), or more at once with extra on top. */
 export const LOADS = { add50: { pay: 50, gives: 60 }, add100: { pay: 100, gives: 130 } };
 export const ADD_LEAST = 5;

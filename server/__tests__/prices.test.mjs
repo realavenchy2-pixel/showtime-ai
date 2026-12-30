@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { ADD_LEAST, buys, LOADS as SHOWN, MINUTE_SEC as APP_MINUTE, minutesOf as appMinutes, PRICE, SIZE_SEC as APP_SIZE } from '../../src/engine/pricing.ts';
+import { ADD_LEAST, buys, HOOKS_FREE_TILL_PAYING, LOADS as SHOWN, MINUTE_SEC as APP_MINUTE, minutesOf as appMinutes, PRICE, SIZE_SEC as APP_SIZE } from '../../src/engine/pricing.ts';
 import * as server from '../src/prices.mjs';
 
 describe('the price on the screen and the price taken', () => {
   it('are the same numbers', () => {
     expect({ ...PRICE }).toEqual(server.PRICES);
+    expect(HOOKS_FREE_TILL_PAYING).toBe(server.HOOKS_FREE_TILL_PAYING);
     expect(Object.fromEntries(SHOWN.map((l) => [l.item, { pay: l.pay, gives: l.gives }]))).toEqual(server.LOADS);
     expect([ADD_LEAST, APP_MINUTE, APP_SIZE]).toEqual([server.ADD_LEAST, server.MINUTE_SEC, server.SIZE_SEC]);
     for (const s of [0, 30, 65, 66, 200, 600]) expect(appMinutes(s)).toBe(server.minutesOf(s));

@@ -626,6 +626,8 @@ export interface AccountOptions {
   /** `sameTab`: Google will bring somebody back in the tab they left in. Missing until its list has this app's address on it. */
   signIn: { email: boolean; google?: string; sameTab?: boolean };
   payments: boolean;
+  /** Hooks are on the house right now, because nobody can pay yet. Missing on older servers. */
+  hooksFree?: boolean;
   /** Whether scenes can be switched into new places yet, and when they can. Missing on older servers. */
   switch?: { on: boolean; when?: string };
   /** Anime snippets can be made here. Missing on older servers. */

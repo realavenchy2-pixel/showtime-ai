@@ -3,7 +3,7 @@
 import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { PRICES } from '../server/src/prices.mjs';
+import { HOOKS_FREE_TILL_PAYING, PRICES } from '../server/src/prices.mjs';
 
 const dist = process.argv[2] ?? 'dist';
 const base = (process.argv[3] ?? '').replace(/\/$/, '');
@@ -107,7 +107,7 @@ const plain = `<noscript>
         <h1>Drop your song. Do one take. Post a music video.</h1>
         <p>Showtime AI makes music videos on your phone, right in the browser. Bring your song and shoot one take. Nova, your AI director, picks the part that hits and tells you how to stand. Then she turns the take into a finished post: stage lights behind you, angles cut to the beat, and the words on it.</p>
         <h2>What it costs</h2>
-        <p>Your first video, shot where you are, is free. No card needed. After that a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. No subscription.</p>
+        <p>${HOOKS_FREE_TILL_PAYING ? 'Hooks are free while we\'re in beta, and so is your first full video. No card needed. After the beta' : 'Your first video, shot where you are, is free. No card needed. After that'} a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. No subscription.</p>
         <h2>Your music and your videos</h2>
         <p>Your songs, takes and finished videos stay on your device. We only send out what a step needs, and nothing gets posted unless you post it.</p>
         <p>Made in Chicago by Avery Osby, rapper and founder.</p>

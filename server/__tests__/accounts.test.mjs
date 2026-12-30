@@ -126,7 +126,7 @@ const me = async (session) => (await (await call('/v1/me', { session })).json())
 describe('signing in', () => {
   it('emails a one-time link back to the app, and the link gives a session', async () => {
     const options = await (await call('/v1/account/options')).json();
-    expect(options).toEqual({ accounts: true, signIn: { email: true, google: 'client.apps.googleusercontent.com' }, payments: true, switch: { on: false, when: 'early January' }, anime: false, bigger: false, talk: false });
+    expect(options).toEqual({ accounts: true, signIn: { email: true, google: 'client.apps.googleusercontent.com' }, payments: true, hooksFree: false, switch: { on: false, when: 'early January' }, anime: false, bigger: false, talk: false });
     const session = await signIn('Artist@Example.com ');
     expect(mail.sent[0]).toMatchObject({ to: ['artist@example.com'], from: 'Showtime AI <hello@showtimeai.app>', subject: 'Your Showtime AI sign-in link' });
     expect(mail.sent[0].text).toContain('https://www.showtimeai.app/signin?token=');
@@ -696,6 +696,38 @@ describe('the free first video (shot where you are, no switch)', () => {
     // The next one says its price before anything is made.
     expect(await quote(session, 'free-2', 'hook')).toMatchObject({ free: false, due: PRICES.hook });
     expect((await charge(session, 'free-2', 'hook')).status).toBe(402);
+  });
+
+  it('is still there after any number of hooks, which are on the house until somebody can pay', async () => {
+    const till = (key, deps = {}) => (app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, STRIPE_SECRET_KEY: key }, { sql: db, fetch: mail.fn, ...deps }));
+    till('sk_test_showtime');
+    const options = async () => (await call('/v1/account/options')).json();
+    expect(await options()).toMatchObject({ payments: false, hooksFree: true });
+    const session = await signIn('beta@example.com');
+    for (const id of ['house-1', 'house-2', 'house-3']) {
+      expect(await quote(session, id, 'hook')).toMatchObject({ free: true, due: 0 });
+      expect(await (await charge(session, id, 'hook')).json()).toMatchObject({ free: true, balance: 0 });
+      // Asked for again, or fixed after: the same one.
+      expect(await quote(session, id, 'hook')).toMatchObject({ free: true, due: 0 });
+      expect((await charge(session, id, 'hook')).status).toBe(200);
+    }
+    expect((await me(session)).freeVideo).toBe(true);
+    // One grows into the whole song. That's what the free one is for, once.
+    expect(await quote(session, 'house-1', 'video')).toMatchObject({ free: true, due: 0 });
+    expect((await charge(session, 'house-1', 'video')).status).toBe(200);
+    expect(await quote(session, 'house-1', 'video')).toMatchObject({ free: true, due: 0 });
+    expect((await me(session)).freeVideo).toBe(false);
+    expect(await quote(session, 'house-2', 'video')).toMatchObject({ free: false, due: PRICES.video });
+    expect((await charge(session, 'house-2', 'video')).status).toBe(402);
+    // The day paying opens it's over by itself. What they made stays theirs.
+    till('sk_live_showtime');
+    expect(await options()).toMatchObject({ payments: true, hooksFree: false });
+    expect(await quote(session, 'house-3', 'hook')).toMatchObject({ free: true, due: 0 });
+    expect(await quote(session, 'house-4', 'hook')).toMatchObject({ free: false, due: PRICES.hook });
+    // Turned off, nobody gets one, whether they can pay or not.
+    till('sk_test_showtime', { hooksFree: false });
+    expect(await options()).toMatchObject({ hooksFree: false });
+    expect(await quote(session, 'house-5', 'hook')).toMatchObject({ free: false, due: PRICES.hook });
   });
 
   it('never covers a video in new places, and two at once get one free', async () => {

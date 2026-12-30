@@ -75,6 +75,7 @@ import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
 import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
 import { lookPrompt } from './look.mjs';
+import { HOOKS_FREE_TILL_PAYING } from './prices.mjs';
 import { createPurse } from './purse.mjs';
 import { createSongRead, MAX_PART, MAX_PART_SEC, MAX_SONG, wavSeconds } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
@@ -169,7 +170,9 @@ export function createApp(env, deps = {}) {
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
   const db = deps.sql ?? (env.DATABASE_URL ? ((client) => (text, params) => client.query(text, params))(neon(env.DATABASE_URL)) : undefined);
-  const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch }) : undefined;
+  /** Nobody can pay here yet, so nobody's asked to: hooks are on the house until they can. */
+  const hooksFree = () => (deps.hooksFree ?? HOOKS_FREE_TILL_PAYING) && !!accounts && !billing?.open;
+  const accounts = db ? createAccounts({ sql: db, env, fetch: doFetch, hooksFree }) : undefined;
   const billing = accounts && env.STRIPE_SECRET_KEY ? createStripe({ secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET, testing: env.STRIPE_TEST === 'open', accounts, fetch: doFetch }) : undefined;
   const appUrlDefault = (env.APP_URL || 'https://www.showtimeai.app').replace(/\/+$/, '');
 
@@ -570,7 +573,7 @@ export function createApp(env, deps = {}) {
       if (PUBLIC.has(path)) {
         if (method === 'GET' && path === '/v1/account/options') {
           await purse.look();
-          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw(), bigger: upscale.looks().length > 0, talk: !!claude && !!avatar && !purse.blank() });
+          return json(request, { accounts: !!accounts, signIn: (await accounts?.signInOptions(appUrl(request, url))) ?? { email: false }, payments: !!billing?.open, hooksFree: hooksFree(), switch: switchOn ? { on: true } : { on: false, when: switchWhen }, anime: canDraw(), bigger: upscale.looks().length > 0, talk: !!claude && !!avatar && !purse.blank() });
         }
         // The lineup is the front door: anyone can see who they'd be working with. Talking needs an account.
         if (method === 'GET' && path === '/v1/director/cast') {

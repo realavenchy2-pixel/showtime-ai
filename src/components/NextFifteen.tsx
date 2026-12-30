@@ -15,7 +15,7 @@ import type { Song } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
 import { goShoot, nextHook } from '@/lib/hookRun';
 import { notNow } from '@/lib/nextUp';
-import { useBuying, useFreeVideo, useOwner } from '@/live/account';
+import { useBuying, useFreeVideo, useHooksFree, useOwner } from '@/live/account';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
 import { useTalk } from './director/useTalk';
@@ -34,7 +34,9 @@ export function NextFifteen({ up }: { up: NextUp }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const owner = useOwner();
-  const free = useFreeVideo();
+  const freeVideo = useFreeVideo();
+  const hooksFree = useHooksFree();
+  const free = freeVideo || hooksFree;
   const closed = useBuying() === 'closed';
   const projects = useApp((s) => s.projects);
   const { can, signIn, talk } = useTalk();
@@ -72,7 +74,7 @@ export function NextFifteen({ up }: { up: NextUp }) {
             </T>
           </View>
           <T v="caption" c="smoke" style={styles.center}>
-            {price && !free ? (closed ? "Paying isn't open yet. Shoot it now, save it when it is." : 'You pay when you save it, not before.') : ' '}
+            {price && !free ? (closed ? "Paying isn't open yet. Shoot it now, save it when it is." : 'You pay when you save it, not before.') : hooksFree && !owner ? "Hooks are free while we're in beta." : ' '}
           </T>
         </View>
       </Press>

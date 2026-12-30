@@ -24,7 +24,7 @@ import { hasSaved } from '@/engine/versions';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
 import { firstName } from '@/lib/names';
-import { useAccount, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner } from '@/live/account';
+import { useAccount, useAnimeOn, useFreeVideo, useHooksFree, useNeedsAccount, useOwner } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { useTheirName } from '@/live/memory';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
@@ -47,6 +47,7 @@ export default function VideosScreen() {
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const freeVideo = useFreeVideo();
+  const hooksFree = useHooksFree();
   // Somebody who's been here gets called by their name.
   const name = useTheirName();
   const hello = (line: string) => (name ? `${firstName(name)}. ${line}` : line);
@@ -83,6 +84,10 @@ export default function VideosScreen() {
               ) : freeVideo && !balance ? (
                 <Press onPress={() => router.push('/new')} style={styles.balance} accessibilityLabel="Your first video is free. Start it">
                   <T v="callout">1 free video</T>
+                </Press>
+              ) : hooksFree && !balance ? (
+                <Press onPress={() => router.push('/new')} style={styles.balance} accessibilityLabel="Hooks are free right now. Shoot one">
+                  <T v="callout">Hooks are free</T>
                 </Press>
               ) : (
                 <Press onPress={() => router.push('/paywall')} style={styles.balance} accessibilityLabel={`You have ${usd(balance)} to spend. Add more`}>

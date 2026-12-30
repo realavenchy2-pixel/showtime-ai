@@ -11,7 +11,7 @@ import { T } from '@/components/T';
 import { cameFromGoogle, onPhone } from '@/lib/googleWay';
 import { firstName } from '@/lib/names';
 import { inApp } from '@/lib/paying';
-import { finishEmailSignIn, finishGoogleSignIn, googleReturn, refreshAccount, sendSignInLink, useAccount } from '@/live/account';
+import { finishEmailSignIn, finishGoogleSignIn, googleReturn, refreshAccount, sendSignInLink, useAccount, useHooksFree } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { lostByLeaving, useUnsaved } from '@/media/unsaved';
 import { color, radius, space, type } from '@/theme/tokens';
@@ -46,6 +46,7 @@ export default function SignInScreen() {
   const { token, next, by, problem } = useLocalSearchParams<{ token?: string; next?: string; by?: string; problem?: string }>();
   const options = useAccount((a) => a.options);
   const status = useAccount((a) => a.status);
+  const hooksFree = useHooksFree();
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -143,7 +144,7 @@ export default function SignInScreen() {
                 ? `Sign in and they call you right away. Your first video is free. ${how}`
                 : planning
                   ? `Sign in and ${name} locks your plan. Your first video is free. ${how}`
-                : `Your first video is free, and your balance follows you to any device. ${how}`}
+                : `${hooksFree ? "It's free while we're in beta, and what you make is yours." : 'Your first video is free, and your balance follows you to any device.'} ${how}`}
         </T>
       </View>
 

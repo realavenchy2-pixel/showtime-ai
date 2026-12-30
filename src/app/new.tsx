@@ -31,7 +31,7 @@ import { goShoot, newHook } from '@/lib/hookRun';
 import { firstName } from '@/lib/names';
 import { openPaywall } from '@/lib/paying';
 import { lockQuickPlan } from '@/lib/quickLock';
-import { owed, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
+import { owed, useAnimeOn, useFreeVideo, useHooksFree, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
 import { moveCallTo, readyCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { useMemory, useTheirName } from '@/live/memory';
@@ -58,6 +58,7 @@ export default function NewVideoScreen() {
   const [seconds, setSeconds] = useState<number>(HOOK_SECONDS[0]);
   const [more, setMore] = useState(false);
   const freeVideo = useFreeVideo();
+  const hooksFree = useHooksFree();
   const owner = useOwner();
   const needsAccount = useNeedsAccount();
   const opens = useSwitchOpens();
@@ -146,11 +147,12 @@ export default function NewVideoScreen() {
     if (drawn) return drawIt(song, make === 'game' ? 'game' : undefined);
   };
 
-  const price = (dollars: number) => (owner ? undefined : freeVideo ? 'Free' : usd(dollars));
-  const costs = drawn ? PRICE.anime : make === 'hook' || make === 'part' ? PRICE.hook : make === 'new' ? PRICE.minute : PRICE.video;
+  const price = (dollars: number) => (owner ? undefined : freeVideo || (hooksFree && dollars === PRICE.hook) ? 'Free' : usd(dollars));
+  const isHook = make === 'hook' || make === 'part';
+  const costs = drawn ? PRICE.anime : isHook ? PRICE.hook : make === 'new' ? PRICE.minute : PRICE.video;
   // Somebody who's never been here is about to hand over a song nobody's heard.
   const theirs = needsAccount && !drawn ? "\nIt stays yours. Nothing gets posted unless you post it." : '';
-  const under = `MP3, WAV or M4A. ${owner ? 'Nothing is charged here.' : (needsAccount || freeVideo) && !drawn ? 'Your first one is free.' : `${usd(costs)}${drawn || make === 'new' ? '' : ' when you save it'}.`}${theirs}`;
+  const under = `MP3, WAV or M4A. ${owner ? 'Nothing is charged here.' : hooksFree && isHook ? "It's free while we're in beta." : (needsAccount || freeVideo) && !drawn ? 'Your first one is free.' : `${usd(costs)}${drawn || make === 'new' ? '' : ' when you save it'}.`}${theirs}`;
 
   const [last] = videos;
   const hello = theirName ? `${firstName(theirName)}, drop` : 'Drop';

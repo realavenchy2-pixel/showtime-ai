@@ -17,7 +17,7 @@ import { useApp } from '@/engine/store';
 import type { CameraLookId } from '@/engine/types';
 import { FINISHED_SNIPPETS, SWITCH_EXAMPLES } from '@/lib/examples';
 import { firstName } from '@/lib/names';
-import { useSwitchOpens } from '@/live/account';
+import { useHooksFree, useSwitchOpens } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -32,6 +32,7 @@ const gets = (director?: string): { icon: LucideIcon; title: string; line: strin
 
 /** See it before you make one: the phone take and what it turns into, the same take finished other ways, and new places once they're open. */
 export default function ExamplesScreen() {
+  const hooksFree = useHooksFree();
   const [look, setLook] = useState<CameraLookId>('fx3');
   const [side, setSide] = useState<FlashSide>();
   const markWelcomed = useApp((s) => s.markWelcomed);
@@ -54,7 +55,7 @@ export default function ExamplesScreen() {
       <View style={styles.block}>
         <T v="title">One take on your phone</T>
         <T v="body" c="smoke">
-          Two seconds the way the phone saw it, then the same take finished. Your first one is free.
+          Two seconds the way the phone saw it, then the same take finished. {hooksFree ? "It's free while we're in beta." : 'Your first one is free.'}
         </T>
         <View style={styles.phone}>
           <Flash style={StyleSheet.absoluteFill} onSide={setSide} />
