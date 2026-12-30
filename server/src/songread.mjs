@@ -15,8 +15,9 @@
 // The words of a hook go on the screen while somebody's standing there, so they don't hang on one company having a
 // good day: ElevenLabs' Scribe on fal is the other pair of ears (checked on 2026-12-29 against fal's published
 // client 1.11 and https://fal.ai/models/fal-ai/elevenlabs/speech-to-text/scribe-v2: $0.008 a minute, a data URI is fine).
-// Google's own key has only so many asks a day on its free plan. The same models are on fal, and the sound can go along
-// in the request there too, so past that it's them there (https://fal.ai/models/openrouter/router/audio/api, 2026-12-30).
+// Google's own key is on its free plan: only so many asks a day, and a song can sit in its line for minutes. The same
+// models are on fal, and the sound can go along in the request there too, so that's where it goes first
+// (https://fal.ai/models/openrouter/router/audio/api, 2026-12-30). Google's is asked when that's slow, says no or is empty.
 // After that it's OpenAI's whisper-1, $0.006 a minute and the only one of theirs that times every word. They switch it
 // off on February 26, 2027 (https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions).
 //
@@ -58,6 +59,8 @@ const RAP = ['finna', 'tryna', "ain't", "y'all", 'lil', 'opps', 'racks', 'bands'
 const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 /** What Google says when a key's used up what its plan gives it. */
 const USED_UP = /quota|billing/i;
+/** How long fal has with a song before Google's own is asked for it too. */
+const HEDGE_MS = 20_000;
 /** How long whoever's listening to a hook's words has before somebody else is asked too. They're usually back in four seconds. */
 const PATIENCE_MS = 6000;
 /** How long the first one back waits for the others. */
@@ -424,7 +427,7 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, dry?: () => boolean, hedgeMs?: number, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
@@ -449,22 +452,18 @@ export function createSongRead(cfg) {
       return json;
     } catch (err) {
       if (!signal?.aborted) console.error(`songread: ${model} failed`, err instanceof Error ? err.message : err);
-      // Today's asks are used up: that's their plan, not the model.
-      if (USED_UP.test(err?.message) && [403, 429].includes(err?.status) && !signal?.aborted) {
-        const out = await askOnFal(model, parts, timeoutMs, signal);
-        if (out) return out;
-      }
       throw err;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  /** The same model, off fal's account. Only for sound, and undefined when there's no account to ask. */
+  const soundOf = (parts) => parts.find((p) => /^audio\//.test(p.inline_data?.mime_type ?? ''))?.inline_data;
+
+  /** The same model, off fal's account. Only for sound. */
   async function askOnFal(model, parts, timeoutMs, signal) {
-    const sound = parts.find((p) => /^audio\//.test(p.inline_data?.mime_type ?? ''))?.inline_data;
+    const sound = soundOf(parts);
     const prompt = parts.map((p) => p.text ?? '').join('\n').trim();
-    if (!cfg.falKey || !sound || !prompt) return undefined;
     try {
       const res = await doFetch(`${FAL}openrouter/router/audio`, {
         method: 'POST',
@@ -483,11 +482,43 @@ export function createSongRead(cfg) {
     }
   }
 
+  /**
+   * One model, wherever it answers first. Sound goes to fal, and to Google's own too when nothing's come back in a while
+   * or fal says no. Whoever's still at it when there's an answer is let go.
+   */
+  async function ask(model, parts, timeoutMs, config, signal) {
+    if (!cfg.falKey || !soundOf(parts) || cfg.dry?.()) return askGemini(model, parts, timeoutMs, config, signal);
+    const done = new AbortController();
+    const either = signal ? AbortSignal.any([signal, done.signal]) : done.signal;
+    const paid = askOnFal(model, parts, timeoutMs, either);
+    if (!cfg.geminiKey) return paid;
+    const free = new Promise((resolve, reject) => {
+      let asked = false;
+      const go = () => {
+        clearTimeout(timer);
+        if (asked || either.aborted) return;
+        asked = true;
+        askGemini(model, parts, timeoutMs, config, either).then(resolve, reject);
+      };
+      const timer = setTimeout(go, cfg.hedgeMs ?? HEDGE_MS);
+      paid.catch(go);
+      either.addEventListener('abort', () => (clearTimeout(timer), reject(either.reason)), { once: true });
+    });
+    try {
+      return await Promise.any([paid, free]);
+    } catch (err) {
+      throw err?.errors?.find((e) => e instanceof ProviderError && !USED_UP.test(e.message)) ?? err?.errors?.[0] ?? err;
+    } finally {
+      done.abort();
+      free.catch(() => undefined);
+    }
+  }
+
   async function gemini(parts, timeoutMs, config) {
     let last;
     for (const model of models) {
       try {
-        return await askGemini(model, parts, timeoutMs, config);
+        return await ask(model, parts, timeoutMs, config);
       } catch (err) {
         last = err;
       }
@@ -709,9 +740,9 @@ export function createSongRead(cfg) {
       const listen = (model, forward = true) => async () => {
         const sound = forward ? Buffer.from(voiceForward(bytes)).toString('base64') : plain;
         const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, forward) }];
-        const raw = await askGemini(model, parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }, enough.signal).catch((err) => {
+        const raw = await ask(model, parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }, enough.signal).catch((err) => {
           if (err?.status !== 400) throw err;
-          return askGemini(model, parts, 25_000, undefined, enough.signal);
+          return ask(model, parts, 25_000, undefined, enough.signal);
         });
         return { lines: cleanPart(raw, seconds) };
       };
