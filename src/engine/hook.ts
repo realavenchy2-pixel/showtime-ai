@@ -8,7 +8,7 @@ import { quickPart } from './quickstart';
 import { barSec } from './samples';
 import type { Project, ShotCall, Song } from './types';
 import { latestVersion, recipeOf } from './versions';
-import { rewrite } from './words';
+import { goneOver, rewrite } from './words';
 
 // A hook: the part of the song that hits, one take, right where they are, and it's a finished video. It's
 // the fastest way in, so nothing is asked and nothing is waited on. The plan is made here on the spot, the
@@ -171,12 +171,15 @@ export function nextUp(projects: Project[]): NextUp | undefined {
  * place: there's only ever one video here until it's saved.
  */
 export function fixHook(p: Project, fix: { lines?: string[]; title?: string }): Project {
-  if (!p.hook || !p.song || p.job) return p;
+  if (!p.hook || !p.song) return p;
   const title = cleanTitle(fix.title ?? '') || p.title;
   const words = fix.lines && rewrite(p.song, videoRange(p), fix.lines);
-  if (!words && title === p.title) return p;
+  // They've been over them: a line they left alone says what they say.
+  const song = words ?? (fix.lines ? goneOver(p.song, videoRange(p)) : p.song);
+  if (!words && title === p.title) return song === p.song ? p : { ...p, song };
+  if (p.job) return p;
   // The title is the song's, so the next part of it goes by the same one.
-  return reopenHook({ ...p, title, song: { ...(words ?? p.song), title: title === p.title ? p.song.title : title }, ...(words ? { partRead: undefined } : {}) });
+  return reopenHook({ ...p, title, song: { ...song, title: title === p.title ? p.song.title : title }, ...(words ? { partRead: undefined } : {}) });
 }
 
 /** What's on the screen isn't what was rendered anymore: it gets rendered again. */

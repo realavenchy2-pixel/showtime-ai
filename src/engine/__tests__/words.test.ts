@@ -6,7 +6,7 @@ import { setLiveSongRead } from '../production';
 import { songFromImport, withScenes } from '../samples';
 import { linesFromHeard } from '../songread';
 import type { Project, Song } from '../types';
-import { around, heardAll, heardOver, knownOver, linesOver, partReadFailed, rewrite, setPartWords, startPartRead, videoLines } from '../words';
+import { around, heardAll, heardOver, knownOver, linesOver, partReadFailed, rewrite, setPartWords, startPartRead, swapFor, swapsFor, videoLines } from '../words';
 
 const song = (): Song => withScenes(songFromImport({ audioId: 'a1', title: 'Broke', durationSec: 120, bpm: 120, downbeatSec: 0, peaks: [], sections: [] }, true));
 const part = { start: 40, end: 56 };
@@ -82,6 +82,52 @@ describe('the words on the screen', () => {
   it("an artist's own words are never written over by what was heard", () => {
     const mine = { ...song(), lyrics: [{ sectionId: 's', words: [{ text: 'mine', t: 5 }] }] };
     expect(heardAll(mine, [{ start: 1, text: 'theirs' }])).toBe(mine.lyrics);
+  });
+});
+
+describe('what else a line could be saying', () => {
+  const unsure = [{ start: 40.4, end: 41.9, text: 'try me gone sparking', or: ['try me guns sparking', 'try me got sparking'] }, { start: 43, end: 44, text: 'run it up' }];
+  const hook = () => {
+    const p = setUpHook(createProject({ song: song(), formats: ['9:16'], path: 'ai' }), { from: 40, seconds: 15 });
+    return setPartWords(p, p.range!, unsure);
+  };
+
+  it('stays with the line until the artist has been over the words', () => {
+    const p = hook();
+    expect(videoLines(p).map((l) => l.or)).toEqual([unsure[0].or, undefined]);
+    // The start of a line isn't the line.
+    expect(linesOver(p.song!, { start: 40.4, end: 41 })[0].or).toBeUndefined();
+    // Picked, typed, or left the way it was: they've seen it.
+    const picked = fixHook(p, { lines: ['try me guns sparking', 'run it up'] });
+    expect(videoLines(picked).map((l) => [l.text, l.or])).toEqual([['try me guns sparking', undefined], ['run it up', undefined]]);
+    const fine = fixHook(p, { lines: ['try me gone sparking', 'run it up'], title: p.title });
+    expect(videoLines(fine).map((l) => [l.text, l.or])).toEqual([['try me gone sparking', undefined], ['run it up', undefined]]);
+    expect(videoLines(fine)[0].words).toEqual(videoLines(p)[0].words);
+    // That's said while it's being made too: nothing on it changes.
+    const busy: Project = { ...p, job: { id: 'j', stage: 'export', label: '', progress: 0.3, elapsedMs: 0, durationMs: 1 } };
+    expect(videoLines(fixHook(busy, { lines: ['try me gone sparking', 'run it up'] }))[0].or).toBeUndefined();
+    // Only the title: nobody looked at the words.
+    expect(videoLines(fixHook(p, { title: 'Big Keefing' }))[0].or).toEqual(unsure[0].or);
+  });
+
+  it('is only the words that change, so it is quick to read', () => {
+    expect(swapFor('try me gone sparking', 'try me guns sparkin\'')).toBe('guns');
+    expect(swapFor("bitch I'm gnarly", 'picture me gnarly')).toBe('picture me');
+    expect(swapFor("I'ma cop a Harley", 'I might cop a Harley')).toBe('I might');
+    expect(swapFor('Call me Big Keefing', 'call me big chief')).toBe('chief');
+    // Nothing the same, or a word that's gone: the whole line says it.
+    expect(swapFor('run it up', 'burn them down')).toBe('burn them down');
+    expect(swapFor('try me gone sparking', 'try me sparking')).toBe('try me sparking');
+  });
+
+  it('is a tap, and so is the way back', () => {
+    const [line] = unsure;
+    expect(swapsFor(line, line.text)).toEqual([{ to: 'try me guns sparking', swap: 'guns' }, { to: 'try me got sparking', swap: 'got' }]);
+    expect(swapsFor(line, 'try me guns sparking').map((s) => s.swap)).toEqual(['gone', 'got']);
+    // Typed by hand, they know better. And the same swap is there once.
+    expect(swapsFor(line, 'try me, gunshots')).toEqual([]);
+    expect(swapsFor({ text: 'run it up' }, 'run it up')).toEqual([]);
+    expect(swapsFor({ text: 'run it up', or: ['ran it up', 'Ran it up'] }, 'run it up')).toHaveLength(1);
   });
 });
 

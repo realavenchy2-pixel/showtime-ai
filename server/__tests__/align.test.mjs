@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { bySound, layOver, onlyIfSaid, onTheWord, samplesOf, soundsIn, spoken, stayClose } from '../src/align.mjs';
+import { bySound, layOver, onlyIfSaid, onTheWord, otherWays, samplesOf, soundsIn, spoken, stayClose, waysToHear } from '../src/align.mjs';
 import { hearing } from './hearing.mjs';
 import { wav } from './wav.mjs';
 
@@ -109,6 +109,26 @@ describe('laying words over what was heard', () => {
     // Nothing to go by: the way it was heard.
     expect(bySound(lines('try me gone sparking'), [on('try me guns sparking')], h)).toEqual(['try me gone sparking']);
     expect(bySound(base, [right], undefined)).toEqual(['try me gone sparking', 'so many love me']);
+  });
+
+  it('keeps the other ways to hear a line, closest first, for somebody who sees it is wrong', () => {
+    const h = hearing(100, { ' try': [4], ' me': [9], ' guns': [14], ' spark': [20], ing: [23], ' so': [40], ' many': [44] });
+    const on = (...text) => onTheWord(lines(...text), h).lines;
+    const base = on('try me gone sparking', 'so many');
+    const [first, second] = waysToHear(base, [{ lines: on('try me guns sparking', 'so many') }, { lines: on('try me Gone sparkin', 'so many') }], h);
+    expect(first.map((w) => w.text)).toEqual(['try me guns sparking', 'try me gone sparking']);
+    expect(second.map((w) => w.text)).toEqual(['so many']);
+    expect(otherWays(first, 'try me guns sparking')).toEqual(['try me gone sparking']);
+    // Settled to something nobody heard: all of them are other ways.
+    expect(otherWays(first, 'try me, gunshots')).toHaveLength(2);
+    // Something from the line next to it isn't one.
+    expect(otherWays([...first, { text: 'something', by: 0 }], 'try me guns sparking')).toEqual(['try me gone sparking']);
+    expect(otherWays(second, 'so many')).toEqual([]);
+    // Somebody with a good reason counts for closer than it sounds.
+    const [picked] = waysToHear(on('try me guns sparking', 'so many'), [{ lines: on('try me gone sparking', 'so many'), ahead: 500 }], h);
+    expect(picked[0].text).toBe('try me gone sparking');
+    // It stays with its line when the words get their times.
+    expect(onTheWord([{ start: 0, text: 'try me guns sparking', or: ['try me gone sparking'] }], h).lines[0].or).toEqual(['try me gone sparking']);
   });
 
   it('spells a word it has no sound for out of its letters', () => {

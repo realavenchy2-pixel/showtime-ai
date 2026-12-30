@@ -180,12 +180,16 @@ export function storyIdea(read: SongRead): string | undefined {
   return `${about ? `Your song is about ${lower(about)}. ` : ''}Videos for songs that say the same thing: ${lines.map(lower).join('; ')}. We tell your story, in your places, with your people.`;
 }
 
-/** One line as it was heard, and the second of the song it starts. `end`: when its last word starts, if that was heard too. `at`: when every one of them does. */
+/**
+ * One line as it was heard, and the second of the song it starts. `end`: when its last word starts, if that was heard
+ * too. `at`: when every one of them does. `or`: what else it could be saying.
+ */
 export interface HeardLine {
   start: number;
   end?: number;
   text: string;
   at?: number[];
+  or?: string[];
 }
 
 /**
@@ -204,6 +208,12 @@ export function linesFromHeard(song: Song, heard: HeardLine[]): LyricLine[] {
     const span = last > 0.15 * (words.length - 1) ? (last * words.length) / (words.length - 1) : Math.min(room, words.length * 0.45);
     const section = [...song.sections].reverse().find((s) => s.start <= h.start) ?? song.sections[0];
     if (!section) return [];
-    return [{ sectionId: section.id, words: words.map((text, j) => ({ text, t: Math.round((known?.[j] ?? h.start + (span * j) / words.length) * 100) / 100 })) }];
+    return [
+      {
+        sectionId: section.id,
+        words: words.map((text, j) => ({ text, t: Math.round((known?.[j] ?? h.start + (span * j) / words.length) * 100) / 100 })),
+        ...(h.or?.length ? { or: h.or } : {}),
+      },
+    ];
   });
 }

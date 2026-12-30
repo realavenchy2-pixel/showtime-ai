@@ -27,10 +27,11 @@ export function around(over: Stretch, durationSec: number): Stretch {
   return { start: round(over.start - before), end: round(over.end + after) };
 }
 
-/** What's sung in a stretch, one line of it. */
+/** What's sung in a stretch, one line of it. `or`: what else it could be saying, until the artist's been over it. */
 export interface SungLine extends Stretch {
   text: string;
   words: LyricWord[];
+  or?: string[];
 }
 
 /** A word that starts right on a cut belongs to what comes after it. */
@@ -48,7 +49,9 @@ const within = (w: LyricWord, s: Stretch) => w.t >= s.start - EARLY && w.t < s.e
 export function linesOver(song: Song, over: Stretch): SungLine[] {
   return song.lyrics.flatMap((l) => {
     const words = l.words.filter((w) => within(w, over));
-    return words.length ? [{ words, text: words.map((w) => w.text).join(' '), start: words[0].t, end: words[words.length - 1].t }] : [];
+    // What else it could be is of all of it.
+    const or = words.length === l.words.length && l.or?.length ? { or: l.or } : {};
+    return words.length ? [{ words, text: words.map((w) => w.text).join(' '), start: words[0].t, end: words[words.length - 1].t, ...or }] : [];
   });
 }
 
@@ -65,7 +68,7 @@ function replaceOver(song: Song, over: Stretch, mine: LyricLine[], keep: (t: num
   const others = song.lyrics.flatMap((l) => {
     // A line that runs into this part from before it keeps its start.
     const words = l.words.filter((w) => !within(w, over) || keep(w.t));
-    return words.length === l.words.length ? [l] : words.length ? [{ ...l, words }] : [];
+    return words.length === l.words.length ? [l] : words.length ? [{ sectionId: l.sectionId, words }] : [];
   });
   const lyrics = [...others, ...mine].sort((a, b) => (a.words[0]?.t ?? 0) - (b.words[0]?.t ?? 0));
   const known = [...(song.known ?? []).filter((k) => !(k.start >= over.start - 0.05 && k.end <= over.end + 0.05)), { start: round(over.start), end: round(over.end) }];
@@ -108,6 +111,37 @@ export function rewrite(song: Song, over: Stretch, typed: string[]): Song | unde
     return { sectionId: sectionAt(song, start), words: words.map((text, j) => ({ text, t: round(start + j * step) })) };
   });
   return replaceOver(song, over, mine);
+}
+
+/** The artist's been over the words of a stretch: whatever's on the screen is what they say. */
+export function goneOver(song: Song, over: Stretch): Song {
+  if (!linesOver(song, over).some((l) => l.or)) return song;
+  return { ...song, lyrics: song.lyrics.map((l) => (l.or && l.words.some((w) => within(w, over)) ? { sectionId: l.sectionId, words: l.words } : l)) };
+}
+
+const bare = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '').replace(/ing$/, 'in');
+
+/**
+ * What changes when a line is heard another way: only the words that aren't the same, which is all somebody has to read
+ * to know whether that's it.
+ */
+export function swapFor(line: string, other: string): string {
+  const [was, is] = [line, other].map((t) => t.split(' ').filter(Boolean));
+  const most = Math.min(was.length, is.length);
+  let head = 0;
+  while (head < most && bare(was[head]) === bare(is[head])) head++;
+  let tail = 0;
+  while (tail < most - head && bare(was[was.length - 1 - tail]) === bare(is[is.length - 1 - tail])) tail++;
+  return is.slice(head, is.length - tail).join(' ') || other;
+}
+
+/** The other ways to hear a line that's up as `now`, each as what it'd change. The way it was heard first is one too. */
+export function swapsFor(heard: { text: string; or?: string[] }, now: string): { to: string; swap: string }[] {
+  const all = [heard.text, ...(heard.or ?? [])];
+  // Typed by hand, it's not one of them anymore, and they know better.
+  if (!heard.or?.length || !all.includes(now)) return [];
+  const swaps = all.filter((to) => to !== now).map((to) => ({ to, swap: swapFor(now, to) }));
+  return swaps.filter((s, i) => swaps.findIndex((x) => x.swap.toLowerCase() === s.swap.toLowerCase()) === i);
 }
 
 /** Whether what's sung at this moment is right already. */

@@ -404,6 +404,36 @@ describe('the other pair of ears, when the first is busy', () => {
     }
   });
 
+  it('has it gone over again with the sound when nobody can settle it by reading, and the sound picks', async () => {
+    const sounds = async () => hearing(150, { ' try': [25], ' me': [30], ' guns': [35], ' spark': [41], ing: [44] });
+    const again = (...text) => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: text.map(([t, ...or], i) => ({ n: i + 1, text: t, or })) }) }] } }] });
+    const dead = () => Response.json({ error: { message: 'invalid x-api-key' } }, { status: 401 });
+    const over = (init) => JSON.parse(init.body).contents[0].parts[1]?.text.includes('Listen to it again');
+    const s = studio({ gemini: (_, init) => (over(init) ? again(['try me gone sparking', 'try me gums parking', 'try me guns sparking.']) : lines('try me gone sparking')), falKey: undefined, sounds, claude: dead });
+    const { lines: got } = await s.read.part(wav(6), 6, { title: 'Big Keefing' });
+    // What it was before is there to go back to.
+    expect(got).toMatchObject([{ text: 'try me guns sparking', or: expect.arrayContaining(['try me gone sparking']) }]);
+    const { who: asked, body } = s.asked.at(-1);
+    expect(asked).toBe('backup');
+    // It gets the sound, the title, and everything that was heard.
+    expect(body.contents[0].parts[0].inline_data.mime_type).toBe('audio/wav');
+    expect(body.contents[0].parts[1].text).toMatch(/called "Big Keefing"[\s\S]+1\. \[1\.0s\] try me gone sparking/);
+
+    // Somebody was there to settle it: nobody has to listen again.
+    const fine = studio({ gemini: () => lines('try me gone sparking'), falKey: undefined, sounds, claude: settled('try me guns sparking') });
+    expect((await fine.read.part(wav(6), 6)).lines[0].text).toBe('try me guns sparking');
+    expect(fine.asked.some((a) => a.body.contents?.[0].parts[1]?.text.includes('Listen to it again'))).toBe(false);
+
+    // Turned down is nobody there either.
+    const shy = studio({ gemini: (_, init) => (over(init) ? again(['try me guns sparking']) : lines('try me gone sparking')), falKey: undefined, sounds, claude: () => Response.json({ stop_reason: 'refusal', content: [] }) });
+    expect((await shy.read.part(wav(6), 6)).lines[0].text).toBe('try me guns sparking');
+
+    // Nobody at all: it's the way it was heard.
+    const alone = studio({ gemini: (_, init) => (over(init) ? busy() : lines('try me gone sparking')), falKey: undefined, sounds, claude: dead });
+    expect((await alone.read.part(wav(6), 6)).lines[0]).toMatchObject({ text: 'try me gone sparking' });
+    expect(alone.asked.slice(-2).map((a) => a.who)).toEqual(['backup', 'lite']);
+  });
+
   it('goes by the sound: whose words fit it best, when each one is said, and no line that is not in there', async () => {
     // "Came up from nothing" a second in, "run it up" at three.
     const sounds = async () => hearing(150, { ' came': [25], ' up': [29, 83], ' from': [33], ' nothing': [37], ' run': [75], ' it': [79] });
@@ -427,6 +457,19 @@ describe('the other pair of ears, when the first is busy', () => {
 });
 
 describe('putting the words where they go', () => {
+  it('leaves off the start of a sentence that goes on after the cut, and the other ways to hear half a line', () => {
+    const line = (text, start, or) => {
+      const at = text.split(' ').map((_, i) => Math.round((start + i * 0.2) * 100) / 100);
+      return { start, end: at.at(-1), text, at, till: at.map((t) => t + 0.15), ...(or ? { or } : {}) };
+    };
+    const lines = [line('i swear I had a army', 6, ['i swear I had an army']), line('and little', 9.4), line("bitch don't judge me", 9.85)];
+    expect(inPart(lines, { from: 5, to: 9.8 }).map((l) => [l.text, l.or])).toEqual([['i swear I had a army', ['i swear I had an army']]]);
+    // Said by itself, it's a line.
+    expect(inPart(lines.slice(0, 2), { from: 5, to: 9.8 }).map((l) => l.text)).toEqual(['i swear I had a army', 'and little']);
+    // Cut in the middle, there's no telling which half another way to hear it is of.
+    expect(inPart(lines, { from: 6.3, to: 9.8 })[0]).toEqual({ start: 0.1, end: 0.7, text: 'I had a army', at: [0.1, 0.3, 0.5, 0.7] });
+  });
+
   it('puts words with no times in phrases, evenly', () => {
     expect(phrases("Call me Big Keefin. Call me big chief\nI might cop a Harley, picture me gnarly", 10).map((l) => l.text)).toEqual(['Call me Big Keefin.', 'Call me big chief.', 'I might cop a Harley,', 'picture me gnarly.']);
     const [a, b] = phrases('one two, three four', 4);

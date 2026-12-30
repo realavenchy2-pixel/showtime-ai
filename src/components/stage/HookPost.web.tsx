@@ -180,7 +180,11 @@ export function HookPost({ project }: { project: Project }) {
   };
   const fix = (words: { lines?: string[]; title?: string }) => {
     setEditing(undefined);
-    void change((p) => fixHook(p, words));
+    const how = (p: Project) => fixHook(p, words);
+    if (writtenOn(how({ ...project, job: undefined })) !== written) return void change(how);
+    // They looked, and it says what they say: there's nothing to make again.
+    apply(project.id, how);
+    play(true);
   };
 
   // The light behind them, where it can tell them from the room. A car or a skyline is worth seeing, so it's a tap to turn off.
@@ -298,7 +302,8 @@ export function HookPost({ project }: { project: Project }) {
   const top = upright ? 0 : insets.top + 64;
   const loose = useUnsaved((s) => s.items.some((x) => !x.tab));
   const thumb = project.takes.find((t) => t.kept)?.thumb ?? project.takes.at(-1)?.thumb;
-  const wordsLabel = lines.length ? 'Edit the words' : project.partRead === 'reading' ? 'Hearing your words' : 'Add your words';
+  // Until they've been over it, some of it could be something else.
+  const wordsLabel = lines.length ? (lines.some((l) => l.or) ? 'Check the words' : 'Edit the words') : project.partRead === 'reading' ? 'Hearing your words' : 'Add your words';
   const edit = () => {
     haptic.select();
     play(false);
@@ -380,7 +385,7 @@ export function HookPost({ project }: { project: Project }) {
       {editing !== undefined ? (
         <FixWords
           title={project.title}
-          lines={lines.map((l) => l.text)}
+          lines={lines}
           at={editing}
           onDone={fix}
           onClose={() => {
