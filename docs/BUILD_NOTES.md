@@ -347,3 +347,5 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
   - A call with four minutes or less left on it tells the director so (`left`, `SHORT_CALL` in `claude.mjs`): the best idea first, and on to the next step. It never mentions the clock
   - Everybody who hasn't paid shares $15 a day plus a fifth of what sold that day (`SPEND_FREE_DAY_USD`, `freeDay`), counted apart from the rest. It used to be one count, so a good day of sales would have shut the door on new people. Raise it for a launch
   - What a month costs with nobody on it: Anam's Explorer $49 and Vercel Pro $20, so nine hooks cover it
+  - Left, and it's Avery's call: 4K with max detail paid out of the $100 load can lose 43 cents a half minute at the very worst. $120 to spend instead of $130 closes it. Bigger sizes aren't open yet
+- [x] A new Claude key (Dec 30, 2026), on an account of its own (showtimemusicapp@gmail.com), $5 on it to start. A minute of the director's thinking is about 7 cents. Vercel asks for an emailed code to redeploy from its own page; anything merged to `main` picks up a new key the same
