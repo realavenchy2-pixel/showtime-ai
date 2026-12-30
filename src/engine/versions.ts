@@ -51,7 +51,7 @@ export function recipeOf(p: Project): VersionRecipe {
     takeIds: p.takes.map((t) => t.id),
     looks,
     broll: p.broll.ideas.filter((i) => i.status === 'approved' && i.keep).map((i) => ({ id: i.id, shot: i.shot })),
-    fx: JSON.stringify([p.fx.pack, p.fx.intensity, p.fx.effects, p.fx.copied ? 1 : 0, p.cameraLook ?? '']),
+    fx: JSON.stringify([p.fx.pack, p.fx.intensity, p.fx.effects, p.fx.copied ? 1 : 0, p.cameraLook ?? '', ...(p.fx.spotlight ? ['light'] : [])]),
     cutSeed: p.cut.seed,
     ...(p.handSwitches?.length ? { byHand: p.handSwitches.map((h) => h.mediaId) } : {}),
     ...(p.exportState.rawFirst ? { rawFirst: true as const } : {}),

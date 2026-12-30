@@ -659,6 +659,8 @@ export interface FxPlan {
   sfx?: boolean;
   /** A scene shot in one take gets cut like there were more cameras on it: closer and back, on the bar. */
   angles?: boolean;
+  /** Where it was shot where they are, the room goes dark behind them and a light hits it on the beat. */
+  spotlight?: boolean;
 }
 
 /** One effect hit on the timeline. The player and the exporter both read these. */

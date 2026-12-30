@@ -44,8 +44,11 @@ const OPENAI = 'https://api.openai.com/v1/audio/transcriptions';
 const LITE = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 /** Google's one for speech, and nothing else. It writes down what's said, with no times and no lines. */
 const TRANSCRIBE = 'gemini-3.5-transcribe';
-/** What it can listen out for besides the title: what's in half of all rap, and gets written down as something else. */
-const RAP = ['finna', 'tryna', "I'ma", "ain't", "y'all", "gon'", 'lil', 'opps', 'racks', 'bands', 'drip', 'shawty', 'twin', 'Harley', 'Wraith', 'Maybach', 'Lambo', 'Hellcat', 'Trackhawk', 'Urus', 'Bentley', 'Rollie', 'Patek', 'AP', 'VVS', 'Cuban', 'Glock', 'Draco', 'gnarly'];
+/**
+ * What it can listen out for besides the title: what's in half of all rap, and gets written down as something else. Never
+ * something short that sounds like plain words: with "gon'" and "I'ma" on here, it heard "guns" and "I might" as those.
+ */
+const RAP = ['finna', 'tryna', "ain't", "y'all", 'lil', 'opps', 'racks', 'bands', 'drip', 'shawty', 'twin', 'Harley', 'Wraith', 'Maybach', 'Lambo', 'Hellcat', 'Trackhawk', 'Urus', 'Bentley', 'Rollie', 'Patek', 'AP', 'VVS', 'Cuban', 'Glock', 'Draco', 'gnarly'];
 /** The day whisper-1 goes. From then on it isn't asked. */
 const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 /** How long whoever's listening to a hook's words has before somebody else is asked too. They're usually back in four seconds. */

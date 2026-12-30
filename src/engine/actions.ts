@@ -1227,12 +1227,24 @@ function fillIn(before: Project, p: Project): Project {
 /** The effects copied from a video the artist uploaded become the pack. */
 export function setCopiedFx(p: Project, copied: NonNullable<FxPlan['copied']>): Project {
   if (p.final.locked) return p;
-  return { ...p, fx: planFromCopied(copied, p.fx.intensity) };
+  return { ...p, fx: restyled(p, planFromCopied(copied, p.fx.intensity)) };
 }
 
 export function setFxPack(p: Project, pack: FxPackId): Project {
   if (p.final.locked) return p;
-  return { ...p, fx: planForPack(pack, p.fx.intensity) };
+  return { ...p, fx: restyled(p, planForPack(pack, p.fx.intensity)) };
+}
+
+/** A new set of effects changes how it hits. The angles, the light, the sound, and the words on a hook aren't part of one, so they stay. */
+function restyled(p: Project, next: FxPlan): FxPlan {
+  const { angles, spotlight, sfx, effects } = p.fx;
+  return {
+    ...next,
+    ...(p.hook && effects.kineticLyrics ? { effects: { ...next.effects, kineticLyrics: true } } : {}),
+    ...(angles === undefined ? {} : { angles }),
+    ...(spotlight === undefined ? {} : { spotlight }),
+    ...(sfx === undefined ? {} : { sfx }),
+  };
 }
 
 export function setFxIntensity(p: Project, intensity: FxIntensity): Project {

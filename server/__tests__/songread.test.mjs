@@ -275,7 +275,9 @@ describe('the other pair of ears, when the first is busy', () => {
     // Google's one for speech gets the sound, what to listen out for, and nothing to do.
     expect(speech.url).toContain('models/gemini-3.5-transcribe:generateContent');
     expect(speech.body.contents[0].parts).toHaveLength(1);
-    expect(speech.body.generationConfig.audioTranscriptionConfig).toMatchObject({ mode: 'VERBATIM', customVocabulary: expect.arrayContaining(['Big Keefing', 'Keefing', "I'ma", 'Harley']) });
+    expect(speech.body.generationConfig.audioTranscriptionConfig).toMatchObject({ mode: 'VERBATIM', customVocabulary: expect.arrayContaining(['Big Keefing', 'Keefing', 'finna', 'Harley']) });
+    // Short ones that sound like plain words made it hear them everywhere.
+    for (const w of ["gon'", "I'ma"]) expect(speech.body.generationConfig.audioTranscriptionConfig.customVocabulary).not.toContain(w);
     expect(url).toBe('https://fal.run/fal-ai/elevenlabs/speech-to-text/scribe-v2');
     expect(auth).toBe('Key f');
     // Nothing's stored: the sound goes along in the request. And it's told the title.

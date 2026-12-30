@@ -1,9 +1,12 @@
 import { cameraLook, LUT_SIZE, lutTable } from '@/engine/cameraLooks';
 import { NEUTRAL_GRADE, type Grade } from '@/engine/fx';
 import { gameMap, type GameMap, type GameScreen } from '@/engine/game';
+import { lightHit } from '@/engine/spotlight';
 import type { CameraLookId, FxCue, FxEffectId, LyricLine, TakeAngle } from '@/engine/types';
 
-import { nextSource, segmentAt, type CompSegment, type Composition, type Credit } from './composition';
+import { nextSource, segmentAt, type CompSegment, type Composition, type Credit, type Sign } from './composition';
+import { unpack } from './cutNet';
+import type { Cuts } from './cutouts';
 import { drawDone, drawHud, drawOpening, gameCard, hudShare, hudUp } from './gameHud';
 
 // Draws the video: the right footage for the moment, the camera look's own LUT, and every effect on the beat.
@@ -55,6 +58,12 @@ uniform vec2 uSize;
 uniform sampler2D uHud;
 uniform float uHudOn;
 uniform float uHudTall;
+uniform sampler2D uThem;
+uniform float uLight;
+uniform vec3 uWash;
+uniform float uHit;
+uniform sampler2D uSign;
+uniform vec4 uSignOn;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -81,10 +90,19 @@ float clump(vec2 p) {
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
-vec3 src(vec2 uv) {
+// Where in the footage this spot of the screen is.
+vec2 from(vec2 uv) {
   vec2 c = (uv - 0.5) / uZoom + uShake;
-  c = c * uCover + 0.5 + uPan;
-  return texture2D(uSrc, clamp(c, 0.001, 0.999)).rgb;
+  return clamp(c * uCover + 0.5 + uPan, 0.001, 0.999);
+}
+
+vec3 src(vec2 uv) {
+  return texture2D(uSrc, from(uv)).rgb;
+}
+
+// How much of this spot is them, and not the room.
+float them(vec2 uv) {
+  return texture2D(uThem, from(uv)).r;
 }
 
 // The part of a color that's bright enough to go through the film and bounce back.
@@ -104,6 +122,51 @@ vec3 halo(vec2 uv, float seed) {
     sum += hot(src(uv + vec2(cos(a) * uSize.y / uSize.x, sin(a)) * r));
   }
   return max(vec3(0.0), sum / 14.0 - hot(src(uv)));
+}
+
+// The lights go down on the room and stay up on them. The room's soft and dark, a colored light hits the wall behind
+// them on the beat, there's haze in it, and it catches their edges the way a light behind somebody does.
+vec3 lit(vec3 col, vec2 uv) {
+  float wide = uSize.y / uSize.x;
+  float m = smoothstep(0.3, 0.8, them(uv));
+  vec3 far = vec3(0.0);
+  float near = 0.0;
+  float behind = 0.0;
+  float spin = hash(uv * 173.0) * 6.2832;
+  for (int i = 0; i < 9; i++) {
+    float n = float(i);
+    float a = n * 2.39996 + spin;
+    vec2 off = vec2(cos(a) * wide, sin(a)) * sqrt((n + 0.5) / 9.0);
+    // Only the room goes in: a hand next to the wall doesn't smear over it.
+    float room = 1.0 - smoothstep(0.2, 0.7, them(uv + off * 0.02));
+    far += src(uv + off * 0.02) * (room + 0.02);
+    near += room + 0.02;
+    behind += 1.0 - smoothstep(0.2, 0.8, them(uv + off * 0.014));
+  }
+  far /= near;
+  if (uLutOn > 0.5) far = look(far);
+  float l = dot(far, vec3(0.299, 0.587, 0.114));
+  float d = distance(vUv * vec2(1.0, wide), vec2(0.5, 0.62 * wide));
+  float pool = exp(-d * d * 1.7);
+  vec2 drift = vUv * vec2(3.0, 2.2 * wide) + vec2(uTime * 0.16, -uTime * 0.09);
+  float haze = clump(drift) * 0.6 + clump(drift * 2.3 + 4.0) * 0.4;
+  float up = 0.5 + 0.5 * uHit;
+  vec3 room = mix(vec3(l), far, 0.4) * 0.1 + uWash * (l * 0.55 + 0.1 + 0.2 * haze) * (0.18 + 0.95 * pool) * up;
+  // The wall says the song's name, in rows that go past each other, the way a screen on a stage does. It's lit by the
+  // same light, and darker right behind them, where they stand in front of it.
+  if (uSignOn.x > 0.0) {
+    float y = (1.0 - vUv.y) * uSignOn.y;
+    float row = floor(y);
+    float odd = mod(row, 2.0);
+    float x = (vUv.x + (odd > 0.5 ? -uSignOn.w : uSignOn.w)) / uSignOn.z + row * 0.37;
+    float s = texture2D(uSign, vec2(fract(x), 1.0 - (fract(y) + odd) * 0.5)).a * uSignOn.x;
+    vec3 ink = mix(vec3(1.0), uWash, odd > 0.5 ? 0.45 : 0.12) * (0.36 + 0.8 * pool) * (0.66 + 0.34 * uHit);
+    room = mix(room, ink * (0.4 + 0.6 * smoothstep(0.35, 1.0, behind / 9.0)), s);
+  }
+  vec3 they = clamp((col - 0.5) * 1.1 + 0.53, 0.0, 1.0);
+  float edge = m * smoothstep(0.12, 0.8, behind / 9.0);
+  they += uWash * edge * (0.35 + 0.65 * uHit);
+  return mix(col, mix(room, they, m), uLight);
 }
 
 void main() {
@@ -138,6 +201,7 @@ void main() {
   // The camera look: the light spreads first, the way it does in film, then the color.
   if (uHalation > 0.0 && uHasSrc > 0.5) col += halo(uv, frame) * vec3(1.0, 0.36, 0.12) * uHalation;
   if (uLutOn > 0.5) col = look(col);
+  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, uv);
 
   if (uVhs > 0.0) col *= 1.0 - 0.1 * uVhs * step(0.5, fract(vUv.y * 160.0));
   col *= 1.0 - uVignette * smoothstep(0.3, 0.9, distance(vUv, vec2(0.5)));
@@ -169,7 +233,7 @@ void main() {
 const UNIFORMS = [
   'uSrc', 'uOverlay', 'uCover', 'uPan', 'uHasSrc', 'uOverlayOn', 'uTime', 'uZoom', 'uShake', 'uRgb', 'uGlitch', 'uVhs', 'uFlash',
   'uTemp', 'uTint', 'uContrast', 'uSat', 'uCrush', 'uGrain', 'uVignette', 'uLetterbox',
-  'uLut', 'uLutOn', 'uHalation', 'uSize', 'uHud', 'uHudOn', 'uHudTall',
+  'uLut', 'uLutOn', 'uHalation', 'uSize', 'uHud', 'uHudOn', 'uHudTall', 'uThem', 'uLight', 'uWash', 'uHit', 'uSign', 'uSignOn',
 ] as const;
 
 type Uniform = (typeof UNIFORMS)[number];
@@ -202,7 +266,15 @@ export interface Picture {
   image: TexImageSource;
   width: number;
   height: number;
+  /** When it starts, in seconds of its file. */
+  at?: number;
 }
+
+/** How many rows of the song's name fit on the wall. */
+const SIGN_ROWS = 8;
+
+/** How long the light takes to come up. */
+const UP_SEC = 0.09;
 
 export class Compositor {
   private gl: WebGLRenderingContext;
@@ -211,6 +283,8 @@ export class Compositor {
   private overlayTex: WebGLTexture;
   private lutTex: WebGLTexture;
   private hudTex: WebGLTexture;
+  private themTex: WebGLTexture;
+  private signTex: WebGLTexture;
   /** The look that's in the LUT texture right now. */
   private lutOf?: CameraLookId;
   private comp?: Composition;
@@ -226,9 +300,27 @@ export class Compositor {
   /** The game's screen, and the city on its map. */
   private hud = document.createElement('canvas');
   private hudKey = '';
+  /** The name that's on the wall behind them. */
+  private signKey = '';
+  private signWide = 1;
   private map?: { of: GameScreen; map: GameMap };
   private lastSourceId = '';
   private holdUntilStep = -1;
+  /** Who's in front, in the frames that have a light on them. */
+  private cuts?: Cuts;
+  /** The second of its file the footage that's up is from. */
+  private srcAt?: number;
+  /** The frame each player's really showing: its clock runs a little ahead of it. */
+  private readonly showing = new WeakMap<HTMLVideoElement, number>();
+  /** The cutout that's in the texture, and the room it was unpacked in. */
+  private themOf?: Uint8Array;
+  private themPage = new Uint8Array(0);
+  /** A player got to a new frame. */
+  onFrame?: () => void;
+  /** What's up is waiting for its cutout. */
+  unlit = false;
+  /** Song time the light came up, while it's playing. Undefined while it's down. */
+  private upFrom?: number;
   /** Width over height of whatever was last uploaded as the source. */
   private srcAspect = 16 / 9;
 
@@ -257,10 +349,14 @@ export class Compositor {
     this.overlayTex = this.texture(1);
     this.lutTex = this.texture(2);
     this.hudTex = this.texture(3);
+    this.themTex = this.texture(4);
+    this.signTex = this.texture(5);
     gl.uniform1i(this.loc.uSrc, 0);
     gl.uniform1i(this.loc.uOverlay, 1);
     gl.uniform1i(this.loc.uLut, 2);
     gl.uniform1i(this.loc.uHud, 3);
+    gl.uniform1i(this.loc.uThem, 4);
+    gl.uniform1i(this.loc.uSign, 5);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
     this.standIn.width = 640;
     this.standIn.height = 360;
@@ -337,12 +433,62 @@ export class Compositor {
       video.crossOrigin = 'anonymous';
       video.dataset.url = url;
       video.src = url;
+      this.watch(video);
       this.videos.set(src.id, video);
     }
     this.overlayKey = '';
     this.hudKey = '';
     this.map = comp.game && { of: comp.game, map: gameMap(comp.game) };
     if (comp.look) this.loadLut(comp.look);
+  }
+
+  /** Where the cutouts for the light come from. */
+  setCuts(cuts: Cuts | undefined): void {
+    this.cuts = cuts;
+    this.themOf = undefined;
+    this.upFrom = undefined;
+  }
+
+  /** Keeps up with which frame a player's on, where the browser says. */
+  private watch(video: HTMLVideoElement): void {
+    if (!('requestVideoFrameCallback' in video)) return;
+    const next = (_: number, frame: VideoFrameCallbackMetadata) => {
+      this.showing.set(video, frame.mediaTime);
+      video.requestVideoFrameCallback(next);
+      this.onFrame?.();
+    };
+    video.requestVideoFrameCallback(next);
+  }
+
+  /**
+   * Puts them in their texture, and says how much of the light's on. While it plays, it stays down until every frame
+   * it's about to need is there, and then it comes up on a beat.
+   */
+  private lightUp(comp: Composition, seg: CompSegment, t: number, playing: boolean): number {
+    const { cuts, srcAt } = this;
+    const mediaId = comp.sources.find((s) => s.id === seg.source?.id)?.mediaId;
+    if (!cuts || !mediaId || srcAt === undefined || !cuts.sure(mediaId)) return 0;
+    const them = cuts.at(mediaId, srcAt);
+    if (!them) return 0;
+    if (them.packed !== this.themOf) {
+      this.themOf = them.packed;
+      if (this.themPage.length !== them.w * them.h) this.themPage = new Uint8Array(them.w * them.h);
+      const gl = this.gl;
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, this.themTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, them.w, them.h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, unpack(them.packed, this.themPage));
+    }
+    if (!playing) return 1;
+    const opened = comp.rawUntil ?? comp.startSec;
+    // Around again: it starts over too, and by now it's all there.
+    if (this.upFrom !== undefined && t < this.upFrom - 0.5) this.upFrom = undefined;
+    if (this.upFrom === undefined) {
+      if (!cuts.ready(mediaId, srcAt)) return 0;
+      const beat = 60 / comp.bpm;
+      // There from the first finished frame, or on the next beat when it wasn't ready for that.
+      this.upFrom = t - opened < 0.3 ? opened - 1 : comp.downbeatSec + Math.ceil((t - comp.downbeatSec) / beat - 0.05) * beat;
+    }
+    return Math.max(0, Math.min(1, (t - this.upFrom) / UP_SEC));
   }
 
   resize(width: number, height: number): void {
@@ -436,6 +582,7 @@ export class Compositor {
       if (picture && !hold) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, picture.image);
         this.srcAspect = picture.width / picture.height;
+        this.srcAt = picture.at;
       }
       hasSrc = !!picture || !!this.lastSourceId;
     } else if (still && seg?.source) {
@@ -459,6 +606,9 @@ export class Compositor {
         if (!hold && !held) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
           this.srcAspect = video.videoWidth / video.videoHeight;
+          const shown = this.showing.get(video);
+          // What it said last holds while it plays. After a jump, its own clock is closer until it says something new.
+          this.srcAt = shown !== undefined && Math.abs(video.currentTime - shown) < 0.15 ? shown : video.currentTime;
         }
         hasSrc = true;
       } else if (this.lastSourceId) {
@@ -510,6 +660,17 @@ export class Compositor {
     gl.uniform1f(this.loc.uLutOn, look ? 1 : 0);
     gl.uniform1f(this.loc.uHalation, look ? cameraLook(look).halation : 0);
     gl.uniform2f(this.loc.uSize, this.canvas.width, this.canvas.height);
+    const light = raw || !seg?.wash ? 0 : this.lightUp(comp, seg, t, playing);
+    this.unlit = !light && !raw && !!seg?.wash;
+    gl.uniform1f(this.loc.uLight, light);
+    if (light && seg?.wash) {
+      gl.uniform3f(this.loc.uWash, ...(seg.wash as [number, number, number]));
+      gl.uniform1f(this.loc.uHit, lightHit(comp, t));
+      const { sign } = comp;
+      const on = sign?.up.find((x) => t >= x.start && t < x.end);
+      const up = on ? Math.min(1, (t - on.start) / 0.05, (on.end - t) / 0.1) : 0;
+      gl.uniform4f(this.loc.uSignOn, up, SIGN_ROWS, sign && up ? this.drawSign(sign) : 1, t * 0.22);
+    }
     gl.uniform1f(this.loc.uHudOn, hudOn);
     gl.uniform1f(this.loc.uHudTall, this.hud.height / this.canvas.height);
     gl.uniform1f(this.loc.uLetterbox, comp.letterbox && !raw ? (1 - (16 / 9) / 2.39) / 2 : 0);
@@ -540,6 +701,42 @@ export class Compositor {
     drawHud(this.hud.getContext('2d')!, game, map, t, width, height);
     this.load(3, this.hudTex, this.hud);
     return up;
+  }
+
+  /**
+   * The name on the wall behind them, once around: solid letters over the outlines of them, for every other row. Returns
+   * how wide it is next to the frame.
+   */
+  private drawSign(sign: Sign): number {
+    const { width, height } = this.canvas;
+    const key = `${sign.text}|${width}x${height}`;
+    if (key === this.signKey) return this.signWide;
+    this.signKey = key;
+    const tall = Math.round(height / SIGN_ROWS);
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d')!;
+    const font = `800 ${Math.round(tall * 0.86)}px Sora_800ExtraBold, Sora, sans-serif`;
+    g.font = font;
+    const text = sign.text.toUpperCase();
+    const gap = tall * 0.42;
+    const once = g.measureText(text).width + gap;
+    // A long name's drawn smaller than it's shown: a phone's textures only go so wide.
+    const per = Math.min(1, 2048 / once);
+    Object.assign(c, { width: Math.round(once * per), height: tall * 2 });
+    g.font = font;
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.fillStyle = g.strokeStyle = '#FFFFFF';
+    g.scale(per, 1);
+    g.lineWidth = Math.max(3, tall * 0.044);
+    g.strokeText(text, gap / 2, tall * 1.53);
+    // The outline's what's left when the letters are taken out: their own lines cross inside some of them.
+    g.globalCompositeOperation = 'destination-out';
+    g.fillText(text, gap / 2, tall * 1.53);
+    g.globalCompositeOperation = 'source-over';
+    g.fillText(text, gap / 2, tall * 0.53);
+    this.load(5, this.signTex, c);
+    return (this.signWide = once / width);
   }
 
   /** The end of a music video: its name, and who directed it, over the last shot. */

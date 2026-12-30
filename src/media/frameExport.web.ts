@@ -1,8 +1,9 @@
 import type { AudioCodec, CanvasSink, Input, WrappedCanvas } from 'mediabunny';
 
 import { decodeSong } from './audio.web';
-import { segmentAt, type CompSegment, type CompSource, type Composition } from './composition';
+import { litStretches, segmentAt, type CompSegment, type CompSource, type Composition } from './composition';
 import { Compositor, type Picture } from './compositor.web';
+import { followCuts } from './cutouts';
 import type { ExportOptions, ExportResult } from './exporter.web';
 import { mediaBlob } from './library';
 import { frameSize } from './player.web';
@@ -173,6 +174,9 @@ function breathe(): Promise<void> {
   });
 }
 
+/** How much of the bar cutting them out of the room is, when none of it was done before. */
+const CUT_SHARE = 0.4;
+
 /** A decoder or encoder that goes quiet has stalled: give up on it, so the recorder can take over. */
 const STALL_MS = 20_000;
 
@@ -215,12 +219,26 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
   const sound = await mix(comp, songUrl, opener);
   stopped();
 
+  // Who's in front in every frame there's a light on. Mostly it's done already, from when they watched the take.
+  const cuts = followCuts([comp, ...(before ? [before.comp] : [])].flatMap(litStretches));
+  let share = 0;
+  let from = 1;
+  await cuts?.all((done) => {
+    from = Math.min(from, done);
+    share = from < 1 ? CUT_SHARE * (done - from) : 0;
+    if (share) opts.onProgress?.(share);
+  }, opts.signal);
+  share = from < 1 ? CUT_SHARE * (1 - from) : 0;
+  if (opts.signal?.aborted) cuts?.stop();
+  stopped();
+
   const drawer = (what: Composition) => {
     const canvas = document.createElement('canvas');
     const compositor = new Compositor(canvas);
     compositor.resize(width, height);
     // No players: the frames are handed over one by one.
     compositor.setComposition(what, new Map());
+    compositor.setCuts(cuts);
     return { comp: what, canvas, compositor };
   };
   const video = drawer(comp);
@@ -246,7 +264,7 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
     await output.start();
     const total = Math.max(1, Math.round((comp.durationSec - comp.startSec) * fps));
     const lead = opener ? Math.round(opener.seconds * fps) : 0;
-    const progress = (done: number) => opts.onProgress?.(done / (lead + total));
+    const progress = (done: number) => opts.onProgress?.(share + (1 - share) * (done / (lead + total)));
     if (opener && g) {
       const reel = new Reel({ blob: opener.blob }, { width, height });
       reels.set('opener', reel);
@@ -306,7 +324,7 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
         const next = await within(frames.next());
         const c = next.done ? undefined : next.value?.canvas;
         // Nothing at this moment: the last frame stays up.
-        shown = c ? { image: c, width: c.width, height: c.height } : null;
+        shown = c ? { image: c, width: c.width, height: c.height, at: next.value!.timestamp } : null;
       }
       up.compositor.render(t, false, shown);
       if (g) {
@@ -335,6 +353,7 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
   } finally {
     await frames?.return(undefined).catch(() => undefined);
     for (const reel of reels.values()) reel.close();
+    cuts?.stop();
     video.compositor.dispose();
     other?.compositor.dispose();
   }

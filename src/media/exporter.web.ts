@@ -2,8 +2,9 @@ import { RECORD_FPS } from '@/engine/switchx';
 import type { Song } from '@/engine/types';
 
 import { audioContext, playPrimed, primeElement, songUrlNow } from './audio.web';
+import { litStretches, type Composition } from './composition';
 import { Compositor } from './compositor.web';
-import type { Composition } from './composition';
+import { followCuts } from './cutouts';
 import { canWriteFrames, exportFrames } from './frameExport.web';
 import { mediaBlob } from './library';
 import { frameSize, sourceUrls } from './player.web';
@@ -81,6 +82,9 @@ async function recordComposition(comp: Composition, songUrl: string, opts: Expor
   const compositor = new Compositor(canvas);
   compositor.resize(width, height);
   compositor.setComposition(comp, await sourceUrls(comp));
+  const cuts = followCuts(litStretches(comp));
+  await cuts?.all(undefined, opts.signal);
+  compositor.setCuts(cuts);
 
   const own = !opts.audio;
   const audio = opts.audio ?? new Audio();
@@ -166,6 +170,7 @@ async function recordComposition(comp: Composition, songUrl: string, opts: Expor
     } catch {
       // Already disconnected.
     }
+    cuts?.stop();
     compositor.dispose();
   };
 
