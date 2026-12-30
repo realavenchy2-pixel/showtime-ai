@@ -13,7 +13,7 @@ import { canMakeClips } from '@/media/reveal';
 
 import { type ExportOutcome, runExport, runs, upscaleFactor, upscalesOnServer } from './exportRun';
 import { haptic } from './haptics';
-import { useAiming } from './aim';
+import { aimAll, useAiming } from './aim';
 import { hearPart, hearSong } from './hear';
 import { openPaywall } from './paying';
 
@@ -91,6 +91,8 @@ export function useExportRun(project: Project, { post }: { post?: boolean } = {}
   useEffect(() => {
     if (!project.hook || latest) return;
     hearPart(project.id);
+    // One that came back after a crash, or from before this, hasn't been looked through.
+    void aimAll(project.id);
     if (joined) hearSong(project.id);
   }, [project.hook, project.id, latest, joined]);
 

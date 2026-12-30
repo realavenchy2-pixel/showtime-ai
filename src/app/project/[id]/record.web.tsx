@@ -30,6 +30,7 @@ import { pauseCall, resumeCall } from '@/live/call';
 import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
 import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
+import { facesFrom, glance, glanceEvery, readyToLook, type Glance } from '@/media/faces.web';
 import { dropParts, markRolling, rollingTake, savePart } from '@/media/library.web';
 import { cameraSupported, CameraSession, grabStill, recordingMime, type Facing } from '@/media/recorder.web';
 import { holdTakePlayer } from '@/media/takeAudio.web';
@@ -58,6 +59,8 @@ const denied = () => ({
 const GET_SET_SEC = 2.4;
 /** How long the camera keeps rolling after the song gets to the end of the take. Under a second, so it never reaches the next shot. */
 const TAIL_MS = 700;
+/** The longest a take waits for its close-ups before it plays back. */
+const FACES_MS = 900;
 
 function waitUntil(ac: AudioContext, at: number, cancelled: () => boolean): Promise<void> {
   return new Promise((resolve) => {
@@ -89,7 +92,7 @@ export default function RecordScreen() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Bumped to cancel a count-in or a take that is still starting. */
   const runRef = useRef(0);
-  const takeRef = useRef<{ startedPerf: number; samples: number[]; from: number } | null>(null);
+  const takeRef = useRef<{ startedPerf: number; samples: number[]; glances: Glance[]; from: number } | null>(null);
   const [phase, setPhase] = useState<RecorderPhase>(() => (cameraSupported() ? 'opening' : 'blocked'));
   const [blocked, setBlocked] = useState<{ title: string; body: string; onRetry?: () => void } | undefined>(() => (cameraSupported() ? undefined : NO_CAMERA));
   /** The browser's about to ask for the camera. */
@@ -129,6 +132,8 @@ export default function RecordScreen() {
     hidden: phase === 'opening' || phase === 'blocked',
   });
 
+  // What finds their face is a small file: here before they roll.
+  useEffect(() => void readyToLook(), []);
   // A phone that locks itself mid-take loses the take.
   useEffect(() => stayAwake('record'), []);
 
@@ -226,6 +231,8 @@ export default function RecordScreen() {
     setPhase('saving');
     const still = videoRef.current ? grabStill(videoRef.current) : {};
     audio.pause();
+    // While it's being saved: where their face was all through it, for the close-ups.
+    const faces = facesFrom(take.glances);
     try {
       const raw = await session.stop();
       // Where the song was when the first frame was written, by the recorder's clock.
@@ -240,7 +247,7 @@ export default function RecordScreen() {
       const latest = useApp.getState().projects[project.id];
       const saved = latest?.takes.at(-1);
       const seen = !!saved && directorCanSee(latest);
-      if (saved) void aimTake(project.id, saved.id);
+      if (saved) void aimTake(project.id, saved.id, faces);
       if (saved && seen) {
         setWatched({ takeId: saved.id, watching: true });
         void reviewTake(project.id, saved.id).finally(() => setWatched((w) => (w?.takeId === saved.id ? { ...w, watching: false } : w)));
@@ -248,6 +255,8 @@ export default function RecordScreen() {
       // Long enough to be something: it plays back by itself, straight from the camera and then finished. Rolling
       // by voice through a whole shoot, that's for the first one: after it the director wants the next scene.
       if (saved && saved.end - saved.start >= 4 && (!hands || hook || latest.takes.length === 1)) {
+        // The finished half of it has close-ups in it. They're nearly always found by now.
+        await Promise.race([faces, new Promise((r) => setTimeout(r, FACES_MS))]);
         setPhase('opening');
         setRevealing(saved.id);
         return;
@@ -281,7 +290,12 @@ export default function RecordScreen() {
     } else {
       quietSince.current = 0;
     }
-    if (take.samples.length < 12 && !audio.paused && t > take.from) take.samples.push(t - (performance.now() - take.startedPerf) / 1000);
+    const rolledFor = (performance.now() - take.startedPerf) / 1000;
+    if (take.samples.length < 12 && !audio.paused && t > take.from) take.samples.push(t - rolledFor);
+    if (videoRef.current && rolledFor >= (take.glances.at(-1)?.t ?? 0) + glanceEvery(to - take.from)) {
+      const seen = glance(videoRef.current, rolledFor);
+      if (seen) take.glances.push(seen);
+    }
     // The camera rolls a moment past the end: the artist hears the song a little late (more so on
     // Bluetooth), so the last bar is still being performed when the song gets there.
     if (t >= to - 0.03 || audio.ended) {
@@ -405,7 +419,7 @@ export default function RecordScreen() {
       setPhase('idle');
       return;
     }
-    takeRef.current = { startedPerf: performance.now(), samples: [], from };
+    takeRef.current = { startedPerf: performance.now(), samples: [], glances: [], from };
     audio.pause();
     audio.currentTime = from;
     await waitUntil(ac, downbeat - 0.02, cancelled);

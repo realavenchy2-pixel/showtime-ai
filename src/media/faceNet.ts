@@ -16,8 +16,8 @@ export interface Face {
   score: number;
 }
 
-/** What it looks at. Every side is a multiple of 32. */
-export const LOOKS_AT = { tall: { w: 160, h: 288 }, wide: { w: 288, h: 160 } };
+/** What it looks at. Every side is a multiple of 64, so half of it works too. */
+export const LOOKS_AT = { tall: { w: 192, h: 320 }, wide: { w: 320, h: 192 } };
 /** How many numbers it's made of. */
 const SIZE = 50_854;
 /** Less sure than this and it's a lamp, or a fist. */
@@ -213,6 +213,33 @@ export async function findFaces(net: Float32Array, pixels: ArrayLike<number>, w:
   const faces: Face[] = [];
   for (const f of found) if (!faces.some((o) => Math.abs(o.x - f.x) < (o.w + f.w) / 3 && Math.abs(o.y - f.y) < (o.h + f.h) / 3)) faces.push(f);
   return faces;
+}
+
+/** The same picture at half the size. */
+function smaller(pixels: ArrayLike<number>, w: number, h: number): Float32Array {
+  const [hw, hh] = [w / 2, h / 2];
+  const out = new Float32Array(hw * hh * 4);
+  for (let y = 0; y < hh; y++)
+    for (let x = 0; x < hw; x++) {
+      const p = (y * 2 * w + x * 2) * 4;
+      for (let c = 0; c < 3; c++) out[(y * hw + x) * 4 + c] = (pixels[p + c] + pixels[p + 4 + c] + pixels[p + w * 4 + c] + pixels[p + w * 4 + 4 + c]) / 4;
+    }
+  return out;
+}
+
+/**
+ * Goes through a take's moments. Somebody close enough is found in a quarter of the time in a small picture, so it
+ * starts there, and stays with the bigger one once that's what it took.
+ */
+export function finder(net: Float32Array, rest?: () => Promise<void> | void) {
+  let far = false;
+  return async (pixels: ArrayLike<number>, w: number, h: number): Promise<Face | undefined> => {
+    const near = far ? undefined : mainFace(await findFaces(net, smaller(pixels, w, h), w / 2, h / 2, rest));
+    if (near) return near;
+    const face = mainFace(await findFaces(net, pixels, w, h, rest));
+    if (face) far = true;
+    return face;
+  };
 }
 
 /** Whose video it is: the biggest face, unless it's one it's a lot less sure of. */
