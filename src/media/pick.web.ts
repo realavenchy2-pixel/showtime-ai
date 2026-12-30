@@ -2,6 +2,7 @@ import type { Song } from '@/engine/types';
 
 import { importSong } from './audio.web';
 import { mediaUrl, saveMedia } from './library';
+import { soundOf } from './soundOf.web';
 import { importVideo } from './takes.web';
 import type { ImportedSong, ImportedVideo } from './types';
 
@@ -28,12 +29,18 @@ function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
   });
 }
 
-/** `onFile`: they picked one, and it's about to be read. That takes a few seconds, so the screen can say so. */
-export async function pickSong(onFile?: (name: string) => void): Promise<ImportedSong | null> {
-  const [file] = await pickFiles('audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', false);
+/**
+ * `onFile`: they picked one, and it's about to be read. That takes a few seconds, so the screen can say so. `inVideo`: they
+ * only have it in a video, so it comes out of their camera roll.
+ */
+export async function pickSong(onFile?: (name: string) => void, { inVideo }: { inVideo?: boolean } = {}): Promise<ImportedSong | null> {
+  const [file] = await pickFiles(inVideo ? 'video/*,.mp4,.mov,.webm,.m4v' : 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac', false);
   if (!file) return null;
   onFile?.(file.name);
-  return importSong(file);
+  if (!inVideo && !file.type.startsWith('video/')) return importSong(file);
+  const sound = await soundOf(file);
+  if (!sound) throw new Error('That video has no sound.');
+  return importSong(sound);
 }
 
 /** Picks one or more videos. Each comes back lined up with the song when its sound matches. */

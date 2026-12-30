@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Ellipsis, Lightbulb, Pencil, Play, X } from '@/components/icons';
 import { markSaved } from '@/engine/actions';
+import { named } from '@/engine/edits';
 import { behindOnWords, fixHook, lightHook, nextUp, reopenHook } from '@/engine/hook';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
@@ -384,7 +385,7 @@ export function HookPost({ project }: { project: Project }) {
 
       {editing ? (
         <FixWords
-          title={project.title}
+          title={named(project.title)}
           lines={lines}
           at={editing.at}
           onDone={fix}

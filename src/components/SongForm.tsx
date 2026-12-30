@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View, type GestureResponderEvent } from 'react-native';
+import { Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 
 import { Check, Music, Pause, Play, Upload } from '@/components/icons';
 import { formatTime } from '@/engine/director';
@@ -7,6 +7,7 @@ import { quickPart, QUICK_SECONDS } from '@/engine/quickstart';
 import { BEAT_FINDER, songFromImport, withScenes } from '@/engine/samples';
 import { useApp } from '@/engine/store';
 import type { Format, Song } from '@/engine/types';
+import { whereSongsAre } from '@/lib/findSong';
 import { haptic } from '@/lib/haptics';
 import { useCall } from '@/live/call';
 import { mapAgain } from '@/media/audio';
@@ -22,6 +23,9 @@ import { SectionTitle } from './Screen';
 import { StageGlyph } from './StageGlyph';
 import { T } from './T';
 import { showToast } from './Toast';
+
+/** Getting the song out of a video happens in the browser. */
+const canUseVideo = Platform.OS === 'web';
 
 export interface SongChoice {
   song?: Song;
@@ -53,6 +57,8 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
   const [listening, setListening] = useState<string | undefined>();
   /** The song the artist just picked here: it plays as soon as it's loaded. */
   const [fresh, setFresh] = useState<string | undefined>();
+  /** They went looking for it and came back without it. */
+  const [lost, setLost] = useState(false);
   const song = value.song;
   // Songs from earlier videos, newest first. No demo beats: this is for your own music.
   const projects = useApp((st) => st.projects);
@@ -71,7 +77,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
     onChange({ ...value, song: next, from: undefined });
   };
 
-  const upload = async () => {
+  const upload = async (inVideo = false) => {
     if (busy) return;
     onTap?.();
     try {
@@ -79,8 +85,8 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
       const picked = await pickSong((name) => {
         setBusy(true);
         setListening(name.replace(/\.[a-z0-9]+$/i, ''));
-      });
-      if (!picked) return;
+      }, { inVideo });
+      if (!picked) return setLost(true);
       if (picked.durationSec > 0 && picked.durationSec < 10) {
         showToast('That file is under 10 seconds. Pick the full song.');
         setListening(undefined);
@@ -92,7 +98,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
       has(withScenes(songFromImport({ ...picked, bpm, sections: [] }, true)));
     } catch {
       setListening(undefined);
-      showToast('That file could not be read. Try an MP3, WAV or M4A.');
+      showToast(inVideo ? "There's no song to hear in that video. Try another one." : 'That file could not be read. Try an MP3, WAV or M4A.');
     } finally {
       setBusy(false);
     }
@@ -149,13 +155,23 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
     const reading = listening !== undefined;
     return (
       <View style={styles.wrap}>
-        <AskForSong {...ask} short={(ask.short || recent.length > 0) && !reading} listening={listening} />
+        <AskForSong {...ask} short={(ask.short || lost || recent.length > 0) && !reading} listening={listening} />
         {/* Being read, there's nothing to press: it goes on by itself. */}
         <View style={[styles.block, reading && styles.gone]} pointerEvents={reading ? 'none' : 'auto'} accessibilityElementsHidden={reading} importantForAccessibility={reading ? 'no-hide-descendants' : 'auto'}>
-          <Button label="Upload a song" icon={Upload} disabled={busy} onPress={upload} />
-          <T v="caption" c="smoke" style={styles.kinds}>
-            {ask.under ?? 'MP3, WAV or M4A'}
-          </T>
+          <Button label="Upload a song" icon={Upload} disabled={busy} onPress={() => void upload()} />
+          {/* Only for somebody who looked and didn't find it: until then it's one more thing to read. */}
+          {lost ? (
+            <>
+              <T v="callout" style={styles.kinds} accessibilityLiveRegion="polite">
+                {whereSongsAre(typeof navigator === 'undefined' ? '' : (navigator.userAgent ?? ''))}
+              </T>
+              {canUseVideo ? <Button label="Use a video that has it" variant="quiet" disabled={busy} onPress={() => void upload(true)} /> : null}
+            </>
+          ) : (
+            <T v="caption" c="smoke" style={styles.kinds}>
+              {ask.under ?? 'MP3, WAV or M4A'}
+            </T>
+          )}
         </View>
         {recent.length && !reading ? <View style={styles.block}>{earlier}</View> : null}
       </View>
@@ -166,7 +182,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
     <View style={styles.wrap}>
       <View style={styles.block}>
         <SectionTitle detail="Your master track. The finished video uses this audio, never the phone mic.">Song</SectionTitle>
-        <Press onPress={upload} scaleTo={0.99} style={[styles.upload, imported && styles.selected]} accessibilityLabel={imported ? 'Upload a different song' : 'Upload a song'}>
+        <Press onPress={() => void upload()} scaleTo={0.99} style={[styles.upload, imported && styles.selected]} accessibilityLabel={imported ? 'Upload a different song' : 'Upload a song'}>
           {busy ? <StageGlyph status="working" size={20} /> : <Upload size={20} color={color.chalk} />}
           <View style={styles.flex}>
             <T v="callout" numberOfLines={1}>

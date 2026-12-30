@@ -1,3 +1,4 @@
+import { named } from '@/engine/edits';
 import type { Project } from '@/engine/types';
 import { director } from '@/live/cast';
 import { OWN_ID } from '@/live/ownDirector';
@@ -44,5 +45,6 @@ export const addressOf = (name: string): string =>
 /** Something to post it with. */
 export const captionFor = (title: string): string => {
   const { by, link } = directorCredit();
-  return `${title}. Shot on my phone, directed by ${by === 'Showtime AI' ? 'an AI director' : `${by}, my AI director`}. ${link}`;
+  const name = named(title);
+  return `${name ? `${name}. ` : ''}Shot on my phone, directed by ${by === 'Showtime AI' ? 'an AI director' : `${by}, my AI director`}. ${link}`;
 };

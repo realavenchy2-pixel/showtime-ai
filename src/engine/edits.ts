@@ -17,16 +17,30 @@ export function cleanTitle(text: string): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, LONGEST_TITLE).trim();
 }
 
+/** What a song's called when nobody has said. */
+export const UNTITLED = 'Untitled';
+/** The title to put on something: nothing, when it doesn't have one. */
+export const named = (title: string): string => (title.trim() === UNTITLED ? '' : title.trim());
+
+/** What a camera, a recorder or an app calls a file. The title goes up big on the video, and none of these is one. */
+const NOT_A_NAME = [
+  /^(?:new recording|voice memo|untitled|screen ?recording|rpreplay)\b/i,
+  /^(?:img|mov|vid|dsc[nf]?|pxl|mvi|gopr|trim|aud|ptt|rec|audio|video|voice|recording|clip|file|download|snaptik|ssstik|tiktok|whatsapp (?:video|audio|ptt))[\s.-]*\(?(?=[\da-f\s.()-]*\d)[\da-f][\da-f\s.()-]*(?:at [\d.\s]+(?:[ap]m)?)?$/i,
+  /^[\da-f]{8}-[\da-f-]{20,}$/i,
+  /^\d[\d\s.-]{6,}$/,
+];
+
 /** "Big_Keefing_V2 (Final Mix).mp3" is Big Keefing: which bounce it was isn't part of the title, and the title goes on the video. */
 export function titleFromFile(name: string): string {
   const base = name.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (NOT_A_NAME.some((is) => is.test(base))) return UNTITLED;
   const NOTES = [/[\s-]*[([](?:v\d+|final|master(?:ed)?|mix(?:down)?|rough|bounce|demo|prod\b|\d+\s?bpm)[^)\]]*[)\]]$/i, /[\s-]+v(?:er(?:sion)?)?\.?\s?\d+$/i, /[\s-]+(?:mastered|mixdown|final (?:mix|master|version)|rough mix|\d{2,3}\s?bpm)$/i];
   let title = base;
   for (let before = ''; before !== title; ) {
     before = title;
     for (const note of NOTES) title = title.replace(note, '').trim() || title;
   }
-  return title || 'Untitled';
+  return title || UNTITLED;
 }
 
 const EDIT_TITLE: Record<SavedEdit['kind'], string> = { reveal: 'Raw to finished', behind: 'How we shot it', again: 'Run it back', reel: 'Reel' };

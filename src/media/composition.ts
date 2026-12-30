@@ -3,6 +3,7 @@ import { anglesOver, cutsAngles, faceIn, faceOver, type Crop } from '@/engine/an
 import { ANIME_FPS, animeCues } from '@/engine/anime';
 import { overHand } from '@/engine/byHand';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
+import { named } from '@/engine/edits';
 import { readyFills } from '@/engine/fill';
 import { cameraLook, lookGrade } from '@/engine/cameraLooks';
 import { gameScreen, type GameScreen } from '@/engine/game';
@@ -286,7 +287,7 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
 }
 
 const signed = (title: string, end: number, credit: CompositionOptions['credit'], quick = false): Pick<Composition, 'credit'> =>
-  credit ? { credit: { ...credit, title, at: end - (quick ? QUICK_CREDIT_SEC : CREDIT_SEC), ...(quick ? { quick } : {}) } } : {};
+  credit ? { credit: { ...credit, title: named(title), at: end - (quick ? QUICK_CREDIT_SEC : CREDIT_SEC), ...(quick ? { quick } : {}) } } : {};
 
 /** The least time a line needs to be read. */
 const READ_SEC = 0.5;
@@ -312,7 +313,8 @@ const SIGN_SEC = [1.3, 2.2] as const;
  */
 function nameOnTheWall(p: Picture, segments: CompSegment[], from: number): Pick<Composition, 'sign'> {
   const seg = segmentAt(segments, from + 0.01);
-  if (!seg?.wash || !seg.source || !p.title.trim()) return {};
+  const name = named(p.title);
+  if (!seg?.wash || !seg.source || !name) return {};
   const [least, most] = SIGN_SEC;
   const bar = Math.max(least, Math.min(most, 240 / p.song!.bpm));
   // Gone by the cut, so the next angle's a new picture.
@@ -320,7 +322,7 @@ function nameOnTheWall(p: Picture, segments: CompSegment[], from: number): Pick<
   const close = segments.findIndex((x) => x.start >= from && (x.crop?.zoom ?? 1) >= RIGHT_UP_CLOSE);
   const back = close < 0 ? undefined : segments.slice(close).find((x) => x.wash && (x.crop?.zoom ?? 1) < RIGHT_UP_CLOSE);
   const up = [during(seg, from), ...(back ? [during(back, back.start)] : [])].filter((x) => x.end - x.start >= least * 0.7);
-  return up.length ? { sign: { text: p.title.trim(), up } } : {};
+  return up.length ? { sign: { text: name, up } } : {};
 }
 
 /** An angle this close is their face and not much else. */

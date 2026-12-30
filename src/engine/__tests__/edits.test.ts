@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { addTake, buildEdit, createProject, exportVideo, finishShooting, lockEdit, setAutonomy, settle, videoRange } from '../actions';
 import { settleAuto } from '../agent';
 import { lockPlan } from '../brief';
-import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, rawTitle, renameEdit, renameVersion, revealPlans, titleFromFile } from '../edits';
+import { cleanTitle, dropEdit, droppedEdits, editFileName, keepEdit, named, rawTitle, renameEdit, renameVersion, revealPlans, titleFromFile } from '../edits';
 import { scenesOf } from '../production';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project } from '../types';
@@ -146,5 +146,15 @@ describe('a title from a file', () => {
       ['.mp3', 'Untitled'],
     ];
     for (const [file, title] of titles) expect(titleFromFile(file)).toBe(title);
+  });
+
+  it("never takes what a camera or an app called the file for the song's name", () => {
+    const nobodys = ['IMG_1234.MOV', 'IMG_E4021.mov', 'VID_20261230_103045.mp4', 'PXL_20261230_103045123.mp4', 'ScreenRecording_12-30-2026 10-30-45_1.mov', 'RPReplay_Final1735578645.mp4', 'New Recording 12.m4a', 'trim.4A2B0C11-77D2.MOV', '3F2504E0-4F89-11D3-9A0C-0305E82C3301.mov', '20261230_103045.mp4', 'WhatsApp Video 2026-12-30 at 10.30.45 AM.mp4', 'video (3).mp4', 'untitled.wav'];
+    for (const file of nobodys) expect([file, titleFromFile(file)]).toEqual([file, 'Untitled']);
+    const songs: [string, string][] = [['Video.mp3', 'Video'], ['Recording Artist.mp3', 'Recording Artist'], ['1999.mp3', '1999'], ['808.wav', '808'], ['Clip On.mp3', 'Clip On'], ['Dead Beef.mp3', 'Dead Beef'], ['Audio Dope.mp3', 'Audio Dope'], ['Mov It.mp3', 'Mov It'], ['Trim 3.mp3', 'Untitled']];
+    for (const [file, title] of songs) expect([file, titleFromFile(file)]).toEqual([file, title]);
+    // One without a name goes up without one.
+    expect(named(titleFromFile('IMG_1234.MOV'))).toBe('');
+    expect(named(' Big Keefing ')).toBe('Big Keefing');
   });
 });
