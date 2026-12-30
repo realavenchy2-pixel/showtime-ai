@@ -24,7 +24,8 @@ async function audioDuration(uri: string): Promise<number> {
   }
 }
 
-export async function pickSong(onFile?: (name: string) => void): Promise<ImportedSong | null> {
+/** `inVideo` is for the browser: on the phone build a song in a video has to be saved as a song first. */
+export async function pickSong(onFile?: (name: string) => void, _opts: { inVideo?: boolean } = {}): Promise<ImportedSong | null> {
   const res = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
   if (res.canceled || !res.assets?.length) return null;
   const asset = res.assets[0];
