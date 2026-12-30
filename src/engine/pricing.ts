@@ -24,6 +24,9 @@ export const LOADS = [
 /** The least one payment can be, in dollars. */
 export const ADD_LEAST = 5;
 
+/** Minutes on camera with their director: what comes with an account, once, and with every dollar added. */
+export const FACE_MINUTES = { start: 3, perUsd: 1 } as const;
+
 /** A part of a song is whole bars, so a "minute" and a "half minute" have a few seconds to spare. */
 export const MINUTE_SEC = 65;
 export const SIZE_SEC = 35;

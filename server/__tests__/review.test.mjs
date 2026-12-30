@@ -109,25 +109,39 @@ describe('what one video can spend', () => {
     const { error } = await last.json();
     expect(error.code).toBe('SPEND_LIMIT');
     expect(error.message).toMatch(/saved/);
-    // $4 for a free video, at 40 cents a clip.
-    expect(jobs).toHaveLength(10);
+    // $1.50 for a free video, at 40 cents a clip.
+    expect(jobs).toHaveLength(3);
     // Many at once can't slip past it either.
     const { session: other } = await google('b@example.com');
     const all = await Promise.all(Array.from({ length: 30 }, (_, i) => broll(other, 'proj-2', `x${i}:0`)));
-    expect(all.filter((r) => r.status === 200)).toHaveLength(10);
+    expect(all.filter((r) => r.status === 200)).toHaveLength(3);
     // The owner isn't held to it.
     expect((await call('/v1/broll', { method: 'POST', key: 'owner-code', project: 'proj-9', body: { prompt: 'x', durationSec: 5, jobId: 'o:0' } })).status).toBe(200);
   });
 
-  it('has a limit for the whole studio in a day, and keeps a third of it for artists who have paid', async () => {
-    start({ SPEND_STUDIO_DAY_USD: '1.2' });
+  it('has a limit for the whole studio in a day', async () => {
+    start({ SPEND_STUDIO_DAY_USD: '0.8' });
     const codes = [];
-    for (const who of ['a', 'b', 'c', 'd']) codes.push((await broll((await google(`${who}@example.com`)).session, `proj-${who}`, 'i:0')).status);
-    expect(codes).toEqual([200, 200, 429, 429]);
+    for (const who of ['a', 'b', 'c']) codes.push((await broll((await google(`${who}@example.com`)).session, `proj-${who}`, 'i:0')).status);
+    expect(codes).toEqual([200, 200, 429]);
+  });
+
+  it('and one of its own for everybody who has not paid, that grows with what sells and never holds up who did', async () => {
+    start({ SPEND_FREE_DAY_USD: '0.8' });
+    const codes = async (names) => {
+      const out = [];
+      for (const who of names) out.push((await broll((await google(`${who}@example.com`)).session, `proj-${who}`, 'i:0')).status);
+      return out;
+    };
+    expect(await codes(['a', 'b', 'c'])).toEqual([200, 200, 429]);
+    // Somebody paying is counted on their own, and theirs runs.
     const { session } = await google('paid@example.com');
-    await db(`UPDATE users SET credits = 20 WHERE email = 'paid@example.com'`);
-    expect((await broll(session, 'proj-p', 'i:0')).status).toBe(200);
-    expect((await broll(session, 'proj-p', 'j:0')).status).toBe(429);
+    await db(`UPDATE users SET credits = 40 WHERE email = 'paid@example.com'`);
+    for (let i = 0; i < 6; i++) expect((await broll(session, i ? 'proj-p2' : 'proj-p', `p${i}:0`)).status).toBe(200);
+    // They bought one for $19: a fifth of it, $3.80, is nine more for people who haven't.
+    const free = (await db(`SELECT usd::float AS usd FROM budgets WHERE key LIKE 'free:%'`))[0].usd;
+    expect(free).toBeCloseTo(0.8, 6);
+    expect(await codes(['d', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm'])).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 200, 429]);
   });
 
   it('gives back what a job that never worked had set aside, once', async () => {
@@ -203,6 +217,7 @@ describe('an answer that got lost', () => {
 
 describe('how long a call ran', () => {
   const ring = (session) => call('/v1/director/call', { method: 'POST', session, body: {} });
+  beforeEach(() => void start({ FACE_MINUTES_START: '20', SPEND_TALK_USD: '5' }));
   it('comes from the service, not from the browser', async () => {
     const { session } = await google('a@example.com');
     const first = await (await ring(session)).json();
@@ -227,13 +242,13 @@ describe('how long a call ran', () => {
     const spent = async () => (await db(`SELECT key, usd FROM budgets ORDER BY key`)).map((r) => [r.key.split(':')[0], Number(r.usd)]);
     const first = await (await ring(session)).json();
     // Eight minutes at 14 cents, set aside before it starts.
-    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12], ['talk', 1.12]]);
+    expect(await spent()).toEqual([['day', 1.12], ['free', 1.12], ['studio', 1.12], ['talk', 1.12]]);
     await call('/v1/director/call/end', { method: 'POST', session, body: { callId: first.callId, seconds: 60 } });
-    expect(await spent()).toEqual([['day', 0.14], ['studio', 0.14], ['talk', 0.14]]);
+    expect(await spent()).toEqual([['day', 0.14], ['free', 0.14], ['studio', 0.14], ['talk', 0.14]]);
     // The service says it was two: both days square up, once, as the next call starts (six more minutes).
     sessions = [{ clientLabel: `showtime:${first.callId}`, sessionLengthMs: 120_000, endTime: 'x' }];
     await ring(session);
-    expect(await spent()).toEqual([['day', 1.12], ['studio', 1.12], ['talk', 1.12]]);
+    expect(await spent()).toEqual([['day', 1.12], ['free', 1.12], ['studio', 1.12], ['talk', 1.12]]);
   });
 });
 

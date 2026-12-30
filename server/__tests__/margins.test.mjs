@@ -256,25 +256,25 @@ describe('what a video can use up', () => {
     while (made < 60 && (await call('/v1/broll', { method: 'POST', session, project, kind, body: { prompt: 'rain', durationSec: 5, jobId: `c:${made}` } })).status === 200) made++;
     return Math.round(made * 40) / 100;
   };
-  it('is a share of its own price, so every kind of video makes money', async () => {
+  it('is set for each kind, so every one of them makes money', async () => {
     start({ SPEND_DAY_USD: '500', SPEND_STUDIO_DAY_USD: '500' });
     const session = await signIn('a@example.com', 100);
-    // The first one's free: it has its own ceiling.
-    expect(await cutaways(session, 'free-1', 'hook')).toBe(4);
-    expect(await cutaways(session, 'hook-1', 'hook')).toBe(5.2);
-    expect(await cutaways(session, 'video-1', 'video')).toBe(11.2);
+    // The first one's free: it has its own ceiling, $1.50. A hook has $3, a whole video $7.50.
+    expect(await cutaways(session, 'free-1', 'hook')).toBe(1.2);
+    expect(await cutaways(session, 'hook-1', 'hook')).toBe(2.8);
+    expect(await cutaways(session, 'video-1', 'video')).toBe(7.2);
     // A hook that grew into a whole video can use what a whole video can.
     await call('/v1/videos/charge', { method: 'POST', session, project: 'hook-1', kind: 'video', body: {} });
     await db(`DELETE FROM jobs`);
-    expect(await cutaways(session, 'hook-1', 'video')).toBe(6);
+    expect(await cutaways(session, 'hook-1', 'video')).toBe(4.4);
     expect(await left(session)).toBe(100 - 9 - 19 - 10);
   });
   it('a day of sales makes room for the work they paid for', async () => {
     start({ SPEND_DAY_USD: '2', SPEND_STUDIO_DAY_USD: '2' });
     const session = await signIn('a@example.com', 60);
     await call('/v1/videos/charge', { method: 'POST', session, project: 'free-1', kind: 'hook', body: {} });
-    // $2 a day would stop it at five. $19 paid today brings $11.40 more, which is what this one can use.
-    expect(await cutaways(session, 'video-1', 'video')).toBe(11.2);
+    // $2 a day would stop it at five. $19 paid today brings $11.40 more, which is more than this one can use.
+    expect(await cutaways(session, 'video-1', 'video')).toBe(7.2);
   });
 });
 

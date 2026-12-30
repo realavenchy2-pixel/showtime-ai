@@ -220,6 +220,19 @@ describe('the director on a call', () => {
     expect(written.calls.map((c) => /on a mission from their lyrics/.test(JSON.stringify(c.body.messages)))).toEqual([true, false, false]);
   });
 
+  it('gets to the point on a short call, and never says there is a clock', async () => {
+    const heard = async (input) => {
+      const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Say less.']) });
+      await listen(talk({ apiKey: 'ak', fetch }, { project: { title: 'Windy City' }, text: 'yo', ...input }));
+      return JSON.stringify(fetch.calls[0].body.messages);
+    };
+    expect(await heard({ left: 178 })).toMatch(/This call ends in about 3 minutes.*Never talk about the clock.*your best idea first/);
+    expect(await heard({ left: 62, kind: 'open' })).toMatch(/ends in about a minute/);
+    expect(await heard({ left: 20 })).toMatch(/ends in less than a minute/);
+    // Ten minutes is plenty, a goodbye already knows, and an app from before this says nothing about it.
+    for (const more of [{ left: 600 }, { left: 20, kind: 'bye' }, {}, { left: 0 }]) expect(await heard(more)).not.toMatch(/This call ends/);
+  });
+
   it('knows who it is, sees the camera, hears the call so far, and never says a line the same way twice', async () => {
     const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Run it back.']) });
     const ask = async (input) => {

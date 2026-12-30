@@ -163,6 +163,11 @@ const TWO_OF_THEM = (name) => {
 /** Cues the avatar performs, in its face and its voice. They're never said and never shown. */
 const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, and a real laugh is rare: only when something is actually funny, never to be nice. One cue a turn, two at most, matched to what you're saying, and not the same one every time. Plenty of lines need none. Never write any other bracketed word.`;
 
+/** The call has a few minutes left, not ten: the talk has to get somewhere before the line ends. */
+const SHORT_CALL = (left) => `This call ends in ${left >= 90 ? `about ${Math.round(left / 60)} minutes` : left >= 45 ? 'about a minute' : 'less than a minute'}, and it may be the only one they get for a while. Never talk about the clock and never rush them, but don't spend it on small talk: your best idea first, one question at a time, and get them to the next step before it's over.`;
+/** Seconds left on a call from which it's told that. */
+const SHORT_SEC = 240;
+
 const SEES = `The picture is what their camera shows you this second. Use it like a director would: the light, the framing, the room, what's behind them, the outfit, the chain, what they're doing. Bring it up when it's worth a reaction or it matters for the shot, not every turn. Never comment on their body, face, race, age, gender or anything private in the room, and never guess who they are.`;
 
 const EDIT_BRIEF = `The artist has not asked anything. Review the edit plan against the song's vibe, tempo and sections, and set the effects pack, intensity and individual effects you would cut this video with. Add at most two b-roll ideas if the verses need them. Then tell the artist, in two sentences, what you chose and why.`;
@@ -455,8 +460,8 @@ const ASKS = {
  * they said something worth knowing next time.
  * Text comes in speakable pieces (a clause or more), cleaned by `clean`, so nothing is said half-finished.
  * @param {{ apiKey: string, voiceModel?: string, model?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'showing' | 'shown' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown, known?: unknown }} input
- *   `known`: who they're talking to, from memory.mjs
+ * @param {{ project?: object, history?: { from: string, text: string, cut?: boolean }[], text?: string, kind?: 'chat' | 'open' | 'again' | 'resume' | 'look' | 'nudge' | 'event' | 'heard' | 'showing' | 'shown' | 'board' | 'bye', tone?: 'unfiltered', persona?: { name: string, brief: string }, cues?: boolean, image?: unknown, known?: unknown, left?: number }} input
+ *   `known`: who they're talking to, from memory.mjs. `left`: seconds until this call ends
  * @param {{ signal?: AbortSignal, clean?: (text: string) => string, onUsage?: (model: string, usage: object) => void }} [opts]
  *   `onUsage` hears what the turn used once it's over, however it ended.
  */
@@ -484,6 +489,7 @@ export async function* talk(cfg, input, opts = {}) {
     input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
     input.project?.hook && input.project.onSet ? HOOK : '',
     input.project?.crew ? TWO_OF_THEM(crewName(input.project)) : '',
+    input.kind !== 'bye' && Number(input.left) > 0 && Number(input.left) <= SHORT_SEC ? SHORT_CALL(Number(input.left)) : '',
     // Something they could ask for in the middle of talking. On set there's a camera rolling, so not there.
     cfg.noCamera && !input.project?.onSet && (input.kind ?? 'chat') === 'chat' ? NO_CAMERA : '',
     input.cues ? CUES : 'Never write words in square brackets.',
