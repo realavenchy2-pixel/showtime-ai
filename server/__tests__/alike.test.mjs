@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { alikeBrief, saidLike, soundsApart, soundsLike } from '../src/alike.mjs';
+import { alikeBrief, midLine, saidLike, songWord, songWords, soundsApart, soundsLike } from '../src/alike.mjs';
 import { settleBrief } from '../src/settle.mjs';
-import { openWav, slower } from '../src/sound.mjs';
+import { atSpeed, openWav } from '../src/sound.mjs';
 
 describe('words that sound alike', () => {
   it('knows how a word is said, in the book or not', () => {
@@ -35,6 +35,18 @@ describe('words that sound alike', () => {
     expect(soundsLike('...')).toEqual([]);
   });
 
+  it('knows what only a song would say, and what anybody would', () => {
+    for (const w of ['guns', 'Harley', "sparkin'", 'picture', 'Royce']) expect(songWord(w), w).toBe(true);
+    for (const w of ['gone', 'for', 'heathen', 'keep', 'the', '...']) expect(songWord(w), w).toBe(false);
+    // Short enough to be told all of them, and none of them twice.
+    expect(songWords().length).toBeLessThan(1000);
+    expect(new Set(songWords()).size).toBe(songWords().length);
+  });
+
+  it('takes the capital off a little word that is not the start of anything', () => {
+    expect(['You', 'And', "Don't", 'I', "I'm", "I'ma", 'Harley', 'YOU'].map(midLine)).toEqual(['you', 'and', "don't", 'I', "I'm", "I'ma", 'Harley', 'YOU']);
+  });
+
   it('says it under the lines that have one, for whoever settles them, and leaves the little words alone', () => {
     const lines = [{ start: 1, text: 'I might cop a holly' }, { start: 2, text: 'it is what it is' }];
     const brief = alikeBrief(lines, 'Big Keefing');
@@ -45,8 +57,8 @@ describe('words that sound alike', () => {
   });
 });
 
-describe('the same sound, slower', () => {
-  it('has all of it in there, and says it plays longer', () => {
+describe('the same sound at another speed', () => {
+  it('has all of it in there, and says it plays longer or shorter', () => {
     const wav = Buffer.alloc(44 + 32_000);
     wav.write('RIFF', 0, 'latin1');
     wav.write('WAVEfmt ', 8, 'latin1');
@@ -58,12 +70,13 @@ describe('the same sound, slower', () => {
     wav.writeUInt16LE(2, 32);
     wav.writeUInt16LE(16, 34);
     wav.write('data', 36, 'latin1');
-    const slow = slower(new Uint8Array(wav), 0.8);
+    const slow = atSpeed(new Uint8Array(wav), 0.8);
     expect(openWav(slow)).toMatchObject({ rate: 12_800, seconds: 1.25 });
     expect(slow.subarray(44)).toEqual(new Uint8Array(wav).subarray(44));
     // The one it was made from is the way it was, and anything that isn't sound goes back the way it came.
+    expect(openWav(atSpeed(new Uint8Array(wav), 1.06)).rate).toBe(16_960);
     expect(openWav(new Uint8Array(wav)).rate).toBe(16_000);
     const not = new Uint8Array([1, 2, 3]);
-    expect(slower(not)).toBe(not);
+    expect(atSpeed(not, 0.8)).toBe(not);
   });
 });

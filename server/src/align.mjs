@@ -10,6 +10,7 @@
 
 import { readFileSync } from 'node:fs';
 
+import { midLine, saidLike, songWord, soundsApart } from './alike.mjs';
 import { openWav } from './sound.mjs';
 
 const RATE = 16_000;
@@ -438,44 +439,66 @@ const letters = (text) => text.replace(/[^\p{L}]/gu, '').length;
 /** Whether these words are those ones, in the same order, with some of them gone. */
 const without = (some, all) => some.length < all.length && some.every(((k) => (w) => (k = all.indexOf(w, k) + 1) > 0)(0));
 
+/** What it takes off that everybody else heard something that sounds nothing like it. */
+const ALONE = 100;
+/** A hook says its title more than anything, and the title's the one thing that's known for sure. */
+const TITLED = 14;
+/** What every word that songs are made of is worth: guns over gone, a Rolls-Royce over a Rolls for. */
+const SUNG = 6;
+
+const parts = (text) => text.split(/[\s-]+/).filter(Boolean);
+/** A line as one long word: how it's said, a letter a sound. */
+const asSaid = (text) => parts(text).map(saidLike).join('');
+/** What's in a title that nobody says. */
+const VERSION = /^(?:final|master|mastered|prod|remix|version|feat|demo|clean|dirty|explicit|instrumental)$/i;
+/** How far one line is from another by how they're said, 1 when it's nothing like it. */
+const lineApart = (a, b) => (a && b ? Math.min(1, (soundsApart(a, b) + soundsApart(b, a)) / 2) : 1);
+
 /**
- * Every way somebody heard each line, the one that's closest to the sound first. On Avery's song it tells "guns" from
- * "gone", "I might" from "I'ma", and "big chief" from another "Big Keefing".
+ * Every way somebody heard each line, the likeliest first: how close it is to the sound, how close it is to what
+ * everybody else heard there, whether the title's in it, and how much of it is what songs are made of. The sound on its
+ * own is a small model over a loud beat, and most of them hearing it the same way doesn't make it so. On Avery's hook,
+ * out of what three of them heard, this finds "guns sparking" and "picture me gnarly", and only one of them heard either.
  * @param {{ text: string, at?: number[], till?: number[] }[]} lines The hearing to go by, on the word.
- * @param {{ lines: { text: string, at?: number[] }[], ahead?: number }[]} others What the others heard, on the word where
- *   that worked out. `ahead`: how much closer it counts for than it is, for somebody who had a good reason.
+ * @param {{ text: string, at?: number[], till?: number[] }[][]} others What the others heard, on the word where that worked out.
+ * @param {string} [name] What the song's called.
  * @returns {{ text: string, by: number }[][]}
  */
-export function waysToHear(lines, others, sound) {
+export function waysToHear(lines, others, sound, name) {
   if (!sound) return lines.map((l) => [{ text: l.text, by: 0 }]);
-  const heard = others.map((o) => ({ ahead: o.ahead ?? 0, words: o.lines.flatMap((l) => (l.at ? l.text.split(' ').map((text, i) => ({ text, at: l.at[i] })) : [])) }));
+  const heard = others.map((o) => o.flatMap((l) => (l.at ? l.text.split(' ').map((text, i) => ({ text, first: !i, mid: (l.at[i] + (l.till?.[i] ?? l.at[i])) / 2 })) : [])));
+  const titled = [...new Set((name ?? '').split(' ').filter((w) => /^\p{L}{4,}$/u.test(w) && !VERSION.test(w)).map(plain))];
   return lines.map((l, i) => {
     if (!l.at || !l.till) return [{ text: l.text, by: 0 }];
     const over = around(lines, i);
     const fits = (text) => fitOver(text, sound, ...over);
-    const close = (text) => fits(text) + A_LETTER * letters(text);
     // Halfway to the lines around it, what's said is theirs.
-    const [first, last] = [l.at[0], l.at.at(-1)];
-    const from = Math.max(first - 0.2, ((lines[i - 1]?.at?.at(-1) ?? -Infinity) + first) / 2);
-    const to = Math.min(last + 0.2, (last + (lines[i + 1]?.at?.[0] ?? Infinity)) / 2);
-    const ways = new Map([[plain(l.text), { text: l.text, by: close(l.text) + CLOSER }]]);
-    for (const { words, ahead } of heard) {
-      const text = words.filter((w) => w.at > from && w.at < to).map((w) => w.text).join(' ');
-      if (!text) continue;
-      const had = ways.get(plain(text));
-      const [mine, theirs] = [l.text, text].map((t) => t.split(' ').map(spoken));
-      if (!had) {
-        // The same line with a word left out isn't another way to hear it. Some of them leave out the ones they won't write.
-        if (without(theirs, mine)) continue;
-        if (without(mine, theirs) && theirs.some((w) => SLUR.test(w)) && !mine.some((w) => SLUR.test(w))) {
-          if (fits(l.text) - fits(text) <= NOT_THERE) ways.set(plain(text), { text, by: Infinity });
-          continue;
-        }
-        // A different amount of it is a line that breaks somewhere else.
-        if (Math.abs(letters(text) - letters(l.text)) > Math.max(3, letters(l.text) * 0.3)) continue;
+    const [first, last] = [l.at[0], l.till.at(-1)];
+    const from = Math.max(first - 0.3, ((lines[i - 1]?.till?.at(-1) ?? -Infinity) + first) / 2);
+    const to = Math.min(last + 0.3, (last + (lines[i + 1]?.at?.[0] ?? Infinity)) / 2);
+    const theirs = heard.map((words) => words.filter((w) => w.mid > from && w.mid < to).map((w, k) => (k && w.first ? midLine(w.text) : w.text)).join(' '));
+    const votes = [l.text, ...theirs].map(asSaid);
+    const close = (text) => {
+      const mine = asSaid(text);
+      const alone = votes.reduce((n, v) => n + lineApart(mine, v), 0) / votes.length;
+      const words = plain(text).split(' ');
+      const title = titled.length ? titled.filter((w) => words.includes(w)).length / titled.length : 0;
+      return fits(text) + A_LETTER * letters(text) - ALONE * alone + TITLED * title + SUNG * parts(text).filter(songWord).length;
+    };
+    // With only one other to go by, the one that's right about most of it is right about this too, unless they're clearly closer.
+    const ways = new Map([[plain(l.text), { text: l.text, by: close(l.text) + (others.length < 2 ? CLOSER : 0) }]]);
+    for (const text of theirs) {
+      if (!text || ways.has(plain(text))) continue;
+      const [was, is] = [l.text, text].map((t) => t.split(' ').map(spoken));
+      // The same line with a word left out isn't another way to hear it. Some of them leave out the ones they won't write.
+      if (without(is, was)) continue;
+      if (without(was, is) && is.some((w) => SLUR.test(w)) && !was.some((w) => SLUR.test(w))) {
+        if (fits(l.text) - fits(text) <= NOT_THERE) ways.set(plain(text), { text, by: Infinity });
+        continue;
       }
-      const by = close(text) + ahead;
-      if (!had || by > had.by) ways.set(plain(text), { text: had?.text ?? text, by });
+      // A different amount of it is a line that breaks somewhere else.
+      if (Math.abs(letters(text) - letters(l.text)) > Math.max(3, letters(l.text) * 0.3)) continue;
+      ways.set(plain(text), { text, by: close(text) });
     }
     return [...ways.values()].sort((a, b) => b.by - a.by);
   });
@@ -484,8 +507,8 @@ export function waysToHear(lines, others, sound) {
 /** The same words, however they're written down. */
 const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/ing\b/g, 'in').replace(/ +/g, ' ').trim();
 
-/** Nobody was there to settle it, so the sound does: every line's the way whoever is closest to it heard it. */
-export const bySound = (lines, others, sound) => waysToHear(lines, others.map((o) => ({ lines: o })), sound).map((ways) => ways[0].text);
+/** Nobody was there to settle it: every line's the likeliest way anybody heard it. */
+export const bySound = (lines, others, sound, name) => waysToHear(lines, others, sound, name).map((ways) => ways[0].text);
 
 /**
  * The other ways it was heard, for somebody who sees it's wrong: a few of them, never the one that's up already, and

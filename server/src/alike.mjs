@@ -6,11 +6,11 @@
 import { readFileSync } from 'node:fs';
 
 /** What songs are made of: rap first, because that's who's here, and then everybody else. */
-export const SONGS = `
+const SONGS = `
 gun guns gunner glock glocks nine forty forties draco dracos uzi ruger rifle rifles shotgun pistol pistols revolver clip clips mag mags shell shells bullet bullets trigger beam beams scope pole poles tool tools stick sticks strap straps strapped heat burner burners switch switches chopper choppers choppa blicky ammo holster vest
 harley ferrari ferraris bentley bentleys lambo lamborghini rari maybach wraith phantom ghost benz mercedes beamer bimmer coupe coupes porsche corvette charger challenger mustang jeep tesla range rover audi cadillac escalade impala chevy camaro hellcat trackhawk hemi honda civic truck trucks yacht jet jets engine motor tank tint tints tinted seats leather whip whips foreign foreigns ride rides riding wheels rims swerve swerving speed speeding race racing lane lanes highway freeway drive driving
 cash cheese bread dough cake paper bag bags band bands rack racks stack stacks stacking check checks bank banks bankroll guap money dollars dollar million millions billion hundred hundreds hunnid hunnids thousand thousands grand coin coins fortune rich richer wealthy broke bill bills benjamins price paid pay payment profit
-diamond diamonds ice icy chain chains cuban link links rollie rolex patek cartier carat carats karat gold golden platinum silver jewels jewelry pendant bracelet necklace grill grills ring rings watch watches bling
+diamond diamonds ice icy chain chains cuban link links rollie rolex patek cartier carat carats karat gold golden platinum silver jewels jewelry pendant bracelet necklace grill grills ring rings watch watches bling rolls royce
 gucci prada louis vuitton fendi chanel dior versace balenciaga margiela amiri jordan jordans nike nikes kicks sneakers designer drip dripping drippy swag sauce saucy fresh fly clean fit fits dressed
 weed kush gas pack packs smoke smoking smoked blunt blunts joint loud zip zips pound pounds lean codeine syrup cup cups double perc percs perky xan xans molly henny hennessy patron tequila whiskey vodka liquor bottle bottles champagne drink drinks drinking drunk sip sipping high faded
 trap traps trapping trapper trapped plug plugs plugged block blocks hood hoods ghetto corner corners street streets project projects gang gangs gangster gangsters mob mafia crew squad team brother brothers bro bros cousin homie homies dog dogs dawg opp opps enemy enemies snitch snitches rat rats cop cops feds police judge court jail prison cell cells bail lawyer bond case cases chicago chiraq atlanta miami houston dallas detroit philly brooklyn harlem bronx compton oakland vegas hollywood california texas london paris
@@ -27,6 +27,23 @@ run running ran jump jumping fight fighting fought win lose losing lost loss los
 truck trucks boots cowboy cowboys saddle dirt road roads porch creek whiskey beer country barn field fields farm horse horses
 finna tryna gonna gotta wanna ima gon' lil thang bih fam slime slatt cap bussin bussing lit flex flexing flexed clout goated bougie boujee baddie baddies jiggy vibe vibes vibing bruh yo skrrt woo huh`;
 
+/** The ones among them that anybody says about anything. Hearing one of these says nothing about whether it's a song. */
+const PLAIN_ONES = `
+gone long wrong strong stronger belong song songs leave leaving left stay staying stayed make making made start starting started finish finished never ever forever always remember forget forgot change changed changing give back run running ran jump win lose lost loss
+call calling day night nights morning light lights time real true feel feeling feelings fall falling miss missing missed wish hold holding cold sold told old home house body somebody nobody everybody probably keep keeping sleep deep mark road field water fire hot cool
+good bad new man men people family father mother son day days talk talking walk walking sound sounds show shows deal deals sign signed park parking parked grown building build built paid pay price page work working worked check heathen heathens`;
+
+let theirs;
+/** Whether a word is one that songs are made of, and not one that anybody says about anything. */
+export function songWord(word) {
+  theirs ??= new Set(songWords().filter((w) => !PLAIN_ONES.split(/\s+/).includes(w)));
+  const w = plain(word);
+  return theirs.has(w) || (w.endsWith('in') && theirs.has(`${w}g`));
+}
+
+/** All of them, each of them once: for whoever can be told what to listen for. */
+export const songWords = () => [...new Set(SONGS.split(/\s+/).filter(Boolean))];
+
 /** How a few of them are said that no dictionary has, or that songs say another way. */
 const SAID_SO = {
   nigga: 'nig^', niggas: 'nig^z', finna: 'fin^', tryna: 'trYn^', "gon'": 'gOn', ima: 'Ym^', "i'ma": 'Ym^', imma: 'Ym^', homie: 'hOmI', homies: 'hOmIz', opp: 'ap', opps: 'aps', choppa: 'cap^', blicky: 'blikI',
@@ -39,6 +56,9 @@ const SAID_SO = {
 
 /** Words that are in every line. Swapping one of them for another is somebody else's job. */
 const LITTLE = new Set("a an the and or but so if of to in on at by up out off for from with as is am are was were be been i i'm im i'ma me my mine you your you're yours u he he's him his she she's her we we're us our they they're them their it it's its that that's this these those there here not no don't do does did done have has had get got can can't will won't would just like what who how when where why all any some more".split(' '));
+
+/** A word that started a sentence for whoever wrote it down and doesn't start a line here: "boy. You swear" is one thing. */
+export const midLine = (word) => (/^[A-Z][a-z']*$/.test(word) && !/^I('|$)/.test(word) && LITTLE.has(plain(word)) ? word.toLowerCase() : word);
 
 // ---------- How they're said ----------
 
@@ -123,7 +143,7 @@ let songs;
 
 /** Words songs are made of that sound like this one, the closest first. `also`: the title's, which come before them. */
 export function soundsLike(word, most = 6, also = []) {
-  songs ??= [...new Set(SONGS.split(/\s+/).filter(Boolean))].map((w) => [w, saidLike(w)]);
+  songs ??= songWords().map((w) => [w, saidLike(w)]);
   const mine = saidLike(word);
   if (!mine) return [];
   // Said the same is the same word: sparkin' and sparking, or another way to write a name.

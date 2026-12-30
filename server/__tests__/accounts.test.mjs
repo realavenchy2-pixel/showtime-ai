@@ -770,7 +770,7 @@ describe('the words of a hook, before signing in', () => {
     const over = await send(to, wav(16));
     expect(over.status).toBe(429);
     expect((await over.json()).error.code).toBe('SPEND_LIMIT');
-    // Three of them listened to each one.
+    // Three of them listened to each one, and here somebody had to say when.
     expect(heard).toBe(52);
     // The address itself is never written down.
     expect(await db(`SELECT key FROM budgets WHERE key LIKE '%1.2.3.4%'`)).toEqual([]);
@@ -792,14 +792,16 @@ describe('the words of a hook, before signing in', () => {
     const res = await send(to, wav(16));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ lines: [{ start: 0.4, end: 0.6, text: 'Came up' }] });
-    expect(asked.slice(0, 4)).toEqual(['first', 'first', 'first', 'other']);
+    // The other one comes along every time, and here it's the only one that's back with anything.
+    expect(asked).toContain('other');
+    expect(asked).toContain('first');
     expect(await budget('guest:%')).toEqual([1]);
     expect(await budget('guests:%')).toEqual([0.07]);
-    // Asked again after it didn't come out, the other one goes first.
+    // Asked again after it didn't come out, it's there again.
     asked.length = 0;
     const again = await to(new Request('https://www.showtimeai.app/api/v1/song/words?again=1', { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-real-ip': '9.9.9.9' }, body: wav(16) }));
     expect(again.status).toBe(200);
-    expect(asked[0]).toBe('other');
+    expect(asked).toContain('other');
   });
 
   it('is told the title and which piece of it goes on the screen', async () => {
@@ -809,7 +811,10 @@ describe('the words of a hook, before signing in', () => {
       sounds: async () => undefined,
       fetch: async (url, init) => {
         if (!String(url).includes('generativelanguage')) return mail.fn(url, init);
-        briefs.push(JSON.parse(init.body).contents[0].parts[1]?.text ?? '');
+        const brief = JSON.parse(init.body).contents[0].parts[1]?.text;
+        // Three a minute, for the one that only writes down speech.
+        if (!brief) return Response.json({ error: { message: 'limit: 3' } }, { status: 429 });
+        briefs.push(brief);
         return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ lines: [{ start: 2, text: 'before it' }, { start: 5.5, text: 'came up from nothing' }, { start: 15, text: 'after it' }] }) }] } }] });
       },
     });

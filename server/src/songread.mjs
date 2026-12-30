@@ -18,19 +18,20 @@
 // After that it's OpenAI's whisper-1, $0.006 a minute and the only one of theirs that times every word. They switch it
 // off on February 26, 2027 (https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions).
 //
-// They have to be the right words too, and right when they're said. Three of them listen at once: one that follows what a
-// song is about, with the voice brought forward (`sound.mjs`), and two that only write down speech, Google's
-// gemini-3.5-transcribe (https://ai.google.dev/gemini-api/docs/generate-content/transcribe, stable on 2026-11-02) and
-// Scribe. All of them get more of the song than goes on the screen, and its title. Then somebody who knows how rap goes
-// works out what was really said (`settle.mjs`), and every word is put where it is in the sound (`align.mjs`), because
-// nobody who hears words can be trusted with when.
+// They have to be the right words too, and right when they're said. Google's gemini-3.5-transcribe listens to the part
+// three times at once, at three speeds (https://ai.google.dev/gemini-api/docs/generate-content/transcribe, stable on
+// 2026-11-02): it's back in a second or two, and it hears some of it differently every time. Scribe comes along when it
+// can, and when they can't, the big ones that follow what a song is about take over, with the voice brought forward
+// (`sound.mjs`). All of them get more of the song than goes on the screen, and its title. Then somebody who knows how rap
+// goes works out what was really said (`settle.mjs`), or, when there's nobody, it's the likeliest way anybody heard it.
+// Every word is put where it is in the sound (`align.mjs`), because nobody who hears words can be trusted with when.
 
 import { onlyIfSaid, onTheWord, otherWays, soundsIn, stayClose, waysToHear } from './align.mjs';
+import { midLine, songWords } from './alike.mjs';
 import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
-import { againBrief, cleanAgain, SETTLE, settle, settleBrief, songName } from './settle.mjs';
-import { openWav, pieceOf, plainWav, shaped, slower, voiceForward } from './sound.mjs';
-import { SONGS } from './alike.mjs';
+import { settle, songName } from './settle.mjs';
+import { atSpeed, openWav, plainWav, voiceForward } from './sound.mjs';
 import { leadOnly, unstarred } from './unstar.mjs';
 import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 
@@ -57,8 +58,8 @@ const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 const PATIENCE_MS = 6000;
 /** How long the first one back waits for the others. */
 const GRACE_MS = 6000;
-/** How long somebody gets to go over it again with the sound, when there's nobody to settle it by reading. */
-const AGAIN_MS = 14_000;
+/** And how long two of them wait for one more. */
+const ONE_MORE_MS = 2000;
 /** Video searches one song read can use. */
 const MAX_SEARCHES = 6;
 const MAX_AUDIO = 18 * 1024 * 1024;
@@ -252,13 +253,11 @@ export function phrases(text, seconds) {
   return out;
 }
 
-/**
- * How much closer it counts for, what somebody made of a line who knew what everybody else heard, and how much less,
- * what they said it could be instead. The model that says what's closest is a small one: "I swear there no arguing"
- * sounds more like it to that than what's said.
- */
-const CONSIDERED = 3;
-const COULD_BE = -10;
+/** Two that fit the sound this close to each other fit it the same. */
+const ABOUT_AS_WELL = 0.1;
+/** Speeds that made it hear Avery's hook differently (Dec 30, 2026): "picture me gnarly" at the first, "guns sparking" at the second. */
+const QUICK = 1.06;
+const SLOW = 0.88;
 
 /** Why somebody couldn't, in as few words as it takes: nobody's name, and nothing they said. */
 const whyNot = (err) => [err?.status ?? err?.name ?? 'no', /limit: (\d+)/.exec(err?.message ?? '')?.[0]].filter(Boolean).join(', ');
@@ -266,9 +265,11 @@ const whyNot = (err) => [err?.status ?? err?.name ?? 'no', /limit: (\d+)/.exec(e
 /** Phrases into lines: broken where they really breathe, once it's known when every word is said. */
 const inBreaths = (lines) =>
   linesFromWords(
-    lines.flatMap((l) => {
+    lines.flatMap((l, n) => {
       const words = l.text.split(' ');
       const step = words.length > 1 ? ((l.end ?? l.start) - l.start) / (words.length - 1) : 0;
+      // Said right after the one before it, it's the same line, and a new sentence only to whoever wrote it down.
+      if (l.at && l.at[0] - (lines[n - 1]?.till?.at(-1) ?? -Infinity) < BREATH_SEC) words[0] = midLine(words[0]);
       return words.map((text, i) => ({ text, start: l.at?.[i] ?? l.start + i * step, end: l.till?.[i] ?? l.start + (i + 0.8) * step }));
     }),
   );
@@ -334,11 +335,12 @@ export function inPart(lines, { from, to }) {
 
 /**
  * Asks the first `want` of them at once, and the next one as soon as somebody fails, or when `ms` goes by and nobody's
- * back. Everybody who heard words, in the order they're listed, once there's `want` of them or `grace` after the first.
+ * back. Everybody who heard words, in the order they're listed, once there's `want` of them, `grace` after the first, or
+ * `more` after the second.
  * Hearing none is an answer as well, once nobody else has heard any.
  * @param {(() => Promise<{ lines: unknown[] }>)[]} asks
  */
-export function listenAll(asks, { want = 1, ms, grace = 0 }) {
+export function listenAll(asks, { want = 1, ms, grace = 0, more = grace }) {
   return new Promise((resolve, reject) => {
     const heard = [];
     let next = 0;
@@ -347,11 +349,13 @@ export function listenAll(asks, { want = 1, ms, grace = 0 }) {
     let last;
     let patience;
     let waiting;
+    let sooner;
     let over = false;
     const end = (answer) => {
       over = true;
       clearTimeout(patience);
       clearTimeout(waiting);
+      clearTimeout(sooner);
       answer();
     };
     const finish = () => end(() => resolve(heard.sort((a, b) => a.turn - b.turn).map((h) => h.heard)));
@@ -373,6 +377,7 @@ export function listenAll(asks, { want = 1, ms, grace = 0 }) {
           clearTimeout(patience);
           if (heard.length >= want) return finish();
           waiting ??= setTimeout(finish, grace);
+          if (heard.length === 2) sooner = setTimeout(finish, more);
           if (!running) lost();
         },
         (err) => {
@@ -415,7 +420,7 @@ export function looksLikeTheVideo(item, ref) {
 }
 
 /**
- * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, againMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
+ * @param {{ geminiKey?: string, youtubeKey?: string, falKey?: string, openaiKey?: string, model?: string, backupModel?: string, wordsModel?: string, fetch?: typeof fetch, pollMs?: number, patienceMs?: number, graceMs?: number, settleMs?: number, claude?: { apiKey: string, fetch?: typeof fetch, wordsModel?: string } }} cfg
  */
 export function createSongRead(cfg) {
   const doFetch = cfg.fetch ?? fetch;
@@ -487,72 +492,13 @@ export function createSongRead(cfg) {
   }
 
   /**
-   * Somebody goes over what was heard with the sound in front of them, and says what every line really is and what else
-   * it could be. Hearings like the others, the likeliest first. Nothing when nobody could.
+   * What was really said and when, out of what everybody heard. One hearing is the one to go by; what the others heard
+   * goes along with it, and so do the other ways to hear each line. Undefined when there's no sound to go by.
    */
-  async function hearAgain(base, others, wav, seconds, name, note) {
-    if (!cfg.geminiKey || !base.lines.length) return [];
-    const parts = [{ inline_data: { mime_type: 'audio/wav', data: wav } }, { text: againBrief(base.lines, others.map((h) => h.lines), name, seconds) }];
-    const until = Date.now() + (cfg.againMs ?? AGAIN_MS);
-    // The one that's best at it has been asked for the words already, and it only takes so many a day.
-    for (const [i, model] of [models[1], LITE[0]].entries()) {
-      const left = until - Date.now();
-      if (left < 2000) break;
-      const from = Date.now();
-      let failed;
-      const raw = await askGemini(model, parts, left, { thinkingConfig: { thinkingLevel: 'medium' } })
-        .catch((err) => (err?.status === 400 ? askGemini(model, parts, Math.max(1000, until - Date.now())) : Promise.reject(err)))
-        .catch((err) => void (failed = whyNot(err)));
-      const ways = raw && cleanAgain(base.lines, raw);
-      note?.({ by: `again ${i + 1}`, ms: Date.now() - from, ...(ways ? { heard: ways.map((w) => w.map((l) => l.text)) } : { failed: failed ?? 'nothing in it' }) });
-      if (ways) return ways;
-    }
-    return [];
-  }
-
-  // TRYING THINGS OUT, not for keeping: other ways to ask, on the one song, side by side.
-  async function tryOut(bytes, forward, plain, base, rest, long, want, name, named) {
-    const b64 = (x) => Buffer.from(x).toString('base64');
-    const words = (sound, vocab) => async () => ({ lines: phrases(await transcribe(sound, name, undefined, 25_000, vocab), long) });
-    const listens = (model, sound, level) => async () => ({ lines: cleanPart(await askGemini(model, [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, sound === forward) }], 40_000, { thinkingConfig: { thinkingLevel: level } }), long) });
-    const reads = (model, level) => async () => {
-      const out = await askGemini(model, [{ text: `${SETTLE}\n\nAnswer only with JSON: {"lines": [{"n": number, "text": string}]}\n\n${settleBrief(base.lines, rest.map((h) => h.lines).filter((l) => l.length), name)}` }], 40_000, { thinkingConfig: { thinkingLevel: level } });
-      return { lines: (out?.lines ?? []).map((l) => ({ text: String(l?.text ?? '') })) };
-    };
-    const cut = (from, to, by = (x) => x) => b64(by(pieceOf(bytes, from, to)));
-    const lines = base.lines.filter((l) => l.at && l.start >= want.from - 0.3 && l.start < want.to - 0.3);
-    const big = SONGS.split(/\s+/).filter(Boolean);
-    const tries = {
-      'plain 0.8': words(b64(slower(bytes, 0.8))),
-      'plain 0.94': words(b64(slower(bytes, 0.94))),
-      'plain 1.06': words(b64(slower(bytes, 1.06))),
-      'plain 1.14': words(b64(slower(bytes, 1.14))),
-      'plain, no list': words(plain, []),
-      'plain, long list': words(plain, big),
-      'forward, long list': words(forward, big),
-      'plain 0.88, long list': words(b64(slower(bytes, 0.88)), big),
-      'phone': words(b64(shaped(bytes, [['high', 300, 0.71], ['low', 3400, 0.71]]))),
-      'crisp': words(b64(shaped(bytes, [['high', 220, 0.71], ['peak', 3500, 0.9, 8]]))),
-      'only the part': words(cut(want.from, want.to)),
-      'only the part, long list': words(cut(want.from, want.to), big),
-      'the part and a little': words(cut(want.from - 3, want.to + 1.5)),
-      'reads 2': reads(models[1], 'low'),
-      'reads 1': reads(models[0], 'low'),
-      ...Object.fromEntries(lines.slice(0, 9).map((l, i) => [`line ${i + 1}`, words(cut(l.start - 0.25, (l.till?.at(-1) ?? l.start + 1.5) + 0.25))])),
-    };
-    await Promise.allSettled(Object.entries(tries).map(([by, ask]) => named(by, ask)()));
-  }
-
-  /**
-   * What was really said and when, out of what everybody heard. The hearing that fits the sound best is the one to go
-   * by; what the others heard goes along with it, and so do the other ways to hear each line. Undefined when there's no
-   * sound to go by. `again`: goes over it with the sound when nobody could settle it by reading.
-   */
-  async function saidIn(base, others, sound, name, ms, again) {
+  async function saidIn(base, others, sound, name, ms) {
     const settled = await settle(cfg.claude, base.lines, others.map((h) => h.lines), name, ms);
-    // Nobody there to work it out: the sound picks, line by line, between what they heard and what else it could be.
-    const more = settled || !sound || !again ? [] : await again();
-    const ways = waysToHear(base.lines, [...others, ...more.map((lines, i) => ({ lines: onTheWord(lines, sound)?.lines ?? [], ahead: i ? COULD_BE - i : CONSIDERED }))], sound);
+    // Nobody there to work it out: every line's the likeliest way anybody heard it.
+    const ways = waysToHear(base.lines, others.map((h) => h.lines), sound, name);
     const said = settled ? stayClose(base.lines, settled, sound) : ways.map((w) => w[0].text);
     const lines = base.lines.flatMap((l, i) => {
       if (said[i] === undefined) return [];
@@ -725,11 +671,11 @@ export function createSongRead(cfg) {
       const name = songName(title);
       const long = Math.round(seconds * 10) / 10;
       const plain = Buffer.from(bytes).toString('base64');
-      const forward = Buffer.from(voiceForward(bytes)).toString('base64');
       const listening = sounds(bytes);
       const enough = new AbortController();
-      const listen = (model, sound = forward) => async () => {
-        const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, sound === forward) }];
+      const listen = (model, forward = true) => async () => {
+        const sound = forward ? Buffer.from(voiceForward(bytes)).toString('base64') : plain;
+        const parts = [{ inline_data: { mime_type: 'audio/wav', data: sound } }, { text: PART(long, want, name, forward) }];
         const raw = await askGemini(model, parts, 25_000, { thinkingConfig: { thinkingLevel: 'low' } }, enough.signal).catch((err) => {
           if (err?.status !== 400) throw err;
           return askGemini(model, parts, 25_000, undefined, enough.signal);
@@ -739,21 +685,23 @@ export function createSongRead(cfg) {
       // Every word with a time of its own: theirs are the ones to go by, where the sound itself can't say.
       const inLines = (ask) => async () => ({ lines: cleanPart({ lines: linesFromWords(await ask()) }, seconds), timed: true });
       const g = !!cfg.geminiKey;
-      const first = g && listen(models[0]);
-      // The others get it the way it was sent: what one can't make out, the next might.
-      const speaks = (sound) => async () => {
+      const speed = (by) => Buffer.from(atSpeed(bytes, by)).toString('base64');
+      const speaks = (sound, list) => async () => {
         try {
-          return { lines: phrases(await transcribe(sound, name, enough.signal), seconds), rough: true };
+          return { lines: phrases(await transcribe(sound, name, enough.signal, undefined, list), seconds), rough: true };
         } catch (err) {
           if (!enough.signal.aborted) console.error('songread: transcribe failed', err instanceof Error ? err.message : err);
           throw err;
         }
       };
+      // One that only writes down speech is the best there is at this, and back in a second or two. It hears some of it
+      // differently when it's a little faster or slower, so it gets all three: what one gets wrong, the next gets right.
       const speech = g && speaks(plain);
-      // The same one with the voice brought forward hears some of it differently, and slower, some more of it.
-      const nearer = g && speaks(forward);
-      const slow = g && speaks(Buffer.from(slower(voiceForward(bytes))).toString('base64'));
-      const backup = g && listen(models[1], plain);
+      const quick = g && speaks(speed(QUICK));
+      const slow = g && speaks(speed(SLOW), songWords());
+      // The ones that follow the song take longer, and put the words in lines.
+      const first = g && listen(models[0]);
+      const backup = g && listen(models[1], false);
       const [lite, last] = g ? LITE.map((model) => listen(model)) : [];
       const other = cfg.falKey && inLines(() => scribe(plain, enough.signal, name));
       const third = cfg.openaiKey && Date.now() < WHISPER_ENDS && inLines(() => whisper(bytes, enough.signal, name));
@@ -772,26 +720,33 @@ export function createSongRead(cfg) {
             throw err;
           }
         });
-      const all = { first, speech, nearer, slow, other, backup, third, lite, last };
-      const order = again ? ['other', 'nearer', 'speech', 'lite', 'slow', 'third', 'first', 'backup', 'last'] : ['first', 'speech', 'nearer', 'other', 'slow', 'backup', 'third', 'lite', 'last'];
+      const all = { speech, quick, slow, first, backup, third, lite, last };
+      const order = again ? ['lite', 'speech', 'first', 'quick', 'backup', 'third', 'last'] : ['speech', 'quick', 'slow', 'first', 'backup', 'third', 'lite', 'last'];
       const ears = order.map((by) => named(by, all[by])).filter(Boolean);
-      if (!ears.length) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      // The one that times every word itself comes along when it can: nobody waits for it, and nobody takes its place.
+      const along = named('other', other)?.().catch(() => undefined);
+      if (!ears.length && !along) throw new ProviderError('Hearing the words is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      const patience = { ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS };
       let heard;
+      let sound;
       try {
-        heard = await listenAll(ears, { want: 4, ms: cfg.patienceMs ?? PATIENCE_MS, grace: cfg.graceMs ?? GRACE_MS });
-      } catch {
+        heard = ears.length ? await listenAll(ears, { ...patience, want: 3, more: Math.min(patience.grace, ONE_MORE_MS) }).catch(() => []) : [];
+        const one = await (heard.length ? Promise.race([along, new Promise((done) => setTimeout(done, Math.min(patience.grace, ONE_MORE_MS)))]) : along);
+        if (one?.lines.length || (one && !heard.length)) heard = [...heard.filter((h) => h.lines.length), one];
         // What they said is in the log. It's about their service, so it means nothing to an artist.
-        throw new ProviderError("The words didn't come through. Try again in a minute.", 502, 'NOT_HEARD');
+        if (!heard.length) throw new ProviderError("The words didn't come through. Try again in a minute.", 502, 'NOT_HEARD');
+        sound = await listening;
+        // The sound can't say when any of it's said, and neither can anybody who heard it: one that follows the song can.
+        const follows = ['first', 'backup', 'lite', 'last'].filter((by) => all[by] && !notes.some((n) => n.by === by));
+        if (!sound && follows.length && heard.every((h) => h.rough && h.lines.length)) heard = [...(await listenAll(follows.map((by) => named(by, all[by])), patience).catch(() => [])), ...heard];
       } finally {
         enough.abort();
       }
-      const sound = await listening;
       const laid = heard.map((h) => placed(h, sound));
-      const best = laid.reduce((a, b) => ((b.fit ?? -Infinity) > (a.fit ?? -Infinity) ? b : a));
-      const base = best.fit === undefined ? (laid.find((h) => h.timed) ?? laid.find((h) => !h.rough) ?? laid[0]) : best;
-      const rest = laid.filter((h) => h !== base);
-      const { lines, onTime } = await saidIn(base, rest, sound, name, cfg.settleMs, () => hearAgain(base, rest, forward, long, name, (n) => notes.push(n)));
-      if (why === 'all') await tryOut(bytes, forward, plain, base, rest, long, want, name, named);
+      // Whose lines to go by: the first of them, unless somebody else's fit the sound a lot better.
+      const best = Math.max(...laid.map((h) => h.fit ?? -Infinity));
+      const base = laid.find((h) => h.fit > best - ABOUT_AS_WELL) ?? laid.find((h) => h.timed) ?? laid.find((h) => !h.rough) ?? laid[0];
+      const { lines, onTime } = await saidIn(base, laid.filter((h) => h !== base), sound, name, cfg.settleMs);
       return { lines: inPart(onTime ?? (base.timed ? lines : unrushed(lines, seconds)), want), ...(why ? { why: { from: laid.indexOf(base), fits: laid.map((h) => h.fit), notes } } : {}) };
     },
 

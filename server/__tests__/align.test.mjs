@@ -115,7 +115,7 @@ describe('laying words over what was heard', () => {
     const h = hearing(100, { ' try': [4], ' me': [9], ' guns': [14], ' spark': [20], ing: [23], ' so': [40], ' many': [44] });
     const on = (...text) => onTheWord(lines(...text), h).lines;
     const base = on('try me gone sparking', 'so many');
-    const [first, second] = waysToHear(base, [{ lines: on('try me guns sparking', 'so many') }, { lines: on('try me Gone sparkin', 'so many') }], h);
+    const [first, second] = waysToHear(base, [on('try me guns sparking', 'so many'), on('try me Gone sparkin', 'so many')], h);
     expect(first.map((w) => w.text)).toEqual(['try me guns sparking', 'try me gone sparking']);
     expect(second.map((w) => w.text)).toEqual(['so many']);
     expect(otherWays(first, 'try me guns sparking')).toEqual(['try me gone sparking']);
@@ -124,11 +124,29 @@ describe('laying words over what was heard', () => {
     // Something from the line next to it isn't one.
     expect(otherWays([...first, { text: 'something', by: 0 }], 'try me guns sparking')).toEqual(['try me gone sparking']);
     expect(otherWays(second, 'so many')).toEqual([]);
-    // Somebody with a good reason counts for closer than it sounds.
-    const [picked] = waysToHear(on('try me guns sparking', 'so many'), [{ lines: on('try me gone sparking', 'so many'), ahead: 500 }], h);
-    expect(picked[0].text).toBe('try me gone sparking');
+    // Nothing to go by but what was heard: the one there is.
+    expect(waysToHear(lines('try me gone sparking'), [on('try me guns sparking')], undefined)).toEqual([[{ text: 'try me gone sparking', by: 0 }]]);
     // It stays with its line when the words get their times.
     expect(onTheWord([{ start: 0, text: 'try me guns sparking', or: ['try me gone sparking'] }], h).lines[0].or).toEqual(['try me gone sparking']);
+  });
+
+  it('goes by everybody, the title and what songs are made of, where the sound could be either', () => {
+    // The sound says "me" and "sparking", and nothing about what's between them.
+    const h = hearing(100, { ' try': [4], ' me': [9], ' spark': [24], ing: [27] });
+    const on = (text) => onTheWord(lines(text), h).lines;
+    const [heathen, heavens] = ['try me heathen sparking', 'try me heavens sparking'].map(on);
+    // Two of them agree. Then again, it's what the song is called.
+    expect(waysToHear(heavens, [heathen, heathen], h)[0][0].text).toBe('try me heathen sparking');
+    expect(waysToHear(heathen, [heathen, heavens], h, 'Heavens Final V2')[0][0].text).toBe('try me heavens sparking');
+    // Heard as plain words by one of them and as a gun by another, in a song: it's the gun.
+    expect(waysToHear(on('try me gone sparking'), [on('try me guns sparking')], h)[0][0].text).toBe('try me guns sparking');
+  });
+
+  it("puts what somebody took for a new sentence back in the middle of a line, small letter and all", () => {
+    const h = hearing(100, { ' boy': [4], ' you': [9], ' swear': [14], ' had': [30] });
+    const base = onTheWord(lines('boy you swore'), h).lines;
+    const other = onTheWord(lines('Boy', 'You swear'), h).lines;
+    expect(waysToHear(base, [other], h)[0].map((w) => w.text)).toContain('Boy you swear');
   });
 
   it('spells a word it has no sound for out of its letters', () => {
