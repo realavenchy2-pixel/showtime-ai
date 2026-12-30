@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { layOver, onTheWord, samplesOf, soundsIn, spoken, stayClose } from '../src/align.mjs';
+import { layOver, onlyIfSaid, onTheWord, samplesOf, soundsIn, spoken, stayClose } from '../src/align.mjs';
 import { hearing } from './hearing.mjs';
 import { wav } from './wav.mjs';
 
@@ -62,6 +62,20 @@ describe('laying words over what was heard', () => {
     expect(up.start - run.start).toBe(8);
     // Both of them written down: both of them placed.
     expect(layOver(h.heard, h.steps, h.sounds, [['run', 'it', 'up'], ['run', 'it', 'up']]).words.map((w) => w.start)).toEqual([10, 14, 18, 60, 64, 68]);
+  });
+
+  it('leaves off a slur somebody heard where nobody said one', () => {
+    const h = { ...hearing(100, { ' so': [10], ' many': [14], ' love': [22], ' me': [26] }) };
+    const heard = onTheWord(lines('so many niggas love me'), h).lines;
+    const [without] = onlyIfSaid(heard, [heard, onTheWord(lines('so many love me'), h).lines], h);
+    expect(without).toMatchObject({ start: 0.4, end: 1.04, text: 'so many love me', at: [0.4, 0.56, 0.88, 1.04] });
+    // It's there, or everybody heard it and the sound has room for it: it's theirs to say.
+    const said = hearing(100, { ' so': [10], ' many': [14], ' niggas': [18], ' love': [22], ' me': [26] });
+    const there = onTheWord(lines('so many niggas love me'), said).lines;
+    expect(onlyIfSaid(there, [there, []], said)).toEqual(there);
+    // Any other word is left alone, however well it fits.
+    const other = onTheWord(lines('so many people love me'), h).lines;
+    expect(onlyIfSaid(other, [other], h)).toEqual(other);
   });
 
   it('spells a word it has no sound for out of its letters', () => {

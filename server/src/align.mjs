@@ -361,6 +361,16 @@ export function onTheWord(lines, sound) {
   return { lines: timed, fit: laid.fit };
 }
 
+/** How well some words fit one stretch of the sound, all of it together: closer to 0 is better. */
+function fitOver(text, sound, from, to) {
+  const a = Math.max(0, Math.floor(from / STEP_SEC));
+  const b = Math.min(sound.steps, Math.ceil(to / STEP_SEC));
+  const words = text.split(' ').map(spoken).filter(Boolean);
+  const kinds = sound.sounds.length;
+  const laid = words.length && b > a ? layOver(sound.heard.subarray(a * kinds, b * kinds), b - a, sound.sounds, [words]) : undefined;
+  return laid ? laid.fit * (b - a) : -Infinity;
+}
+
 /** How much worse a line can fit before it's a different line. Under five is nothing: it's a small model over a loud beat. */
 const DRIFT = 10;
 
@@ -374,14 +384,41 @@ export function stayClose(was, now, sound) {
   return was.map((l, i) => {
     const text = now[i];
     if (text === undefined || text === l.text || !sound || !l.at) return text;
-    const from = Math.max(0, Math.floor((l.at[0] - 0.3) / STEP_SEC));
-    const to = Math.min(sound.steps, Math.ceil(Math.min(l.till.at(-1) + 0.6, Math.max(l.till.at(-1) + 0.1, (was[i + 1]?.at?.[0] ?? Infinity) - 0.05)) / STEP_SEC));
-    const kinds = sound.sounds.length;
-    const fits = (t) => {
-      const words = t.split(' ').map(spoken).filter(Boolean);
-      const laid = words.length ? layOver(sound.heard.subarray(from * kinds, to * kinds), to - from, sound.sounds, [words]) : undefined;
-      return laid ? laid.fit * (to - from) : -Infinity;
-    };
-    return fits(text) < fits(l.text) - DRIFT ? l.text : text;
+    const end = l.till.at(-1);
+    const next = was[i + 1]?.at?.[0] ?? Infinity;
+    const over = [l.at[0] - 0.3, Math.min(end + 0.6, Math.max(end + 0.1, next - 0.05))];
+    return fitOver(text, sound, ...over) < fitOver(l.text, sound, ...over) - DRIFT ? l.text : text;
   });
+}
+
+/** Words nobody wants on their video when they never said them. */
+const SLUR = /^(?:n+[i1]+g+(?:a+h?|u+h|e+r|a+z)s?|fag(?:got)?s?|dykes?|trann(?:y|ies)|retards?|spics?|chinks?|kikes?)$/i;
+/** What a word that's really there takes off how well its line fits, at the most, on Avery's song: 20. */
+const NOT_THERE = 22;
+const DOUBTED = 14;
+
+/**
+ * Somebody who hears words over a loud beat can hear a slur that was never said, and everybody who sees the video
+ * would think it was. One stays where the sound has room for it, and with less of a fit only when everybody heard it.
+ * @param {{ start: number, end?: number, text: string, at: number[], till: number[] }[]} lines On the word.
+ * @param {{ text: string, at?: number[] }[][]} hearings What each of them heard, on the word where that worked out.
+ */
+export function onlyIfSaid(lines, hearings, sound) {
+  let gone = false;
+  const out = lines.flatMap((l) => {
+    const words = l.text.split(' ');
+    const stays = words.map((w, i) => {
+      if (!SLUR.test(spoken(w))) return true;
+      const over = [l.at[0] - 0.25, l.till.at(-1) + 0.25];
+      const cost = fitOver(words.filter((_, j) => j !== i).join(' '), sound, ...over) - fitOver(l.text, sound, ...over);
+      const all = hearings.every((h) => h.some((x) => x.at && x.text.split(' ').some((y, j) => SLUR.test(spoken(y)) && Math.abs(x.at[j] - l.at[i]) < 0.5)));
+      return cost <= (all ? NOT_THERE : DOUBTED);
+    });
+    if (stays.every(Boolean)) return [l];
+    gone = true;
+    const [text, at, till] = [words, l.at, l.till].map((x) => x.filter((_, i) => stays[i]));
+    return at.length ? [{ start: at[0], ...(at.length > 1 ? { end: at.at(-1) } : {}), text: text.join(' '), at, till }] : [];
+  });
+  // The words next to it were pushed aside for it.
+  return gone ? (onTheWord(out, sound)?.lines ?? out) : out;
 }
