@@ -3,6 +3,7 @@ import type { Song } from '@/engine/types';
 import { envelopes } from './analyze';
 import { decodeMono, songOnsets } from './audio.web';
 import { saveMedia } from './library';
+import { doneWith, playerFor } from './offstage.web';
 import { grabStill, type RawRecording } from './recorder.web';
 import { alignTake } from './sync';
 import type { ImportedVideo, Recording } from './types';
@@ -71,11 +72,7 @@ async function frameRate(file: Blob): Promise<number | undefined> {
 /** Reads a video the artist picked from their camera roll and, when it has the song in it, finds where it starts. */
 export async function importVideo(file: File, song?: Song): Promise<ImportedVideo> {
   const url = URL.createObjectURL(file);
-  const video = document.createElement('video');
-  video.muted = true;
-  video.playsInline = true;
-  video.preload = 'auto';
-  video.src = url;
+  const video = playerFor(url);
   try {
     await once(video, 'loadedmetadata');
     let durationSec = video.duration;
@@ -105,8 +102,7 @@ export async function importVideo(file: File, song?: Song): Promise<ImportedVide
       ...still,
     };
   } finally {
-    video.removeAttribute('src');
-    video.load();
+    doneWith(video);
     URL.revokeObjectURL(url);
   }
 }

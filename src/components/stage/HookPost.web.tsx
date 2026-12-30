@@ -15,6 +15,7 @@ import { videoLines } from '@/engine/words';
 import { captionFor, finishing } from '@/lib/credit';
 import { exportFileName, exportOver } from '@/lib/exportRun';
 import { haptic } from '@/lib/haptics';
+import { onPhone } from '@/lib/onPhone';
 import { payNow } from '@/lib/payNow';
 import { useExportRun } from '@/lib/useExportRun';
 import { useDirector } from '@/live/cast';
@@ -296,10 +297,8 @@ export function HookPost({ project }: { project: Project }) {
   if (editing === undefined && tallest !== height) setTallest(height);
   const aspect = comp?.aspect ?? 9 / 16;
   const upright = aspect < 1;
-  const w = Math.round(Math.min(width, (upright ? tallest : tallest * 0.62) * aspect));
-  const h = Math.round(w / aspect);
   // Taller than the picture, the phone has room under it, and that's where the button goes.
-  const top = upright ? 0 : insets.top + 64;
+  const { width: w, height: h, top } = upright ? onPhone({ width, height: tallest }, aspect) : { ...onPhone({ width, height: tallest * 0.62 }, aspect), top: insets.top + 64 };
   const loose = useUnsaved((s) => s.items.some((x) => !x.tab));
   const thumb = project.takes.find((t) => t.kept)?.thumb ?? project.takes.at(-1)?.thumb;
   // Until they've been over it, some of it could be something else.

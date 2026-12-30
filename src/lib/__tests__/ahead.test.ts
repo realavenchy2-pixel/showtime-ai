@@ -14,7 +14,10 @@ const asked: { finish: () => void; signal: AbortSignal; progress: (f: number) =>
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web', select: (o: Record<string, unknown>) => o.web ?? o.default } }));
 vi.mock('@/live/account', () => ({ refreshAccount: async () => {} }));
-vi.mock('@/live/cast', () => ({ director: () => undefined }));
+/** Who's directing, once somebody has said. */
+let nova: { id: string; name: string } | undefined;
+let lineup: () => Promise<unknown> = async () => [];
+vi.mock('@/live/cast', () => ({ director: () => nova, loadCast: () => lineup() }));
 vi.mock('@/live/client', () => ({ chargeVideoNow: async () => {}, StudioError: Error }));
 vi.mock('@/live/memory', () => ({ catchUp: () => {} }));
 vi.mock('@/live/ownDirector', () => ({ OWN_ID: 'own' }));
@@ -59,6 +62,8 @@ describe('making it before they sign in', () => {
   beforeEach(() => {
     files.clear();
     asked.length = 0;
+    nova = undefined;
+    lineup = async () => [];
   });
 
   it('is there the moment they are, and is made once', async () => {
@@ -82,6 +87,27 @@ describe('making it before they sign in', () => {
     expect(now(p.id).exportState).toMatchObject({ done: true, files: [{ format: '9:16', mediaId: 'file-1', extension: 'mp4' }] });
     expect(now(p.id).exportState.ahead).toBeUndefined();
     expect([...files.keys()]).toEqual(['file-1']);
+  });
+
+  it('is still that video when the page is back before anybody said who directed it', async () => {
+    const p = ready();
+    put(p);
+    nova = { id: 'n', name: 'Nova' };
+    const made = makeAhead(p.id);
+    await settle();
+    asked[0].finish();
+    await made;
+    // They went off to sign in: the page starts over, and the lineup's on its way.
+    nova = undefined;
+    let here = () => {};
+    lineup = () => new Promise((r) => (here = () => r((nova = { id: 'n', name: 'Nova' }))));
+    const out = runExport(p.id);
+    await settle();
+    expect(now(p.id).job).toBeDefined();
+    here();
+    expect(await out).toBe('done');
+    expect(asked).toHaveLength(1);
+    expect(now(p.id).exportState.files?.[0].mediaId).toBe('file-1');
   });
 
   it("is waited for when it's nearly there", async () => {

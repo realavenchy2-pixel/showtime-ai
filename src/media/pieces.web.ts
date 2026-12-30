@@ -3,14 +3,14 @@ import type { Project } from '@/engine/types';
 
 import { mediaBlob } from './library';
 import { pickVideos } from './pick';
-import { songUnder, soundCodecs } from './rawTake.web';
+import { songUnder } from './rawTake.web';
+import { SOUND, soundOut } from './soundOut.web';
 import type { RawTake } from './types';
 
 // One piece of a take, straight from the camera, with that part of the song under it: short enough for one
 // pass of the switch, an even number of frames a second whatever the phone did, and starting on the exact
 // frame it goes back to.
 
-const SAMPLE_RATE = 48_000;
 /** A hair into each frame, so rounding never picks the one before it. */
 const SAME_FRAME = 0.004;
 
@@ -41,12 +41,12 @@ export async function makePiece(p: Project, piece: Piece, opts: { onProgress?: (
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('This browser could not open that take.');
 
-    const codec = await mb.getFirstEncodableAudioCodec(soundCodecs(), { numberOfChannels: 2, sampleRate: SAMPLE_RATE, bitrate: 256_000 }).catch(() => null);
+    const codec = await soundOut();
     const target = new mb.BufferTarget();
     const output = new mb.Output({ format: codec ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.MovOutputFormat({ fastStart: 'in-memory' }), target });
     const big = canvas.width * canvas.height >= 1920 * 1080;
     const picture = new mb.CanvasSource(canvas, { codec: 'avc', bitrate: big ? 28_000_000 : 16_000_000, keyFrameInterval: 1 });
-    const audio = new mb.AudioBufferSource(codec ? { codec, bitrate: 256_000 } : { codec: 'pcm-s16' });
+    const audio = new mb.AudioBufferSource(codec ? { codec, bitrate: SOUND.bitrate } : { codec: 'pcm-s16' });
     output.addVideoTrack(picture);
     output.addAudioTrack(audio);
     try {

@@ -121,4 +121,6 @@ writeFileSync(file, html);
 // A static host answers unknown paths with 404.html; serving the app there lets deep links and reloads work.
 copyFileSync(file, join(dist, '404.html'));
 writeFileSync(join(dist, '.nojekyll'), '');
+// Only sent to phones that can't write a video's sound themselves (src/media/frameExport.web.ts).
+copyFileSync('node_modules/@mediabunny/aac-encoder/dist/bundles/mediabunny-aac-encoder.min.js', join(dist, 'aac.js'));
 console.log(`Web build finished for ${base || '/'}`);

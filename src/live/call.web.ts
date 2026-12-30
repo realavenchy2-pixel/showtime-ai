@@ -19,6 +19,7 @@ import { audioContext, primeElement } from '@/media/audio.web';
 import { CallTape } from '@/media/callTape.web';
 import { frameOf } from '@/media/frames';
 import { removeMedia, saveMedia } from '@/media/library';
+import { offstage } from '@/media/offstage.web';
 import { readyTakePlayer } from '@/media/takeAudio.web';
 
 import { CaptionClock, stripCues } from './captions';
@@ -200,22 +201,18 @@ const project = () => {
 
 // ---------- Elements that live outside any screen ----------
 
-function offstage<T extends HTMLMediaElement>(el: T): T {
+/** Plays as soon as there's something on it. */
+function onAir<T extends HTMLMediaElement>(el: T): T {
   el.autoplay = true;
-  el.setAttribute('playsinline', '');
-  // In the page but out of sight: phones stop decoding a video that isn't in the page at all.
-  Object.assign(el.style, { position: 'fixed', left: '0', bottom: '0', width: '2px', height: '2px', opacity: '0.01', pointerEvents: 'none', zIndex: '-1' });
-  el.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(el);
-  return el;
+  return offstage(el);
 }
 
 /** The director's voice plays here, so it keeps talking while the artist moves around the app. */
-const voiceElement = () => (voice ??= offstage(document.createElement('audio')));
+const voiceElement = () => (voice ??= onAir(document.createElement('audio')));
 
 function picture(which: 'face' | 'lens'): HTMLVideoElement {
   const make = () => {
-    const el = offstage(document.createElement('video'));
+    const el = onAir(document.createElement('video'));
     el.muted = true;
     return el;
   };

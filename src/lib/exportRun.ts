@@ -6,6 +6,7 @@ import { useApp } from '@/engine/store';
 import type { Format, MadeAhead, Project, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
 import { refreshAccount } from '@/live/account';
+import { loadCast } from '@/live/cast';
 import { chargeVideoNow, StudioError } from '@/live/client';
 import { catchUp } from '@/live/memory';
 import { forProject, paidOnServer, upscaleServer, useServer } from '@/live/session';
@@ -129,6 +130,19 @@ export function markOf(comp: Composition): string {
   return `${a.toString(36)}${b.toString(36)}`;
 }
 
+/** A lineup that takes longer than this isn't worth holding a video up for. */
+const LINEUP_MS = 4000;
+
+/**
+ * The end of the video says who directed it, and right after a page opens nobody has said who that is yet. Without this
+ * it went out with the wrong name on it, and one that was made ahead looked like a different video.
+ */
+async function knowDirector(): Promise<void> {
+  let late: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([loadCast(), new Promise<void>((r) => (late = setTimeout(r, LINEUP_MS)))]);
+  clearTimeout(late);
+}
+
 function hookToMake(project: Project): { comp: Composition; of: string; size: number } | undefined {
   const { formats, resolution } = project.exportState;
   if (!project.hook || !project.song || formats.length !== 1 || upscalesOnServer(resolution)) return undefined;
@@ -142,6 +156,7 @@ function hookToMake(project: Project): { comp: Composition; of: string; size: nu
  * now, it's made the usual way after.
  */
 export async function makeAhead(projectId: string): Promise<void> {
+  await knowDirector();
   const project = useApp.getState().projects[projectId];
   if (!project || project.job || project.exportState.done || running.has(projectId) || !canExport()) return;
   const want = hookToMake(project);
@@ -278,6 +293,7 @@ export async function runExport(projectId: string, audio?: ExportAudio, opts: { 
   const renderShare = upscale ? 0.4 : 1;
 
   try {
+    await knowDirector();
     const ahead = await madeAhead(project, (f) => report(f, 'Rendering your video. Keep this tab open.'));
     if (controller.signal.aborted) throw new Error('called off');
     if (ahead) {

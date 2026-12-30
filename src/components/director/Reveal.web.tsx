@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { Press } from '@/components/Press';
 import { SaveBanner } from '@/components/SaveBanner';
 import { T } from '@/components/T';
 import { firstName } from '@/lib/names';
+import { onPhone } from '@/lib/onPhone';
 import { useDirector } from '@/live/cast';
 import { songUrl } from '@/media/audio.web';
 import { takeReveal } from '@/media/composition';
@@ -88,16 +89,12 @@ export function Reveal({ project, take, watching, onKeep, onAgain, onOver }: Rev
 
   const aspect = comp?.aspect ?? 9 / 16;
   // The whole picture, as big as the screen lets it be: an upright one runs under the words.
-  const size = useMemo(() => {
-    const room = aspect < 1 ? height : height * 0.62;
-    const w = Math.min(width, room * aspect);
-    return { width: Math.round(w), height: Math.round(w / aspect) };
-  }, [aspect, height, width]);
+  const { width: w, height: h } = onPhone({ width, height: aspect < 1 ? height : height * 0.62 }, aspect);
 
   return (
     <View style={styles.page} accessibilityViewIsModal>
       <View style={[styles.stage, aspect < 1 ? null : { justifyContent: 'flex-start', paddingTop: insets.top + 64 }]}>
-        <View style={[size, styles.picture]}>
+        <View style={[styles.picture, { width: w, height: h }]}>
           {take.thumb ? <img src={take.thumb} alt="" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
           <canvas ref={canvasRef} style={{ position: 'relative', width: '100%', height: '100%', display: 'block', opacity: now.up ? 1 : 0, transition: 'opacity 120ms ease-out' }} />
         </View>
@@ -137,7 +134,7 @@ export function Reveal({ project, take, watching, onKeep, onAgain, onOver }: Rev
 }
 
 const styles = StyleSheet.create({
-  page: { ...StyleSheet.absoluteFill, backgroundColor: color.stage },
+  page: { ...StyleSheet.absoluteFill, backgroundColor: color.stage, overflow: 'hidden' },
   stage: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   picture: { overflow: 'hidden', backgroundColor: color.stage },
   tag: { position: 'absolute', alignSelf: 'center', paddingHorizontal: space.m, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: color.scrim },

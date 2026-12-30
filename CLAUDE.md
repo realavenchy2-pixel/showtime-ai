@@ -52,6 +52,7 @@ npm run export:web  # when a change touches web-only files or app.json
 - Web variants live beside native files as `.web.tsx` (camera, tabs, fonts).
 - Import icons only from `@/components/icons`; add new ones there as per-icon imports. Importing `lucide-react-native` directly pulls every icon into the web bundle.
 - `app.json` sets `asyncRoutes.web` to false so the web build is one bundle. The hosted preview depends on that.
+- A player the app draws from comes from `playerFor` in `media/offstage.web.ts` and goes back with `doneWith`. One that isn't in the page and on the screen is black on an iPhone. Try anything about video in WebKit too, with the clip served over http: that copy trips over files in memory.
 - The web's fonts are small copies in `assets/fonts` (`scripts/make-web-fonts.py`). `scripts/postbuild-web.mjs` asks for them with the page, and shows somebody new the first screen's picture while the app loads. A new top-level page has to go on its `rooms` list; a test says when it isn't.
 
 ## White label

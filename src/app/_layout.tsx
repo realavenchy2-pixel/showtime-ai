@@ -14,6 +14,7 @@ import { refreshAccount } from '@/live/account';
 import { loadCast } from '@/live/cast';
 import '@/live/memory';
 import { startSession } from '@/live/session';
+import { readyOnTaps } from '@/media/offstage';
 import { useAppFonts } from '@/theme/fonts';
 import { color } from '@/theme/tokens';
 
@@ -45,6 +46,7 @@ export default function RootLayout() {
   const fontsReady = useAppFonts();
   useJobTicker();
   useEffect(() => startSession(), []);
+  useEffect(() => readyOnTaps(), []);
   useEffect(() => {
     void refreshAccount();
     void rescueTake();

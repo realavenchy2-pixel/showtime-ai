@@ -1,6 +1,7 @@
 import type { CallClip } from '@/live/callState';
 
 import { audioContext } from './audio.web';
+import { soundOut } from './soundOut.web';
 
 // Keeps the last stretch of a call with the director, so the artist can save the moment after it
 // happened: the two of them stacked in one vertical video, with the words on screen. It's kept in
@@ -439,7 +440,8 @@ async function write(tape: { pictures: Picture[]; sounds: Sound[]; config: Video
   const video = new mb.EncodedVideoPacketSource(tape.kind);
   output.addVideoTrack(video, { frameRate: tape.fps });
   const encoding = { numberOfChannels: 1, sampleRate: tape.rate, bitrate: 128_000 };
-  const codec = tape.sounds.length ? await mb.getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), encoding).catch(() => null) : null;
+  const own = () => mb.getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), encoding).catch(() => null);
+  const codec = !tape.sounds.length ? undefined : extension === 'mp4' ? await soundOut() : await own();
   const audio = codec ? new mb.AudioBufferSource({ codec, bitrate: 128_000 }) : undefined;
   if (audio) output.addAudioTrack(audio);
   await output.start();
