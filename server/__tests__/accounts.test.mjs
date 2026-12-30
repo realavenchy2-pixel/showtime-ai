@@ -771,7 +771,7 @@ describe('the words of a hook, before signing in', () => {
     expect(over.status).toBe(429);
     expect((await over.json()).error.code).toBe('SPEND_LIMIT');
     // Three of them listened to each one.
-    expect(heard).toBe(39);
+    expect(heard).toBe(52);
     // The address itself is never written down.
     expect(await db(`SELECT key FROM budgets WHERE key LIKE '%1.2.3.4%'`)).toEqual([]);
     expect((await budget('guests:%'))[0]).toBeCloseTo(13 * 0.07, 6);
@@ -792,7 +792,7 @@ describe('the words of a hook, before signing in', () => {
     const res = await send(to, wav(16));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ lines: [{ start: 0.4, end: 0.6, text: 'Came up' }] });
-    expect(asked.slice(0, 3)).toEqual(['first', 'first', 'other']);
+    expect(asked.slice(0, 4)).toEqual(['first', 'first', 'first', 'other']);
     expect(await budget('guest:%')).toEqual([1]);
     expect(await budget('guests:%')).toEqual([0.07]);
     // Asked again after it didn't come out, the other one goes first.

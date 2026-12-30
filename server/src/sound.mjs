@@ -130,3 +130,25 @@ export function voiceForward(bytes) {
   for (let i = 0; i < n; i++) o.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x[i] * gain)) * 32767, true);
   return out;
 }
+
+/**
+ * The same sound, played slower and a little deeper: fast bars have more time in them that way, and whoever only writes
+ * down speech hears some of them differently. Only what it says about itself changes, so there's nothing to work out.
+ */
+export function slower(bytes, by = 0.88) {
+  const wav = openWav(bytes);
+  if (!wav || (wav.format !== 1 && wav.format !== 0xfffe)) return bytes;
+  const out = Uint8Array.from(bytes);
+  const view = new DataView(out.buffer);
+  for (let at = 12; at + 8 <= out.length; ) {
+    const size = view.getUint32(at + 4, true);
+    if (tagAt(out, at) === 'fmt ') {
+      const rate = Math.round(wav.rate * by);
+      view.setUint32(at + 12, rate, true);
+      view.setUint32(at + 16, (rate * wav.channels * wav.bits) / 8, true);
+      return out;
+    }
+    at += 8 + size + (size % 2);
+  }
+  return bytes;
+}
