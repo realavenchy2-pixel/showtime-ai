@@ -124,34 +124,60 @@ vec3 halo(vec2 uv, float seed) {
   return max(vec3(0.0), sum / 14.0 - hot(src(uv)));
 }
 
-// The lights go down on the room and stay up on them. The room's soft and dark, a colored light hits the wall behind
-// them on the beat, there's haze in it, and it catches their edges the way a light behind somebody does.
+// How much of what's around this spot is them, and which way they are from here.
+float cover;
+vec2 inward;
+void feel(vec2 uv) {
+  vec2 lean = vec2(0.0);
+  cover = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float n = float(i);
+    float a = n * 2.39996;
+    vec2 off = vec2(cos(a), sin(a)) * sqrt((n + 0.5) / 12.0);
+    float t = them(uv + off * vec2(uSize.y / uSize.x, 1.0) * 0.022);
+    cover += t / 12.0;
+    lean += off * t;
+  }
+  inward = lean / max(0.001, length(lean));
+}
+
+// The lights go down on the room and stay up on them. There's a light behind them, up high, with haze in it, and it
+// hits on the beat. It catches the top of them the way it would, and there's a little of its color in every shadow.
 vec3 lit(vec3 col, vec2 uv) {
   float wide = uSize.y / uSize.x;
-  float m = smoothstep(0.3, 0.8, them(uv));
+  float spin = hash(uv * 173.0) * 6.2832;
+  float m = smoothstep(0.42, 0.86, them(uv));
+  float up = 0.42 + 0.58 * uHit;
+
+  // The room, soft and far away. Only the room goes in: a hand next to the wall doesn't smear over it.
   vec3 far = vec3(0.0);
   float near = 0.0;
-  float behind = 0.0;
-  float spin = hash(uv * 173.0) * 6.2832;
   for (int i = 0; i < 9; i++) {
     float n = float(i);
     float a = n * 2.39996 + spin;
-    vec2 off = vec2(cos(a) * wide, sin(a)) * sqrt((n + 0.5) / 9.0);
-    // Only the room goes in: a hand next to the wall doesn't smear over it.
-    float room = 1.0 - smoothstep(0.2, 0.7, them(uv + off * 0.02));
-    far += src(uv + off * 0.02) * (room + 0.02);
+    vec2 off = vec2(cos(a) * wide, sin(a)) * sqrt((n + 0.5) / 9.0) * 0.04;
+    float room = 1.0 - smoothstep(0.1, 0.5, them(uv + off));
+    far += src(uv + off) * (room + 0.02);
     near += room + 0.02;
-    behind += 1.0 - smoothstep(0.2, 0.8, them(uv + off * 0.014));
   }
   far /= near;
   if (uLutOn > 0.5) far = look(far);
   float l = dot(far, vec3(0.299, 0.587, 0.114));
-  float d = distance(vUv * vec2(1.0, wide), vec2(0.5, 0.62 * wide));
-  float pool = exp(-d * d * 1.7);
-  vec2 drift = vUv * vec2(3.0, 2.2 * wide) + vec2(uTime * 0.16, -uTime * 0.09);
-  float haze = clump(drift) * 0.6 + clump(drift * 2.3 + 4.0) * 0.4;
-  float up = 0.5 + 0.5 * uHit;
-  vec3 room = mix(vec3(l), far, 0.4) * 0.1 + uWash * (l * 0.55 + 0.1 + 0.2 * haze) * (0.18 + 0.95 * pool) * up;
+
+  vec2 p = vec2((vUv.x - 0.5) / wide, vUv.y);
+  vec2 drift = p * vec2(5.0, 3.6) + vec2(uTime * 0.12, -uTime * 0.07);
+  float haze = clump(drift) * 0.55 + clump(drift * 2.1 + 4.0) * 0.3 + clump(drift * 4.3 + 9.0) * 0.15;
+  // Where the light is, and what it does to the air around it.
+  float d = length((p - vec2(0.0, 0.74)) * vec2(1.35, 1.0));
+  float glow = exp(-d * d * 9.0);
+  // Beams come down from over the frame.
+  vec2 o = p - vec2(0.0, 1.32);
+  float angle = atan(o.x, -o.y);
+  float beams = pow(0.5 + 0.5 * cos(angle * 19.0 + sin(uTime * 0.31) * 1.4), 5.0) * exp(-max(0.0, -o.y - 0.3) * 1.9) * smoothstep(0.62, 0.2, abs(angle));
+  float air = (0.35 + 0.9 * haze) * (0.75 * glow + 0.5 * beams);
+  vec3 hotter = mix(uWash, vec3(1.0), 0.22 * glow);
+  vec3 room = far * 0.035 + uWash * (0.025 + l * (0.05 + 0.4 * glow)) + hotter * air * up;
+
   // The wall says the song's name, in rows that go past each other, the way a screen on a stage does. It's lit by the
   // same light, and darker right behind them, where they stand in front of it.
   if (uSignOn.x > 0.0) {
@@ -160,12 +186,17 @@ vec3 lit(vec3 col, vec2 uv) {
     float odd = mod(row, 2.0);
     float x = (vUv.x + (odd > 0.5 ? -uSignOn.w : uSignOn.w)) / uSignOn.z + row * 0.37;
     float s = texture2D(uSign, vec2(fract(x), 1.0 - (fract(y) + odd) * 0.5)).a * uSignOn.x;
-    vec3 ink = mix(vec3(1.0), uWash, odd > 0.5 ? 0.45 : 0.12) * (0.36 + 0.8 * pool) * (0.66 + 0.34 * uHit);
-    room = mix(room, ink * (0.4 + 0.6 * smoothstep(0.35, 1.0, behind / 9.0)), s);
+    vec3 ink = mix(vec3(1.0), uWash, odd > 0.5 ? 0.7 : 0.3) * (0.42 + 0.75 * glow) * (0.62 + 0.38 * uHit);
+    room = room * (1.0 - 0.5 * uSignOn.x) * (1.0 - s) + ink * (1.0 - 0.75 * smoothstep(0.0, 0.5, cover)) * s;
   }
-  vec3 they = clamp((col - 0.5) * 1.1 + 0.53, 0.0, 1.0);
-  float edge = m * smoothstep(0.12, 0.8, behind / 9.0);
-  they += uWash * edge * (0.35 + 0.65 * uHit);
+
+  // They're lit from the front, and it falls off down their body.
+  vec3 they = clamp((col - 0.5) * 1.12 + 0.52, 0.0, 1.0) * mix(0.42, 1.0, smoothstep(-0.02, 0.46, vUv.y));
+  float bright = dot(they, vec3(0.299, 0.587, 0.114));
+  float edge = smoothstep(0.98, 0.5, cover);
+  float facing = clamp(dot(-inward, normalize(vec2(0.25 * sin(uTime * 0.4), 1.0))) * 0.75 + 0.25, 0.0, 1.0);
+  they += mix(uWash, vec3(1.0), 0.18) * edge * edge * facing * (0.12 + 0.9 * bright) * (0.4 + 1.1 * uHit);
+  they += uWash * (1.0 - bright) * (0.018 + 0.05 * edge) * up;
   return mix(col, mix(room, they, m), uLight);
 }
 
@@ -177,6 +208,13 @@ void main() {
     if (hash(vec2(band, frame)) > 1.0 - uGlitch * 0.5) uv.x += (hash(vec2(band, frame + 7.0)) - 0.5) * 0.16 * uGlitch;
   }
   if (uVhs > 0.0) uv.x += (hash(vec2(floor(uv.y * 220.0), frame)) - 0.5) * 0.004 * uVhs;
+
+  // Right at the edge of them the camera saw a bit of the room mixed in. A step further in there's only them.
+  vec2 here = uv;
+  if (uLight > 0.0 && uHasSrc > 0.5) {
+    feel(uv);
+    uv += inward * vec2(uSize.y / uSize.x, 1.0) * 0.011 * smoothstep(0.96, 0.5, cover) * uLight;
+  }
 
   float split = uRgb * 0.012 + uVhs * 0.002 + uGlitch * 0.006;
   vec3 col;
@@ -201,7 +239,7 @@ void main() {
   // The camera look: the light spreads first, the way it does in film, then the color.
   if (uHalation > 0.0 && uHasSrc > 0.5) col += halo(uv, frame) * vec3(1.0, 0.36, 0.12) * uHalation;
   if (uLutOn > 0.5) col = look(col);
-  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, uv);
+  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, here);
 
   if (uVhs > 0.0) col *= 1.0 - 0.1 * uVhs * step(0.5, fract(vUv.y * 160.0));
   col *= 1.0 - uVignette * smoothstep(0.3, 0.9, distance(vUv, vec2(0.5)));
@@ -461,6 +499,26 @@ export class Compositor {
   }
 
   /**
+   * The second of the file the frame that's up is from. `exactly`: the frame itself gets asked, and it's never wrong.
+   * What the player says about it can be a frame behind: one in eight was, on a screen that's faster than the video.
+   */
+  private frameAt(video: HTMLVideoElement, exactly: boolean): number {
+    const shown = this.showing.get(video);
+    // What it said last holds while it plays. After a jump, its own clock is closer until it says something new.
+    const about = shown !== undefined && Math.abs(video.currentTime - shown) < 0.15 ? shown : video.currentTime;
+    if (!exactly || typeof VideoFrame === 'undefined') return about;
+    try {
+      const frame = new VideoFrame(video);
+      const at = (frame.timestamp ?? NaN) / 1e6;
+      frame.close();
+      // A browser that doesn't put the time on it says zero, or something from another clock.
+      return Math.abs(at - about) < 0.15 && (at > 0 || about < 0.02) ? at : about;
+    } catch {
+      return about;
+    }
+  }
+
+  /**
    * Puts them in their texture, and says how much of the light's on. While it plays, it stays down until every frame
    * it's about to need is there, and then it comes up on a beat.
    */
@@ -606,9 +664,7 @@ export class Compositor {
         if (!hold && !held) {
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
           this.srcAspect = video.videoWidth / video.videoHeight;
-          const shown = this.showing.get(video);
-          // What it said last holds while it plays. After a jump, its own clock is closer until it says something new.
-          this.srcAt = shown !== undefined && Math.abs(video.currentTime - shown) < 0.15 ? shown : video.currentTime;
+          this.srcAt = this.frameAt(video, !!seg.wash);
         }
         hasSrc = true;
       } else if (this.lastSourceId) {

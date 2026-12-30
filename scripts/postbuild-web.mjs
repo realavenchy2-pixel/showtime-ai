@@ -59,7 +59,7 @@ const head = `
       #boot .door { display: none; }
       @media (max-width: 899px), (orientation: portrait) {
         [data-door] #boot .door { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 10% 20%; }
-        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 63%, rgba(0,0,0,0.88) 82%, rgba(0,0,0,0.98)); }
+        [data-door] #boot::after { content: ''; position: absolute; inset: 0; background: linear-gradient(rgba(0,0,0,0.66), rgba(0,0,0,0) 16%, rgba(0,0,0,0) 50%, rgba(0,0,0,0.88) 76%, rgba(0,0,0,0.98)); }
         [data-door] #boot .logo { position: absolute; z-index: 1; top: calc(env(safe-area-inset-top) + 12px); left: 20px; width: 120px; animation: none; }
       }
       @keyframes boot { from { opacity: 0.55; } to { opacity: 1; } }
@@ -105,11 +105,11 @@ const plain = `<noscript>
       <style>#boot { display: none !important; } main { max-width: 34rem; margin: 0 auto; padding: 3rem 1.25rem; color: #fff; font: 1.0625rem/1.5 system-ui, sans-serif; } a { color: inherit; }</style>
       <main>
         <h1>Drop your song. Do one take. Post a music video.</h1>
-        <p>Showtime AI makes music videos on your phone, right in the browser. Bring your song and shoot one take. Nova, your AI director, picks the part that hits and tells you how to stand. Then she turns the take into a finished post: angles cut to the beat, a cinema look, and the words on it.</p>
+        <p>Showtime AI makes music videos on your phone, right in the browser. Bring your song and shoot one take. Nova, your AI director, picks the part that hits and tells you how to stand. Then she turns the take into a finished post: stage lights behind you, angles cut to the beat, and the words on it.</p>
         <h2>What it costs</h2>
         <p>Your first video, shot where you are, is free. No card needed. After that a hook is $${PRICES.hook} and a full video is $${PRICES.video}, and you only pay when you save it. No subscription.</p>
         <h2>Your music and your videos</h2>
-        <p>Your songs, takes and finished videos stay on your device. We only send out what a step needs, we never use any of it to train AI, and nothing gets posted unless you post it.</p>
+        <p>Your songs, takes and finished videos stay on your device. We only send out what a step needs, and nothing gets posted unless you post it.</p>
         <p>Made in Chicago by Avery Osby, rapper and founder.</p>
         <p><a href="${base}/privacy">Privacy</a> &middot; <a href="${base}/terms">Terms</a></p>
         <p>The app needs JavaScript. Turn it on in your browser&apos;s settings, then open this page again.</p>

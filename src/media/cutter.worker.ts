@@ -5,7 +5,7 @@ import { Cutter, pack, type Cutout } from './cutNet';
 
 /** One thing to do. Every one gets an answer with the same number on it. */
 export type CutterAsk = { n: number } & (
-  | { do: 'open'; file: ArrayBuffer; w: number; h: number }
+  | { do: 'open'; file: ArrayBuffer; body?: ArrayBuffer; w: number; h: number }
   | { do: 'study'; pixels: ArrayBuffer; w: number; h: number }
   | { do: 'push'; t: number; pixels: ArrayBuffer }
   | { do: 'end' }
@@ -30,7 +30,7 @@ let cutter: Cutter | undefined;
 
 async function answer(ask: CutterAsk): Promise<Cutout[]> {
   if (ask.do === 'open') {
-    cutter = await Cutter.open(ask.file, ask.w, ask.h);
+    cutter = await Cutter.open(ask.file, ask.w, ask.h, ask.body);
     if (!cutter) throw new Error('This browser cannot run it.');
     return [];
   }

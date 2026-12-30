@@ -26,7 +26,9 @@ const SECTIONS: LegalSection[] = [
     body: [
       'Some steps need more than your phone. When you use one, we send only what it needs to the AI and hosting services that do the work for us: your song so it can be listened to, still frames from your camera or takes so your director can see them, what you type or say, a photo of you when you ask to be drawn, the drawings so they can move, a video you show your director so they can watch it, and a render when you ask for a bigger size or a change to it.',
       'The words on your screen come from listening to the part of the song you are shooting, with a few seconds on each side of it and the name of the song. That happens as you shoot, even before you sign in, and that piece of sound is not kept. Once you are signed in, the whole song is listened to the same way, so your director knows it.',
-      'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them delete them on their own schedules.',
+      'We do not keep copies of those files on our own servers, and we do not use your songs, face or videos to train AI. The services that process them each have their own rules for how long they keep something.',
+      // True for as long as GEMINI_API_KEY is on Google's free plan. On a paid one they don't, and this line goes.
+      'One of them needs saying out loud. While we are in beta, the service that listens to your song, watches a video you show your director and makes some of the pictures may keep what we send it, have people check some of it, and use it to make its own products better.',
     ],
   },
   {
@@ -51,5 +53,5 @@ const SECTIONS: LegalSection[] = [
 ];
 
 export default function PrivacyScreen() {
-  return <LegalPage title="Privacy" updated="December 29, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
+  return <LegalPage title="Privacy" updated="December 30, 2026" intro="The short version: your music and videos live on your device, we send out only what a step needs to make your video, and we do not sell anything about you." sections={SECTIONS} />;
 }

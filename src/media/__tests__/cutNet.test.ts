@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { canCut, CUTOUT, Cutter, pack, pictureSize, TOO_UNSURE, unpack } from '../cutNet';
 
@@ -12,11 +12,14 @@ const buffer = (path: string): ArrayBuffer => {
   return file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer;
 };
 const file = () => buffer(join(__dirname, '../../../public/cut.bin'));
+const body = () => buffer(join(__dirname, '../../../public/body.bin'));
 const [SW, SH] = [96, 160];
-const small = new Uint8Array(buffer(join(__dirname, 'face.rgb')));
+const face = new Uint8Array(buffer(join(__dirname, 'face.rgb')));
+/** The same take, with a hand up at the side of the picture. */
+const hand = new Uint8Array(buffer(join(__dirname, 'hand.rgb')));
 
 /** The frame as big as it's looked at, moved this far to the side of the room it's in. */
-function frame(w: number, h: number, aside = 0): Uint8Array {
+function frame(w: number, h: number, aside = 0, small = face): Uint8Array {
   const out = new Uint8Array(w * h * 4).fill(255);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -46,11 +49,65 @@ describe('cutting somebody out of the room', () => {
     }
   });
 
+  it('keeps a hand the first net misses, once there are two of them looking', async () => {
+    const picture = frame(w, h, 0, hand);
+    const look = async (second?: ArrayBuffer) => {
+      const cutter = (await Cutter.open(file(), w, h, second, 1))!;
+      const out = [0, 1, 2].flatMap((i) => cutter.push(i / 24, picture)).concat(cutter.end());
+      const at = (x: number, y: number) => out[1].pixels[Math.floor(y * (h / 2)) * (w / 2) + Math.floor(x * (w / 2))];
+      return { hand: at(0.09, 0.37), wall: Math.max(at(0.05, 0.05), at(0.95, 0.05), at(0.9, 0.8)), face: at(0.3, 0.25) };
+    };
+    const [one, two] = [await look(), await look(body())];
+    expect(one.hand).toBeLessThan(60);
+    expect(two.hand).toBeGreaterThan(200);
+    expect(two.wall).toBeLessThan(30);
+    expect(Math.min(one.face, two.face)).toBeGreaterThan(240);
+  });
+
+  it('hands back every frame once and in order, however often the second net gets a look', async () => {
+    const picture = frame(w, h);
+    for (const every of [1, 2, 3, 4]) {
+      const cutter = (await Cutter.open(file(), w, h, body(), every))!;
+      const out = Array.from({ length: 11 }, (_, i) => cutter.push(i / 24, picture)).concat([cutter.end()]);
+      expect(out.flat().map((o) => Math.round(o.t * 24))).toEqual(Array.from({ length: 11 }, (_, i) => i));
+      // Never further behind than the next look and the two frames after it.
+      expect(out.slice(0, -1).map((_, i) => i + 1 - out.slice(0, i + 1).flat().length).every((behind) => behind <= every + 1)).toBe(true);
+      for (const { pixels } of out.flat()) expect(pixels[Math.floor(0.22 * (h / 2)) * (w / 2) + Math.floor(0.44 * (w / 2))]).toBeGreaterThan(220);
+    }
+  }, 30_000);
+
+  it('lets go of the second net on a phone it takes too long on', async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 200));
+    const cutter = (await Cutter.open(file(), w, h, body()))!;
+    const out = Array.from({ length: 12 }, (_, i) => cutter.push(i / 24, frame(w, h)));
+    const looks = clock.mock.calls.length / 2;
+    clock.mockRestore();
+    expect(looks).toBe(2);
+    // From then on it's two frames behind, the way it is with one.
+    expect(out.at(-1)!.map((o) => Math.round(o.t * 24))).toEqual([9]);
+    expect(out.concat([cutter.end()]).flat().map((o) => Math.round(o.t * 24))).toEqual(Array.from({ length: 12 }, (_, i) => i));
+  });
+
+  it('goes on with one net when the second one never came, or came broken', async () => {
+    for (const second of [undefined, new ArrayBuffer(8), new ArrayBuffer(4096)]) {
+      const cutter = (await Cutter.open(file(), w, h, second))!;
+      const out = [0, 1, 2].flatMap((i) => cutter.push(i / 24, frame(w, h))).concat(cutter.end());
+      expect(out).toHaveLength(3);
+      expect(out[1].pixels[Math.floor(0.33 * (h / 2)) * (w / 2) + Math.floor(0.44 * (w / 2))]).toBeGreaterThan(220);
+    }
+  });
+
   it('says so when nobody is there', async () => {
-    const cutter = (await Cutter.open(file(), w, h))!;
-    const wall = new Uint8Array(w * h * 4).fill(120);
-    for (const o of [...cutter.push(0, wall), ...cutter.end()]) expect(o.pixels.every((v) => v < 60)).toBe(true);
-    expect(cutter.end()).toBeDefined();
+    for (const second of [undefined, body()]) {
+      const cutter = (await Cutter.open(file(), w, h, second))!;
+      // A wall, and a room with the lights off.
+      for (const dark of [120, 24]) {
+        const wall = new Uint8Array(w * h * 4).fill(dark);
+        for (const o of [...cutter.push(0, wall), ...cutter.end()]) expect(o.pixels.every((v) => v < 60)).toBe(true);
+        expect(cutter.end()).toEqual([]);
+      }
+    }
   });
 
   it('learns the room from pictures of any size first', async () => {

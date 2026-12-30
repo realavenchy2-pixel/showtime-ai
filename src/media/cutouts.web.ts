@@ -47,26 +47,36 @@ const OUT = 3;
 const STUDY = 14;
 /** Frames before anything's said about how sure it is. */
 const FEW = 12;
+/** On a slow line the second net can be a while. It goes on without it then. */
+const BODY_WAIT_MS = 5000;
 
 let able: boolean | undefined;
 /** Whether this device can do it: it reads the footage a frame at a time, and does sums fast enough. */
 export const canCutOut = (): boolean => (able ??= typeof VideoDecoder !== 'undefined' && typeof Worker !== 'undefined' && canCut());
 
-let file: Promise<ArrayBuffer | undefined> | undefined;
-function cutFile(): Promise<ArrayBuffer | undefined> {
-  file ??= fetch('/cut.bin')
+const files = new Map<string, Promise<ArrayBuffer | undefined>>();
+function fileAt(path: string): Promise<ArrayBuffer | undefined> {
+  const had = files.get(path);
+  if (had) return had;
+  const file = fetch(path)
     .then((res) => (res.ok ? res.arrayBuffer() : undefined))
     .catch(() => undefined)
     .then((got) => {
       // Not this time. The next take asks again.
-      if (!got) file = undefined;
+      if (!got) files.delete(path);
       return got;
     });
+  files.set(path, file);
   return file;
 }
+const cutFile = () => fileAt('/cut.bin');
+/** The net that knows a body: three megabytes, so it's asked for while the camera's opening. */
+const bodyFile = () => fileAt('/body.bin');
 
 export function readyToCut(): void {
-  if (canCutOut()) void cutFile();
+  if (!canCutOut()) return;
+  void cutFile();
+  void bodyFile();
 }
 
 /** The recorder keeps small pictures while it rolls. They show what's behind the artist, bit by bit, as they move. */
@@ -137,7 +147,7 @@ function sureOf(mediaId: string): boolean | undefined {
 /** Goes through one stretch. What's there already stays, and it goes on from the end of it. */
 async function cut(run: Run): Promise<void> {
   const { to } = run;
-  const [blob, code] = await Promise.all([mediaBlob(run.mediaId), cutFile()]);
+  const [blob, code, body] = await Promise.all([mediaBlob(run.mediaId), cutFile(), Promise.race([bodyFile(), new Promise<undefined>((r) => setTimeout(r, BODY_WAIT_MS))])]);
   if (!blob || !code) throw new Error('Nothing to cut out.');
   const { ALL_FORMATS, BlobSource, CanvasSink, Input } = await import('mediabunny');
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
@@ -147,7 +157,7 @@ async function cut(run: Run): Promise<void> {
     if (!track || !(await track.canDecode())) throw new Error('It could not be read.');
     const { w, h } = pictureSize(await track.getDisplayWidth(), await track.getDisplayHeight());
     Object.assign(run, { w: w / 2, h: h / 2 });
-    await hand.ask({ do: 'open', file: code, w, h });
+    await hand.ask({ do: 'open', file: code, body, w, h });
     const sink = new CanvasSink(track, { width: w, height: h, fit: 'fill', poolSize: 2 });
     const pixels = (canvas: HTMLCanvasElement | OffscreenCanvas) => (canvas.getContext('2d') as CanvasRenderingContext2D).getImageData(0, 0, w, h).data.buffer;
     const first = await track.getFirstTimestamp();
@@ -170,8 +180,9 @@ async function cut(run: Run): Promise<void> {
       tell();
     };
     const jobs: Promise<void>[] = [];
-    // A few frames before where it left off, so the first new one has its neighbors.
-    const from = had ? Math.max(first, run.t[had - 1] - 0.15) : Math.max(first, run.from);
+    // It starts a few frames before the first one that's needed, or before where it left off: by then it knows where to
+    // look, and that one has its neighbors.
+    const from = Math.max(first, had ? run.t[had - 1] - 0.25 : run.from - 0.25);
     for await (const { canvas, timestamp } of sink.canvases(from, to + 0.1)) {
       if (called(run) || broke) break;
       const of = pixels(canvas);
@@ -259,8 +270,10 @@ export function followCuts(stretches: Stretch[]): Cuts | undefined {
         if (run.t[mid] <= t + 0.004) lo = mid;
         else hi = mid - 1;
       }
-      // Not come this far yet, or it's from before the first one.
-      if (Math.abs(t - run.t[lo]) > 0.12 && !(run.state === 'done' && lo === run.t.length - 1)) return undefined;
+      // Not come this far yet, or it's from before the first one. The last one there is only good for its own frame,
+      // until it's known there's nothing after it.
+      const last = lo === run.t.length - 1;
+      if (last && run.state !== 'done' ? Math.abs(t - run.t[lo]) > 0.02 : Math.abs(t - run.t[lo]) > 0.12 && !last) return undefined;
       return { w: run.w, h: run.h, packed: run.packed[lo] };
     },
     ready(mediaId, t) {

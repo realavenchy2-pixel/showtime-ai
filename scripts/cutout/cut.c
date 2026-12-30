@@ -1,6 +1,6 @@
-// Cuts a person out of a picture, on their own phone. make.py turns this into public/cut.bin with the net's numbers, and
-// src/media/cutNet.ts runs it. First, the few sums a small picture net is made of, eight numbers at a time. Everything's
-// laid out a pixel at a time, all of its channels together, and every count of channels is a multiple of eight.
+// Cuts a person out of a picture, on their own phone. make.py turns this into public/cut.bin with the first net's
+// numbers, and src/media/cutNet.ts runs it. First, the few sums a small picture net is made of, eight numbers at a time.
+// Everything's laid out a pixel at a time, all of its channels together, and every count of channels is a multiple of eight.
 #include <wasm_simd128.h>
 typedef v128_t V;
 #define L(p) wasm_v128_load(p)
@@ -29,6 +29,7 @@ static inline V act(V x, int kind) {
   if (kind == 1) return wasm_f32x4_max(x, ALL(0.f));
   if (kind == 2) return MUL(MUL(x, wasm_f32x4_max(ALL(0.f), wasm_f32x4_min(ALL(6.f), ADD(x, ALL(3.f))))), ALL(1.f / 6.f));
   if (kind == 3) return wasm_f32x4_div(ALL(1.f), ADD(ALL(1.f), expv(wasm_f32x4_neg(x))));
+  if (kind == 4) return wasm_f32x4_max(ALL(0.f), wasm_f32x4_min(ALL(1.f), MA(ALL(0.5f), x, ALL(0.2f))));
   return x;
 }
 
@@ -76,17 +77,23 @@ OUT void dw(const float* in, float* out, int H, int W, int C, int k, int s, int 
   }
 }
 
-// The first look: three colors a pixel in bytes (four with the clear one), every other pixel.
-OUT void first(const unsigned char* in, float* out, int H, int W, int O, const float* w, const float* b, int kind) {
+// The first look: three colors a pixel in bytes (four with the clear one), every other pixel, starting p before the edge.
+// A byte becomes byte * s + o, and there's nothing past the edge.
+OUT void first(const unsigned char* in, float* out, int H, int W, int O, const float* w, const float* b, int kind, int p, float s, float o) {
   for (int y = 0; y < H / 2; y++) for (int x = 0; x < W / 2; x++) {
     float* q = out + (y * (W / 2) + x) * O;
-    for (int o = 0; o < O; o += 8) {
-      V a = L(b + o), d = L(b + o + 4);
-      for (int j = 0; j < 3 && y * 2 + j < H; j++) for (int i = 0; i < 3 && x * 2 + i < W; i++) for (int c = 0; c < 3; c++) {
-        V u = ALL(in[((y * 2 + j) * W + x * 2 + i) * 4 + c] * (1.f / 255.f)); const float* m = w + ((j * 3 + i) * 3 + c) * O + o;
-        a = MA(a, u, L(m)); d = MA(d, u, L(m + 4));
+    int ty = y * 2 - p, tx = x * 2 - p;
+    for (int c = 0; c < O; c += 8) {
+      V a = L(b + c), d = L(b + c + 4);
+      for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
+        int Y = ty + j, X = tx + i;
+        if (Y < 0 || Y >= H || X < 0 || X >= W) continue;
+        for (int k = 0; k < 3; k++) {
+          V u = ALL(in[(Y * W + X) * 4 + k] * s + o); const float* m = w + ((j * 3 + i) * 3 + k) * O + c;
+          a = MA(a, u, L(m)); d = MA(d, u, L(m + 4));
+        }
       }
-      S(q + o, act(a, kind)); S(q + o + 4, act(d, kind));
+      S(q + c, act(a, kind)); S(q + c + 4, act(d, kind));
     }
   }
 }
@@ -99,17 +106,36 @@ OUT void scale(const float* in, const float* g, float* out, int n, int C) {
 }
 OUT void add(const float* a, const float* b, float* out, int n) { for (int i = 0; i < n; i += 4) S(out + i, ADD(L(a + i), L(b + i))); }
 
-// Twice the size, smooth in between.
-OUT void up(const float* in, float* out, int H, int W, int C) {
-  for (int y = 0; y < H * 2; y++) {
-    float fy = y * 0.5f - 0.25f; if (fy < 0) fy = 0; int y0 = (int)fy; float ty = fy - y0; int y1 = y0 + 1 < H ? y0 + 1 : H - 1;
-    for (int x = 0; x < W * 2; x++) {
-      float fx = x * 0.5f - 0.25f; if (fx < 0) fx = 0; int x0 = (int)fx; float tx = fx - x0; int x1 = x0 + 1 < W ? x0 + 1 : W - 1;
-      const float *a = in + (y0 * W + x0) * C, *b = in + (y0 * W + x1) * C, *c = in + (y1 * W + x0) * C, *d = in + (y1 * W + x1) * C; float* q = out + (y * W * 2 + x) * C;
+// Bigger, smooth in between: h by w to H by W.
+OUT void grow(const float* in, float* out, int h, int w, int H, int W, int C) {
+  float sy = (float)h / H, sx = (float)w / W;
+  for (int y = 0; y < H; y++) {
+    float fy = (y + 0.5f) * sy - 0.5f; if (fy < 0) fy = 0; int y0 = (int)fy; float ty = fy - y0; int y1 = y0 + 1 < h ? y0 + 1 : h - 1;
+    for (int x = 0; x < W; x++) {
+      float fx = (x + 0.5f) * sx - 0.5f; if (fx < 0) fx = 0; int x0 = (int)fx; float tx = fx - x0; int x1 = x0 + 1 < w ? x0 + 1 : w - 1;
+      const float *a = in + (y0 * w + x0) * C, *b = in + (y0 * w + x1) * C, *c = in + (y1 * w + x0) * C, *d = in + (y1 * w + x1) * C; float* q = out + (y * W + x) * C;
       V wa = ALL((1 - ty) * (1 - tx)), wb = ALL((1 - ty) * tx), wc = ALL(ty * (1 - tx)), wd = ALL(ty * tx);
       for (int i = 0; i < C; i += 4) S(q + i, ADD(ADD(MUL(L(a + i), wa), MUL(L(b + i), wb)), ADD(MUL(L(c + i), wc), MUL(L(d + i), wd))));
     }
   }
+}
+
+// The average of every piece, with the whole of it split n by n. Pieces share a row where it doesn't come out even.
+OUT void pool(const float* in, float* out, int H, int W, int n, int C) {
+  for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
+    int y0 = i * H / n, y1 = ((i + 1) * H + n - 1) / n, x0 = j * W / n, x1 = ((j + 1) * W + n - 1) / n;
+    V per = ALL(1.f / ((y1 - y0) * (x1 - x0)));
+    for (int c = 0; c < C; c += 4) {
+      V a = ALL(0.f);
+      for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) a = ADD(a, L(in + (y * W + x) * C + c));
+      S(out + (i * n + j) * C + c, MUL(a, per));
+    }
+  }
+}
+
+// Puts these C channels in with others, from `at`: O of them in all.
+OUT void cat(const float* in, float* out, int n, int C, int O, int at) {
+  for (int i = 0; i < n; i++) for (int c = 0; c < C; c += 4) S(out + i * O + at + c, L(in + i * C + c));
 }
 
 // The last step: every pixel becomes four, and each one's how much of it is a person, 0 to 255.
@@ -176,21 +202,50 @@ static void around(const u8* in, unsigned short* out, int W, int H, int up, int 
   }
 }
 
-// With the phone standing still, the room is what's there when they aren't. It's remembered spot by spot, and a spot the
-// net isn't sure about that looks just like the room did there, with everything around it, is the room: a flag by their
-// elbow, not a sleeve. Nothing's learned right next to them or over their head, where a hat it missed would pass for a
-// wall. A phone that moves never sees the same thing twice, so nothing's remembered and nothing's taken away.
-OUT void clear(u8* m, const u8* light, const u8* blue, const u8* red, u8* room, int W, int H) {
+// A color that's all over the room and nowhere on them isn't them: a red flag that shows between an elbow and a side. How
+// bright it is doesn't count, only which color, so black in front of black is nobody's. `bins` is a thousand and some
+// numbers for them and as many for the room, and it's kept from one frame to the next.
+OUT void strange(u8* m, const u8* blue, const u8* red, float* bins, u8* room, int W, int H) {
+  enum { SIDE = 32, ALL = SIDE * SIDE };
+  float *them = bins, *walls = bins + ALL, all = 1, rest = 1;
+  int n = W * H;
+  for (int i = 0; i < ALL; i++) { them[i] *= 0.97f; walls[i] *= 0.97f; }
+  for (int i = 0; i < n; i++) {
+    if (m[i] > 240) them[(blue[i] >> 3) * SIDE + (red[i] >> 3)]++;
+    else if (m[i] < 10) walls[(blue[i] >> 3) * SIDE + (red[i] >> 3)]++;
+  }
+  for (int i = 0; i < ALL; i++) { all += them[i]; rest += walls[i]; }
+  if (all < n * 0.05f || rest < n * 0.05f) return;
+  u8 odd[ALL];
+  for (int b = 0; b < SIDE; b++) for (int r = 0; r < SIDE; r++) {
+    // With the colors right next to it: nobody's one color.
+    float a = 0, c = 0;
+    for (int j = b > 0 ? b - 1 : 0; j <= b + 1 && j < SIDE; j++) for (int i = r > 0 ? r - 1 : 0; i <= r + 1 && i < SIDE; i++) { a += them[j * SIDE + i]; c += walls[j * SIDE + i]; }
+    a /= all; c /= rest;
+    odd[b * SIDE + r] = c > 0.004f && c > a * 25;
+  }
+  unsigned short* sum = (unsigned short*)(room + n);
+  for (int i = 0; i < n; i++) room[i] = odd[(blue[i] >> 3) * SIDE + (red[i] >> 3)];
+  around(room, sum, W, H, 2, 2, 2);
+  for (int i = 0; i < n; i++) if (sum[i] > 9 && m[i] > 12) m[i] = sum[i] >= 17 ? 0 : m[i] * (17 - sum[i]) / 8;
+}
+
+// With the phone standing still, the room is what's there when they aren't. It's remembered spot by spot, and a spot
+// nobody's sure about that looks just like the room did there, with everything around it, is the room: a flag by their
+// elbow, not a sleeve. Nothing's learned right next to them, or around their head (from x0 to x1, down to y1), where a hat
+// that was missed would pass for a wall. With no head to go by, that's anywhere over them. A phone that moves never sees
+// the same thing twice, so nothing's remembered and nothing's taken away.
+OUT void clear(u8* m, const u8* light, const u8* blue, const u8* red, u8* room, int W, int H, int x0, int x1, int y1) {
   enum { R = 3 };
   int n = W * H;
   u8 *L0 = room, *B0 = room + n, *R0 = room + n * 2, *seen = room + n * 3, *page = room + n * 4;
   unsigned short* sum = (unsigned short*)(room + n * 5);
   for (int i = 0; i < n; i++) page[i] = m[i] > 100;
-  around(page, sum, W, H, H / 64, H / 8, W / 28);
-  for (int i = 0; i < n; i++) {
-    int d = away(light[i], L0[i]) + 2 * (away(blue[i], B0[i]) + away(red[i], R0[i])), same = seen[i] && d < 30;
+  around(page, sum, W, H, H / 64, x0 < x1 ? H / 40 : H / 8, W / 28);
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+    int i = y * W + x, d = away(light[i], L0[i]) + 2 * (away(blue[i], B0[i]) + away(red[i], R0[i])), same = seen[i] && d < 30;
     page[i] = seen[i] < 4 || d > 96 ? 96 : d;
-    if (m[i] >= 14 || sum[i]) continue;
+    if (m[i] >= 14 || sum[i] || (y < y1 && x >= x0 && x < x1)) continue;
     if (same) {
       L0[i] += (light[i] - L0[i]) / 4; B0[i] += (blue[i] - B0[i]) / 4; R0[i] += (red[i] - R0[i]) / 4;
       if (seen[i] < 255) seen[i]++;
@@ -204,6 +259,51 @@ OUT void clear(u8* m, const u8* light, const u8* blue, const u8* red, u8* room, 
     if (d >= 16) continue;
     int like = d < 8 ? 256 : (16 - d) * 32, unsure = is < 180 ? 256 : (240 - is) * 256 / 60;
     m[i] = is - ((is * like >> 8) * unsure >> 8);
+  }
+}
+
+// Everything that hangs together from here, out of what isn't marked. It's in `line` after, and marked, and `out` says
+// whether it goes all the way to a side of the picture.
+static int spread(u8* mark, int* line, int from, int W, int H, int* out) {
+  int have = 1;
+  line[0] = from; mark[from] = 1;
+  for (int k = 0; k < have; k++) {
+    int p = line[k], x = p % W, y = p / W;
+    if (x == 0 || y == 0 || x == W - 1 || y == H - 1) *out = 1;
+    if (x > 0 && !mark[p - 1]) { mark[p - 1] = 1; line[have++] = p - 1; }
+    if (x < W - 1 && !mark[p + 1]) { mark[p + 1] = 1; line[have++] = p + 1; }
+    if (y > 0 && !mark[p - W]) { mark[p - W] = 1; line[have++] = p - W; }
+    if (y < H - 1 && !mark[p + W]) { mark[p + W] = 1; line[have++] = p + W; }
+  }
+  return have;
+}
+
+// The second net sees somebody in a dark room with nobody in it. It only gets to add to somebody the first one's found:
+// where there's none of them, it's what the first one said.
+OUT void found(u8* m, const u8* was, u8* room, int W, int H) {
+  int n = W * H, *line = (int*)(room + n);
+  for (int i = 0; i < n; i++) room[i] = m[i] <= 38;
+  for (int i = 0; i < n; i++) {
+    if (room[i]) continue;
+    int out = 0, have = spread(room, line, i, W, H, &out), theirs = 0;
+    for (int k = 0; k < have; k++) theirs += was[line[k]] > 200;
+    if (theirs * 25 < have) for (int k = 0; k < have; k++) m[line[k]] = was[line[k]];
+  }
+}
+
+// One net says there's a hole in them where the other one sees them. With them all around it, it's them: `was` is what the
+// first one said before the two were put together, and `room` is for working it out.
+OUT void whole(u8* m, const u8* was, u8* room, int W, int H) {
+  enum { R = 10 };
+  int n = W * H;
+  unsigned short* sum = (unsigned short*)(room + n);
+  for (int i = 0; i < n; i++) room[i] = m[i] > 127;
+  around(room, sum, W, H, R, R, R);
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+    int i = y * W + x;
+    if (was[i] < 120 || m[i] >= was[i]) continue;
+    int tall = (y + R < H ? y + R : H - 1) - (y > R ? y - R : 0) + 1, wide = (x + R < W ? x + R : W - 1) - (x > R ? x - R : 0) + 1;
+    if (sum[i] * 100 > tall * wide * 72) m[i] = was[i];
   }
 }
 
@@ -234,6 +334,22 @@ OUT void lay(const u8* m, int w, int h, float x0, float y0, float wide, float ta
   }
 }
 
+// Two opinions about who's there, put together: `m` is the first one's, on the page, and `big` is the other one's, in a
+// small grid, as how sure it is. `of` says how sure a number on the page is, and `back` is the way back to one: 1024 of
+// them, from 5 against to 6 for.
+OUT void both(u8* m, const float* big, int w, int h, int W, int H, const float* of, const u8* back) {
+  float row[w];
+  for (int y = 0; y < H; y++) {
+    float fy = (y + 0.5f) * h / H - 0.5f; if (fy < 0) fy = 0; int y0 = (int)fy; float ty = fy - y0; int y1 = y0 + 1 < h ? y0 + 1 : h - 1;
+    for (int i = 0; i < w; i++) row[i] = big[y0 * w + i] + ty * (big[y1 * w + i] - big[y0 * w + i]);
+    for (int x = 0; x < W; x++) {
+      float fx = (x + 0.5f) * w / W - 0.5f; if (fx < 0) fx = 0; int x0 = (int)fx; float tx = fx - x0; int x1 = x0 + 1 < w ? x0 + 1 : w - 1;
+      int k = (int)((row[x0] + tx * (row[x1] - row[x0]) + of[m[y * W + x]] + 5.f) * (1024.f / 11.f));
+      m[y * W + x] = back[k < 0 ? 0 : k > 1023 ? 1023 : k];
+    }
+  }
+}
+
 // This moment, and whatever's there in most of the five around it: a hat doesn't blink, and a hand that's quick stays.
 OUT void steady(const u8* a, const u8* b, const u8* c, const u8* d, const u8* e, u8* out, int n) {
   for (int i = 0; i < n; i += 16) {
@@ -241,6 +357,34 @@ OUT void steady(const u8* a, const u8* b, const u8* c, const u8* d, const u8* e,
     V f = wasm_u8x16_max(wasm_u8x16_min(A, B), wasm_u8x16_min(D, E)), g = wasm_u8x16_min(wasm_u8x16_max(A, B), wasm_u8x16_max(D, E));
     V mid = wasm_u8x16_max(wasm_u8x16_min(f, g), wasm_u8x16_min(wasm_u8x16_max(f, g), C));
     S(out + i, wasm_u8x16_max(C, mid));
+  }
+}
+
+// A small hole in the middle of them is them, and so is a bigger one that wasn't a sure thing: what shows between an arm
+// and a body is. `room` is a page, and four bytes for every pixel of it.
+OUT void plug(u8* m, u8* room, int W, int H, int most) {
+  int n = W * H, *line = (int*)(room + n);
+  for (int i = 0; i < n; i++) room[i] = m[i] > 180;
+  for (int i = 0; i < n; i++) {
+    if (room[i]) continue;
+    int out = 0, have = spread(room, line, i, W, H, &out), all = 0;
+    if (out || have > most) continue;
+    for (int k = 0; k < have; k++) all += m[line[k]];
+    if (have * 6 < most || all > have * 25) for (int k = 0; k < have; k++) m[line[k]] = 255;
+  }
+}
+
+// A speck that's next to nothing beside the most of them is the room: a cloud, a light on the wall.
+OUT void specks(u8* m, u8* room, int W, int H) {
+  int n = W * H, *line = (int*)(room + n), most = 0;
+  for (int turn = 0; turn < 2; turn++) {
+    for (int i = 0; i < n; i++) room[i] = m[i] <= 60;
+    for (int i = 0; i < n; i++) {
+      if (room[i]) continue;
+      int out = 0, have = spread(room, line, i, W, H, &out);
+      if (turn == 0) most = have > most ? have : most;
+      else if (have * 200 < most) for (int k = 0; k < have; k++) m[line[k]] = 0;
+    }
   }
 }
 
