@@ -110,7 +110,7 @@ describe('the storyboard', () => {
     for (let i = 0; i < 8; i++) expect((await write(session)).status).toBe(200);
     expect((await drawHero(session)).status).toBe(402);
     expect(drawn).toHaveLength(0);
-    await db(`UPDATE budgets SET usd = 4.95 WHERE key LIKE 'talk:%'`);
+    await db(`UPDATE budgets SET usd = 1.45 WHERE key LIKE 'talk:%'`);
     const res = await write(session);
     expect(res.status).toBe(402);
     expect((await res.json()).error).toMatchObject({ code: 'NO_BALANCE', message: expect.stringContaining('next video brings more') });
@@ -261,14 +261,14 @@ describe('the motion', () => {
     expect(await held()).toBe(0);
   });
 
-  it('a whole 30-second snippet fits in what one video can spend, with room to redo half of it', async () => {
+  it('a whole 30-second snippet fits in what one video can spend, with room to redo four of its ten shots', async () => {
     const session = await signIn('a@example.com', 19);
     await drawHero(session);
     for (let n = 1; n <= 10; n++) {
       expect((await drawShot(session, n)).status).toBe(200);
       expect((await move(session, n, { seconds: 3.1 })).status).toBe(200);
     }
-    for (let n = 1; n <= 5; n++) expect((await move(session, n, { seconds: 3.1, jobId: `again-${n}` })).status).toBe(200);
+    for (let n = 1; n <= 4; n++) expect((await move(session, n, { seconds: 3.1, jobId: `again-${n}` })).status).toBe(200);
   });
 });
 

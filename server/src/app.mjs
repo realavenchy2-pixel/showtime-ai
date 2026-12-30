@@ -1034,6 +1034,7 @@ export function createApp(env, deps = {}) {
             cues: input.cues === true,
             image: input.image,
             known: input.known,
+            left: Number(input.left) || undefined,
           },
           // Hang up or cut the director off and the thinking stops too.
           { signal: request.signal, clean: plainWords, onUsage: (...x) => (used = x) },

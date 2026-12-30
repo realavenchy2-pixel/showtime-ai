@@ -641,7 +641,7 @@ describe('face time with the director', () => {
       }
       return mail.fn(url, init);
     };
-    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, OWNER_EMAILS: 'boss@example.com', ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an' }, { sql: db, fetch });
+    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, OWNER_EMAILS: 'boss@example.com', ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an', FACE_MINUTES_START: '20', SPEND_TALK_USD: '5' }, { sql: db, fetch });
     const session = await signIn('new@example.com');
     const start = () => call('/v1/director/call', { method: 'POST', session, body: { castId: 'p1' } });
     // Before paying for anything: 8 minutes a day.
@@ -666,7 +666,7 @@ describe('face time with the director', () => {
     expect(minutes).toEqual([8, 6.5, 10, 10, 10, 10, 10, 10]);
     // On a plan that cuts calls at 3 minutes, a call is 3 minutes and they can call right back.
     lines = 1;
-    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an' }, { sql: db, fetch });
+    app = createApp({ ...ENV, FREE_FIRST_VIDEO: undefined, ANTHROPIC_API_KEY: 'ak', ANAM_API_KEY: 'an', FACE_MINUTES_START: '20', SPEND_TALK_USD: '5' }, { sql: db, fetch });
     const fresh = await signIn('third@example.com');
     const short = () => call('/v1/director/call', { method: 'POST', session: fresh, body: {} }).then((r) => r.json());
     expect(await short()).toMatchObject({ seconds: 180, more: true });
@@ -729,23 +729,22 @@ describe('the director’s time', () => {
       const out = await res.json();
       return res.status === 200 ? out.seconds / 60 : out.error;
     };
-    // Twenty minutes come with the account, ten a call.
-    expect([await ring(), await ring()]).toEqual([10, 10]);
+    // Three minutes come with the account, once.
+    expect(await ring()).toBe(3);
     expect(await ring()).toMatchObject({ code: 'FACE_SPENT', message: expect.stringContaining('next video brings more') });
-    // $9 paid in: eleven more.
+    // $9 paid in: nine more.
     await call('/v1/billing/checkout', { method: 'POST', session, body: { item: 'add', amount: 9 } });
     await webhook('checkout.session.completed', { id: 'cs_t', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_t', metadata: metaOf(lastCheckout()) });
-    expect(await ring()).toBe(10);
-    expect(await ring()).toBe(1.2);
+    expect(await ring()).toBe(9);
     expect(await ring()).toMatchObject({ code: 'FACE_SPENT' });
 
-    // Chat comes out of the same time: each of these cost 30 cents, out of $5.
+    // Chat comes out of the same time: each of these cost 30 cents, out of $1.50.
     const typing = await signIn('typer@example.com');
     const say = () => call('/v1/director', { method: 'POST', session: typing, body: { text: 'yo', project: { title: 'x' } } });
     let said = 0;
     let last;
     while (said < 40 && (last = await say()).status === 200) said++;
-    expect(said).toBe(17);
+    expect(said).toBe(5);
     expect(last.status).toBe(402);
     expect((await last.json()).error.code).toBe('NO_BALANCE');
     // Never the video they already have: that's paid for by itself.

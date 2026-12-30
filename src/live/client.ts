@@ -467,6 +467,8 @@ export interface LiveTurnInput extends DirectorRef {
   image?: string;
   /** Who they're talking to, when they've met before or there's a name. */
   known?: Known;
+  /** Seconds until this call ends, so a short one gets somewhere. */
+  left?: number;
 }
 
 /**

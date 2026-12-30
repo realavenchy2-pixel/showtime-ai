@@ -10,7 +10,7 @@
 
 import { ProviderError } from './beeble.mjs';
 import { cleanMemory } from './memory.mjs';
-import { LOADS, MAKING_SHARE, minutesOf, PRICES, SIZE_SEC, TALKING_SHARE } from './prices.mjs';
+import { FACE_MINUTES, FREE_MAKING, FREE_TALKING, LOADS, MAKING, minutesOf, PRICES, SIZE_SEC, TALKING_SHARE } from './prices.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const SESSION_DAYS = 60;
@@ -100,8 +100,10 @@ const SCHEMA = [
 
 /** A job that was asked for and never answered (the server stopped in the middle) can be asked for again after this. */
 const JOB_STALE_MS = 5 * 60 * 1000;
-/** Of the studio's day, what artists who haven't paid yet can use up, so there's always room for the ones who have. */
-const FREE_SHARE = 2 / 3;
+/** How much more there's room for in a day with every dollar sold in it: more than any video can use, so nobody who paid is ever turned away. */
+const ROOM_SHARE = 0.6;
+/** And how much of it can go to everybody who hasn't paid yet, all together. */
+const FREE_SHARE = 0.2;
 /** How many times a day somebody who isn't signed in can have the words of their hook heard. */
 const GUEST_GOES = 12;
 
@@ -306,6 +308,19 @@ export function createAccounts(cfg) {
     return { kind, paid, free: kind === 'real' && paid === 0, minutes: rows.filter((r) => r.ref.startsWith(minutes)).length };
   }
 
+  /**
+   * What can go into making this video, redos and all: by what it's been paid for as, or by what it would be.
+   * SPEND_PROJECT_FREE_USD ($1.50) for the free one.
+   */
+  async function makingRoom(user, project, kind) {
+    const now = await standing(user.id, project);
+    if (now.free || (!now.kind && (kind === 'hook' || kind === 'video') && (await freeVideoLeft(user)))) return dollars('SPEND_PROJECT_FREE_USD', FREE_MAKING);
+    if (now.kind === 'video' || (!now.kind && kind === 'switched')) return MAKING.minute * Math.max(1, now.paid / PRICES.minute);
+    if (now.kind === 'anime' || (!now.kind && kind === 'anime')) return MAKING.anime;
+    // A hook that grew into the whole song can use what a whole song can.
+    return (now.kind ? now.paid : (PRICES[kind] ?? 0)) >= PRICES.video ? MAKING.video : MAKING.hook;
+  }
+
   /** Dollars spent on videos today, less what was given back: one artist's, or everybody's. */
   async function soldToday(userId) {
     const rows = await q(`SELECT coalesce(-sum(delta), 0) AS s FROM ledger WHERE created_at >= $1 AND NOT starts_with(ref, 'stripe:') AND NOT starts_with(ref, 'reversal:') ${userId ? 'AND user_id = $2' : ''}`, [`${today()}T00:00:00.000Z`, ...(userId ? [userId] : [])]);
@@ -321,9 +336,16 @@ export function createAccounts(cfg) {
 
   /**
    * What their director's time can cost us in all: calls, chat, looks at takes and storyboards. SPEND_TALK_USD
-   * ($5) comes with the account, and a share of everything they pay in is on top.
+   * ($1.50) comes with the account, and a share of everything they pay in is on top.
    */
-  const talkingRoom = async (userId) => dollars('SPEND_TALK_USD', 5) + (await paidIn(userId)) * TALKING_SHARE;
+  const talkingRoom = async (userId) => dollars('SPEND_TALK_USD', FREE_TALKING) + (await paidIn(userId)) * TALKING_SHARE;
+
+  /**
+   * What everybody who hasn't paid yet can cost us in a day, all of them together: SPEND_FREE_DAY_USD ($15), and
+   * a share of what sold that day. It's counted apart from the rest, so a busy day of sales never shuts out
+   * somebody new, and a crowd of them on a day with no sales can only cost so much.
+   */
+  const freeDay = async () => dollars('SPEND_FREE_DAY_USD', 15) + (await soldToday()) * FREE_SHARE;
 
   async function giveBack(holds) {
     for (const [key, usd] of holds) if (usd) await q(`UPDATE budgets SET usd = GREATEST(0, usd - $2) WHERE key = $1`, [key, usd]);
@@ -353,7 +375,11 @@ export function createAccounts(cfg) {
   /** A call turned out shorter (or longer) than what was set aside for it. */
   async function squareUp(userId, row) {
     const back = Number(row?.back ?? 0);
-    if (userId && back) await giveBack([`talk:${userId}`, `day:${userId}:${dayOf(row.created_at)}`, `studio:${dayOf(row.created_at)}`].map((key) => [key, back]));
+    if (!userId || !back) return;
+    const day = dayOf(row.created_at);
+    const who = await userBy('id', userId);
+    const keys = [`talk:${userId}`, `day:${userId}:${day}`, ...(who && !(await paidBefore(who)) ? [`free:${day}`] : []), `studio:${day}`];
+    await giveBack(keys.map((key) => [key, back]));
   }
 
   async function sendEmail(to, link) {
@@ -430,10 +456,10 @@ export function createAccounts(cfg) {
 
     /**
      * Sets money aside before work starts, and stops it there, with nothing spent, when there's no room left.
-     * Work on a video comes out of that video (a share of its own price, or SPEND_PROJECT_FREE_USD for the
-     * free one). Without a video it's the director's time, which comes out of the artist's own (`talkingRoom`).
-     * On top of that there's what one artist and the whole studio can use in a day. Returns what was set aside,
-     * to give back if the work never happens.
+     * Work on a video comes out of that video (`makingRoom`). Without a video it's the director's time, which
+     * comes out of the artist's own (`talkingRoom`). On top of that there's what one artist, everybody who hasn't
+     * paid (`freeDay`) and the whole studio can use in a day. Returns what was set aside, to give back if the work
+     * never happens.
      *
      * Every limit grows with what's been paid, so nobody who paid is turned away on a busy day, and what isn't
      * paid for has a ceiling. What an artist pays for by the second (a bigger size, new footage in a new place)
@@ -441,30 +467,27 @@ export function createAccounts(cfg) {
      */
     async hold(user, projectId, usd, kind) {
       const cost = Math.max(0, Number(usd) || 0);
-      const [paid, mine] = await Promise.all([paidBefore(user), soldToday(user.id)]);
-      const all = paid ? await soldToday() : 0;
-      const day = (paid ? dollars('SPEND_DAY_USD', 15) : dollars('SPEND_DAY_FREE_USD', 5)) + mine * MAKING_SHARE.home;
-      const studio = dollars('SPEND_STUDIO_DAY_USD', 60) * (paid ? 1 : FREE_SHARE) + all * MAKING_SHARE.home;
+      const [paid, mine, all] = await Promise.all([paidBefore(user), soldToday(user.id), soldToday()]);
+      const day = (paid ? dollars('SPEND_DAY_USD', 15) : dollars('SPEND_DAY_FREE_USD', FREE_MAKING + FREE_TALKING)) + mine * ROOM_SHARE;
+      const studio = dollars('SPEND_STUDIO_DAY_USD', 60) + all * ROOM_SHARE;
       let first;
       if (projectId) {
         const project = cleanProject(projectId);
-        const now = await standing(user.id, project);
-        const free = !now.kind && (kind === 'hook' || kind === 'video') && (await freeVideoLeft(user));
-        const price = now.kind ? now.paid : free ? 0 : (PRICES[kind === 'switched' ? 'minute' : kind] ?? 0);
-        const share = now.kind === 'video' || (!now.kind && kind === 'switched') ? MAKING_SHARE.places : MAKING_SHARE.home;
-        first = [`video:${user.id}:${project}`, Math.max(dollars('SPEND_PROJECT_FREE_USD', 4), price * share), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."];
+        first = [`video:${user.id}:${project}`, await makingRoom(user, project, kind), "That's all the AI work this video comes with. Everything you have is saved, and you can still cut it, edit it and export it."];
       } else first = [`talk:${user.id}`, await talkingRoom(user.id), 'That’s all the studio time you have for now. Everything you have is saved, and your next video brings more.', 402, 'NO_BALANCE'];
+      const full = "The studio's full for today. Everything you have is saved. Try again tomorrow.";
       const limits = [
         first,
         [`day:${user.id}:${today()}`, day, "That's all the studio work for today. Everything you have is saved. Pick it back up tomorrow."],
-        [`studio:${today()}`, studio, "The studio's full for today. Everything you have is saved. Try again tomorrow."],
+        ...(paid ? [] : [[`free:${today()}`, await freeDay(), full]]),
+        [`studio:${today()}`, studio, full],
       ];
       return setAside(limits, cost);
     },
 
     /**
      * The same for somebody who isn't signed in yet: so many goes a day from one address, SPEND_GUEST_DAY_USD for
-     * all of them together, and never past what the studio's day has for people who haven't paid. The address is
+     * all of them together, and never past what a day has for people who haven't paid (`freeDay`). The address is
      * only kept scrambled, and only good for that day.
      */
     async holdGuest(address, usd) {
@@ -475,7 +498,8 @@ export function createAccounts(cfg) {
         [
           [`guest:${today()}:${who}`, GUEST_GOES, full, 429, 'SPEND_LIMIT', 1],
           [`guests:${today()}`, dollars('SPEND_GUEST_DAY_USD', 4), full],
-          [`studio:${today()}`, dollars('SPEND_STUDIO_DAY_USD', 60) * FREE_SHARE, full],
+          [`free:${today()}`, await freeDay(), full],
+          [`studio:${today()}`, dollars('SPEND_STUDIO_DAY_USD', 60) + (await soldToday()) * ROOM_SHARE, full],
         ],
         cost,
       );
@@ -689,14 +713,14 @@ export function createAccounts(cfg) {
     /**
      * Minutes this artist can still spend face to face with their director: a share a day (FACE_MINUTES_FREE,
      * 8, before they've paid for anything and FACE_MINUTES, 40, after), out of what they have in all.
-     * FACE_MINUTES_START (20) comes with the account and every dollar they pay brings FACE_MINUTES_PER_USD
-     * (1.25) more, so the time on camera is always paid for by what they make. `spent`: it's all of it that
+     * FACE_MINUTES_START (3) comes with the account, once, and every dollar they pay brings FACE_MINUTES_PER_USD
+     * (1) more, so the time on camera is always paid for by what they make. `spent`: it's all of it that
      * ran out, not only today's.
      */
     async faceMinutesLeft(user) {
       const [paying, paid, room] = await Promise.all([paidBefore(user), paidIn(user.id), talkingRoom(user.id)]);
       const share = Number(paying ? env.FACE_MINUTES || 40 : env.FACE_MINUTES_FREE || 8);
-      const all = dollars('FACE_MINUTES_START', 20) + dollars('FACE_MINUTES_PER_USD', 1.25) * paid;
+      const all = dollars('FACE_MINUTES_START', FACE_MINUTES.start) + dollars('FACE_MINUTES_PER_USD', FACE_MINUTES.perUsd) * paid;
       const rows = await q(`SELECT coalesce(sum(units) FILTER (WHERE created_at > $2), 0) AS day, coalesce(sum(units), 0) AS ever FROM usage WHERE user_id = $1 AND provider = 'face'`, [user.id, new Date(now() - DAY).toISOString()]);
       const talked = Number((await q(`SELECT usd FROM budgets WHERE key = $1`, [`talk:${user.id}`]))[0]?.usd ?? 0);
       // Chat and storyboards come out of the same room: what's left of it is minutes too.

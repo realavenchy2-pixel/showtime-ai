@@ -511,6 +511,12 @@ async function hand(mine: Line, text: string): Promise<boolean> {
   return line === mine;
 }
 
+/** Seconds until this call ends. Before they're on, it's all of it. */
+function secondsLeft(): number | undefined {
+  const { until } = useCall.getState();
+  return until ? Math.max(1, Math.round((until - Date.now()) / 1000)) : token?.seconds;
+}
+
 /** One line from the director: thought up on the server, said as it comes. */
 async function speak(kind: Kind, said = ''): Promise<void> {
   if (!cfg) return;
@@ -538,6 +544,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
         cues: token?.expressive,
         image: still(),
         known: knownNow(p?.id),
+        left: secondsLeft(),
       },
       mine.abort.signal,
     );

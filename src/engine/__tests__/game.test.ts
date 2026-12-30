@@ -197,7 +197,8 @@ describe('the map', () => {
     for (const [i, m] of g.moments.slice(0, -1).entries()) {
       if (!g.moments[i + 1].fresh) continue;
       const at = whereAt(g, map, m.end);
-      expect([map.way[m.goal].x, map.way[m.goal].y]).toEqual([Math.round(at.x), Math.round(at.y)]);
+      // The corner nearest them. Right in between two, either one is.
+      expect(Math.max(Math.abs(map.way[m.goal].x - at.x), Math.abs(map.way[m.goal].y - at.y))).toBeLessThan(0.51);
     }
     // There's always a line to follow, even past the last one.
     for (const m of g.moments) expect(m.goal).toBeLessThan(map.way.length);
