@@ -62,30 +62,32 @@ export function settleBrief(lines, others, name) {
 }
 
 /**
- * The lines with the words put right, each one where it was. An answer that wandered off (a line gone, or one that
- * can't be the same few syllables) is no answer: that line stays the way it was heard.
- * @param {{ start: number, end?: number, text: string }[]} lines
+ * What every line came to, in order, or nothing for a scrap that's gone. An answer that wandered off (a line missing,
+ * or one that can't be the same few syllables) is no answer: that line stays the way it was heard.
+ * @param {{ text: string }[]} lines
+ * @returns {(string | undefined)[]}
  */
 export function cleanSettled(lines, out) {
   const said = new Map((Array.isArray(out?.lines) ? out.lines : []).filter((l) => Number.isInteger(l?.n) && typeof l.text === 'string').map((l) => [l.n, l.text]));
-  return lines.flatMap((line, i) => {
-    if (!said.has(i + 1)) return [line];
+  return lines.map((line, i) => {
+    if (!said.has(i + 1)) return line.text;
     const text = said.get(i + 1).replace(/\s+/g, ' ').replace(/^[\s"“”]+|[\s"“”,.;:]+$/g, '').slice(0, 100);
     const [was, is] = [count(line.text), count(text)];
     // Nothing left of it is only right for a scrap at one of the ends.
-    if (!is) return was <= 3 && (i === 0 || i === lines.length - 1) ? [] : [line];
-    if (is > was * 2 + 2 || is * 3 < was || /[[\]{}]/.test(text)) return [line];
-    return [{ ...line, text }];
+    if (!is) return was <= 3 && (i === 0 || i === lines.length - 1) ? undefined : line.text;
+    return is > was * 2 + 2 || is * 3 < was || /[[\]{}]/.test(text) ? line.text : text;
   });
 }
 
 /**
+ * What each of the lines really says, in order. Undefined for a scrap that's better left off.
  * @param {{ apiKey: string, fetch?: typeof fetch, base?: string, wordsModel?: string }} claude
  * @param {{ start: number, end?: number, text: string }[]} lines
  * @param {{ start: number, text: string }[][]} others
  */
 export async function settle(claude, lines, others, name, ms = SETTLE_MS) {
-  if (!claude?.apiKey || !lines.length) return lines;
+  const heard = lines.map((l) => l.text);
+  if (!claude?.apiKey || !lines.length) return heard;
   const doFetch = claude.fetch ?? fetch;
   try {
     const { out } = await callJson(
@@ -95,6 +97,6 @@ export async function settle(claude, lines, others, name, ms = SETTLE_MS) {
     return cleanSettled(lines, out);
   } catch (err) {
     console.error('songread: settling the words failed', err instanceof Error ? err.message : err);
-    return lines;
+    return heard;
   }
 }

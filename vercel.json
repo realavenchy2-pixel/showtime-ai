@@ -4,7 +4,10 @@
   "buildCommand": "npx expo export -p web && node scripts/postbuild-web.mjs dist",
   "outputDirectory": "dist",
   "functions": {
-    "api/index.mjs": { "maxDuration": 300 }
+    "api/index.mjs": {
+      "maxDuration": 300,
+      "includeFiles": "{server/models/ears.onnx,server/models/ears.json,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm}"
+    }
   },
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api?__path=/:path*" },

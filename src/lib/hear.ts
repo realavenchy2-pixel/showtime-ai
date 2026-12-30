@@ -49,7 +49,7 @@ export function hearPart(projectId: string): void {
     const { lines } = await hearWords(to, wav, { from: over.start - wide.start, to: over.end - wide.start, title: song.title, again });
     const at = (t: number) => Math.round((over.start + t) * 100) / 100;
     if (useApp.getState().projects[projectId]?.song?.audioId !== song.audioId) return;
-    apply(projectId, (x) => setPartWords(x, over, lines.map((l) => ({ text: l.text, start: at(l.start), ...(l.end ? { end: at(l.end) } : {}) }))));
+    apply(projectId, (x) => setPartWords(x, over, lines.map((l) => ({ text: l.text, start: at(l.start), ...(l.end ? { end: at(l.end) } : {}), ...(l.at ? { at: l.at.map(at) } : {}) }))));
     // Moved while it was being listened to: that part gets a go of its own.
     hearPart(projectId);
   })().catch(() => apply(projectId, partReadFailed));

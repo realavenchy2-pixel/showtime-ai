@@ -2,6 +2,7 @@ import type { AgentCommand } from '@/engine/agent';
 import type { Known, Memory } from '@/engine/memory';
 import type { PlanNotes } from '@/engine/planTalk';
 import type { VideoKind } from '@/engine/pricing';
+import type { HeardLine } from '@/engine/songread';
 import { SWITCHX } from '@/engine/switchx';
 import type { BrollModel, GamePlay, LiveCaps, ScoutSpot, ShownVideo, UpscaleLook } from '@/engine/types';
 
@@ -576,7 +577,7 @@ export interface LiveSongRead {
  * `to` say where in it the part is, and the times that come back count from there. The title goes along, because it's
  * usually in the hook. It's the one thing the studio does before somebody signs in.
  */
-export function hearWords(cfg: ServerConfig, wav: Blob, ask: { from: number; to: number; title?: string; again?: boolean }): Promise<{ lines: { start: number; end?: number; text: string }[] }> {
+export function hearWords(cfg: ServerConfig, wav: Blob, ask: { from: number; to: number; title?: string; again?: boolean }): Promise<{ lines: HeardLine[] }> {
   return call(cfg, 'POST', `/v1/song/words?from=${ask.from.toFixed(2)}&to=${ask.to.toFixed(2)}${ask.again ? '&again=1' : ''}`, wav, 50000, called(ask.title));
 }
 
