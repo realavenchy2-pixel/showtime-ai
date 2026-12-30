@@ -31,7 +31,7 @@ import { goShoot, newHook } from '@/lib/hookRun';
 import { firstName } from '@/lib/names';
 import { openPaywall } from '@/lib/paying';
 import { lockQuickPlan } from '@/lib/quickLock';
-import { owed, useAnimeOn, useFreeVideo, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
+import { owed, useAnimeOn, useBuying, useFreeHook, useNeedsAccount, useOwner, useSwitchOpens } from '@/live/account';
 import { moveCallTo, readyCall } from '@/live/call';
 import { useDirector } from '@/live/cast';
 import { useMemory, useTheirName } from '@/live/memory';
@@ -57,8 +57,9 @@ export default function NewVideoScreen() {
   const [choice, setChoice] = useState<SongChoice>({ formats: ['9:16'] });
   const [seconds, setSeconds] = useState<number>(HOOK_SECONDS[0]);
   const [more, setMore] = useState(false);
-  const freeVideo = useFreeVideo();
+  const freeHook = useFreeHook();
   const owner = useOwner();
+  const closed = useBuying() === 'closed';
   const needsAccount = useNeedsAccount();
   const opens = useSwitchOpens();
   const anime = useAnimeOn();
@@ -146,11 +147,24 @@ export default function NewVideoScreen() {
     if (drawn) return drawIt(song, make === 'game' ? 'game' : undefined);
   };
 
-  const price = (dollars: number) => (owner ? undefined : freeVideo ? 'Free' : usd(dollars));
-  const costs = drawn ? PRICE.anime : make === 'hook' || make === 'part' ? PRICE.hook : make === 'new' ? PRICE.minute : PRICE.video;
+  /** Only a hook is ever the free one. */
+  const hook = make === 'hook' || make === 'part';
+  const price = (dollars: number) => (owner ? undefined : freeHook && dollars === PRICE.hook ? 'Free' : usd(dollars));
+  const costs = hook ? PRICE.hook : make === 'new' ? PRICE.minute : PRICE.video;
   // Somebody who's never been here is about to hand over a song nobody's heard.
   const theirs = needsAccount && !drawn ? "\nIt stays yours. Nothing gets posted unless you post it." : '';
-  const under = `MP3, WAV or M4A. ${owner ? 'Nothing is charged here.' : (needsAccount || freeVideo) && !drawn ? 'Your first one is free.' : `${usd(costs)}${drawn || make === 'new' ? '' : ' when you save it'}.`}${theirs}`;
+  const said = owner
+    ? 'Nothing is charged here.'
+    : (needsAccount || freeHook) && hook
+      ? 'Your first one is free.'
+      : drawn
+        ? `${usd(PRICE.anime)} for 15 seconds, ${usd(PRICE.anime30)} for 30.`
+        : make === 'new'
+          ? `${usd(costs)}.`
+          : closed
+            ? `${usd(costs)}, and paying isn't open yet. Shoot it now, save it when it is.`
+            : `${usd(costs)} when you save it.`;
+  const under = `MP3, WAV or M4A. ${said}${theirs}`;
 
   const [last] = videos;
   const hello = theirName ? `${firstName(theirName)}, drop` : 'Drop';
@@ -225,7 +239,7 @@ export default function NewVideoScreen() {
               {make === 'hook' ? null : <Door title="Shoot my hook" detail="One take of the part that hits, right where you are." price={price(PRICE.hook)} onPress={() => pick('hook')} />}
               <Door title="Pick the part myself" detail="Any 15 or 30 seconds of it. Same one take." price={price(PRICE.hook)} onPress={() => pick('part')} />
               <Door title={`Plan the full video with ${name}`} detail="A talk, a storyboard, and you shoot it together. Reels come out of it." price={price(PRICE.video)} onPress={() => pick('video')} />
-              {anime ? <SnippetDoors price={owner ? undefined : usd(PRICE.anime)} onPick={pick} /> : null}
+              {anime ? <SnippetDoors price={owner ? undefined : `From ${usd(PRICE.anime)}`} onPick={pick} /> : null}
               <Door title="Live band" detail={opens ? 'You on the mic, your band behind you, one take.' : 'You on the mic, a band behind you, one take.'} price={price(PRICE.video)} onPress={() => pick('band')} />
               <Door title="Plan it for me" detail="A few scenes, right where you are. Nothing to answer." price={price(PRICE.video)} onPress={() => pick('quick')} />
               {opens ? null : <Door title="Put me somewhere new" detail="Shoot in any room. I switch you into rooftops, stages, anywhere." price={owner ? undefined : usd(PRICE.minute)} onPress={() => pick('new')} />}

@@ -646,14 +646,14 @@ export interface AccountUser {
   memory?: Memory;
   /** What they have to spend, in dollars. */
   balance: number;
-  /** The free first video (shot where you are, no switch) is still there to make. */
+  /** The free first hook is still there to make. */
   freeVideo?: boolean;
   /** This is the owner's own account: everything is open and nothing is charged. */
   owner?: boolean;
 }
 
 /** What one payment is: the exact amount in whole dollars, or one of the bigger loads (engine/pricing.ts). */
-export type Payment = { item: 'add'; amount: number } | { item: 'add50' | 'add100' };
+export type Payment = { item: 'add'; amount: number } | { item: 'add24' | 'add50' | 'add100' };
 
 export function accountOptions(url: string): Promise<AccountOptions> {
   return call({ url }, 'GET', '/v1/account/options', undefined, 12000);

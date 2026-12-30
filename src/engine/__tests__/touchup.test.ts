@@ -311,9 +311,9 @@ describe('shooting where you are', () => {
     expect(setupList(g).map((i) => i.title)).toEqual(['Sit down', 'A stand-in for the mic stand']);
   });
 
-  it('costs $19, touch-ups nothing, and hides the switch stage', () => {
+  it('costs $17, touch-ups nothing, and hides the switch stage', () => {
     const p = realPlanned();
-    expect(exportCost(p)).toBe(19);
+    expect(exportCost(p)).toBe(17);
     const done = exportedFrom(p);
     expect(exportCost(touchUpEdit(done))).toBe(0);
     expect(stagesFor(p).map((s) => s.id)).not.toContain('switch');
@@ -324,11 +324,11 @@ describe('shooting where you are', () => {
 
   it('pays only the difference when a scene shot where you are goes to the switch', () => {
     const done = exportedFrom(realPlanned());
-    expect(done.paid).toBe(19);
+    expect(done.paid).toBe(17);
     const moved = sendToSwitch(done, 0);
     expect(switchedSeconds(moved)).toBeGreaterThan(0);
     expect(videoPrice(moved)).toBe(39);
-    expect(exportCost(moved)).toBe(20);
+    expect(exportCost(moved)).toBe(22);
   });
 
   it('is decided before the plan locks', () => {

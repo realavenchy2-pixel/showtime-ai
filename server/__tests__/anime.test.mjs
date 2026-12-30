@@ -65,11 +65,11 @@ async function fetchFake(url, init = {}) {
   return new Response('no', { status: 404 });
 }
 
-const call = (path, { method = 'POST', body, session, project = 'anime-1', owner } = {}) =>
+const call = (path, { method = 'POST', body, session, project = 'anime-1', owner, kind = 'anime' } = {}) =>
   app(
     new Request(`https://x.app/api${path}`, {
       method,
-      headers: { 'content-type': 'application/json', ...(owner ? { 'x-showtime-key': 'owner-code' } : session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, 'x-showtime-kind': 'anime' },
+      headers: { 'content-type': 'application/json', ...(owner ? { 'x-showtime-key': 'owner-code' } : session ? { authorization: `Bearer ${session}` } : {}), 'x-showtime-project': project, 'x-showtime-kind': kind },
       body: body ? JSON.stringify(body) : undefined,
     }),
   );
@@ -82,9 +82,9 @@ const me = async (session) => (await (await call('/v1/me', { method: 'GET', sess
 const SONG = { title: 'Broke Lil B', bpm: 140, genre: 'Drill', moods: ['dark'], themes: ['Coming up from nothing'] };
 const SLOTS = [1, 2, 3].map((n) => ({ seconds: 2.6, energy: n / 3, line: `Line ${n} of the hook` }));
 const write = (session, more = {}) => call('/v1/anime/board', { session, body: { style: 'cel', song: SONG, shots: SLOTS, ...more } });
-const drawHero = (session, more = {}) => call('/v1/anime/draw', { session, body: { what: 'hero', style: 'cel', hero: 'Tall, long locs, red coat', jobId: 'hero-1', ...more } });
-const drawShot = (session, n, more = {}) => call('/v1/anime/draw', { session, body: { what: 'shot', style: 'cel', hero: 'Tall, long locs, red coat', world: 'A city of bridges', ...shot(n), heroArt: JPEG, jobId: `shot-${n}`, aspect: '9:16', ...more } });
-const move = (session, n, more = {}) => call('/v1/anime/move', { session, body: { still: JPEG, ...shot(n), seconds: 2.8, aspect: '9:16', jobId: `move-${n}`, ...more } });
+const drawHero = (session, more = {}, kind) => call('/v1/anime/draw', { session, kind, body: { what: 'hero', style: 'cel', hero: 'Tall, long locs, red coat', jobId: 'hero-1', ...more } });
+const drawShot = (session, n, more = {}, kind) => call('/v1/anime/draw', { session, kind, body: { what: 'shot', style: 'cel', hero: 'Tall, long locs, red coat', world: 'A city of bridges', ...shot(n), heroArt: JPEG, jobId: `shot-${n}`, aspect: '9:16', ...more } });
+const move = (session, n, more = {}, kind) => call('/v1/anime/move', { session, kind, body: { still: JPEG, ...shot(n), seconds: 2.8, aspect: '9:16', jobId: `move-${n}`, ...more } });
 
 beforeEach(async () => {
   const pg = new PGlite();
@@ -111,7 +111,7 @@ describe('the storyboard', () => {
     expect(asked[0].system[0].text).toMatch(/anime action director/);
   });
 
-  it('is free to see: nothing is charged and the free first video is still there', async () => {
+  it('is free to see: nothing is charged and the free first hook is still there', async () => {
     const session = await signIn('a@example.com');
     expect((await write(session)).status).toBe(200);
     expect(await me(session)).toMatchObject({ balance: 0, freeVideo: true });
@@ -119,7 +119,7 @@ describe('the storyboard', () => {
 
   it('somebody with nothing left still sees theirs before they pay, until their time with the director runs out', async () => {
     const session = await signIn('a@example.com');
-    // Their free video's used and they've never paid.
+    // Their free hook's used and they've never paid.
     const [{ id }] = await db(`SELECT id FROM users WHERE email = 'a@example.com'`);
     await db(`INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free')`, [`free:${id}`, id]);
     expect((await me(session)).freeVideo).toBe(false);
@@ -177,22 +177,27 @@ describe('the storyboard', () => {
 describe('the drawings', () => {
   it('the first one takes the price of an anime snippet, and nothing after it does', async () => {
     const session = await signIn('a@example.com', 30);
-    expect(await (await call('/v1/quote', { session, body: { kind: 'anime' } })).json()).toMatchObject({ kind: null, due: 19, free: false });
+    expect(await (await call('/v1/quote', { session, body: { kind: 'anime' } })).json()).toMatchObject({ kind: null, due: 6, free: false });
     expect((await drawHero(session)).status).toBe(200);
-    expect((await me(session)).balance).toBe(11);
+    expect((await me(session)).balance).toBe(24);
     await Promise.all([1, 2, 3].map((n) => drawShot(session, n)));
     await move(session, 1);
     await call('/v1/videos/charge', { session, body: {} });
-    expect(await me(session)).toMatchObject({ balance: 11, freeVideo: true });
+    expect(await me(session)).toMatchObject({ balance: 24, freeVideo: true });
     expect(await (await call('/v1/quote', { session, body: { kind: 'anime' } })).json()).toMatchObject({ kind: 'anime', due: 0 });
+    // Half a minute of it is $10.
+    expect((await drawHero(session, {}, 'anime30')).status).toBe(200);
+    expect((await me(session)).balance).toBe(24);
+    expect((await call('/v1/anime/draw', { session, kind: 'anime30', project: 'anime-2', body: { what: 'hero', style: 'cel', hero: 'Tall, long locs', jobId: 'hero-2' } })).status).toBe(200);
+    expect((await me(session)).balance).toBe(14);
   });
 
-  it("the free first video isn't spent on it, and nothing is drawn before it's paid for", async () => {
-    const session = await signIn('a@example.com', 18);
+  it("the free first hook isn't spent on it, and nothing is drawn before it's paid for", async () => {
+    const session = await signIn('a@example.com', 5);
     const res = await drawHero(session);
     expect(res.status).toBe(402);
     expect(drawn).toHaveLength(0);
-    expect(await me(session)).toMatchObject({ balance: 18, freeVideo: true });
+    expect(await me(session)).toMatchObject({ balance: 5, freeVideo: true });
     // And nothing's left set aside for it.
     expect((await db(`SELECT coalesce(sum(usd), 0)::float AS s FROM budgets`))[0].s).toBe(0);
   });
@@ -266,23 +271,23 @@ describe('the drawings', () => {
 describe('the motion', () => {
   it('animates from the drawing, just long enough for the cut', async () => {
     const out = await (await call('/v1/anime/move', { owner: true, body: { still: JPEG, ...shot(1), seconds: 3.4, aspect: '9:16' } })).json();
-    expect(moved[0]).toMatchObject({ model: 'kling', start_image_url: 'https://v3.fal.media/stills/0.jpg', duration: 4, resolution: '720p' });
+    expect(moved[0]).toMatchObject({ model: 'muse', image_url: 'https://v3.fal.media/stills/0.jpg', duration: 4, resolution: '720p', aspect_ratio: '9:16' });
     expect(moved[0].prompt).toMatch(/They land hard, 1/);
     expect(moved[0].prompt).toMatch(/The drawing never changes/);
     expect(out).toMatchObject({ status: 'queued', seconds: 4 });
-    expect(JSON.stringify(out)).not.toMatch(/kling/i);
+    expect(JSON.stringify(out)).not.toMatch(/muse|kling/i);
     const status = await (await call(`/v1/broll/${encodeURIComponent(out.id)}`, { method: 'GET', owner: true })).json();
     expect(status).toMatchObject({ status: 'ready', url: 'https://v3.fal.media/files/shot.mp4' });
   });
 
   it('goes to the backup when the first engine is full, and starts there for a shot it could not finish', async () => {
-    broken.add('kling');
+    broken.add('muse');
     const out = await (await call('/v1/anime/move', { owner: true, body: { still: JPEG, ...shot(1), seconds: 2 } })).json();
-    expect(moved[0]).toMatchObject({ model: 'muse', image_url: 'https://v3.fal.media/stills/0.jpg', duration: 4, aspect_ratio: '9:16' });
-    expect(out.seconds).toBe(4);
+    expect(moved[0]).toMatchObject({ model: 'kling', start_image_url: 'https://v3.fal.media/stills/0.jpg', duration: 3, resolution: '720p' });
+    expect(out.seconds).toBe(3);
     broken.clear();
     await call('/v1/anime/move', { owner: true, body: { still: JPEG, ...shot(2), seconds: 2, backup: true } });
-    expect(moved[1].model).toBe('muse');
+    expect(moved[1].model).toBe('kling');
   });
 
   it('asked for twice, it runs once', async () => {
@@ -296,7 +301,7 @@ describe('the motion', () => {
     const session = await signIn('a@example.com', 19);
     const out = await (await move(session, 1)).json();
     const held = async () => Number((await db(`SELECT usd FROM budgets WHERE key LIKE 'video:%'`))[0].usd);
-    expect(await held()).toBeCloseTo(3 * 0.157, 3);
+    expect(await held()).toBeCloseTo(4 * 0.08, 3);
     broken.add('render');
     const status = await (await call(`/v1/broll/${encodeURIComponent(out.id)}`, { method: 'GET', session })).json();
     expect(status.status).toBe('failed');
@@ -311,14 +316,35 @@ describe('the motion', () => {
     expect(await held()).toBe(0);
   });
 
-  it('a whole 30-second snippet fits in what one video can spend, with room to redo four of its ten shots', async () => {
-    const session = await signIn('a@example.com', 19);
-    await drawHero(session);
-    for (let n = 1; n <= 10; n++) {
-      expect((await drawShot(session, n)).status).toBe(200);
-      expect((await move(session, n, { seconds: 3.1 })).status).toBe(200);
+  it.each([
+    ['anime', 15, 6, 2.7, 6],
+    ['anime30', 30, 10, 3.2, 10],
+  ])('a whole %s, %i seconds, fits in what it was sold for, with a couple of shots made again on the other engine', async (kind, _, shots, seconds, price) => {
+    const session = await signIn('a@example.com', price);
+    // A game is the dearer one to draw.
+    const game = { style: 'game', mode: 'drive' };
+    await drawHero(session, game, kind);
+    for (let n = 1; n <= shots; n++) {
+      expect((await drawShot(session, n, game, kind)).status).toBe(200);
+      expect((await move(session, n, { ...game, seconds }, kind)).status).toBe(200);
     }
-    for (let n = 1; n <= 4; n++) expect((await move(session, n, { seconds: 3.1, jobId: `again-${n}` })).status).toBe(200);
+    for (let n = 1; n <= 2; n++) {
+      expect((await drawShot(session, n, { ...game, redo: true, jobId: `again-${n}` }, kind)).status).toBe(200);
+      expect((await move(session, n, { ...game, seconds, backup: true, jobId: `moves-again-${n}` }, kind)).status).toBe(200);
+    }
+    expect((await me(session)).balance).toBe(0);
+    // It stops somewhere, and what they have is theirs.
+    let last;
+    for (let n = 0; n < 9 && last?.status !== 429; n++) last = await move(session, 1, { ...game, seconds, jobId: `more-${n}` }, kind);
+    expect((await last.json()).error).toMatchObject({ code: 'SPEND_LIMIT', message: expect.stringContaining('Everything you have is saved') });
+  });
+
+  it("half a minute of it can't be made for the price of fifteen seconds", async () => {
+    const session = await signIn('a@example.com', 6);
+    await drawHero(session);
+    let made = 0;
+    while (made < 12 && (await drawShot(session, made)).status === 200 && (await move(session, made, { seconds: 3.2 })).status === 200) made++;
+    expect(made).toBeLessThan(10);
   });
 });
 
@@ -382,7 +408,7 @@ describe('the video game', () => {
     expect(moved[0].prompt).toMatch(/real gameplay footage/);
     expect(moved[0].prompt).not.toMatch(/Hand-drawn|stays 2D/);
     // It costs what an anime one does.
-    expect((await me(session)).balance).toBe(21);
+    expect((await me(session)).balance).toBe(34);
   });
 
   it('says what is played in every shot, kept to what the screen can show', async () => {
@@ -452,7 +478,8 @@ describe('the video game', () => {
     await drawShot(session, 1, { style: 'game', mode: 'drive' });
     // In the shape of the video, so nothing gets cropped off before it moves.
     expect(drawn[0]).toMatchObject({ by: 'openai', model: 'gpt-image-2.5-sunburst', size: '1792x1008', quality: 'xhigh' });
-    expect(drawn[1]).toMatchObject({ by: 'openai', size: '1008x1792', pictures: 1 });
+    // The hero gets the most care: every shot's drawn from it.
+    expect(drawn[1]).toMatchObject({ by: 'openai', size: '1008x1792', quality: 'high', pictures: 1 });
     await drawShot(session, 1, { style: 'game', mode: 'drive', redo: true, jobId: 'again' });
     expect(drawn[2]).toMatchObject({ by: 'google', model: 'gemini-nano-banana-3' });
     const held = async () => Number((await db(`SELECT usd FROM budgets WHERE key LIKE 'video:%'`))[0].usd);

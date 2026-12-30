@@ -50,7 +50,7 @@ describe('a live studio before the switch opens', () => {
 
   it('answers what it costs with what they can buy today, and nothing that is not open', () => {
     const said = respond(connectLive(fresh(), SOON), 'how much does it cost').messages.at(-1)!.text;
-    expect(said).toMatch(/\$9 for a hook and \$19 for a whole video/);
+    expect(said).toMatch(/first hook's free.*\$9 for a hook and \$17 for a whole video.*\$6 for 15 seconds and \$10 for 30/);
     expect(said).not.toMatch(/January|\$39/);
     expect(said).toMatch(/touch-ups are free/i);
     // Open, the new places have a price like everything else.
@@ -146,7 +146,7 @@ describe('an export that fails', () => {
     p = addTake(p, { source: 'record', fromSec: range.start, durationSec: range.end - range.start, fps: 24, mediaId: 'm' });
     p = lockEdit(settleAuto(finishShooting(p)));
     const cost = exportCost(p);
-    expect(cost).toBe(19);
+    expect(cost).toBe(17);
     const running = exportVideo(p, cost, { external: true });
     expect(exportCost({ ...running, job: undefined })).toBe(0);
     const failed = failJob(running, 'the render stopped');

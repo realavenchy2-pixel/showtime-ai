@@ -4,7 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { animeProgress, animeTalk, animeStarted, animeStep, type AnimeStep, rethinkAnime, setAnimeLyrics, setGameRadio, setGameScreen, shotDone } from '@/engine/anime';
 import { renameVersion } from '@/engine/edits';
-import { PRICE } from '@/engine/pricing';
+import { videoPrice } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimePlan, AnimeShot, Project } from '@/engine/types';
 import { latestVersion, versionTitle } from '@/engine/versions';
@@ -105,7 +105,7 @@ export function AnimeWork({ project }: { project: Project }) {
   const save = async () => {
     // Before anything waits: wake the song's player while this is still the tap.
     const outcome = await runExport(project.id, prepareExportAudio(project.song));
-    if (outcome === 'unpaid') openPaywall({ back: `/project/${project.id}/anime`, doing: 'export', due: PRICE.anime });
+    if (outcome === 'unpaid') openPaywall({ back: `/project/${project.id}/anime`, doing: 'export', due: videoPrice(project) });
     if (outcome === 'done') haptic.success();
   };
 

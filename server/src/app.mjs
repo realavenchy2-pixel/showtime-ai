@@ -68,7 +68,7 @@ import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
 import { FAL_PAINTERS, falPicture } from './falpaint.mjs';
-import { animeBoard, DRAW_USD, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, painterFor, picture } from './anime.mjs';
+import { animeBoard, DRAW_USD, drawUsd, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, painterFor, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
@@ -129,7 +129,7 @@ const ACCOUNT = new Set(['/v1/me', '/v1/me/memory', '/v1/auth/signout', '/v1/bil
 /** Steps that spend real money on a video: the first one charges it. */
 const HEAVY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/broll(\/[^/]+)?$/, /^\/v1\/sfx(\/[^/]+)?$/, /^\/v1\/fill(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/, /^\/v1\/upscale(\/upload|\/[^/]+)?$/, /^\/v1\/anime\/(draw|move)$/];
 /** What a video can be charged as (prices.mjs). */
-const KINDS = ['hook', 'video', 'anime', 'switched'];
+const KINDS = ['hook', 'video', 'anime', 'anime30', 'switched'];
 
 /** Of the paid steps, the ones a video shot where the artist is never uses. */
 const SWITCH_ONLY = [/^\/v1\/uploads(\/proxy)?$/, /^\/v1\/switch(\/[^/]+)?$/, /^\/v1\/references$/, /^\/v1\/preview$/];
@@ -390,8 +390,8 @@ export function createApp(env, deps = {}) {
     return { b64: image.data, mime: image.mime_type ?? 'image/png' };
   }
 
-  async function drawOpenAI(prompt, pictures, aspect, signal) {
-    const cfg = drawers.openai;
+  async function drawOpenAI(prompt, pictures, aspect, signal, fine = true) {
+    const cfg = { ...drawers.openai, ...(fine ? {} : { quality: 'high' }) };
     if (!pictures.length) return paintOpenAI(prompt, aspect, signal, cfg);
     const form = new FormData();
     form.append('model', cfg.model);
@@ -417,7 +417,7 @@ export function createApp(env, deps = {}) {
   function waysTo(name) {
     const ways = [];
     if (drawers[name] && !(Date.now() - (outOfMoney.get(name) ?? -BROKE_MS) < BROKE_MS)) ways.push({ name, usd: drawers[name].usd, run: name === 'google' ? drawGoogle : drawOpenAI });
-    if (broll.canAnimate()) ways.push({ name: `${name} on fal`, usd: FAL_PAINTERS[name].usd, run: (prompt, pictures, aspect, signal) => falPicture({ key: env.FAL_KEY, fetch: doFetch, askMs: deps.askMs }, { painter: name, prompt, pictures, aspect, signal }) });
+    if (broll.canAnimate()) ways.push({ name: `${name} on fal`, usd: FAL_PAINTERS[name].usd, run: (prompt, pictures, aspect, signal, fine) => falPicture({ key: env.FAL_KEY, fetch: doFetch, askMs: deps.askMs }, { painter: name, prompt, pictures, aspect, signal, fine }) });
     return ways;
   }
 
@@ -425,7 +425,7 @@ export function createApp(env, deps = {}) {
    * One drawing, and what it cost. `first` is the painter that suits it; the other covers, and goes first on a redo.
    * Meta's is behind them both. The whole of it has to fit in one request, so whoever goes later has what's left.
    */
-  async function draw(prompt, pictures, aspect, { redo = false, first = 'google' } = {}) {
+  async function draw(prompt, pictures, aspect, { redo = false, first = 'google', fine = true } = {}) {
     const order = [...((first === 'openai') !== redo ? ['openai', 'google'] : ['google', 'openai']), 'muse'].flatMap(waysTo);
     const end = Date.now() + 280_000;
     let last;
@@ -435,7 +435,7 @@ export function createApp(env, deps = {}) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), most);
       try {
-        return { ...(await way.run(prompt, pictures, aspect, controller.signal)), usd: way.usd };
+        return { ...(await way.run(prompt, pictures, aspect, controller.signal, fine)), usd: way.usd * (fine || !way.name.startsWith('openai') ? 1 : 0.55) };
       } catch (err) {
         last = err;
         if (drawers[way.name] && err instanceof ProviderError && [400, 402, 403, 429].includes(err.status) && NO_MONEY.test(err.message)) outOfMoney.set(way.name, Date.now());
@@ -646,14 +646,14 @@ export function createApp(env, deps = {}) {
        * What this video is. With the switch closed none of them is a switched one, whatever the app says:
        * nobody can be charged that price for something that can't be switched.
        */
-      const kindFrom = (said) => (path.startsWith('/v1/anime/') ? 'anime' : !KINDS.includes(said) || (said === 'switched' && !switchOn) ? 'video' : said);
+      const kindFrom = (said) => (path.startsWith('/v1/anime/') ? (said === 'anime30' ? said : 'anime') : !KINDS.includes(said) || (said === 'switched' && !switchOn) ? 'video' : said);
       const kind = kindFrom(request.headers.get('x-showtime-kind'));
       let charge;
       const pay = async () => {
         if (!user) return undefined;
         charge ??= await accounts.chargeVideo(user.id, projectId, kind);
         if (charge.kind !== 'video' && SWITCH_ONLY.some((re) => re.test(path)))
-          throw new ProviderError(kind === 'anime' ? 'An anime snippet has no switch.' : 'This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
+          throw new ProviderError(kind.startsWith('anime') ? 'An anime snippet has no switch.' : 'This video is shot where you are, so it has no switch.', 409, 'REAL_VIDEO');
         return charge;
       };
       /**
@@ -865,8 +865,9 @@ export function createApp(env, deps = {}) {
           const given = [input.photo, input.heroArt, input.seen].map(picture);
           const [photo, heroArt, seen] = given;
           if (!hero && !heroArt) throw new ProviderError('Draw the hero first, so every shot has the same one.', 400, 'NO_HERO');
-          const how = { redo: input.redo === true, first: painterFor(input.style) };
-          const made = await work('anime-art', input, DRAW_USD, () =>
+          // Every shot's drawn from the hero, so that one gets the most care. It all moves at 720p after.
+          const how = { redo: input.redo === true, first: painterFor(input.style), fine: hero };
+          const made = await work('anime-art', input, drawUsd(input.style, hero), () =>
             hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', how) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, how),
           );
           await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });

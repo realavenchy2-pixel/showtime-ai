@@ -153,7 +153,7 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
             <Button label="Shoot my hook" onPress={start} />
             {can && !signIn ? <Button label={`Talk to ${name}, your director`} variant="secondary" icon={Video} onPress={call} /> : null}
             <T v="callout" style={wide ? undefined : styles.center}>
-              Your first video is free. No card needed.
+              Your first one is free. No card needed.
             </T>
           </>
         )}

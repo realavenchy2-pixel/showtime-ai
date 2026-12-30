@@ -1,17 +1,21 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { videoRange } from '@/engine/actions';
 import { actionOf, ANIME_SECONDS, ANIME_STYLES, animeNeeds, animePart, animeTalk, animeWords, setAnimeSetup, setAnimeWords } from '@/engine/anime';
 import { formatTime } from '@/engine/director';
 import { GAME_ACTIONS, GAME_CITIES } from '@/engine/game';
+import { drawnKind, PRICE, usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { GameActionId, GameCityId, Project } from '@/engine/types';
+import { knownOver } from '@/engine/words';
 import { writeAnime } from '@/lib/animeRun';
 import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
+import { hearPart } from '@/lib/hear';
+import { useOwner } from '@/live/account';
 import { removeMedia } from '@/media/library';
 import { pickImage } from '@/media/pick';
 import { pictureData } from '@/media/pictures';
@@ -56,6 +60,13 @@ export function AnimeSetup({ project }: { project: Project }) {
   const set = (patch: Parameters<typeof setAnimeSetup>[1]) => apply(project.id, (p) => setAnimeSetup(p, patch));
   const preview = useSongPreview(song, { stopAt: range.end });
   const inPart = preview.time >= range.start - 0.1 && preview.time < range.end - 0.2;
+  const owner = useOwner();
+
+  // The words of a part they moved it to, once they've stopped moving it.
+  useEffect(() => {
+    const later = setTimeout(() => hearPart(project.id), 700);
+    return () => clearTimeout(later);
+  }, [project.id, range.start, range.end]);
 
   const words = animeWords(project);
   const [draft, setDraft] = useState<string>();
@@ -63,7 +74,8 @@ export function AnimeSetup({ project }: { project: Project }) {
     if (draft !== undefined) apply(project.id, (p) => setAnimeWords(p, draft));
     setDraft(undefined);
   };
-  const listening = project.songReadState === 'reading' && !words && !draft;
+  // Up close beats what the whole song gave it, so words that are there already wait for that too. Never on what they typed.
+  const listening = draft === undefined && !knownOver(song, range) && (project.partRead === 'reading' || (project.songReadState === 'reading' && !words));
   const needs = animeNeeds(a);
 
   const addPhoto = async () => {
@@ -129,7 +141,7 @@ export function AnimeSetup({ project }: { project: Project }) {
       footer={
         <>
           <Button label={listening ? 'Listening for the words' : 'Write the storyboard'} busy={listening} disabled={!!needs} onPress={write} />
-          {listening ? <Button label="Write it without the words" variant="quiet" disabled={!!needs} onPress={write} /> : null}
+          {listening ? <Button label={words ? 'Write it with these words' : 'Write it without the words'} variant="quiet" disabled={!!needs} onPress={write} /> : null}
           <T v="caption" c="ash" style={styles.center}>
             {needs ?? `Free. You read every shot before anything gets ${talk.made}.`}
           </T>
@@ -262,7 +274,7 @@ export function AnimeSetup({ project }: { project: Project }) {
           label="Length"
           value={a.seconds}
           onChange={(seconds) => set({ seconds })}
-          options={ANIME_SECONDS.map((n) => ({ value: n, label: `${n} seconds`, disabled: song.durationSec < n - 2 }))}
+          options={ANIME_SECONDS.map((n) => ({ value: n, label: `${n} seconds`, detail: owner ? undefined : usd(PRICE[drawnKind(n)]), disabled: song.durationSec < n - 2 }))}
         />
         <RangeBar song={song} range={range} mode="window" playhead={preview.playing ? preview.time : undefined} onChange={(r) => animePart(song, a.seconds, r.start).start !== range.start && set({ from: r.start })} />
         <View style={styles.playRow}>
@@ -283,8 +295,8 @@ export function AnimeSetup({ project }: { project: Project }) {
       </View>
 
       <View style={styles.block}>
-        <SectionTitle detail={listening ? undefined : words ? `Fix any I heard wrong. They ${action ? '' : 'steer the story and '}go on screen.` : `I couldn't make these out. Type them, a line at a time, and ${action ? 'they go on screen' : 'I match the action to them'}.`}>The words in it</SectionTitle>
-        {listening ? (
+        <SectionTitle detail={listening ? (words ? "I'm listening closer. These might change." : undefined) : words ? `Fix any I heard wrong. They ${action ? '' : 'steer the story and '}go on screen.` : `I couldn't make these out. Type them, a line at a time, and ${action ? 'they go on screen' : 'I match the action to them'}.`}>The words in it</SectionTitle>
+        {listening && !words ? (
           <View style={styles.listening}>
             <StageGlyph status="working" size={18} />
             <T v="callout" c="smoke">

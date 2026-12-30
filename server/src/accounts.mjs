@@ -100,6 +100,10 @@ const SCHEMA = [
 
 /** A job that was asked for and never answered (the server stopped in the middle) can be asked for again after this. */
 const JOB_STALE_MS = 5 * 60 * 1000;
+/** Snippets with no camera: 15 seconds, and 30. */
+const DRAWN = ['anime', 'anime30'];
+/** Until then the free one was any video shot where they are. One that was given free stays free, whatever it grows into. */
+const FREE_WAS_ANY = Date.parse('2026-12-30T23:00:00Z');
 /** How much more there's room for in a day with every dollar sold in it: more than any video can use, so nobody who paid is ever turned away. */
 const ROOM_SHARE = 0.6;
 /** And how much of it can go to everybody who hasn't paid yet, all together. */
@@ -149,7 +153,7 @@ export function createAccounts(cfg) {
   const doFetch = cfg.fetch ?? fetch;
   const now = cfg.now ?? (() => Date.now());
   const ownerEmails = new Set((env.OWNER_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
-  /** The free first video is on unless FREE_FIRST_VIDEO is "off". */
+  /** The free first hook is on unless FREE_FIRST_VIDEO is "off". */
   const freeOffer = () => (env.FREE_FIRST_VIDEO ?? '').toLowerCase() !== 'off';
   let ready;
 
@@ -241,7 +245,7 @@ export function createAccounts(cfg) {
 
   const isOwner = (user) => !!user?.email && ownerEmails.has(user.email.toLowerCase());
 
-  async function freeVideoLeft(user) {
+  async function freeHookLeft(user) {
     if (!freeOffer()) return false;
     const rows = await q(`SELECT 1 FROM ledger WHERE ref = $1 LIMIT 1`, [`free:${user.id}`]);
     return !rows[0];
@@ -252,7 +256,7 @@ export function createAccounts(cfg) {
    * studio can do. The app prices a video from this, so it has to be whole the first time.
    */
   async function describe(user) {
-    return { ...publicUser(user), freeVideo: await freeVideoLeft(user), ...(isOwner(user) ? { owner: true } : {}), ...(user.memory ? { memory: cleanMemory(user.memory) } : {}) };
+    return { ...publicUser(user), freeVideo: await freeHookLeft(user), ...(isOwner(user) ? { owner: true } : {}), ...(user.memory ? { memory: cleanMemory(user.memory) } : {}) };
   }
 
   const dayOf = (at) => new Date(at).toISOString().slice(0, 10);
@@ -296,27 +300,30 @@ export function createAccounts(cfg) {
 
   /**
    * What this video has paid for itself so far: `real` is one shot where they are (a hook, or all of it),
-   * `switched` one in new places, `anime` a drawn one. `free` is the first one, on the house.
+   * `switched` one in new places, `anime` a drawn one. `free` is the first hook, on the house, and `whole` is
+   * one from when that covered a whole video too.
    */
   async function standing(userId, project) {
-    const refs = ['real', 'whole', 'video', 'upgrade', 'anime'].map((kind) => `${kind}:${userId}:${project}`);
+    const refs = ['real', 'whole', 'video', 'upgrade', 'anime', 'longer'].map((kind) => `${kind}:${userId}:${project}`);
     const minutes = `switchmin:${userId}:${project}:`;
-    const rows = await q(`SELECT ref, delta FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [userId, refs, minutes]);
+    const rows = await q(`SELECT ref, delta, created_at FROM ledger WHERE user_id = $1 AND (ref = ANY($2::text[]) OR starts_with(ref, $3))`, [userId, refs, minutes]);
     const has = (kind) => rows.some((r) => r.ref === `${kind}:${userId}:${project}`);
     const paid = Math.max(0, -rows.reduce((sum, r) => sum + num(r.delta), 0));
     const kind = has('anime') ? 'anime' : has('video') || has('upgrade') ? 'video' : has('real') ? 'real' : null;
-    return { kind, paid, free: kind === 'real' && paid === 0, minutes: rows.filter((r) => r.ref.startsWith(minutes)).length };
+    const free = kind === 'real' && paid === 0;
+    return { kind, paid, free, whole: free && rows.every((r) => new Date(r.created_at).getTime() < FREE_WAS_ANY), minutes: rows.filter((r) => r.ref.startsWith(minutes)).length };
   }
 
   /**
    * What can go into making this video, redos and all: by what it's been paid for as, or by what it would be.
-   * SPEND_PROJECT_FREE_USD ($1.50) for the free one.
+   * SPEND_PROJECT_FREE_USD ($1.50) for the free hook.
    */
   async function makingRoom(user, project, kind) {
     const now = await standing(user.id, project);
-    if (now.free || (!now.kind && (kind === 'hook' || kind === 'video') && (await freeVideoLeft(user)))) return dollars('SPEND_PROJECT_FREE_USD', FREE_MAKING);
+    if (now.free || (!now.kind && kind === 'hook' && (await freeHookLeft(user)))) return dollars('SPEND_PROJECT_FREE_USD', FREE_MAKING);
     if (now.kind === 'video' || (!now.kind && kind === 'switched')) return MAKING.minute * Math.max(1, now.paid / PRICES.minute);
-    if (now.kind === 'anime' || (!now.kind && kind === 'anime')) return MAKING.anime;
+    // However long the app says it is, it can only use what was paid for.
+    if (now.kind === 'anime' || (!now.kind && DRAWN.includes(kind))) return (now.kind ? now.paid : PRICES[kind]) >= PRICES.anime30 ? MAKING.anime30 : MAKING.anime;
     // A hook that grew into the whole song can use what a whole song can.
     return (now.kind ? now.paid : (PRICES[kind] ?? 0)) >= PRICES.video ? MAKING.video : MAKING.hook;
   }
@@ -452,7 +459,7 @@ export function createAccounts(cfg) {
     migrate,
     describe,
     isOwner,
-    freeVideoLeft,
+    freeHookLeft,
 
     /**
      * Sets money aside before work starts, and stops it there, with nothing spent, when there's no room left.
@@ -656,17 +663,21 @@ export function createAccounts(cfg) {
     grant,
 
     /**
-     * Charges a video once, for what it is: a `hook`, a whole `video` shot where the artist is, an `anime`
-     * snippet, or one `switched` into new places. A video that grows pays the difference: a hook that turns
-     * into the whole song, or one shot at home that goes somewhere new. The balance check and the ledger row
-     * are one statement, so two requests at once can't both spend the same dollar, and the same video again
-     * costs nothing.
+     * Charges a video once, for what it is: a `hook`, a whole `video` shot where the artist is, a snippet with
+     * no camera (`anime`, or `anime30` for half a minute), or one `switched` into new places. A video that grows
+     * pays the difference: a hook that turns into the whole song (all of it, when the hook was the free one), or
+     * one shot at home that goes somewhere new. The balance check and the ledger row are one statement, so two
+     * requests at once can't both spend the same dollar, and the same video again costs nothing.
      */
     async chargeVideo(userId, projectId, kind) {
       const project = cleanProject(projectId);
       const ref = (what) => `${what}:${userId}:${project}`;
-      if (kind === 'anime') return { ...(await spend(userId, ref('anime'), PRICES.anime, 'anime')), kind };
       const now = await standing(userId, project);
+      if (DRAWN.includes(kind)) {
+        if (now.kind !== 'anime') return { ...(await spend(userId, ref('anime'), PRICES[kind], kind)), kind: 'anime' };
+        if (now.paid >= PRICES[kind]) return { charged: false, kind: 'anime' };
+        return { ...(await spend(userId, ref('longer'), PRICES[kind] - now.paid, 'longer')), kind: 'anime' };
+      }
       if (now.kind === 'video') return { charged: false, kind: 'video' };
       if (kind === 'switched') {
         const made = now.kind === 'real' ? await spend(userId, ref('upgrade'), Math.max(0, PRICES.minute - now.paid), 'upgrade') : await spend(userId, ref('video'), PRICES.minute, 'video');
@@ -674,13 +685,13 @@ export function createAccounts(cfg) {
       }
       const price = PRICES[kind];
       if (now.kind === 'real') {
-        // The free one is free however long it gets, and what's paid for stays paid for.
-        if (now.free || now.paid >= price) return { charged: false, kind: 'real' };
+        // What's paid for stays paid for, and the free one is free for as long as it's a hook.
+        if ((now.free && (kind === 'hook' || now.whole)) || now.paid >= price) return { charged: false, kind: 'real' };
         return { ...(await spend(userId, ref('whole'), price - now.paid, 'whole')), kind: 'real' };
       }
-      // The offer: every artist's first video shot where they are is free, once. The ledger's unique ref
-      // makes "once" hold even when two videos start at the same moment.
-      if (freeOffer()) {
+      // The offer: every artist's first hook is free, once. The ledger's unique ref makes "once" hold even
+      // when two of them start at the same moment.
+      if (kind === 'hook' && freeOffer()) {
         // Both rows in one statement: the free video can't be used up without a video to show for it.
         const free = await q(
           `WITH f AS (INSERT INTO ledger (ref, user_id, delta, reason) VALUES ($1, $2, 0, 'free') ON CONFLICT (ref) DO NOTHING RETURNING ref)
@@ -806,17 +817,17 @@ export function createAccounts(cfg) {
     async quote(user, projectId, input = {}) {
       const project = cleanProject(projectId);
       const now = await standing(user.id, project);
-      const want = ['hook', 'video', 'anime', 'switched'].includes(input.kind) ? input.kind : 'video';
+      const want = ['hook', 'video', 'switched', ...DRAWN].includes(input.kind) ? input.kind : 'video';
       const used = await this.switchedSeconds(user.id, project);
       // `seconds` is the switched footage as planned; `adding` is what's about to be switched again
       // (a new background on a scene), which counts on top of what's been switched already.
       const planned = Math.max(used + Math.max(0, Number(input.adding) || 0), Math.max(0, Number(input.seconds) || 0));
-      const freeLeft = await freeVideoLeft(user);
       const home = want === 'hook' || want === 'video';
+      const free = now.kind ? home && now.free && (want === 'hook' || now.whole) : want === 'hook' && (await freeHookLeft(user));
       const more = (minutesOf(planned) - 1) * PRICES.minute;
       let due;
-      if (want === 'anime') due = now.kind === 'anime' ? 0 : PRICES.anime;
-      else if (home) due = now.kind === 'video' || now.free || (!now.kind && freeLeft) ? 0 : Math.max(0, PRICES[want] - now.paid);
+      if (DRAWN.includes(want)) due = now.kind === 'anime' ? Math.max(0, PRICES[want] - now.paid) : PRICES[want];
+      else if (home) due = now.kind === 'video' || free ? 0 : Math.max(0, PRICES[want] - now.paid);
       else if (now.kind === 'video') due = Math.max(0, minutesOf(planned) - 1 - now.minutes) * PRICES.minute;
       else due = Math.max(0, PRICES.minute - now.paid) + more;
       // What a bigger size and max detail would add for this much finished video, by the same count the
@@ -826,8 +837,7 @@ export function createAccounts(cfg) {
       const size = count.size.due(finished) * PRICES.size;
       const detail = count.detail.due(finished) * PRICES.detail;
       const extras = Number(input.factor) > 1 ? size + (input.look === 'detail' ? detail : 0) : 0;
-      // The free one is still the free one after its first paid step, so it keeps saying so.
-      const free = home && (now.kind ? now.free : freeLeft);
+      // `free`: the free one is still the free one after its first paid step, so it keeps saying so.
       return { kind: now.kind, free, paid: now.paid, due, extras, size, detail, switchedSeconds: used, balance: num(user.credits) };
     },
 

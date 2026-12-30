@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.mjs';
 import { FACES } from '../src/directors.mjs';
 
-// What a stranger with a new account can and can't do: the free video survives signing in, one video's
+// What a stranger with a new account can and can't do: the free hook survives signing in, one video's
 // price can't turn into unlimited work, and nobody's word is taken for how long a call ran.
 
 const ENV = {
@@ -45,7 +45,7 @@ async function fetchFake(url, init = {}) {
   return new Response('no', { status: 404 });
 }
 
-const call = (path, { method = 'GET', body, session, key, project, kind = 'video' } = {}) =>
+const call = (path, { method = 'GET', body, session, key, project, kind = 'hook' } = {}) =>
   app(
     new Request(`https://x.app/api${path}`, {
       method,
@@ -68,7 +68,7 @@ beforeEach(async () => {
 });
 
 describe('signing in', () => {
-  it('says the first video is free right away, however they sign in', async () => {
+  it('says the first hook is free right away, however they sign in', async () => {
     expect((await google('new@example.com')).user).toEqual({ email: 'new@example.com', balance: 0, freeVideo: true });
     await call('/v1/auth/email', { method: 'POST', body: { email: 'mail@example.com' } });
     const token = decodeURIComponent(mail[0].text.match(/token=([^\s]+)/)[1]);
@@ -98,7 +98,7 @@ describe('what one video can spend', () => {
     expect(jobs).toHaveLength(2);
   });
 
-  it('stops at a limit for a free video, and says the work is safe', async () => {
+  it('stops at a limit for a free hook, and says the work is safe', async () => {
     const { session } = await google('a@example.com');
     let last;
     for (let i = 0; i < 40; i++) {
@@ -109,7 +109,7 @@ describe('what one video can spend', () => {
     const { error } = await last.json();
     expect(error.code).toBe('SPEND_LIMIT');
     expect(error.message).toMatch(/saved/);
-    // $1.50 for a free video, at 40 cents a clip.
+    // $1.50 for a free one, at 40 cents a clip.
     expect(jobs).toHaveLength(3);
     // Many at once can't slip past it either.
     const { session: other } = await google('b@example.com');
@@ -138,10 +138,10 @@ describe('what one video can spend', () => {
     const { session } = await google('paid@example.com');
     await db(`UPDATE users SET credits = 40 WHERE email = 'paid@example.com'`);
     for (let i = 0; i < 6; i++) expect((await broll(session, i ? 'proj-p2' : 'proj-p', `p${i}:0`)).status).toBe(200);
-    // They bought one for $19: a fifth of it, $3.80, is nine more for people who haven't.
+    // They bought one for $9: a fifth of it, $1.80, is four more for people who haven't.
     const free = (await db(`SELECT usd::float AS usd FROM budgets WHERE key LIKE 'free:%'`))[0].usd;
     expect(free).toBeCloseTo(0.8, 6);
-    expect(await codes(['d', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm'])).toEqual([200, 200, 200, 200, 200, 200, 200, 200, 200, 429]);
+    expect(await codes(['d', 'e', 'f', 'g', 'h'])).toEqual([200, 200, 200, 200, 429]);
   });
 
   it('gives back what a job that never worked had set aside, once', async () => {
@@ -160,7 +160,7 @@ describe('what one video can spend', () => {
     expect((await broll(session, 'proj-1', 'k:0')).status).toBe(429);
   });
 
-  it('uses the free video up on one project, in one step, with two jobs starting at once', async () => {
+  it('uses the free one up on one project, in one step, with two jobs starting at once', async () => {
     const { session } = await google('a@example.com');
     const both = await Promise.all([broll(session, 'proj-1', 'a:0'), broll(session, 'proj-1', 'b:0')]);
     expect(both.map((r) => r.status)).toEqual([200, 200]);
@@ -171,12 +171,12 @@ describe('what one video can spend', () => {
 });
 
 describe('the price of an export', () => {
-  const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, project: 'proj-1', body: { kind: 'video', ...body } })).json();
+  const quote = async (session, body) => (await call('/v1/quote', { method: 'POST', session, project: 'proj-1', body: { kind: 'hook', ...body } })).json();
   const upscale = (session, body) => call('/v1/upscale', { method: 'POST', session, project: 'proj-1', body: { videoUrl: 'https://v3b.fal.media/files/x/v.mp4', ...body } });
   it('is one number, and it is the number taken', async () => {
     const { session } = await google('a@example.com');
     await db(`UPDATE users SET credits = 50`);
-    // The free video, at 4K: the video is free, the size isn't.
+    // The free one, at 4K: the hook is free, the size isn't.
     expect(await quote(session, {})).toMatchObject({ free: true, due: 0, extras: 0 });
     expect(await quote(session, { factor: 2, look: 'clean', finished: 30 })).toMatchObject({ free: true, due: 0, extras: 5 });
     expect(await quote(session, { factor: 2, look: 'detail', finished: 30 })).toMatchObject({ extras: 15 });
@@ -265,7 +265,7 @@ describe('coming back from paying', () => {
     expect(await back(session, 'cs_test_1')).toMatchObject({ paid: true, ready: true, user: { balance: 9 } });
     // A code that took it all off: nothing to pay, and it's there just the same.
     stripeSessions.cs_test_2 = { ...made, id: 'cs_test_2', metadata: { user_id: me.id, item: 'add50' }, payment_intent: null, payment_status: 'no_payment_required', status: 'complete' };
-    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: true, user: { balance: 69 } });
+    expect(await back(session, 'cs_test_2')).toMatchObject({ paid: true, ready: true, user: { balance: 64 } });
     // Somebody else's payment is nobody's business.
     const other = await google('b@example.com');
     expect((await back(other.session, 'cs_test_1')).status).toBe(404);

@@ -45,7 +45,7 @@ import {
   wordsIn,
 } from '../anime';
 import { energyIn } from '../energy';
-import { videoPrice } from '../pricing';
+import { kindOf, priceLine, videoPrice } from '../pricing';
 import { barSec, DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project, Song } from '../types';
 import { versionSlug } from '../versions';
@@ -106,10 +106,12 @@ describe('where the shots cut', () => {
 });
 
 describe('setting it up', () => {
-  it('turns a new project into a snippet that costs $19 and has nothing to shoot', () => {
+  it('turns a new project into a snippet that costs $6, or $10 for half a minute, and has nothing to shoot', () => {
     const p = started();
     expect(p.anime).toMatchObject({ style: 'gloss', seconds: 15, hero: { who: 'made' } });
-    expect(videoPrice(p)).toBe(19);
+    expect([kindOf(p), videoPrice(p), priceLine(p, { free: true })]).toEqual(['anime', 6, '$6: 15 seconds of anime, a couple of redos included']);
+    const long = setAnimeSetup(p, { seconds: 30, style: 'game' });
+    expect([kindOf(long), videoPrice(long), priceLine(long)]).toEqual(['anime30', 10, '$10: 30 seconds of game, a couple of redos included']);
     expect(animeStep(p.anime!)).toBe('setup');
     // The autopilot has nothing to do here: no plan, no cut, no b-roll.
     expect(runAgent(p)).toBe(p);

@@ -18,7 +18,7 @@ import { showToast } from '@/components/Toast';
 import { MADE_BY } from '@/lib/founder';
 import { PRICE, usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import { signOut, useAccount, useFreeVideo, useOwner } from '@/live/account';
+import { signOut, useAccount, useFreeHook, useOwner } from '@/live/account';
 import { useCast, useDirector } from '@/live/cast';
 import { OWN_ID } from '@/live/ownDirector';
 import { directorTone, setUnfiltered, useServer } from '@/live/session';
@@ -31,7 +31,7 @@ export default function AccountScreen() {
   const hasCode = useServer((s) => !!s.config?.key);
   const [showCode, setShowCode] = useState(false);
   const owner = useOwner();
-  const freeVideo = useFreeVideo();
+  const freeHook = useFreeHook();
   const director = useDirector();
   const made = useCast((s) => !!s.own);
   const { possible } = useTalk();
@@ -55,7 +55,7 @@ export default function AccountScreen() {
       ) : account === 'out' ? (
         // Nobody's here yet, so there's no balance to show: what they get, and the way in.
         <View style={styles.balance}>
-          <T v="title">Your first video is free</T>
+          <T v="title">Your first hook is free</T>
           <T v="caption" c="smoke">
             {`${possible ? 'Sign in to save it and to talk to your director.' : 'Sign in to save it.'} After that you pay for what you make, no subscription.`}
           </T>
@@ -64,15 +64,15 @@ export default function AccountScreen() {
       ) : (
         <View style={styles.balance}>
           <View style={styles.balanceRow}>
-            <T v="display">{freeVideo && !balance ? '1' : usd(balance)}</T>
+            <T v="display">{freeHook && !balance ? '1' : usd(balance)}</T>
             <T v="callout" c="smoke">
-              {freeVideo && !balance ? 'free video, ready when you are' : 'to spend'}
+              {freeHook && !balance ? 'free hook, ready when you are' : 'to spend'}
             </T>
           </View>
           <T v="caption" c="smoke">
-            {`${freeVideo ? 'Your first video is free. After that a' : 'A'} hook is ${usd(PRICE.hook)} and a full video ${usd(PRICE.video)}, paid when you save it. Touch-ups are free, and nothing renews.`}
+            {`${freeHook ? 'Your first hook is free. After that a' : 'A'} hook is ${usd(PRICE.hook)} and a full video ${usd(PRICE.video)}, paid when you save it. Touch-ups are free, and nothing renews.`}
           </T>
-          <Button label={freeVideo && !balance ? 'What things cost' : 'Add to your balance'} variant="secondary" onPress={() => router.push('/paywall')} />
+          <Button label={freeHook && !balance ? 'What things cost' : 'Add to your balance'} variant="secondary" onPress={() => router.push('/paywall')} />
         </View>
       )}
 

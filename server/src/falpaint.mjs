@@ -17,7 +17,7 @@ export const FAL_PAINTERS = {
   openai: {
     words: 'openai/gpt-image-2.5/sunburst/text-to-image',
     pictures: 'openai/gpt-image-2.5/sunburst/edit',
-    ask: (aspect) => ({ image_size: aspect === '16:9' ? { width: 1792, height: 1008 } : { width: 1008, height: 1792 }, quality: 'xhigh', output_compression: 92 }),
+    ask: (aspect, fine) => ({ image_size: aspect === '16:9' ? { width: 1792, height: 1008 } : { width: 1008, height: 1792 }, quality: fine ? 'xhigh' : 'high', output_compression: 92 }),
     usd: 0.12,
   },
   google: { words: 'google/nano-banana-3', pictures: 'google/nano-banana-3/edit', ask: (aspect) => ({ aspect_ratio: aspect, resolution: '1K' }), usd: 0.05 },
@@ -43,10 +43,11 @@ function base64(bytes) {
  * One picture. It's asked for and then asked after, because the best of them can take a couple of minutes, and a
  * line that's held open that long gets dropped.
  * @param {{ key: string, fetch: typeof fetch, askMs?: number }} cfg
- * @param {{ painter: keyof typeof FAL_PAINTERS, prompt: string, pictures: { b64: string, mime: string }[], aspect: '9:16' | '16:9', signal?: AbortSignal }} job
+ * @param {{ painter: keyof typeof FAL_PAINTERS, prompt: string, pictures: { b64: string, mime: string }[], aspect: '9:16' | '16:9', signal?: AbortSignal, fine?: boolean }} job
+ *   `fine`: the one the rest are drawn from, so it's worth twice the money
  * @returns {Promise<{ b64: string, mime: string }>}
  */
-export async function falPicture(cfg, { painter, prompt, pictures, aspect, signal }) {
+export async function falPicture(cfg, { painter, prompt, pictures, aspect, signal, fine = true }) {
   const who = FAL_PAINTERS[painter];
   const ask = async (method, url, body) => {
     if (!String(url).startsWith(QUEUE)) throw new ProviderError('Unexpected drawing job address.', 502);
@@ -63,7 +64,7 @@ export async function falPicture(cfg, { painter, prompt, pictures, aspect, signa
   const job = await ask('POST', QUEUE + (pictures.length ? who.pictures : who.words), {
     prompt,
     ...(pictures.length ? { image_urls: pictures.map((x) => `data:${x.mime};base64,${x.b64}`) } : {}),
-    ...who.ask(aspect === '16:9' ? '16:9' : '9:16'),
+    ...who.ask(aspect === '16:9' ? '16:9' : '9:16', fine),
     num_images: 1,
     output_format: 'jpeg',
     sync_mode: true,

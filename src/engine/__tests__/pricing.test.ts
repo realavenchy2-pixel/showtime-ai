@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { buys, exportTotal, exportWords, finishedSeconds, minutesOf, sizePrice, usd } from '../pricing';
+import { buys, exportTotal, exportWords, finishedSeconds, LOADS, minutesOf, sizePrice, usd } from '../pricing';
 import type { Project, Resolution, UpscaleLook } from '../types';
 
 const price = (x: Partial<Parameters<typeof exportWords>[0]>) => ({ video: 0, extras: 0, free: false, paid: false, ...x });
 
 describe("an export's price in words", () => {
   it('never says free next to something due', () => {
-    // The free first video at 4K with max detail: the video is free, the export isn't.
+    // The free first hook at 4K with max detail: the hook is free, the export isn't.
     const words = exportWords(price({ free: true, extras: 15 }), { picked: '4K with max detail' });
-    expect(words).toEqual({ button: 'Export, $15', due: '$15 due', note: 'Your first video is on us. 4K with max detail adds $15.' });
-    expect(exportWords(price({ free: true }))).toEqual({ button: 'Export, free', due: 'nothing due', note: 'Your first video is on us.' });
+    expect(words).toEqual({ button: 'Export, $15', due: '$15 due', note: 'Your first hook is on us. 4K with max detail adds $15.' });
+    expect(exportWords(price({ free: true }))).toEqual({ button: 'Export, free', due: 'nothing due', note: 'Your first hook is on us.' });
   });
 
   it('adds the video and the extras into one number', () => {
@@ -28,8 +28,7 @@ describe("an export's price in words", () => {
 
   it('writes dollars the way a price tag does', () => {
     expect([0, 9, 97.5, 0.1 + 0.2].map(usd)).toEqual(['$0', '$9', '$97.50', '$0.30']);
-    expect(buys(60)).toBe('6 hooks, or 3 full videos');
-    expect(buys(130)).toBe('14 hooks, or 6 full videos');
+    expect(LOADS.map((l) => buys(l.gives))).toEqual(['3 hooks, or 1 full video', '6 hooks, or 3 full videos', '13 hooks, or 7 full videos']);
     expect(buys(9)).toBe('1 hook');
   });
 });

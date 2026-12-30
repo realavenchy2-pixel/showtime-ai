@@ -420,7 +420,7 @@ function smallTalk(p: Project, input: string): string {
   if (/(cost|credit|price|pay|how much)/.test(text)) {
     // What it costs the studio to render stays behind the scenes; the artist hears their own price.
     const opens = switchOpens(p);
-    return `Your first video's free. After that it's ${usd(PRICE.hook)} for a hook and ${usd(PRICE.video)} for a whole video shot where you are, paid when you save it. ${opens ? '' : `Somewhere new is ${usd(PRICE.minute)} a minute. `}1440p and 4K add ${usd(PRICE.size)} for each half minute. Touch-ups are free, and nothing renews.`;
+    return `Your first hook's free. After that it's ${usd(PRICE.hook)} for a hook and ${usd(PRICE.video)} for a whole video shot where you are, paid when you save it. A game or an anime is ${usd(PRICE.anime)} for 15 seconds and ${usd(PRICE.anime30)} for 30. ${opens ? '' : `Somewhere new is ${usd(PRICE.minute)} a minute. `}1440p and 4K add ${usd(PRICE.size)} for each half minute. Touch-ups are free, and nothing renews.`;
   }
   if (/\b(what'?s next|what now|next step|where are we)\b/.test(text)) {
     const next = nextActions(p).primary?.label;

@@ -5,21 +5,22 @@ import type { Project, Resolution } from './types';
 // for what they make, as they make it. The studio server charges by the same numbers (server/src/prices.mjs,
 // and a test there keeps the two in step):
 //
-// - The first video shot where you are is free, however long it is.
-// - A hook, one take of the part that hits: $9. A whole video shot where you are, any length: $19. A hook
-//   that grows into the whole song pays the $10 between them.
-// - An anime snippet, up to 30 seconds, redos included: $19. Never the free one.
+// - The first hook is free.
+// - A hook, one take of the part that hits: $9. A whole video shot where you are, any length: $17. A hook
+//   that grows into the whole song pays the $8 between them, or all of it when the hook was the free one.
+// - An anime or a video game snippet, a couple of redos included: $6 for 15 seconds, $10 for 30. Never the free one.
 // - In new places: $39 a minute, the video itself included. One shot at home that goes somewhere new pays the difference.
 // - Touch-ups are free, and so is shooting a scene again. New footage in new places counts toward its minutes.
 // - 1440p and 4K are finished by a service that bills every second it makes, in every shape: $5 for each half
 //   minute of finished video, and $10 more for max detail.
 
-export const PRICE = { hook: 9, video: 19, anime: 19, minute: 39, size: 5, detail: 10 } as const;
+export const PRICE = { hook: 9, video: 17, anime: 6, anime30: 10, minute: 39, size: 5, detail: 10 } as const;
 
-/** More at once, with extra on top. */
+/** More at once, with extra on top. The first one is three hooks. */
 export const LOADS = [
-  { item: 'add50', pay: 50, gives: 60 },
-  { item: 'add100', pay: 100, gives: 130 },
+  { item: 'add24', pay: 24, gives: 27 },
+  { item: 'add50', pay: 50, gives: 55 },
+  { item: 'add100', pay: 100, gives: 120 },
 ] as const;
 /** The least one payment can be, in dollars. */
 export const ADD_LEAST = 5;
@@ -32,7 +33,12 @@ export const MINUTE_SEC = 65;
 export const SIZE_SEC = 35;
 
 /** What a video is charged as. */
-export type VideoKind = 'hook' | 'video' | 'anime' | 'switched';
+export type VideoKind = 'hook' | 'video' | 'anime' | 'anime30' | 'switched';
+
+/** A snippet with no camera, by how long it is: 15 seconds or 30. */
+export const drawnKind = (seconds: number): 'anime' | 'anime30' => (seconds > 20 ? 'anime30' : 'anime');
+/** Nothing was filmed for it. */
+export const isDrawn = (kind: VideoKind): boolean => kind === 'anime' || kind === 'anime30';
 
 /** Seconds of the video that go through the switch: every scene not kept as shot. */
 export function switchedSeconds(p: Project): number {
@@ -53,7 +59,7 @@ export function isAsShot(p: Project): boolean {
 }
 
 export function kindOf(p: Project): VideoKind {
-  if (p.anime) return 'anime';
+  if (p.anime) return drawnKind(p.anime.seconds);
   if (!isAsShot(p)) return 'switched';
   return p.hook ? 'hook' : 'video';
 }
@@ -110,12 +116,12 @@ export function usd(n: number): string {
 /** A video's price in a few words. Say it where they decide, before anything is charged. */
 export function priceLine(p: Project, opts: { free?: boolean } = {}): string {
   const kind = kindOf(p);
-  if (kind === 'anime') return `${usd(PRICE.anime)}: an anime or game snippet, redos included`;
+  if (isDrawn(kind)) return `${usd(videoPrice(p))}: ${p.anime!.seconds} seconds of ${p.anime!.style === 'game' ? 'game' : 'anime'}, a couple of redos included`;
   if (kind === 'switched') {
     const n = minutesOf(switchedSeconds(p));
     return `${usd(videoPrice(p))}: ${n === 1 ? 'a minute' : `${n} minutes`} in new places`;
   }
-  if (opts.free) return 'Free: your first video';
+  if (opts.free && kind === 'hook') return 'Free: your first hook';
   return kind === 'hook' ? `${usd(PRICE.hook)}: a hook` : `${usd(PRICE.video)}: a video shot where you are, any length`;
 }
 
@@ -149,7 +155,7 @@ export function exportWords(price: ExportPrice, opts: { version?: number; picked
       : again
         ? 'Touch-ups are free.'
         : price.free
-          ? 'Your first video is on us.'
+          ? 'Your first hook is on us.'
           : price.paid
             ? 'This video is paid for.'
             : '';
