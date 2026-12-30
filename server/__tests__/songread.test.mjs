@@ -60,33 +60,43 @@ function mockFetch({ youtube = true } = {}) {
 }
 
 describe('the live song read', () => {
-  it("is heard by the same model on fal when the day's free asks are used up", async () => {
+  it("is heard on fal, where there's no line, and by Google's own free one when that says no", async () => {
     const calls = [];
     const QUOTA = { error: { message: 'You exceeded your current quota, please check your plan and billing details. limit: 20' } };
-    const fetch = (dry) => async (url, init) => {
-      const u = String(url);
-      const body = init?.body ? JSON.parse(init.body) : undefined;
-      calls.push({ url: u, body, key: init?.headers?.authorization });
-      if (u.startsWith('https://v3.fal.media/')) return new Response(new Uint8Array(2000), { headers: { 'content-type': 'audio/mpeg' } });
-      if (u.includes('generativelanguage')) return Response.json(QUOTA, { status: 429 });
-      if (u === 'https://fal.run/openrouter/router/audio') return dry ? Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 }) : Response.json({ output: '```json\n' + JSON.stringify(LISTENED) + '\n```', usage: { cost: 0.01 } });
-      return new Response('no', { status: 404 });
-    };
+    const EMPTY = { detail: 'User is locked. Reason: Exhausted balance.' };
+    const make = ({ fal, google, ...cfg }) =>
+      createSongRead({
+        geminiKey: 'g',
+        falKey: 'f',
+        ...cfg,
+        fetch: async (url, init) => {
+          const u = String(url);
+          calls.push({ url: u, body: init?.body ? JSON.parse(init.body) : undefined, key: init?.headers?.authorization });
+          if (u.startsWith('https://v3.fal.media/')) return new Response(new Uint8Array(2000), { headers: { 'content-type': 'audio/mpeg' } });
+          if (u.includes('generativelanguage')) return google(init);
+          if (u === 'https://fal.run/openrouter/router/audio') return fal(init);
+          return new Response('no', { status: 404 });
+        },
+      });
     const song = { audioUrl: 'https://v3.fal.media/files/song.mp3', videos: false, title: 'Big Keefing' };
-    const read = await createSongRead({ geminiKey: 'g', falKey: 'f', fetch: fetch(false) }).read(song);
-    expect(read).toMatchObject({ bpm: 79, key: 'C minor' });
+    const there = () => Response.json({ output: '```json\n' + JSON.stringify(LISTENED) + '\n```', usage: { cost: 0.01 } });
+    const here = () => Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ ...LISTENED, bpm: 140 }) }] } }] });
+    const said = (body, status) => () => Response.json(body, { status });
+    expect(await make({ fal: there, google: said(QUOTA, 429) }).read(song)).toMatchObject({ bpm: 79, key: 'C minor' });
     const asked = calls.find((c) => c.url.includes('openrouter'));
     expect(asked).toMatchObject({ key: 'Key f', body: { model: 'google/gemini-3.8-flash' } });
     expect(asked.body.audio_url).toMatch(/^data:audio\/mpeg;base64,/);
     expect(asked.body.prompt).toMatch(/called "Big Keefing"/);
-    // With nothing on that one either, or no account there, it says so like it always has.
-    for (const cfg of [{ falKey: 'f', fetch: fetch(true) }, { fetch: fetch(false) }]) await expect(createSongRead({ geminiKey: 'g', ...cfg }).read(song)).rejects.toThrow();
-    // Google being busy is Google being busy: the other model of theirs is asked, not somebody else's account.
-    calls.length = 0;
-    const busy = createSongRead({ geminiKey: 'g', falKey: 'f', fetch: async (url, init) => (String(url).includes('generativelanguage') ? Response.json({ error: { message: 'The model is overloaded.' } }, { status: 503 }) : fetch(false)(url, init)) });
-    await expect(busy.read(song)).rejects.toThrow('overloaded');
-    expect(calls.some((c) => c.url.includes('openrouter'))).toBe(false);
+    expect(calls.some((c) => c.url.includes('generativelanguage'))).toBe(false);
+    // Empty, or taking too long: Google's own is asked, and it's the same read.
+    expect((await make({ fal: said(EMPTY, 403), google: here }).read(song)).bpm).toBe(140);
+    expect((await make({ fal: (init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('let go')))), google: here, hedgeMs: 10 }).read(song)).bpm).toBe(140);
+    // No account there at all, and it's how it always was.
+    expect((await make({ fal: there, google: here, falKey: undefined }).read(song)).bpm).toBe(140);
+    // Nobody can: it says so, in words about the song and not about anybody's plan.
+    await expect(make({ fal: said(EMPTY, 403), google: said(QUOTA, 429) }).read(song)).rejects.toThrow();
   });
+
 
   it('reads JSON with or without a code fence, and keeps only what the app uses', () => {
     expect(parseJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
@@ -274,15 +284,20 @@ describe('the other pair of ears, when the first is busy', () => {
   const busy = () => Response.json({ error: { message: 'This model is currently experiencing high demand.' } }, { status: 503 });
   const forever = (_who, init) => new Promise((_, no) => init.signal.addEventListener('abort', () => no(new Error('let go'))));
   /** Who was asked, in order, and what each of them does. */
-  function studio({ gemini, scribe, speech = () => busy(), whisper, claude, patienceMs = 5000, graceMs = 20, ...cfg }) {
+  function studio({ gemini, scribe, speech = () => busy(), whisper, claude, onFal = () => busy(), patienceMs = 5000, graceMs = 20, ...cfg }) {
     const asked = [];
+    const paid = [];
     const fetch = async (url, init) => {
       const u = String(url);
+      if (u.includes('openrouter/router/audio')) {
+        paid.push({ body: JSON.parse(init.body), signal: init.signal });
+        return onFal(JSON.parse(init.body), init);
+      }
       const who = u.includes('transcribe') ? 'speech' : u.includes('gemini-3.8') ? 'first' : u.includes('gemini-3.6') ? 'backup' : /3\.\d-flash-lite/.test(u) ? 'lite' : u.includes('openai') ? 'third' : u.includes('anthropic') ? 'settle' : 'other';
       asked.push({ who, url: u, body: who === 'third' ? init.body : JSON.parse(init.body), auth: init.headers.authorization, signal: init.signal });
       return who === 'speech' ? speech(init) : who === 'other' ? scribe() : who === 'third' ? whisper() : who === 'settle' ? claude(init) : gemini(who, init);
     };
-    return { asked, read: createSongRead({ geminiKey: 'g', falKey: 'f', patienceMs, graceMs, sounds: async () => undefined, ...(claude ? { claude: { apiKey: 'c', fetch } } : {}), ...cfg, fetch }) };
+    return { asked, paid, read: createSongRead({ geminiKey: 'g', falKey: 'f', patienceMs, graceMs, sounds: async () => undefined, ...(claude ? { claude: { apiKey: 'c', fetch } } : {}), ...cfg, fetch }) };
   }
   const who = (s) => s.asked.map((a) => a.who);
   beforeEach(() => void vi.spyOn(console, 'error').mockImplementation(() => {}));
@@ -324,6 +339,23 @@ describe('the other pair of ears, when the first is busy', () => {
     expect(body.audio_url).toMatch(/^data:audio\/wav;base64,UklG/);
   });
 
+  it("asks the ones that follow the song on fal first, where there's no line, and Google's own when that's slow or says no", async () => {
+    const heardThere = (text) => Response.json({ output: JSON.stringify({ lines: [{ start: 1, text }] }), usage: { cost: 0.002 } });
+    const s = studio({ gemini: () => lines('nobody asked'), scribe: busy, onFal: () => heardThere('run it up') });
+    expect((await s.read.part(wav(16), 16, { title: 'Big Keefing' })).lines).toEqual([{ start: 1, text: 'run it up' }]);
+    expect(who(s).filter((w) => w === 'first' || w === 'backup')).toEqual([]);
+    expect(s.paid.map((p) => p.body.model).slice(0, 2)).toEqual(['google/gemini-3.8-flash', 'google/gemini-3.6-flash']);
+    expect(s.paid[0].body.prompt).toContain('called "Big Keefing"');
+    // Slow there: Google's own comes in beside it, and whoever's still at it after that is let go.
+    const slow = studio({ gemini: () => lines('from the free one'), scribe: busy, onFal: (_body, init) => forever('', init), hedgeMs: 10 });
+    expect((await slow.read.part(wav(16), 16)).lines).toEqual([{ start: 1, text: 'from the free one' }]);
+    expect(slow.paid[0].signal.aborted).toBe(true);
+    // Nothing on that account: it isn't even tried.
+    const dry = studio({ gemini: () => lines('from the free one'), scribe: busy, onFal: () => heardThere('no'), dry: () => true });
+    expect((await dry.read.part(wav(16), 16)).lines).toEqual([{ start: 1, text: 'from the free one' }]);
+    expect(dry.paid).toHaveLength(0);
+  });
+
   it('puts the next one in the place of one that says no', async () => {
     const down = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
     // Three a minute is all it takes on the free plan: the ones that follow the song take over.
@@ -360,7 +392,9 @@ describe('the other pair of ears, when the first is busy', () => {
   it("goes to the others first when it didn't come out last time", async () => {
     const s = studio({ gemini: () => lines('run it up'), speech: () => said('Run it up.'), scribe: () => Response.json({ words: heard }) });
     expect((await s.read.part(wav(16), 16, { again: true })).lines).toHaveLength(2);
-    expect(who(s).filter((w) => w !== 'other')).toEqual(['lite', 'speech', 'first']);
+    // The ones that follow the song are asked on fal first, so they get to Google's own a moment later.
+    expect(who(s).filter((w) => w !== 'other').sort()).toEqual(['first', 'lite', 'speech']);
+    expect(s.paid[0].body.model).toContain('flash-lite');
   });
 
   it('gets to the last one when two are down, and to a plain answer when all are', async () => {
