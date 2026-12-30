@@ -170,7 +170,8 @@ export function RecorderChrome(props: Props) {
             )}
             {quiet ? null : <T v="label" numberOfLines={1}>{`Take ${takeNumber ?? n + 1}`}</T>}
           </View>
-          {onFlip ? (
+          {/* Not while it's rolling: there's nothing it could do, and it's over the picture. */}
+          {onFlip && !recording && !counting ? (
             <Press onPress={onFlip} accessibilityLabel="Flip camera" style={styles.iconBtn} hitSlop={8} disabled={!idle}>
               <RefreshCcw size={22} color={idle ? color.chalk : color.ash} />
             </Press>

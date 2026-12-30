@@ -36,6 +36,7 @@ import type {
   LiveCaps,
   LocationKind,
   Look,
+  MadeAhead,
   Message,
   Project,
   RefImage,
@@ -1569,6 +1570,11 @@ export function settle(p: Project, stepMs = 250, maxSteps = 10000): Project {
 }
 
 export { currentStage };
+
+/** The file's there already, for when they're signed in. Undefined: it's been used, or it isn't this video anymore. */
+export function setAhead(p: Project, ahead: MadeAhead | undefined): Project {
+  return p.exportState.ahead === ahead ? p : { ...p, exportState: { ...p.exportState, ahead } };
+}
 
 /** Remembers the files an on-device export produced, so they can be saved again later. */
 export function setExportFiles(p: Project, files: NonNullable<Project['exportState']['files']>): Project {

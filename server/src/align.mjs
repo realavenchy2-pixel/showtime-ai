@@ -10,7 +10,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { midLine, saidLike, songWord, soundsApart } from './alike.mjs';
+import { midLine, saidLike, songWord, soundsApart, startLine } from './alike.mjs';
 import { openWav } from './sound.mjs';
 
 const RATE = 16_000;
@@ -476,7 +476,10 @@ export function waysToHear(lines, others, sound, name) {
     const [first, last] = [l.at[0], l.till.at(-1)];
     const from = Math.max(first - 0.3, ((lines[i - 1]?.till?.at(-1) ?? -Infinity) + first) / 2);
     const to = Math.min(last + 0.3, (last + (lines[i + 1]?.at?.[0] ?? Infinity)) / 2);
-    const theirs = heard.map((words) => words.filter((w) => w.mid > from && w.mid < to).map((w, k) => (k && w.first ? midLine(w.text) : w.text)).join(' '));
+    const theirs = heard.map((words) => {
+      const text = words.filter((w) => w.mid > from && w.mid < to).map((w, k) => (k && w.first ? midLine(w.text) : w.text)).join(' ');
+      return /^\P{L}*\p{Lu}/u.test(l.text) ? startLine(text) : text;
+    });
     const votes = [l.text, ...theirs].map(asSaid);
     const close = (text) => {
       const mine = asSaid(text);

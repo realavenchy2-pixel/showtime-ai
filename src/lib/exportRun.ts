@@ -1,9 +1,9 @@
 import { Platform } from 'react-native';
 
-import { deliverAt, exportCost, exportNotSettled, exportVideo, failJob, finishJob, needsUpscale, setExportFiles, setJobProgress, upscaleFailed } from '@/engine/actions';
+import { deliverAt, exportCost, exportNotSettled, exportVideo, failJob, finishJob, needsUpscale, setAhead, setExportFiles, setJobProgress, upscaleFailed } from '@/engine/actions';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import type { Format, Project, Resolution, Version } from '@/engine/types';
+import type { Format, MadeAhead, Project, Resolution, Version } from '@/engine/types';
 import { versionSlug } from '@/engine/versions';
 import { refreshAccount } from '@/live/account';
 import { chargeVideoNow, StudioError } from '@/live/client';
@@ -11,10 +11,10 @@ import { catchUp } from '@/live/memory';
 import { forProject, paidOnServer, upscaleServer, useServer } from '@/live/session';
 import { upscaleVideo, type UpscalePhase } from '@/live/upscale';
 import { songUrl } from '@/media/audio';
-import { aspectOf, buildComposition } from '@/media/composition';
+import { aspectOf, buildComposition, type Composition } from '@/media/composition';
 import { canExport, canWriteAt, exportComposition, type ExportAudio } from '@/media/exporter';
 import { keepAudio } from '@/media/keepAudio';
-import { saveMedia } from '@/media/library';
+import { mediaBlob, removeMedia, saveMedia } from '@/media/library';
 
 import { stayAwake } from './awake';
 import { finishing } from './credit';
@@ -104,6 +104,95 @@ export async function exportOver(projectId: string): Promise<void> {
   for (let i = 0; i < 400 && running.has(projectId); i++) await new Promise((r) => setTimeout(r, 25));
 }
 
+// ---------- Made ahead of time ----------
+
+interface Making {
+  of: string;
+  controller: AbortController;
+  /** How far along it is, for whoever's waiting on it by then. */
+  at: number;
+  tell?: (fraction: number) => void;
+  done: Promise<void>;
+}
+const aheads = new Map<string, Making>();
+
+/** What a hook's video is, and everything that's on it, boiled down to a few letters: the same letters, the same video. */
+export function markOf(comp: Composition): string {
+  // What else a line could be saying isn't on the video.
+  const drawn = JSON.stringify({ ...comp, lyrics: comp.lyrics.map((l) => l.words) });
+  let [a, b] = [5381, 52711];
+  for (let i = 0; i < drawn.length; i++) {
+    const c = drawn.charCodeAt(i);
+    a = (Math.imul(a, 33) ^ c) >>> 0;
+    b = (Math.imul(b, 31) + c) >>> 0;
+  }
+  return `${a.toString(36)}${b.toString(36)}`;
+}
+
+function hookToMake(project: Project): { comp: Composition; of: string; size: number } | undefined {
+  const { formats, resolution } = project.exportState;
+  if (!project.hook || !project.song || formats.length !== 1 || upscalesOnServer(resolution)) return undefined;
+  const comp = buildComposition(project, { format: formats[0], effects: true, ...finishing(project) });
+  return comp ? { comp, of: markOf(comp), size: Math.min(LONG_SIDE[resolution], deviceExportSize(runs(project))) } : undefined;
+}
+
+/**
+ * Makes a hook's file while they're looking at it, before there's anybody to save it for. Signing in takes them off this
+ * page and back, and then it's there. It's kept on this device like everything else they shoot. When it can't be made
+ * now, it's made the usual way after.
+ */
+export async function makeAhead(projectId: string): Promise<void> {
+  const project = useApp.getState().projects[projectId];
+  if (!project || project.job || project.exportState.done || running.has(projectId) || !canExport()) return;
+  const want = hookToMake(project);
+  if (!want) return;
+  const now = aheads.get(projectId);
+  if (now?.of === want.of) return now.done;
+  if (now) {
+    // Something on it changed. By the time that one has let go it may have changed again.
+    now.controller.abort();
+    await now.done;
+    return makeAhead(projectId);
+  }
+  const before = project.exportState.ahead;
+  const controller = new AbortController();
+  const making: Making = { of: want.of, controller, at: 0, done: Promise.resolve() };
+  aheads.set(projectId, making);
+  const onProgress = (f: number) => {
+    making.at = f;
+    making.tell?.(f);
+  };
+  making.done = (async () => {
+    try {
+      if (before?.of === want.of && (await mediaBlob(before.mediaId))) return;
+      const url = await songUrl(project.song!);
+      if (!url) return;
+      const made = await exportComposition(want.comp, url, { size: want.size, signal: controller.signal, behind: true, onProgress });
+      const mediaId = await saveMedia(made.blob, 'export');
+      useApp.getState().apply(projectId, (p) => setAhead(p, { of: want.of, size: want.size, mediaId, extension: made.extension }));
+      if (before) void removeMedia(before.mediaId);
+    } catch (err) {
+      if (!controller.signal.aborted) console.warn('export: not made ahead', err);
+    } finally {
+      aheads.delete(projectId);
+    }
+  })();
+  return making.done;
+}
+
+/** The one that was made ahead, when it's still this video. One that's nearly there is worth waiting for. */
+async function madeAhead(project: Project, tell: (fraction: number) => void): Promise<MadeAhead | undefined> {
+  const want = hookToMake(project);
+  const now = aheads.get(project.id);
+  if (now && now.of === want?.of) {
+    now.tell = tell;
+    tell(now.at);
+  } else now?.controller.abort();
+  await now?.done;
+  const ahead = useApp.getState().projects[project.id]?.exportState.ahead;
+  return want && ahead?.of === want.of && ahead.size >= want.size && (await mediaBlob(ahead.mediaId)) ? ahead : undefined;
+}
+
 export type ExportOutcome = 'done' | 'unpaid' | 'needServer' | 'failed' | 'cancelled' | 'busy';
 
 /**
@@ -189,6 +278,15 @@ export async function runExport(projectId: string, audio?: ExportAudio, opts: { 
   const renderShare = upscale ? 0.4 : 1;
 
   try {
+    const ahead = await madeAhead(project, (f) => report(f, 'Rendering your video. Keep this tab open.'));
+    if (controller.signal.aborted) throw new Error('called off');
+    if (ahead) {
+      const state = useApp.getState();
+      state.apply(projectId, (p) => setAhead(deliverAt(p, LONG_SIDE[resolution] > ahead.size ? renderedResolution(ahead.size) : resolution), undefined));
+      state.apply(projectId, (p) => setExportFiles(p, [{ format: formats[0], mediaId: ahead.mediaId, extension: ahead.extension }]));
+      state.apply(projectId, finishJob);
+      return 'done';
+    }
     const url = await songUrl(project.song);
     if (!url) throw new Error('The song file is missing on this device.');
     const rendered: { format: Format; blob: Blob; extension: string }[] = [];
