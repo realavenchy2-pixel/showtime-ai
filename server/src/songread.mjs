@@ -30,6 +30,7 @@ import { ProviderError } from './beeble.mjs';
 import { PLAYERS } from './claude.mjs';
 import { settle, songName } from './settle.mjs';
 import { openWav, plainWav, voiceForward } from './sound.mjs';
+import { leadOnly, unstarred } from './unstar.mjs';
 import { CLIP_TYPES, looksFor, WATCH_SEC } from './watch.mjs';
 
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -97,7 +98,7 @@ Answer only with JSON: {"lines": [{"start": number, "text": string}]}
 - start = seconds into this clip when the first word of the line starts, about.${
   from > 0.2 || to < seconds - 0.2 ? `\n- Write down all of it. What's between ${from} and ${to} seconds goes on the screen, so take the most care there: the rest is so you can follow the song.` : ''
 }
-- Only what's really said, spelled how the artist says it ("tryna", "finna", "ain't"), cursing included. No ad-libs from behind the lead, no brackets, nothing at the end of a line.
+- Only what's really said, spelled how the artist says it ("tryna", "finna", "ain't"), cursing included and never starred out. No ad-libs from behind the lead, no brackets, nothing at the end of a line.
 - Only half hear a word? Go by how it sounds, then by the rhyme: bars close together rhyme, often on the vowel alone, for a few lines running. Cars, brands, jewelry, places, people and slang are likelier than a strange everyday phrase.${
   name ? "\n- The title, or part of it, is often said in the hook: spell it that way. A \"V2\" or \"final\" in it isn't said." : ''
 }
@@ -154,7 +155,8 @@ export function cleanRead(raw) {
       .slice(0, 5),
     lyrics: (Array.isArray(r.lyrics) ? r.lyrics : [])
       .filter((l) => l && typeof l.text === 'string' && l.text.trim() && Number.isFinite(Number(l.start)) && Number(l.start) >= 0)
-      .map((l) => ({ start: Math.round(Number(l.start) * 10) / 10, text: l.text.replace(/\s+/g, ' ').trim().slice(0, 140) }))
+      .map((l) => ({ start: Math.round(Number(l.start) * 10) / 10, text: unstarred(l.text).replace(/\s+/g, ' ').trim().slice(0, 140) }))
+      .filter((l) => l.text)
       .sort((a, b) => a.start - b.start)
       .slice(0, 160),
     themes: (Array.isArray(r.themes) ? r.themes : []).map((t) => String(t).trim().slice(0, 48)).filter(Boolean).slice(0, 3),
@@ -170,9 +172,9 @@ export function cleanPart(raw, seconds) {
   const lines = Array.isArray(raw?.lines) ? raw.lines : [];
   const tenth = (n) => Math.round(Number(n) * 100) / 100;
   return lines
-    .filter((l) => l && typeof l.text === 'string' && /[\p{L}\p{N}]/u.test(l.text) && Number.isFinite(Number(l.start)) && Number(l.start) >= 0 && Number(l.start) < seconds)
-    .map((l) => ({ start: tenth(l.start), ...(Number(l.end) > Number(l.start) && Number(l.end) <= seconds + 0.5 ? { end: tenth(l.end) } : {}), text: l.text.replace(/\s+/g, ' ').replace(/^[\s"'“”]+|[\s"“”,.;:]+$/g, '').slice(0, 100) }))
-    .filter((l) => l.text)
+    .filter((l) => l && typeof l.text === 'string' && Number.isFinite(Number(l.start)) && Number(l.start) >= 0 && Number(l.start) < seconds)
+    .map((l) => ({ start: tenth(l.start), ...(Number(l.end) > Number(l.start) && Number(l.end) <= seconds + 0.5 ? { end: tenth(l.end) } : {}), text: unstarred(leadOnly(l.text)).replace(/\s+/g, ' ').replace(/^[\s"'“”]+|[\s"“”,.;:]+$/g, '').slice(0, 100) }))
+    .filter((l) => /[\p{L}\p{N}]/u.test(l.text))
     .sort((a, b) => a.start - b.start)
     .slice(0, 24);
 }
@@ -196,7 +198,7 @@ export function linesFromWords(heard) {
     aside = Math.max(0, aside + opens - (said.match(/[)\]]/g) ?? []).length);
     if (out || (w.type && w.type !== 'word') || !Number.isFinite(w.start)) continue;
     // An apostrophe is part of the word: 'cause, nothin'.
-    const text = said.replace(/^[^\p{L}\p{N}'’$#@&]+|[^\p{L}\p{N}'’$%]+$/gu, '');
+    const text = unstarred(said).replace(/^[^\p{L}\p{N}'’$#@&]+|[^\p{L}\p{N}'’$%]+$/gu, '');
     if (/[\p{L}\p{N}]/u.test(text)) words.push({ text, start: w.start, end: Number.isFinite(w.end) ? w.end : w.start, stop: /[.!?]["”]?\s*$/.test(said) ? 2 : /[,;:—–-]\s*$/.test(said) ? 1 : 0 });
   }
   const runs = [];
@@ -229,7 +231,7 @@ const syllables = (text) => Math.max(1, (text.toLowerCase().replace(/([aeiouy][^
  * from start to finish.
  */
 export function phrases(text, seconds) {
-  const said = String(text ?? '')
+  const said = unstarred(leadOnly(text))
     .split(/\n+/)
     .map((l) => l.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)))
     .filter((l) => l.length)

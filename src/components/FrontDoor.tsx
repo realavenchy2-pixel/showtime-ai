@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,18 +15,17 @@ import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
 
 import { Button } from './Button';
 import { DirectorLoop } from './director/DirectorFace';
-import { DirectorPicker } from './director/DirectorPicker';
-import { HearVoice } from './director/HearVoice';
+import { canHear, stopSample, toggleSample, useSample } from './director/sample';
 import { useTalk } from './director/useTalk';
 import { Flash, type FlashSide } from './Flash';
-import { Video } from './icons';
+import { Pause, Video, Volume2 } from './icons';
 import { InsideApp, useInsideApp } from './InsideApp';
 import { Press } from './Press';
 import { T } from './T';
 
 /** From here up, the video stands next to the words instead of behind them. */
 const WIDE = 900;
-/** Shorter than this, which is a phone with its browser's bars up, what it says goes on one line, under the words on the clip. */
+/** Shorter than this, which is a phone with its browser's bars up, the clip needs all the room there is. */
 const SHORT = 760;
 
 /** What's up right now. Both, before it plays. */
@@ -41,8 +40,11 @@ const SAYS: Record<FlashSide, string> = { raw: 'Phone at eye level. Light on you
  * call needs an account, so signed out it's a quiet link and not a wall.
  *
  * One line says what it is, low enough that nothing's written over their face: somebody off an ad has about three
- * seconds, and a logo over a video of a man rapping doesn't tell them they could make one. On a wide screen the
+ * seconds, and a logo over a video of a man rapping doesn't tell them they could make one. The clip shows what comes
+ * back, so on a phone nothing else says it: every line in front of it is a line in the way of it. On a wide screen the
  * video's a phone with the words next to it, and a code to open it on theirs, because that's where the camera is.
+ *
+ * Tapping the director plays their voice. Picking a different one is for somebody who's in the app already.
  *
  * `arriving`: the lineup's on its way. Everything's already where it's going to be, so nothing moves under a thumb.
  */
@@ -55,11 +57,14 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
   const { can, signIn, talk } = useTalk();
   // Opened from a link in TikTok or Instagram: getting out of there comes first.
   const stuck = useInsideApp();
-  const [picking, setPicking] = useState(false);
   const [side, setSide] = useState<FlashSide>();
   const wide = width >= WIDE && height < width;
   const short = !wide && height < SHORT;
   const name = director ? firstName(director.name) : undefined;
+  const sample = canHear ? director?.sample : undefined;
+  const talking = useSample() === sample && !!sample;
+  // Gone from the screen: the voice stops.
+  useEffect(() => stopSample, [sample]);
 
   const start = () => {
     markWelcomed();
@@ -87,7 +92,7 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
           <View style={styles.tail} />
         </Animated.View>
       ) : null}
-      <Press onPress={() => setPicking(true)} disabled={arriving} style={styles.face} accessibilityLabel={`${name}, your AI director. Pick a different one`}>
+      <Press onPress={sample ? () => toggleSample(sample) : undefined} disabled={arriving || !sample} style={styles.face} accessibilityLabel={`${talking ? 'Stop' : 'Hear'} ${name}, your AI director`}>
         <DirectorLoop member={director} style={StyleSheet.absoluteFill} />
         <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.85)']} locations={[0.5, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
         <View style={styles.who} pointerEvents="none">
@@ -96,8 +101,12 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
             AI director
           </T>
         </View>
+        {sample ? (
+          <View style={styles.hear} pointerEvents="none">
+            {talking ? <Pause size={14} color={color.chalk} /> : <Volume2 size={14} color={color.chalk} />}
+          </View>
+        ) : null}
       </Press>
-      <HearVoice member={director} />
     </Animated.View>
   ) : null;
 
@@ -119,26 +128,24 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
         <>
           <Flash style={StyleSheet.absoluteFill} onSide={setSide} />
           {/* The same shade is on the picture that's up while the app loads (scripts/postbuild-web.mjs). */}
-          <LinearGradient colors={['rgba(0,0,0,0.66)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)', 'rgba(0,0,0,0.98)']} locations={[0, 0.16, 0.63, 0.82, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
+          <LinearGradient colors={['rgba(0,0,0,0.66)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)', 'rgba(0,0,0,0.98)']} locations={[0, 0.16, 0.5, 0.76, 1]} style={StyleSheet.absoluteFill} pointerEvents="none" />
         </>
       )}
       <View style={[styles.top, { paddingTop: insets.top + space.m }]} pointerEvents="box-none">
-        <View style={styles.brand}>
-          <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Showtime AI: a director in your phone" />
-          {wide ? null : tag}
-        </View>
+        <Image source={require('../../assets/images/logo-lockup.png')} style={styles.logo} contentFit="contain" accessibilityLabel="Showtime AI: a director in your phone" />
         {wide ? null : corner}
       </View>
       <View style={[wide ? styles.words : styles.bottom, wide ? null : { paddingBottom: insets.bottom + space.m }]}>
+        {/* What's up right now goes with what it says, and leaves the top to them and the director. */}
+        {wide ? null : <View style={styles.now}>{tag}</View>}
         <T v={wide ? 'display' : 'title'} accessibilityRole="header" style={wide ? styles.saysWide : [styles.says, short && styles.saysShort]}>
           {wide ? 'Drop your song.\nDo one take.\nPost a music video.' : 'Drop your song. Do one take.\nPost a music video.'}
         </T>
-        {/* What comes back, in one line. On a small phone the clip above it says so. */}
-        {short ? null : (
-          <T v={wide ? 'body' : 'caption'} c="smoke" style={wide ? styles.saysWide : styles.center}>
-            {wide ? `Your phone films it. ${name ?? 'An AI director'}${name ? ', your AI director,' : ''} finds the part that hits, tells you where to stand, lights it, cuts it on the beat and puts your words on it.` : 'It comes back lit, cut on the beat, your words on it.'}
+        {wide ? (
+          <T v="body" c="smoke" style={styles.saysWide}>
+            {`Your phone films it. ${name ?? 'An AI director'}${name ? ', your AI director,' : ''} finds the part that hits, tells you where to stand, lights it, cuts it on the beat and puts your words on it.`}
           </T>
-        )}
+        ) : null}
         {stuck ? (
           <InsideApp app={stuck} />
         ) : (
@@ -173,7 +180,6 @@ export function FrontDoor({ director, arriving }: { director?: CastMember; arriv
           </View>
         ) : null}
       </View>
-      <DirectorPicker visible={picking} onClose={() => setPicking(false)} onTalk={() => router.replace('/')} />
     </View>
   );
 }
@@ -189,6 +195,7 @@ const styles = StyleSheet.create({
   // The same small picture as on a call.
   face: { width: 104, height: 146, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   who: { position: 'absolute', left: space.s, right: space.s, bottom: space.s },
+  hear: { position: 'absolute', top: 6, right: 6, width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
   tag: { paddingHorizontal: space.m, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
   tagDone: { backgroundColor: color.chalk, borderColor: color.chalk },
   tagDoneText: { color: color.stage },
@@ -201,7 +208,7 @@ const styles = StyleSheet.create({
   links: { flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap' },
   linksWide: { justifyContent: 'flex-start', marginLeft: -space.m },
   center: { textAlign: 'center' },
-  brand: { alignItems: 'flex-start', gap: space.s },
+  now: { alignItems: 'center' },
   // The song and the take fit on one line of the narrowest phone.
   says: { textAlign: 'center', fontSize: 21, lineHeight: 28, letterSpacing: -0.4 },
   saysShort: { fontSize: 20, lineHeight: 26, letterSpacing: -0.3 },

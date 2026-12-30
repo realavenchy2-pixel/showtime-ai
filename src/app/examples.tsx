@@ -27,7 +27,7 @@ const gets = (director?: string): { icon: LucideIcon; title: string; line: strin
   { icon: Scissors, title: 'Cut on the beat', line: 'Close-ups, punch-ins and effects land on your drums, by themselves.' },
   { icon: Captions, title: 'Your words on the screen', line: 'They come up as you say them. Tap any line to change it.' },
   { icon: Share2, title: 'Ready to post', line: 'Upright, square or wide, with your song on it. Change anything after, free.' },
-  { icon: Lock, title: 'It stays yours', line: "Your takes and videos are kept on your phone, not with us. Nothing gets posted unless you post it, and none of it trains AI." },
+  { icon: Lock, title: 'It stays yours', line: "Your takes and videos are kept on your phone, not with us. Nothing gets posted unless you post it." },
 ];
 
 /** See it before you make one: the phone take and what it turns into, the same take finished other ways, and new places once they're open. */

@@ -10,6 +10,11 @@ Copyright Google LLC. Apache License 2.0, https://www.apache.org/licenses/LICENS
 https://github.com/google-ai-edge/mediapipe
 Changed: packed into one small file at half precision, run by our own code. It runs on your own device.
 
+PP-HumanSeg v2 Lite, which knows a whole body, hat and all
+Copyright (c) PaddlePaddle Authors. Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+https://github.com/PaddlePaddle/PaddleSeg
+Changed: a byte for every number, run by our own code. It runs on your own device.
+
 stt_en_conformer_ctc_small, a speech model
 By NVIDIA. Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/
 https://catalog.ngc.nvidia.com/orgs/nvidia/teams/nemo/models/stt_en_conformer_ctc_small
