@@ -63,11 +63,22 @@ const TAIL_MS = 700;
 /** The longest a take waits for its close-ups before it plays back. */
 const FACES_MS = 900;
 
-function waitUntil(ac: AudioContext, at: number, cancelled: () => boolean): Promise<void> {
-  return new Promise((resolve) => {
-    const tick = () => (cancelled() || ac.currentTime >= at ? resolve() : setTimeout(tick, 6));
-    tick();
-  });
+/** How far behind a clock on the wall the sound's clock can fall before the count goes on without it. */
+const CLOCK_MS = 1000;
+
+/**
+ * Waits for moments on the sound's clock, so the clicks and the song are on one. A phone can stop that clock (a call, Siri,
+ * the camera taking the mic), and then they'd never come: the count goes by the wall instead, a second late and in time.
+ */
+function countOn(ac: AudioContext): (at: number, cancelled: () => boolean) => Promise<void> {
+  const [sound, wall] = [ac.currentTime, performance.now()];
+  return (at, cancelled) => {
+    const latest = wall + (at - sound) * 1000 + CLOCK_MS;
+    return new Promise((resolve) => {
+      const tick = () => (cancelled() || ac.currentTime >= at || performance.now() >= latest ? resolve() : setTimeout(tick, 6));
+      tick();
+    });
+  };
 }
 
 function median(values: number[]): number | undefined {
@@ -398,8 +409,9 @@ export default function RecordScreen() {
     const first = ac.currentTime + 0.15 + lead * beatSec;
     for (let k = 0; k < 4; k++) scheduleClick(first + k * beatSec, k === 0);
     const downbeat = first + 4 * beatSec;
+    const until = countOn(ac);
     for (let k = lead ? 0 : 1; k < 4; k++) {
-      void waitUntil(ac, first + k * beatSec, cancelled).then(() => {
+      void until(first + k * beatSec, cancelled).then(() => {
         if (cancelled()) return;
         setBeat(4 - k);
         haptic.beat();
@@ -421,7 +433,7 @@ export default function RecordScreen() {
     rollingKey.current = key;
 
     // The camera rolls just before the downbeat so the first frame is never late.
-    await waitUntil(ac, downbeat - 0.3, cancelled);
+    await until(downbeat - 0.3, cancelled);
     if (cancelled()) return;
     try {
       await session.start(to - from);
@@ -433,7 +445,7 @@ export default function RecordScreen() {
     takeRef.current = { startedPerf: performance.now(), samples: [], glances: [], from };
     audio.pause();
     audio.currentTime = from;
-    await waitUntil(ac, downbeat - 0.02, cancelled);
+    await until(downbeat - 0.02, cancelled);
     if (cancelled()) return;
     try {
       await playPrimed(audio);

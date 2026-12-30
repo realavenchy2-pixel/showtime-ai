@@ -66,7 +66,8 @@ export function HookPost({ project }: { project: Project }) {
   /** They paused it. Anything else that stops it doesn't count: the recorder's still putting itself away. */
   const paused = useRef(false);
   const [now, setNow] = useState({ playing: false, up: false, line: -1 });
-  const [editing, setEditing] = useState<number>();
+  /** The words are open: on the line they tapped, or as a page to read. */
+  const [editing, setEditing] = useState<{ at?: number }>();
   const [leaving, setLeaving] = useState(false);
 
   // ---------- Playing it ----------
@@ -303,10 +304,10 @@ export function HookPost({ project }: { project: Project }) {
   const thumb = project.takes.find((t) => t.kept)?.thumb ?? project.takes.at(-1)?.thumb;
   // Until they've been over it, some of it could be something else.
   const wordsLabel = lines.length ? (lines.some((l) => l.or) ? 'Check the words' : 'Edit the words') : project.partRead === 'reading' ? 'Hearing your words' : 'Add your words';
-  const edit = () => {
+  const edit = (at?: number) => {
     haptic.select();
     play(false);
-    setEditing(Math.max(0, now.line));
+    setEditing({ at });
   };
 
   return (
@@ -329,7 +330,7 @@ export function HookPost({ project }: { project: Project }) {
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.5)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.86)']} locations={[0, 0.12, 0.72, 0.9]} style={StyleSheet.absoluteFill} />
       <View style={[styles.stage, { top, height: h }]} pointerEvents="box-none">
         <View style={{ width: w, height: h }} pointerEvents="box-none">
-          <Press onPress={edit} disabled={!lines.length} scaleTo={1} style={[styles.words, WORDS]} accessibilityLabel={`The words: ${lines[now.line]?.text ?? lines[0]?.text ?? 'none yet'}. Tap to fix them`} />
+          <Press onPress={() => edit(Math.max(0, now.line))} disabled={!lines.length} scaleTo={1} style={[styles.words, WORDS]} accessibilityLabel={`The words: ${lines[now.line]?.text ?? lines[0]?.text ?? 'none yet'}. Tap to fix them`} />
         </View>
       </View>
 
@@ -346,7 +347,7 @@ export function HookPost({ project }: { project: Project }) {
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + space.m }]} pointerEvents="box-none">
         <View style={styles.tools}>
-          <Press onPress={edit} disabled={project.partRead === 'reading' && !lines.length} hitSlop={6} style={styles.tool} accessibilityLabel={wordsLabel}>
+          <Press onPress={() => edit()} disabled={project.partRead === 'reading' && !lines.length} hitSlop={6} style={styles.tool} accessibilityLabel={wordsLabel}>
             <Pencil size={14} color={color.chalk} />
             <T v="callout">{wordsLabel}</T>
           </Press>
@@ -381,11 +382,11 @@ export function HookPost({ project }: { project: Project }) {
         </T>
       </View>
 
-      {editing !== undefined ? (
+      {editing ? (
         <FixWords
           title={project.title}
           lines={lines}
-          at={editing}
+          at={editing.at}
           onDone={fix}
           onClose={() => {
             setEditing(undefined);

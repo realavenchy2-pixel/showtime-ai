@@ -17,7 +17,8 @@ let ctx: AudioContext | undefined;
 export function audioContext(): AudioContext {
   const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   ctx ??= new Ctor();
-  if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+  // An iPhone has a third one: interrupted, after a call or while something else had the sound.
+  if (ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
   return ctx;
 }
 
