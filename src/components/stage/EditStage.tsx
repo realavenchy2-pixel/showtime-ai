@@ -3,9 +3,12 @@ import { StyleSheet, View } from 'react-native';
 
 import { buildEdit, lockEdit, setCopiedFx, setFxIntensity, setFxPack, setSfx, toggleEffect } from '@/engine/actions';
 import { cutawayWindows } from '@/engine/broll';
+import { setAngles } from '@/engine/angles';
 import { setCameraLook, switchOpens } from '@/engine/production';
+import { setSpotlight } from '@/engine/spotlight';
 import { canMakeSfx, makeSoundEffects } from '@/live/session';
 import { copyFxFromVideo } from '@/media/copyFx';
+import { canCutOut, useSure } from '@/media/cutouts';
 import { Upload } from '@/components/icons';
 import { showToast } from '../Toast';
 import { FX_EFFECTS, FX_INTENSITIES, FX_PACKS } from '@/engine/fx';
@@ -35,6 +38,9 @@ export function EditStage({ project }: { project: Project }) {
   // Effects that sit behind or around the artist need the matte that comes back with a real switched shot.
   const hasMatte = project.shots.some((s) => !!s.alphaUrl);
   const opens = switchOpens(project);
+  // The light's for the takes that stay where they were shot: somewhere new has its own.
+  const shotHere = project.takes.filter((t) => t.mediaId && !project.shots.some((s) => s.takeId === t.id && (s.status === 'ready' || s.status === 'approved'))).map((t) => t.mediaId);
+  const sure = useSure(shotHere);
   // Sound effects: made from each cutaway's clip, mixed under the song.
   const shown = cutawayWindows(project, 'shown').map((w) => project.broll.ideas.find((i) => i.id === w.ideaId)).filter((i) => !!i);
   const sfxReady = shown.filter((i) => !!i.sfxMediaId).length;
@@ -176,6 +182,30 @@ export function EditStage({ project }: { project: Project }) {
 
       <View style={stageStyles.block}>
         <SectionTitle>Effects</SectionTitle>
+        {canCutOut() && shotHere.length ? (
+          <View style={styles.row}>
+            <View style={stageStyles.flex}>
+              <T v="callout" c={sure === false ? 'smoke' : 'chalk'}>
+                Stage light
+              </T>
+              <T v="caption" c="ash">
+                {sure === false ? 'You and the room are too close in color in this one' : 'The room goes dark behind you, a light hits on the beat'}
+              </T>
+            </View>
+            <Toggle value={!!project.fx.spotlight && sure !== false} onChange={(v) => apply(project.id, (p) => setSpotlight(p, v))} label="Stage light" disabled={locked || sure === false} />
+          </View>
+        ) : null}
+        {project.takes.length && project.format?.mode !== 'live' ? (
+          <View style={styles.row}>
+            <View style={stageStyles.flex}>
+              <T v="callout">More angles</T>
+              <T v="caption" c="ash">
+                One take cuts in close and back out, on the bar
+              </T>
+            </View>
+            <Toggle value={!!project.fx.angles} onChange={(v) => apply(project.id, (p) => setAngles(p, v))} label="More angles" disabled={locked} />
+          </View>
+        ) : null}
         {FX_EFFECTS.filter((fx) => !fx.usesMatte || hasMatte || !opens).map((fx) => {
           const blocked = (fx.usesMatte && !hasMatte) || (fx.id === 'kineticLyrics' && !hasLyrics);
           const why = fx.usesMatte && !hasMatte ? 'Needs a scene switched somewhere new' : fx.id === 'kineticLyrics' && !hasLyrics ? 'Needs timed lyrics for this song' : fx.trigger;

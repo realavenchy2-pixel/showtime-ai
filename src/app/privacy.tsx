@@ -18,6 +18,7 @@ const SECTIONS: LegalSection[] = [
     body: [
       'Your songs, takes, chat with your director and finished videos are saved in your browser on this device, not on our servers. Clear your browser data and they are gone, so save the videos you want to keep.',
       'So a close-up lands on you, your device finds where a face is in your take. It only looks for a face, not whose it is, and nothing is sent anywhere for it. Where you were in the frame is saved here with your video, and goes when you delete it.',
+      'For the stage light, your device tells you from the room behind you in every frame of a take. That happens on your device too, and it is gone when you close the page.',
     ],
   },
   {

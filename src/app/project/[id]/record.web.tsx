@@ -30,6 +30,7 @@ import { pauseCall, resumeCall } from '@/live/call';
 import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
 import { audioContext, outputLag, playPrimed, primeElement, scheduleClick, songUrl, songWave } from '@/media/audio.web';
+import { readyToCut, restCuts, roomOf } from '@/media/cutouts';
 import { facesFrom, glance, glanceEvery, readyToLook, type Glance } from '@/media/faces.web';
 import { dropParts, markRolling, rollingTake, savePart } from '@/media/library.web';
 import { cameraSupported, CameraSession, grabStill, recordingMime, type Facing } from '@/media/recorder.web';
@@ -132,8 +133,17 @@ export default function RecordScreen() {
     hidden: phase === 'opening' || phase === 'blocked',
   });
 
-  // What finds their face is a small file: here before they roll.
-  useEffect(() => void readyToLook(), []);
+  // What finds their face, and what cuts them out of the room, are small files: here before they roll.
+  useEffect(() => {
+    void readyToLook();
+    readyToCut();
+  }, []);
+  // While it rolls, the camera gets the whole phone.
+  const rolling = phase === 'countin' || phase === 'recording';
+  useEffect(() => {
+    restCuts(rolling);
+    return () => restCuts(false);
+  }, [rolling]);
   // A phone that locks itself mid-take loses the take.
   useEffect(() => stayAwake('record'), []);
 
@@ -238,6 +248,7 @@ export default function RecordScreen() {
       // Where the song was when the first frame was written, by the recorder's clock.
       const clockStart = median(take.samples) ?? take.from;
       const rec = await saveRecording(raw, song, clockStart, still, outputLag());
+      roomOf(rec.mediaId, take.glances);
       apply(project.id, (p) => addRecorded(p, rec, take.from, false, sceneIndex));
       // They slid it to another part of the song: that part's words get heard now, while they watch the take.
       if (hook) hearPart(project.id);

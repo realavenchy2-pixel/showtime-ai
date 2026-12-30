@@ -50,7 +50,8 @@ export function setUpHook(p: Project, opts: { from?: number; seconds?: number; l
     // Cutaways take minutes to make, so they're there to add after, never in the way of the first one.
     broll: { ...next.broll, ideas: next.broll.ideas.map((i) => ({ ...i, keep: false })) },
     // Most people scroll with the sound off: the words go on screen.
-    fx: { ...next.fx, angles: true, effects: { ...next.fx.effects, kineticLyrics: true } },
+    // And the room goes dark behind them: it's the same bedroom, and it doesn't look like one.
+    fx: { ...next.fx, angles: true, spotlight: true, effects: { ...next.fx.effects, kineticLyrics: true } },
   };
   next = makeGuides(arrangeBroll({ ...next, planApproved: true, hook: true, boardSeen: true, quickStart: 'real' }));
   // It opens on a blink of the raw take, so the first thing anybody scrolling sees is it changing.
@@ -184,6 +185,12 @@ export function reopenHook(p: Project): Project {
   const last = latestVersion(p);
   if (last && last.n !== p.exportState.saved) return { ...p, versions: p.versions!.slice(0, -1), lastJob: undefined, exportState: { ...p.exportState, done: false, files: undefined } };
   return { ...revisit(p, 'export', { quiet: true }), lastJob: undefined };
+}
+
+/** The light behind them, on or off, on a hook that's finished. The one that's made is made again that way. */
+export function lightHook(p: Project, on: boolean): Project {
+  if (!p.hook || p.job || !!p.fx.spotlight === on) return p;
+  return reopenHook({ ...p, fx: { ...p.fx, spotlight: on } });
 }
 
 /** Whether the words came in, or were fixed, after the newest version was made. */

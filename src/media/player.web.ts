@@ -1,5 +1,6 @@
+import { litStretches, type Composition } from './composition';
 import { Compositor } from './compositor.web';
-import type { Composition } from './composition';
+import { followCuts, type Cuts } from './cutouts';
 import { mediaUrl } from './library';
 
 // Plays a composition: the song is the clock, the compositor draws whatever belongs to that moment.
@@ -44,12 +45,17 @@ export class Player {
   private disposed = false;
   /** Paused, but the picture still needs redrawing (a seek is landing, a file is decoding). */
   private dirtyUntil = 0;
+  /** Who's in front, for the light behind them, and which parts that's for. */
+  private cuts?: Cuts;
+  private lit = '[]';
   /** Where to stop, for previewing one stretch of the song. */
   private stopAt?: number;
 
   /** `audio`: a player that's already allowed to make sound, for playing with no tap right before it. */
   constructor(canvas: HTMLCanvasElement, audio?: HTMLAudioElement) {
     this.compositor = new Compositor(canvas);
+    // A jump while it's paused lands a moment later, and that's the frame to draw.
+    this.compositor.onFrame = () => this.audio.paused && this.touch(60);
     this.borrowed = !!audio;
     this.audio = audio ?? new Audio();
     this.audio.preload = 'auto';
@@ -69,6 +75,7 @@ export class Player {
     const size = frameSize(comp.aspect, PREVIEW_MAX);
     this.compositor.resize(size.width, size.height);
     this.compositor.setComposition(comp, urls);
+    this.light(comp);
     if (songUrl && this.audio.src !== songUrl) this.audio.src = songUrl;
     this.state = { ...this.state, duration: comp.durationSec };
     // A snippet opens at its first frame.
@@ -83,6 +90,20 @@ export class Player {
     }
     this.touch();
     this.emit(true);
+  }
+
+  /** Has the light's cutouts made for what it's playing, when they aren't already. */
+  private light(comp: Composition): void {
+    const lit = litStretches(comp);
+    const key = JSON.stringify(lit);
+    if (key === this.lit) return;
+    this.lit = key;
+    const before = this.cuts;
+    this.cuts = followCuts(lit);
+    this.compositor.setCuts(this.cuts);
+    before?.stop();
+    // Paused on a frame that wasn't cut out yet: it's drawn again when it is.
+    void this.cuts?.all(() => this.compositor.unlit && this.touch(120));
   }
 
   subscribe(fn: (s: PlayerState) => void): () => void {
@@ -151,6 +172,7 @@ export class Player {
 
   dispose(): void {
     this.disposed = true;
+    this.cuts?.stop();
     cancelAnimationFrame(this.raf);
     this.audio.pause();
     this.audio.removeEventListener('ended', this.pause);

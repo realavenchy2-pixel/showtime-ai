@@ -427,13 +427,17 @@ export function stayClose(was, now, sound) {
 
 /** Words nobody wants on their video when they never said them. */
 const SLUR = /^(?:n+[i1]+g+(?:a+h?|u+h|e+r|a+z)s?|fag(?:got)?s?|dykes?|trann(?:y|ies)|retards?|spics?|chinks?|kikes?)$/i;
-/** What a word that's really there takes off how well its line fits, at the most, on Avery's song: 20. */
-const NOT_THERE = 22;
-const DOUBTED = 14;
+/**
+ * How much better a line can fit without a word that's really in it: 29 at the most on Avery's song, and 25 for the one
+ * this got wrong. One that was never said is mostly past 32. The small model here hardly knows these words, so it only
+ * gets a say when nobody backs up whoever heard it.
+ */
+const NOT_THERE = 30;
 
 /**
- * Somebody who hears words over a loud beat can hear a slur that was never said, and everybody who sees the video
- * would think it was. One stays where the sound has room for it, and with less of a fit only when everybody heard it.
+ * What the artist says is what goes on the screen. This used to go by the sound alone, and it took a word out of Avery's
+ * hook that he says, with two listeners hearing it. So: two heard it, it's theirs, whatever this thinks. One did, and
+ * it only goes when the sound has no room for it at all, because everybody who sees the video would think it was said.
  * @param {{ start: number, end?: number, text: string, at: number[], till: number[] }[]} lines On the word.
  * @param {{ text: string, at?: number[] }[][]} hearings What each of them heard, on the word where that worked out.
  */
@@ -443,10 +447,10 @@ export function onlyIfSaid(lines, hearings, sound) {
     const words = l.text.split(' ');
     const stays = words.map((w, i) => {
       if (!SLUR.test(spoken(w))) return true;
+      const heard = hearings.filter((h) => h.some((x) => x.at && x.text.split(' ').some((y, j) => SLUR.test(spoken(y)) && Math.abs(x.at[j] - l.at[i]) < 0.6))).length;
+      if (heard > 1) return true;
       const over = [l.at[0] - 0.25, l.till.at(-1) + 0.25];
-      const cost = fitOver(words.filter((_, j) => j !== i).join(' '), sound, ...over) - fitOver(l.text, sound, ...over);
-      const all = hearings.every((h) => h.some((x) => x.at && x.text.split(' ').some((y, j) => SLUR.test(spoken(y)) && Math.abs(x.at[j] - l.at[i]) < 0.5)));
-      return cost <= (all ? NOT_THERE : DOUBTED);
+      return fitOver(words.filter((_, j) => j !== i).join(' '), sound, ...over) - fitOver(l.text, sound, ...over) <= NOT_THERE;
     });
     if (stays.every(Boolean)) return [l];
     gone = true;

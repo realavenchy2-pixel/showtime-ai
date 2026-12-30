@@ -85,7 +85,9 @@ describe('laying words over what was heard', () => {
     const heard = onTheWord(lines('so many niggas love me'), h).lines;
     const [without] = onlyIfSaid(heard, [heard, onTheWord(lines('so many love me'), h).lines], h);
     expect(without).toMatchObject({ start: 0.4, end: 1.04, text: 'so many love me', at: [0.4, 0.56, 0.88, 1.04] });
-    // It's there, or everybody heard it and the sound has room for it: it's theirs to say.
+    // Two of them heard it. It's theirs to say, whatever the sound looks like here.
+    expect(onlyIfSaid(heard, [heard, heard, onTheWord(lines('so many love me'), h).lines], h)).toEqual(heard);
+    // And so it is when one did and it's there.
     const said = hearing(100, { ' so': [10], ' many': [14], ' niggas': [18], ' love': [22], ' me': [26] });
     const there = onTheWord(lines('so many niggas love me'), said).lines;
     expect(onlyIfSaid(there, [there, []], said)).toEqual(there);

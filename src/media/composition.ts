@@ -8,6 +8,7 @@ import { cameraLook, lookGrade } from '@/engine/cameraLooks';
 import { gameScreen, type GameScreen } from '@/engine/game';
 import { openingFlash } from '@/engine/hook';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
+import { spotlight, type Wash } from '@/engine/spotlight';
 import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Song, Take, TakeAngle } from '@/engine/types';
 
 // Turns a project into what the player draws: which footage is on screen at every moment of the song,
@@ -32,6 +33,8 @@ export interface CompSegment {
   push?: number;
   /** A closer angle on the same take. */
   crop?: Crop;
+  /** The room goes dark behind them here, and this is the light that hits it. */
+  wash?: Wash;
   /** Performance a finished SwitchX shot covers (the file itself, or its stand-in in demo mode). */
   switched?: boolean;
   kind: 'take' | 'broll' | 'gap';
@@ -79,6 +82,15 @@ export interface Composition {
   credit?: Credit;
   /** The screen of a game snippet, over the picture: the map, the mission, the money. */
   game?: GameScreen;
+  /** The song's name all over the wall behind them, when the light first hits. */
+  sign?: Sign;
+}
+
+/** Words behind somebody. They're only drawn where there's a cutout of them to put it behind. */
+export interface Sign {
+  text: string;
+  /** When it's up, in song time. */
+  up: { start: number; end: number }[];
 }
 
 /** "Directed by", over the end of the video, the way a music video signs off. */
@@ -239,11 +251,16 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
   const range = videoRange(p);
   if (effects && !solo && cutsAngles(p)) segments = withAngles(p, segments);
   if (!solo) segments = segments.map((seg) => onTheFace(p, seg));
+  const light = effects && !solo ? spotlight(p.fx) : undefined;
+  // Only their own room: somewhere new has its own light.
+  if (light) segments = segments.map((seg) => (seg.kind === 'take' && seg.source && !seg.switched && !seg.grade && takes.get(seg.source.id)?.mediaId ? { ...seg, wash: (seg.crop?.zoom ?? 1) >= RIGHT_UP_CLOSE ? light.close : light.main } : seg));
   const opens = effects && !solo ? opts.opens : undefined;
   const sign = signed(p.title, range.end, opts.credit, !!opens);
+  const open = opens ? opening(opens, song, range.start, segments) : {};
   return {
     ...sign,
-    ...(opens ? opening(opens, song, range.start, segments) : {}),
+    ...open,
+    ...(opens ? nameOnTheWall(p, segments, open.rawUntil ?? range.start) : {}),
     title: p.title,
     startSec: range.start,
     durationSec: range.end,
@@ -285,6 +302,29 @@ function opening(how: 'raw' | 'clean', song: Song, start: number, segments: Comp
   const raw = how === 'raw' && first?.kind === 'take' && !first.switched && !!first.source && first.start <= start + 0.05 && first.end > flash + 0.4;
   return raw ? { rawUntil: flash, leadIn: flash } : { leadIn: start + LEAD_SEC };
 }
+
+/** The least and the most a name's up behind them. A bar, when that's in between. */
+const SIGN_SEC = [1.3, 2.2] as const;
+
+/**
+ * The song's name behind them as the light first hits: it's a music video, and it says so in the first second. It's back
+ * once, when the camera backs off after the first time it was right in their face.
+ */
+function nameOnTheWall(p: Picture, segments: CompSegment[], from: number): Pick<Composition, 'sign'> {
+  const seg = segmentAt(segments, from + 0.01);
+  if (!seg?.wash || !seg.source || !p.title.trim()) return {};
+  const [least, most] = SIGN_SEC;
+  const bar = Math.max(least, Math.min(most, 240 / p.song!.bpm));
+  // Gone by the cut, so the next angle's a new picture.
+  const during = (x: CompSegment, start: number) => ({ start, end: Math.min(x.end, start + bar) });
+  const close = segments.findIndex((x) => x.start >= from && (x.crop?.zoom ?? 1) >= RIGHT_UP_CLOSE);
+  const back = close < 0 ? undefined : segments.slice(close).find((x) => x.wash && (x.crop?.zoom ?? 1) < RIGHT_UP_CLOSE);
+  const up = [during(seg, from), ...(back ? [during(back, back.start)] : [])].filter((x) => x.end - x.start >= least * 0.7);
+  return up.length ? { sign: { text: p.title.trim(), up } } : {};
+}
+
+/** An angle this close is their face and not much else. */
+const RIGHT_UP_CLOSE = 1.4;
 
 /** A hair into the frame, so counting in seconds never lands on the one before it. */
 const SAME_FRAME = 0.004;
@@ -444,6 +484,24 @@ function withFills(p: Picture, segments: CompSegment[], sources: Map<string, Com
     }
     next.push({ start: f.start, end: f.end, kind: 'take', source: { id, mediaAt: 0 } });
     out = next.sort((a, b) => a.start - b.start);
+  }
+  return out;
+}
+
+/** The parts of the takes there's a light on, and which seconds of them. */
+export function litStretches(comp: Composition): { mediaId: string; from: number; to: number }[] {
+  const out: { mediaId: string; from: number; to: number }[] = [];
+  for (const seg of comp.segments) {
+    const start = Math.max(seg.start, comp.startSec);
+    const end = Math.min(seg.end, comp.durationSec);
+    const mediaId = seg.wash && seg.source && comp.sources.find((s) => s.id === seg.source!.id)?.mediaId;
+    if (!mediaId || end - start < 0.02) continue;
+    const from = seg.source!.mediaAt + (start - seg.start);
+    const to = from + (end - start);
+    // Close together in the same file, it's one stretch: going through what's between costs less than starting over.
+    const near = out.find((s) => s.mediaId === mediaId && from <= s.to + 1 && to >= s.from - 1);
+    if (near) Object.assign(near, { from: Math.min(near.from, from), to: Math.max(near.to, to) });
+    else out.push({ mediaId, from, to });
   }
   return out;
 }
