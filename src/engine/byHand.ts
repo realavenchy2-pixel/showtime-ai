@@ -1,12 +1,14 @@
-import { revisit, videoRange } from './actions';
+import { endAt, finishShooting, revisit, setAutonomy, videoRange } from './actions';
 import { bandOf, bandWords } from './band';
+import { handsOf } from './bandShots';
 import { cutawayWindows } from './broll';
 import { friendFilms, standFollows } from './crew';
 import { needsHands } from './follow';
-import { modeOf, presetOf, presetsFor, type FormatPreset } from './formats';
+import { isOneTake, modeOf, presetOf, presetsFor, type FormatPreset } from './formats';
+import { bestTake, lockScene, scenesOf, takesFor } from './production';
 import { barSec } from './samples';
 import { RECORD_FPS } from './switchx';
-import type { HandLook, HandSwitch, Held, Project, Take } from './types';
+import type { BrollIdea, HandLook, HandSwitch, Held, Project, Take } from './types';
 
 // Switching a take outside the app and bringing it back: the take goes out in pieces short enough for one pass,
 // cut on the bar so no seam lands in the middle of anything, and each piece that comes back plays in its place.
@@ -18,6 +20,8 @@ const MOST_FRAMES = 360;
 export const PIECE_FPS = RECORD_FPS;
 /** Never a piece shorter than this at the end: there's nothing to switch in it. */
 const LEAST_SEC = 1;
+/** How far past one pass a take can run and still go in as one. Fifteen seconds in whole bars is often a hair more than a pass holds. */
+const HAIR_SEC = 0.6;
 
 export interface Piece {
   n: number;
@@ -30,11 +34,34 @@ export interface Piece {
   back?: HandSwitch;
 }
 
-/** The takes that are on screen, in the order they come. */
+/** The takes that are on screen, in the order they come. Before there's a cut, that's the one that carries each scene. */
 export function shotTakes(p: Project): Take[] {
   const ids = [...new Set(p.cut.segments.map((s) => s.takeId).filter(Boolean))];
-  const all = ids.length ? ids.map((id) => p.takes.find((t) => t.id === id)) : p.takes;
-  return all.filter((t): t is Take => !!t?.mediaId);
+  const scenes = p.takes.some((t) => t.scene !== undefined) ? scenesOf(p) : [];
+  const all = ids.length ? ids.map((id) => p.takes.find((t) => t.id === id)) : scenes.length ? scenes.map((s) => bestTake(p, s.index)) : p.takes;
+  return [...new Set(all)].filter((t): t is Take => !!t?.mediaId);
+}
+
+/** A video in one take that fits one pass goes out as one clip and comes back as one, so all of it is on a page of its own (HandKit). */
+export const oneClip = (p: Project): boolean => !p.isSample && !p.anime && !p.hook && isOneTake(p) && !presetOf(p)?.bits?.length && !!p.guides?.length && handPieces(p).length === 1;
+
+/** Which of the takes goes out. It's the one the video uses too. */
+export function pickHandTake(p: Project, takeId: string): Project {
+  const take = p.takes.find((t) => t.id === takeId);
+  if (!take || p.job || (take.kept && shotTakes(p)[0]?.id === takeId)) return p;
+  const same = new Set(takesFor(p, take.scene ?? 0).map((t) => t.id));
+  const covers = (s: { start: number; end: number }) => take.start <= s.start + 0.05 && take.end >= s.end - 0.05;
+  // A finished frame is of one take: this one's comes up if it has one, and the last one's waits in case they go back.
+  const { look, more, out: _out, ...rest } = p.byHand ?? { held: heldOf(p) };
+  const was = shotTakes(p)[0]?.id;
+  const { [takeId]: mine, ...others } = { ...more, ...(was && look ? { [was]: look } : {}) };
+  const next: Project = {
+    ...p,
+    byHand: { ...rest, ...(mine ? { look: mine } : {}), ...(Object.keys(others).length ? { more: others } : {}) },
+    takes: p.takes.map((t) => (same.has(t.id) && !!t.kept !== (t.id === takeId) ? { ...t, kept: t.id === takeId || undefined } : t)),
+    cut: { ...p.cut, segments: p.cut.segments.map((s) => (same.has(s.takeId) && covers(s) ? { ...s, takeId } : s)) },
+  };
+  return p.cut.segments.length ? reopened(next) : next;
 }
 
 /**
@@ -59,12 +86,14 @@ function cutUp(p: Project, take: Take, from: number, to: number): Piece[] {
   const most = (MOST_FRAMES - 2) / PIECE_FPS;
   // What a piece holds when it has to end on a downbeat.
   const bars = Math.max(1, Math.floor(most / bar + 1e-6)) * bar;
+  // A hair too long, at the end of the video: one piece that stops a hair sooner beats two with a seam in the middle.
+  const last = to - from > most && to - from <= most + HAIR_SEC && Math.abs(to - range.end) < 0.05 ? from + most : to;
   const out: Piece[] = [];
   let start = from;
-  while (to - start > 0.05) {
-    let end = to;
-    if (to - start > most) {
-      const left = to - start;
+  while (last - start > 0.05) {
+    let end = last;
+    if (last - start > most + 1e-6) {
+      const left = last - start;
       const even = left / Math.max(2, Math.ceil(left / Math.min(most, bars) - 0.02));
       // The downbeat nearest an even share, or the last one this pass reaches.
       const beat = (t: number, round: (n: number) => number) => song.downbeatSec + round((t - song.downbeatSec) / bar) * bar;
@@ -100,7 +129,23 @@ export function bringBack(p: Project, piece: Pick<Piece, 'takeId' | 'start' | 'e
   if (p.job || !p.takes.some((t) => t.id === piece.takeId)) return p;
   const rest = (p.handSwitches ?? []).filter((h) => h.takeId !== piece.takeId || h.end <= piece.start + 0.02 || h.start >= piece.end - 0.02);
   const mine: HandSwitch = { id: `hand-${Date.now().toString(36)}${(counter += 1).toString(36)}`, takeId: piece.takeId, start: piece.start, end: piece.end, mediaId };
-  return reopened({ ...p, handSwitches: [...rest, mine].sort((a, b) => a.start - b.start) });
+  const back = { ...p, handSwitches: [...rest, mine].sort((a, b) => a.start - b.start) };
+  // Made a hair shorter to fit one pass: the video stops where it does, never on a flash of the raw take.
+  const over = videoRange(p).end - piece.end;
+  return reopened(over > 0.02 && over <= HAIR_SEC + 0.05 ? endAt(back, piece.end) : back);
+}
+
+/**
+ * It's back, so the rest runs by itself. It's one clip from start to finish: nothing gets made to cut away to unless
+ * they asked for it, whatever was pitched when the plan was locked.
+ */
+export function finishByHand(p: Project): Project {
+  const take = shotTakes(p)[0];
+  if (!take || p.shootLocked || p.job) return p;
+  const asked = (i: BrollIdea) => !!i.fromInbox || !!i.clipId || (p.format?.closeUps === true && !!handsOf(i));
+  const ideas = p.broll.ideas.map((i) => (i.status === 'idea' && i.keep && !asked(i) ? { ...i, keep: false } : i));
+  const quiet: Project = { ...p, broll: { ...p.broll, ideas }, skipped: ideas.some((i) => i.keep) || p.skipped.includes('broll') ? p.skipped : [...p.skipped, 'broll'] };
+  return finishShooting(setAutonomy(lockScene(pickHandTake(quiet, take.id), take.scene ?? 0), 'auto'));
 }
 
 /** Back to the take as it was shot. */
@@ -133,7 +178,7 @@ export const heldOf = (p: Pick<Project, 'byHand'>): Held => p.byHand?.held ?? 'm
 /** What was in their hand. A finished frame made for something else no longer fits. */
 export function setHeld(p: Project, held: Held): Project {
   if (heldOf(p) === held) return p;
-  const { look: _old, more: _more, ...rest } = p.byHand ?? { held };
+  const { look: _old, more: _more, out: _out, ...rest } = p.byHand ?? { held };
   return { ...p, byHand: { ...rest, held } };
 }
 
@@ -163,10 +208,13 @@ const isFirst = (p: Project, takeId: string | undefined) => !takeId || takeId ==
 /** The finished frame that goes with a take. */
 export const handLook = (p: Project, takeId?: string): HandLook | undefined => (isFirst(p, takeId) ? p.byHand?.look : p.byHand?.more?.[takeId!]);
 
+/** The clip and its pictures are saved: next it comes back. */
+export const wentOut = (p: Project): Project => (p.byHand?.out ? p : { ...p, byHand: { ...(p.byHand ?? { held: heldOf(p) }), out: true } });
+
 /** The finished frame every piece of a take gets switched to look like. */
 export function setHandLook(p: Project, mediaId: string, takeId?: string): Project {
   const look = { mediaId, tries: (handLook(p, takeId)?.tries ?? 0) + 1 };
-  const now = p.byHand ?? { held: heldOf(p) };
+  const { out: _out, ...now } = p.byHand ?? { held: heldOf(p) };
   return { ...p, byHand: isFirst(p, takeId) ? { ...now, look } : { ...now, more: { ...now.more, [takeId!]: look } } };
 }
 
@@ -178,7 +226,7 @@ export const roomShot = (p: Pick<Project, 'room'> & Placed): Project['room'] => 
 
 /** Another picture of the room. The finished frames were made from the last one, so they go. */
 export function setRoomShot(p: Project, mediaId: string): Project {
-  const { look: _look, more: _more, ...rest } = p.byHand ?? { held: heldOf(p) };
+  const { look: _look, more: _more, out: _out, ...rest } = p.byHand ?? { held: heldOf(p) };
   return { ...p, room: { mediaId, words: placeWords(p), tries: (p.room?.tries ?? 0) + 1 }, byHand: rest };
 }
 
@@ -270,9 +318,10 @@ export function handSteps(p: Placed, beat = false): string[] {
     nothing: 'Pick what stays: use Select and tap yourself. Anybody behind you that you leave out gets replaced.',
   }[heldOf(p)];
   return [
-    `Get it ready, save it, and put it in the switch.${beat ? ' It goes out with the beat and no vocals, so nobody behind you starts saying your words.' : ''}`,
+    `Put the clip in as the source.${beat ? ' It has the beat and no vocals, so nobody behind you starts saying your words.' : ''}`,
     pick,
-    `Add ${roomShot(p) ? "that take's finished frame as the first reference and your room as the second" : 'the finished frame as the reference'}, paste the switch words, and run it at 1080p.`,
-    'Download the MP4 and bring it back. It drops in right where you shot it, with your song, cuts and words on top.',
+    `Add ${roomShot(p) ? 'the finished frame as the first reference and your room as the second' : 'the finished frame as the reference'}.`,
+    "Paste the switch words. Run it small first, at 720p. When it looks right, run it at 1080p.",
+    'Download the MP4 and bring it back here. It drops in right where you shot it, with your song and your words on top.',
   ];
 }

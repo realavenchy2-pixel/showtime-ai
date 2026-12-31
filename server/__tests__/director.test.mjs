@@ -40,6 +40,9 @@ function fakeFetch(routes) {
 const jsonAnswer = (out) => ({ content: [{ type: 'text', text: JSON.stringify(out) }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } });
 const JPEG = 'data:image/jpeg;base64,' + btoa('jpeg-bytes');
 
+/** Everything a turn was told: what's new this time, and the rules it already knows. */
+const told = (sent) => [sent.messages[0].content.at(-1).text, ...(Array.isArray(sent.system) ? sent.system.slice(1).map((x) => x.text) : [])].join('\n\n');
+
 describe('the director sees', () => {
   it('turns frames into image blocks and drops anything else', () => {
     const blocks = imageBlocks([JPEG, { mime: 'image/png', data: btoa('png') }, 'data:text/plain;base64,aGk=', { mime: 'image/gif', data: 'R0lG' }, { mime: 'image/jpeg', data: 'not base64!' }, 42], 10);
@@ -76,7 +79,7 @@ describe('the director sees', () => {
     expect(sent.output_config.format.schema.additionalProperties).toBe(false);
     expect(fetch.calls[0].headers['anthropic-version']).toBe('2026-10-21');
     expect(sent.messages[0].content.filter((b) => b.type === 'image')).toHaveLength(2);
-    expect(sent.messages[0].content.at(-1).text).toContain('this my basement');
+    expect(told(sent)).toContain('this my basement');
     await expect(scout({ apiKey: 'ak', fetch }, { project: {}, images: [] })).rejects.toThrow('no frames');
   });
 
@@ -88,7 +91,7 @@ describe('the director sees', () => {
     // Take checks run on the quick model at low effort, not the smart one.
     expect(sent.model).toBe('claude-sonnet-5-6');
     expect(sent.output_config.effort).toBe('low');
-    const brief = sent.messages[0].content.at(-1).text;
+    const brief = told(sent);
     expect(brief).toContain('take 2 of scene 1');
     expect(brief).toContain('never judge lip sync');
     // No clear verdict leaves the take unreviewed: never a silent keep.
@@ -233,6 +236,18 @@ describe('the director on a call', () => {
     for (const more of [{ left: 600 }, { left: 20, kind: 'bye' }, {}, { left: 0 }]) expect(await heard(more)).not.toMatch(/This call ends/);
   });
 
+  it('reads its rules once and only what is new after that, so the answer starts sooner', async () => {
+    const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Yeah. Run it back.']) });
+    const project = { title: 'x', onSet: { scene: 1, of: 1, step: 'spot' } };
+    for (const text of ['how was it', 'one more?']) await listen(talk({ apiKey: 'ak', fetch }, { project, text, persona: { name: 'Dre', brief: 'Dry.' }, history: [{ from: 'user', text }] }));
+    const [one, two] = fetch.calls.map((c) => c.body);
+    expect(one.system).toEqual(two.system);
+    expect(one.system.every((x) => x.cache_control)).toBe(true);
+    expect(one.system[1].text).toContain('Open with a short reaction');
+    expect(two.messages[0].content.at(-1).text).toContain('one more?');
+    expect(two.messages[0].content.at(-1).text).not.toContain('Your name is Dre');
+  });
+
   it('knows who it is, sees the camera, hears the call so far, and never says a line the same way twice', async () => {
     const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Run it back.']) });
     const ask = async (input) => {
@@ -241,7 +256,7 @@ describe('the director on a call', () => {
     };
     const full = await ask({ text: 'say that again', persona: { name: 'Dre', brief: 'Dry, hard to impress.' }, cues: true, image: JPEG, history: [{ from: 'user', text: 'how was it' }, { from: 'director', text: 'Clean.' }], tone: 'unfiltered' });
     expect(full[0].type).toBe('image');
-    const text = full.at(-1).text;
+    const text = told(fetch.calls.at(-1).body);
     expect(text).toContain('Your name is Dre. Dry, hard to impress.');
     expect(text).toContain('Artist: how was it\nYou: Clean.');
     expect(text).toContain('Never repeat a line word for word');
@@ -250,7 +265,7 @@ describe('the director on a call', () => {
     expect(text).toContain('Roast the take, not the human');
     expect(text).toContain('The artist says: say that again');
     // No camera, no cues: it isn't told it can see, and it never writes brackets.
-    const plain = (await ask({ text: 'yo' })).at(-1).text;
+    const plain = ((await ask({ text: 'yo' })) && told(fetch.calls.at(-1).body));
     expect(plain).not.toContain('The picture is what');
     expect(plain).toContain('Never write words in square brackets.');
     expect(plain).toContain('Keep the language clean.');
@@ -268,17 +283,17 @@ describe('the director on a call', () => {
       return fetch.calls.at(-1).body;
     };
     const event = await ask({ project: {}, kind: 'event', text: 'Take 2 of scene 2: step back two feet.' });
-    expect(event.messages[0].content.at(-1).text).toContain('Take 2 of scene 2: step back two feet.');
-    expect(event.messages[0].content.at(-1).text).toContain('in your words');
+    expect(told(event)).toContain('Take 2 of scene 2: step back two feet.');
+    expect(told(event)).toContain('in your words');
     expect(event.tools).toBeUndefined();
-    expect((await ask({ project: {}, kind: 'bye', text: "that's the time we had" })).messages[0].content.at(-1).text).toContain("that's the time we had");
+    expect(told(await ask({ project: {}, kind: 'bye', text: "that's the time we had" }))).toContain("that's the time we had");
     // Being cut off is part of the conversation it remembers.
     const after = await ask({ project: {}, text: 'nah listen', history: [{ from: 'director', text: 'So what I want is a wide', cut: true }] });
-    expect(after.messages[0].content.at(-1).text).toContain('You: So what I want is a wide ... (they cut you off here)');
+    expect(told(after)).toContain('You: So what I want is a wide ... (they cut you off here)');
     // Before the first video there's nothing to change, only a song to ask about.
     const lounge = await ask({ kind: 'open' });
     expect(lounge.tools).toBeUndefined();
-    expect(lounge.messages[0].content.at(-1).text).toContain("There's no video started yet");
+    expect(told(lounge)).toContain("There's no video started yet");
   });
 
   it('plans the video by talking: writes down what they say, and locks it only through its own call', async () => {
@@ -294,8 +309,8 @@ describe('the director on a call', () => {
     expect(sent.tools.map((t) => t.name)).toEqual(['write_plan', 'run_the_set', 'change_video', 'remember']);
     // Nothing to roll yet: while they plan, it can have them show a video, and it can lock.
     expect(sent.tools[1].input_schema.properties.call.enum).toEqual(['show_video', 'lock_plan']);
-    expect(sent.messages[0].content.at(-1).text).toContain('one thing at a time, the way a friend asks');
-    expect(sent.messages[0].content.at(-1).text).toContain('Theirs first.');
+    expect(told(sent)).toContain('one thing at a time, the way a friend asks');
+    expect(told(sent)).toContain('Theirs first.');
     expect(cleanPlan({ setup: 'yacht', about: '  ' })).toBeUndefined();
   });
 
@@ -303,7 +318,7 @@ describe('the director on a call', () => {
     const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Yo.']) });
     const ask = async (input) => {
       await listen(talk({ apiKey: 'ak', fetch }, input));
-      return { text: fetch.calls.at(-1).body.messages[0].content.at(-1).text, tools: fetch.calls.at(-1).body.tools };
+      return { text: told(fetch.calls.at(-1).body), tools: fetch.calls.at(-1).body.tools };
     };
     const plan = { has: {}, stillToAsk: [], readyToLock: false };
     const heard = await ask({ kind: 'open', project: { plan, song: { words: ['4s They said the roof was the limit'] }, songRead: { heard: true } } });
@@ -337,7 +352,7 @@ describe('the director on a call', () => {
     const fetch = fakeFetch({ 'POST /v1/messages': streamed(['Avery. Same spot, chin up.']) });
     const ask = async (input) => {
       await listen(talk({ apiKey: 'ak', fetch }, input));
-      return fetch.calls.at(-1).body.messages[0].content.at(-1).text;
+      return told(fetch.calls.at(-1).body);
     };
     const known = { name: ' Avery ', videos: [{ title: 'Big Keefing', kind: 'hook', when: 'yesterday', saved: true, fix: 'Chin up a little', extra: 'x' }, { title: '' }], notes: ['Shoots in his basement', 7, ''] };
     const plan = { has: {}, stillToAsk: [], readyToLock: false };
@@ -385,7 +400,7 @@ describe('the director on a call', () => {
     const fetch = fakeFetch({ 'POST /v1/messages': () => answers.shift() });
     const project = { onSet: { scene: 1, of: 3, step: 'spot', stand: "Bedroom window: stand a step or two out from what's behind you.", phone: 'Phone upright, about 7 feet away (3 big steps), chest height.' } };
     expect((await listen(talk({ apiKey: 'ak', fetch }, { project, kind: 'look', image: JPEG }))).end).toEqual({ commands: [], set: 'spot_good' });
-    const brief = fetch.calls[0].body.messages[0].content.at(-1).text;
+    const brief = told(fetch.calls[0].body);
     expect(brief).toContain('Never call roll or next unless they asked for it');
     expect(brief).toContain('about 7 feet away');
     // One call a turn: the first one it made.
@@ -395,7 +410,7 @@ describe('the director on a call', () => {
     answers.push(streamed(['We open on the porch.']));
     await listen(talk({ apiKey: 'ak', fetch }, { project, kind: 'board' }));
     expect(fetch.calls.at(-1).body.tools).toBeUndefined();
-    expect(fetch.calls.at(-1).body.messages[0].content.at(-1).text).toContain('storyboard');
+    expect(told(fetch.calls.at(-1).body)).toContain('storyboard');
   });
 
   it('runs two people when a friend holds the phone, and says who each note is for', async () => {
@@ -403,7 +418,7 @@ describe('the director on a call', () => {
     const onSet = { scene: 1, of: 2, step: 'phone', phone: 'Stand about 6 feet away (2 big steps).', move: 'Walk in slowly, about a step over the scene.' };
     const asked = async (project) => {
       await listen(talk({ apiKey: 'ak', fetch }, { project, text: 'we ready' }));
-      return fetch.calls.at(-1).body.messages[0].content.at(-1).text;
+      return told(fetch.calls.at(-1).body);
     };
     const named = await asked({ onSet, crew: { filming: 'a friend', name: 'Dre' } });
     expect(named).toContain('Dre, their friend, who holds the phone');
@@ -421,7 +436,7 @@ describe('the director on a call', () => {
     const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Three slow steps.']) });
     const onSet = { scene: 1, of: 1, step: 'phone', phone: 'Phone upright on your stand, about 8 feet away.', move: 'Start on your mark and walk right at the phone.' };
     await listen(talk({ apiKey: 'ak', fetch }, { project: { onSet, crew: { filming: 'a stand that turns with their face' } }, text: 'we ready' }));
-    const said = fetch.calls.at(-1).body.messages[0].content.at(-1).text;
+    const said = told(fetch.calls.at(-1).body);
     expect(said).toContain('the moves are theirs to walk');
     expect(said).toContain('locked on their face');
     // Nobody else is there, so nobody else gets a note.
@@ -452,7 +467,7 @@ describe('the director on a call', () => {
     // Lyrics in the room aren't an ask, and a noise over the roll means asking again.
     const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Heard something. Say roll it when you are ready.']) });
     await listen(talk({ apiKey: 'ak', fetch }, { project: { onSet: {} }, kind: 'resume', text: 'roll' }));
-    const text = fetch.calls[0].body.messages[0].content.at(-1).text;
+    const text = told(fetch.calls[0].body);
     expect(text).toContain('the camera is NOT rolling');
     expect(text).toContain('run their lyrics');
   });
@@ -801,7 +816,7 @@ describe('the studio server, for the director', () => {
     const app = createApp(env, { fetch });
     const own = { face: FACES[1].id, voice: FACES[1].voice, name: 'Auntie Rose', style: 'dayone', callMe: 'Big Ave' };
     await req(app, '/v1/director/review', { project: {}, take: { n: 1 }, images: [JPEG], castId: 'mine', own });
-    const said = fetch.calls.find((c) => c.url.includes('/v1/messages')).body.messages[0].content.at(-1).text;
+    const said = told(fetch.calls.find((c) => c.url.includes('/v1/messages')).body);
     expect(said).toContain('Your name is Auntie Rose.');
     expect(said).toContain('They go by Big Ave.');
     // Their face's details couldn't be read, and the call still goes through on what's known.
@@ -825,7 +840,7 @@ describe('the studio server, for the director', () => {
     expect(lines.filter((l) => l.text).map((l) => l.text).join('')).toBe('I run on the director, but call me Dre. Which room are we in?');
     expect(lines.at(-2)).toEqual({ commands: [] });
     expect(lines.at(-1)).toEqual({ end: true });
-    expect(fetch.calls.find((c) => c.url.includes('/v1/messages')).body.messages[0].content.at(-1).text).toContain('Your name is Dre.');
+    expect(told(fetch.calls.find((c) => c.url.includes('/v1/messages')).body)).toContain('Your name is Dre.');
     // A refusal before the first word is a plain error the app can handle, not a broken stream.
     const down = createApp(env, { fetch: fakeFetch({ 'POST /v1/messages': { __status: 429, body: { error: { type: 'rate_limit_error', message: 'Claude is over its rate limit' } } } }) });
     const bad = await req(down, '/v1/director/live', { project: {}, text: 'yo' });

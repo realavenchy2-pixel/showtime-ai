@@ -463,6 +463,9 @@ const ASKS = {
   bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do, or, if you're working on something for them, says you'll ding them when it's done. Don't call any tool.`,
 };
 
+/** Their voice starts on the first few words, so those come first. */
+const QUICK = `Answer fast, like you're standing next to them. Open with a short reaction to what they just said, two to five words that end in a period, a comma or a question mark, then the rest. Make it fit what they said and never open the same way twice in a row. When you're calling a tool too, talk first and call it after.`;
+
 /**
  * One turn of a live call, streamed. Yields { text } as the words come and { commands } at the end, with
  * { plan } when something got written down, { set } when the director called something on set and { remember } when
@@ -493,18 +496,24 @@ export async function* talk(cfg, input, opts = {}) {
     input.project ? projectText(input.project) : NO_VIDEO,
     aboutThem(known),
     history ? `<call_so_far>\n${history}\n</call_so_far>` : '',
-    persona(input.persona),
-    LIVE,
-    input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
-    input.project?.hook && input.project.onSet ? HOOK : '',
     filmedBy(input.project),
     input.kind !== 'bye' && Number(input.left) > 0 && Number(input.left) <= SHORT_SEC ? SHORT_CALL(Number(input.left)) : '',
     // Something they could ask for in the middle of talking. On set there's a camera rolling, so not there.
     cfg.noCamera && !input.project?.onSet && (input.kind ?? 'chat') === 'chat' ? NO_CAMERA : '',
-    input.cues ? CUES : 'Never write words in square brackets.',
     sees.length ? SEES : '',
-    input.tone === 'unfiltered' ? UNFILTERED : 'Keep the language clean.',
     ask,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  // The same from one turn to the next, so it's read once and remembered: what's left to read is what's new, and the answer starts sooner.
+  const rules = [
+    persona(input.persona),
+    LIVE,
+    QUICK,
+    input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
+    input.project?.hook && input.project.onSet ? HOOK : '',
+    input.cues ? CUES : 'Never write words in square brackets.',
+    input.tone === 'unfiltered' ? UNFILTERED : 'Keep the language clean.',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -515,7 +524,10 @@ export async function* talk(cfg, input, opts = {}) {
       model,
       max_tokens: 2048,
       stream: true,
-      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+      system: [
+        { type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: rules, cache_control: { type: 'ephemeral' } },
+      ],
       ...(tools.length ? { tools } : {}),
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
       // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.

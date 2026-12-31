@@ -20,7 +20,7 @@ import { TitleField } from '../TitleField';
 import { showToast } from '../Toast';
 
 /**
- * Saves a take the way the camera saw it, with the song under it or the sound of the room. It starts getting
+ * Saves a take the way the camera saw it, with the song under it, just the beat, or what the phone heard. It starts getting
  * the file ready as it opens, so by the time they've read it there's nothing to wait for. Saving is a tap of
  * its own, because a phone only opens its share sheet from one.
  */
@@ -49,7 +49,7 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
 
   const save = async () => {
     if (!ready) return;
-    const how = await saveToDevice(ready.blob, editFileName(project, sound === 'beat' ? `${title}, no vocals` : title, ready.extension));
+    const how = await saveToDevice(ready.blob, editFileName(project, sound === 'beat' ? `${title}, just the beat` : title, ready.extension));
     if (how === 'cancelled') return;
     haptic.success();
     showToast(how === 'shared' ? 'Sent' : 'Saved to your downloads');
@@ -60,9 +60,9 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.scrim}>
         <View style={styles.card} accessibilityViewIsModal>
-          <T v="title">Save the raw take</T>
+          <T v="title">Save this take</T>
           <T v="body" c="smoke">
-            Straight from the camera: no look, no effects, nothing cropped.
+            The picture&apos;s straight from the camera. What do you want to hear on it?
           </T>
           <Chips<RawSound>
             label="Sound"
@@ -73,9 +73,9 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
               setSound(next);
             }}
             options={[
-              { value: 'song', label: 'With the song', detail: 'Clean, lined up to you' },
-              ...(beat ? [{ value: 'beat' as const, label: 'With the beat', detail: 'No vocals, for the switch' }] : []),
-              { value: 'room', label: 'As the mic heard it', detail: 'The room, song and all' },
+              { value: 'song', label: 'Full song', detail: 'Your vocals and the beat' },
+              ...(beat ? [{ value: 'beat' as const, label: 'Just the beat', detail: 'No vocals, for the switch' }] : []),
+              { value: 'room', label: 'Phone mic', detail: 'What your phone heard' },
             ]}
           />
           <TitleField value={title} onChange={(t) => setTitle((was) => cleanTitle(t) || was)} label="Title of this take" />

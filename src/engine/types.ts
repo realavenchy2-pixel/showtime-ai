@@ -999,7 +999,7 @@ export interface Project {
   /** Pieces of the takes switched outside the app and brought back. */
   handSwitches?: HandSwitch[];
   /** For switching by hand: what they held, the room or the place in their own words, and the finished frame every piece is switched to look like. */
-  byHand?: { held: Held; room?: string; words?: string; look?: HandLook; /** The finished frames of the takes after the first, by take. */ more?: Record<string, HandLook> };
+  byHand?: { held: Held; room?: string; words?: string; look?: HandLook; /** The finished frames of the takes after the first, by take. */ more?: Record<string, HandLook>; /** It's been saved to go out, so what's next is bringing it back. */ out?: true };
   /** The place with the band in it and nobody at the mic, as one picture. Every finished frame and every close-up of the band is made from it, so nobody changes between two shots. */
   room?: { mediaId: string; words: string; tries: number };
   /** What the director said right before each scene rolled, for "How we shot it" (behind.ts). */

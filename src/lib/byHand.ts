@@ -9,6 +9,7 @@ import { frameAt } from '@/media/frames';
 import { mediaBlob, removeMedia } from '@/media/library';
 import { beatUnder, beatWav } from '@/media/parts';
 import { keepPicture } from '@/media/pictures';
+import { makePiece } from '@/media/pieces';
 import { makeRawTake } from '@/media/rawTake';
 import type { RawTake } from '@/media/types';
 
@@ -30,12 +31,17 @@ export async function takeVoiceOut(projectId: string, take?: Take): Promise<bool
   return takeApart(host, studio(projectId), projectId, { take }).catch(() => false);
 }
 
-/** A take the way the camera saw it, with the beat under it and no voice: what the switch gets, so nobody it puts behind them starts saying the words. */
+/**
+ * A take the way the camera saw it, with the beat under it and no voice: what the switch gets, so nobody it puts behind
+ * them starts saying the words. When the video's part of it fits one pass, that's what's in it and nothing else, so it goes straight in.
+ */
 export async function takeOnBeat(projectId: string, take: Take, opts: { signal?: AbortSignal; onProgress?: (fraction: number) => void }): Promise<RawTake> {
   const out = await takeVoiceOut(projectId, take);
   const p = host.project(projectId);
   if (!out || !p?.song) throw new Error("The vocals didn't come out this time. Try it again.");
   const { song } = p;
+  const pieces = piecesOf(p, take);
+  if (pieces.length === 1) return makePiece(p, pieces[0], opts);
   return makeRawTake(p, take, 'beat', { ...opts, beat: (start, seconds) => beatUnder(song, start, seconds, { any: true }) });
 }
 

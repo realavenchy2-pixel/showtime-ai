@@ -60,6 +60,9 @@ beforeEach(() => {
   app = createApp(ENV, { fetch: fetchFake });
 });
 
+/** Everything a turn was told: what's new this time, and the rules it already knows. */
+const told = (sent) => [sent.messages[0].content.at(-1).text, ...(Array.isArray(sent.system) ? sent.system.slice(1).map((x) => x.text) : [])].join('\n\n');
+
 describe('a link', () => {
   it('is watched where it is, the first few minutes of it, for this song and where they shoot', async () => {
     const res = await watch({ url: LINK, said: 'I love how nobody cuts' });
@@ -389,7 +392,7 @@ describe('on the call', () => {
     let sent;
     const out = [];
     for await (const piece of talk({ apiKey: 'ak', fetch: async (_, init) => ((sent = JSON.parse(init.body)), stream('Okay, I see it. ')) }, { kind, project })) out.push(piece);
-    return { sent, out, text: sent.messages[0].content.at(-1).text };
+    return { sent, out, text: told(sent) };
   };
   const planning = { plan: { has: {}, stillToAsk: [] }, shown: { from: 'link', title: 'Night Drive', saw: SEEN.saw, hits: SEEN.hits, offered: ['One take, no cuts'] } };
 

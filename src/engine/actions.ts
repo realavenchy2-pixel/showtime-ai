@@ -141,6 +141,20 @@ export function setRange(p: Project, range: { start: number; end: number } | und
 /** How long a snippet runs. The director rounds it to whole bars. */
 export const SNIPPET_SEC = 30;
 
+/**
+ * The video stops a little sooner than planned, after it's shot: a hair over what one pass of the switch holds.
+ * What was past there goes, and nothing before it moves.
+ */
+export function endAt(p: Project, end: number): Project {
+  const song = p.song;
+  const now = videoRange(p);
+  const to = round(end);
+  if (!song || p.job || to >= now.end - 0.005 || to <= now.start + 1) return p;
+  const sections = song.sections.filter((s) => !s.scene || s.start < to - 0.05).map((s) => (s.scene && s.end > to ? { ...s, end: to } : s.id === 'after' ? { ...s, start: to } : s));
+  const segments = p.cut.segments.filter((s) => s.start < to - 0.02).map((s) => (s.end > to ? { ...s, end: to } : s));
+  return arrangeBroll({ ...p, range: { start: now.start, end: to }, song: { ...song, sections }, cut: { ...p.cut, segments } });
+}
+
 /** The stretch of song a video covers: from the artist's start point, a snippet or to the end. */
 export function rangeFor(song: Song, start: number, length: VideoLength): { start: number; end: number } | undefined {
   const from = clamp(start, 0, Math.max(0, song.durationSec - 1));

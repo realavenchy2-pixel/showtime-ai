@@ -4,6 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { Check, ChevronRight, Monitor, Smartphone } from '@/components/icons';
 import { revisit, setCredit, setExportFormats, setRawFirst, setResolution, setUpscaler, videoRange } from '@/engine/actions';
+import { oneClip } from '@/engine/byHand';
 import { formatTime } from '@/engine/director';
 import { renameVersion } from '@/engine/edits';
 import { behindOnWords, nextPart } from '@/engine/hook';
@@ -33,6 +34,7 @@ import { T } from '../T';
 import { TitleField } from '../TitleField';
 import { Toggle } from '../Toggle';
 import { useTalk } from '../director/useTalk';
+import { HandDoor } from './HandKit';
 import { canShowPost, HookPost } from './HookPost';
 import { Posts } from './Posts';
 import { ShootEdits } from './ShootEdits';
@@ -169,7 +171,7 @@ function ExportPage({ project }: { project: Project }) {
           <Posts project={project} />
           <NextPart project={project} price={owner ? undefined : usd(PRICE.hook)} />
           <ShootEdits project={project} />
-          {owner ? <SwitchByHand project={project} /> : null}
+          {owner ? oneClip(project) ? <HandDoor project={project} /> : <SwitchByHand project={project} /> : null}
           {project.isSample ? null : <TouchUpCard project={project} />}
           {/* One thing comes next, and that's the next part of the song. This is for when they're done shooting. */}
           {anime ? (
@@ -267,7 +269,7 @@ function ExportPage({ project }: { project: Project }) {
             </View>
           ) : null}
           <ShootEdits project={project} />
-          {owner ? <SwitchByHand project={project} /> : null}
+          {owner ? oneClip(project) ? <HandDoor project={project} /> : <SwitchByHand project={project} /> : null}
           <VersionsList project={project} />
         </>
       )}
