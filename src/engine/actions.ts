@@ -10,7 +10,7 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
-import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setPath, smartSnippetStart, takesFor } from './production';
+import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setBackgrounds, setPath, smartSnippetStart, takesFor } from './production';
 import { DEFAULT_CAMERA_LOOK } from './cameraLooks';
 import { kindOf, needsUpscale, sizePrice, usd, videoPrice } from './pricing';
 import { readSong } from './songread';
@@ -18,6 +18,8 @@ import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
 import { follows, pinCuts, runsFor, runsLong, takeCalls, takeScenes } from './follow';
 import { modeOf, cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
+import { bitCut, bitsOf, bitUp } from './bits';
+import { putBehind } from './whiteRoom';
 import { bandCutaways } from './bandShots';
 import { plainWords } from './whitelabel';
 import { HANDLE_SEC, maxShotSec, RECORD_FPS, SWITCHX } from './switchx';
@@ -189,6 +191,10 @@ export function setFormat(p: Project, pick: FormatPick): Project {
   const format = cleanFormat(pick);
   if (JSON.stringify(format) === JSON.stringify(p.format ?? { mode: 'music' })) return p;
   let next: Project = { ...p, format };
+  // A setup that puts something behind them on the phone is always shot where they are.
+  const set = presetOf(next)?.behind;
+  if (set) next = { ...setBackgrounds(next, 'real'), fx: { ...putBehind(next.fx, set), intensity: 'Clean' } };
+  else if (presetOf(p)?.behind) next = { ...next, fx: { ...putBehind(next.fx, undefined), intensity: 'Hype' } };
   // A snippet setup has a length: the strongest stretch of that length, or from where the artist said.
   const seconds = presetOf(next)?.seconds;
   if (seconds) {
@@ -629,6 +635,8 @@ export function addTake(p: Project, input: NewTake): Project {
     flag: input.flag,
     scene,
     ...(guide ? { framing: guide.framing } : {}),
+    // Shot in bits: it's whichever one's up, and with all of them in, another go at the last one.
+    ...(bitsOf(p).length ? { bit: (bitUp(p) ?? bitsOf(p).at(-1)!).id } : {}),
   };
   let next: Project = { ...p, takes: [...p.takes, take] };
   const moved = input.scene !== undefined && scene !== undefined && scene !== input.scene ? ` It covers scene ${scene + 1}, so I filed it there.` : '';
@@ -753,6 +761,9 @@ export const HOLD_SEC = 0.5;
 export function buildCut(p: Project, seed = p.cut.seed): CutSegment[] {
   const song = p.song;
   if (!song || p.takes.length === 0) return [];
+  // Shot in a few bits, the setup says how it goes between them.
+  const bits = bitCut(p, videoRange(p), uid);
+  if (bits) return bits;
   const bar = barSec(song.bpm);
   const [verseBars, hookBars] = RHYTHMS[Math.abs(seed) % RHYTHMS.length];
   const longest = Math.min(...p.takes.map((t) => maxShotSec(t.fps, p.switchSettings.maxFrames))) - 2 * HANDLE_SEC;
@@ -1285,12 +1296,13 @@ export function setFxPack(p: Project, pack: FxPackId): Project {
 
 /** A new set of effects changes how it hits. The angles, the light, the sound, and the words on a hook aren't part of one, so they stay. */
 function restyled(p: Project, next: FxPlan): FxPlan {
-  const { angles, spotlight, sfx, effects } = p.fx;
+  const { angles, spotlight, white, sfx, effects } = p.fx;
   return {
     ...next,
     ...(p.hook && effects.kineticLyrics ? { effects: { ...next.effects, kineticLyrics: true } } : {}),
     ...(angles === undefined ? {} : { angles }),
     ...(spotlight === undefined ? {} : { spotlight }),
+    ...(white ? { white } : {}),
     ...(sfx === undefined ? {} : { sfx }),
   };
 }
@@ -1330,7 +1342,7 @@ export function sfxToMake(p: Project): BrollIdea[] {
 /** The director assembles the edit: cut, b-roll and effects on the beat grid. */
 export function buildEdit(p: Project, opts: { external?: boolean } = {}): Project {
   if (p.job || p.final.locked) return p;
-  const next = p.fx.pack || !p.vibe ? p : { ...p, fx: planForPack(VIBE_PACK[p.vibe], p.fx.intensity) };
+  const next = p.fx.pack || !p.vibe ? p : { ...p, fx: { ...planForPack(VIBE_PACK[p.vibe], p.fx.intensity), ...(p.fx.white ? { white: true } : {}) } };
   return startJob(next, 'edit', 'Building the edit: cuts, b-roll and effects on the beat', 2800, opts.external);
 }
 

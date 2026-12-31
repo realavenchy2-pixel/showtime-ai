@@ -7,7 +7,10 @@ import { feet, frameHeight, frameWidth, heightWord, MOVE_NAME, shotTitle } from 
 import type { SetGuide } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
+import { money } from '@/engine/whiteRoom';
+
 import { bandFigure } from './bandFigure';
+import { bitFigure, type Figure } from './bitFigure';
 import { Minus, Plus, RotateCcw, Smartphone } from './icons';
 import { Press } from './Press';
 import { T } from './T';
@@ -41,17 +44,6 @@ interface Props {
   /** A friend has the phone, and what to do when that changes. Left out, the switch is only a way to look. */
   filming?: boolean;
   onFilming?: (on: boolean) => void;
-}
-
-/** You, in the scene's pose: joints from the floor up, so it reads as a person from any side. */
-interface Figure {
-  head: Vec;
-  /** Hips to the base of the neck. */
-  torso: [Vec, Vec];
-  /** Each one shoulder, elbow, hand. */
-  arms: Vec[][];
-  /** Each one hip, knee, foot. */
-  legs: Vec[][];
 }
 
 /** A limb and its mirror image. */
@@ -106,17 +98,45 @@ function figureFor(guide: SetGuide): Figure {
   }
 }
 
+/** Seconds since it opened, a few times a second, while there's somebody to show moving. */
+function useMoving(on: boolean): number {
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    if (!on || (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    const from = Date.now();
+    const timer = setInterval(() => setT((Date.now() - from) / 1000), 70);
+    return () => clearInterval(timer);
+  }, [on]);
+  return t;
+}
+
+/** Where the set's looked at from at first. In the white room it's more from the side, so where they walk is all there. */
+const FROM = { yaw: 0.75, pitch: 0.5 } as const;
+const WHITE_FROM = { yaw: 1.12, pitch: 0.36 } as const;
+
+/** The floor of the white room: a curve where the wall turns into it, and the money that's on it from the start. */
+const SWEEP: [number, number][] = [[2.6, 0], [0.62, 0], [0.36, 0.05], [0.16, 0.17], [0.04, 0.36], [0, 0.62]];
+const LYING = money(0, []).filter((b) => b.at === undefined);
+
 export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }: Props) {
+  const { bit } = guide;
+  const white = guide.room === 'white';
+  // In the white room everything's the other way around: dark on white.
+  const ink = white ? color.stage : color.chalk;
+  const paper = white ? color.chalk : color.curtain;
+  const soft = white ? color.ash : color.smoke;
+  const moving = useMoving(!!bit && !compact);
   const [width, setWidth] = useState(0);
-  const [yaw, setYaw] = useState(0.75);
-  const [pitch, setPitch] = useState(0.5);
+  const first: { yaw: number; pitch: number } = guide.room === 'white' ? WHITE_FROM : FROM;
+  const [yaw, setYaw] = useState(first.yaw);
+  const [pitch, setPitch] = useState(first.pitch);
   const [zoom, setZoom] = useState(1);
   const [looking, setLooking] = useState<Mode>('stand');
   const mode: Mode = filming === undefined ? looking : filming ? 'film' : 'stand';
   const setMode = (m: Mode) => (onFilming ? onFilming(m === 'film') : setLooking(m));
   /** The set from outside, or what the phone itself sees from where the guide puts it. */
   const [view, setView] = useState<'set' | 'phone'>('set');
-  const drag = useRef({ x: 0, y: 0, yaw: 0.75, pitch: 0.5, zoom: 1, pinch: 0 });
+  const drag = useRef({ x: 0, y: 0, ...first, zoom: 1, pinch: 0 });
   const box = useRef<ComponentRef<typeof View>>(null);
   const clampZoom = (z: number) => Math.min(2.6, Math.max(0.55, z));
   const phoneView = view === 'phone';
@@ -174,18 +194,21 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
   const lightPos: Vec =
     guide.light === 'left' ? [-1.8, 2.1, 1.2] : guide.light === 'right' ? [1.8, 2.1, 1.2] : guide.light === 'overhead' ? [0, 2.6, 0.4] : [cam[0] * 0.6, 2.0, cam[2] + 0.5];
 
-  const you = figureFor(guide);
+  const you = bit ? bitFigure(bit, moving) : figureFor(guide);
+  // Where they start, and whether they go somewhere from there.
+  const goes = !!bit && (bit.from[0] !== bit.to[0] || bit.from[1] !== bit.to[1]);
+  const start: Vec = bit ? [bit.from[0], 0, bit.from[1]] : [0, 0, 0];
   // The mic goes where your mouth is: lower and closer in when you're seated.
   const mouth: Vec = guide.pose === 'sit' ? [0, 1.2, 0.1] : [0, 1.6, 0.28];
   const [hx, hy] = P(you.head);
   const headR = Math.max(4, px(0.11, you.head));
   /** A limb of the figure, as thick as it is from here. */
-  const limb = (joints: Vec[], m: number, key: string, fill: string = color.chalk) => (
+  const limb = (joints: Vec[], m: number, key: string, fill: string = ink) => (
     <Polyline key={key} points={pts(joints)} fill="none" stroke={fill} strokeWidth={Math.max(2, px(m, joints[0]))} strokeLinecap="round" strokeLinejoin="round" />
   );
   const [cxp, cyp] = P(cam);
   const [cfx, cfy] = P([cam[0], 0, cam[2]]);
-  const [mx, my] = P([0, 0, 0]);
+  const [mx, my] = P(start);
   const [dx, dy] = P([cam[0] / 2, 0, cam[2] / 2]);
   const [lx, ly] = P(lightPos);
   const camW = Math.max(6, px(0.16, cam));
@@ -251,10 +274,10 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
     const common = { fontFamily: FONT, x, y, fontSize: size, fontWeight: opts.bold ? '600' : '400', textAnchor: opts.anchor ?? 'start' } as const;
     return (
       <G key={`${text}-l`}>
-        <SvgText {...common} fill={color.curtain} stroke={color.curtain} strokeWidth={4} strokeLinejoin="round">
+        <SvgText {...common} fill={paper} stroke={paper} strokeWidth={4} strokeLinejoin="round">
           {text}
         </SvgText>
-        <SvgText {...common} fill={fill}>
+        <SvgText {...common} fill={fill === color.chalk ? ink : fill === color.smoke ? soft : fill}>
           {text}
         </SvgText>
       </G>
@@ -341,7 +364,7 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
 
   return (
     <View style={styles.outer}>
-      {!compact ? (
+      {!compact && !bit ? (
         <View style={styles.modes} accessibilityRole="radiogroup" accessibilityLabel="How the phone is held">
           {(['stand', 'film'] as const).map((m) => (
             <Press
@@ -360,7 +383,7 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
       ) : null}
       <View
         ref={box}
-        style={[styles.wrap, { height }]}
+        style={[styles.wrap, { height, backgroundColor: paper }]}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
         onStartShouldSetResponder={() => !compact}
         onMoveShouldSetResponder={() => !compact}
@@ -384,8 +407,26 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
         accessibilityLabel={`Set guide, ${shotTitle(guide)}. Stand on your mark with ${feet(guide.backroomM)} feet behind you. Phone ${feet(guide.camera.z)} feet away at ${heightWord(guide.camera.height, guide.pose)}, ${guide.zoom === 1 ? 'main lens' : `${guide.zoom} times zoom`}. Someone filming: ${MOVE_NAME[guide.move].toLowerCase()}.`}>
         {width > 0 ? (
           <Svg width={width} height={height}>
-            {grid.map(([a, b], i) => line(a, b, color.hairline, 1, `g${i}`))}
-            <Polygon points={pts(wall)} fill="rgba(255,255,255,0.05)" stroke={color.hairlineStrong} strokeWidth={1} />
+            {white ? (
+              <G>
+                {/* No corner: the wall comes down and turns into the floor. */}
+                {SWEEP.slice(1).map(([y, z], i) => {
+                  const [y0, z0] = SWEEP[i];
+                  return <Polygon key={`w${i}`} points={pts([[-2.5, y0, back + z0], [2.5, y0, back + z0], [2.5, y, back + z], [-2.5, y, back + z]])} fill={ink} fillOpacity={0.035 + i * 0.012} />;
+                })}
+                <Polygon points={pts([[-2.5, 0, back + 0.62], [2.5, 0, back + 0.62], [2.5, 0, front], [-2.5, 0, front]])} fill={ink} fillOpacity={0.09} />
+                {LYING.map((b, i) => {
+                  const [c, s] = [Math.cos(b.turn), Math.sin(b.turn)];
+                  const bill = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([l, a]): Vec => [b.x + c * l * 0.089 - s * a * 0.038, 0.003, b.z + s * l * 0.089 + c * a * 0.038]);
+                  return bill.every((v) => dot(sub(v, eye), f) > 0.15) ? <Polygon key={`m${i}`} points={pts(bill)} fill={color.success} fillOpacity={0.6} stroke={ink} strokeOpacity={0.5} strokeWidth={0.6} /> : null;
+                })}
+              </G>
+            ) : (
+              <>
+                {grid.map(([a, b], i) => line(a, b, color.hairline, 1, `g${i}`))}
+                <Polygon points={pts(wall)} fill="rgba(255,255,255,0.05)" stroke={color.hairlineStrong} strokeWidth={1} />
+              </>
+            )}
             {/* Distance on the floor */}
             {phoneView ? null : <Line x1={mx} y1={my} x2={cfx} y2={cfy} stroke={color.smoke} strokeDasharray="4 4" strokeWidth={1.5} />}
             {/* What the phone sees */}
@@ -399,6 +440,12 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
               <Line x1={mx - 10} y1={my - 5} x2={mx + 10} y2={my + 5} stroke={color.accent} strokeWidth={3} />
               <Line x1={mx - 10} y1={my + 5} x2={mx + 10} y2={my - 5} stroke={color.accent} strokeWidth={3} />
             </G>
+            {goes && !phoneView ? (
+              <G>
+                {line(start, [bit!.to[0], 0, bit!.to[1]], color.accent, 2.5, 'goes', '6 5')}
+                <Circle cx={P([bit!.to[0], 0, bit!.to[1]])[0]} cy={P([bit!.to[0], 0, bit!.to[1]])[1]} r={5} fill={color.accent} />
+              </G>
+            ) : null}
             {band.map(drawPlayer)}
             {props.filter((pr) => !inFront(pr.kind)).map(drawProp)}
             {/* You */}
@@ -407,7 +454,7 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
             {limb([you.torso[1], you.head], 0.09, 'neck')}
             {limb([you.arms[0][0], you.arms[1][0]], 0.1, 'shoulders')}
             {you.arms.map((l, i) => limb(l, 0.075, `arm${i}`))}
-            <Circle cx={hx} cy={hy} r={headR} fill={color.chalk} />
+            <Circle cx={hx} cy={hy} r={headR} fill={ink} />
             {guide.band ? (
               <G>
                 <Polyline points={pts(CABLE)} fill="none" stroke={PROP} strokeOpacity={0.7} strokeWidth={1.2} strokeLinejoin="round" />
@@ -439,8 +486,8 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
               <>
                 <Polygon
                   points={`${cxp - phoneW},${cyp - phoneH} ${cxp + phoneW},${cyp - phoneH} ${cxp + phoneW},${cyp + phoneH} ${cxp - phoneW},${cyp + phoneH}`}
-                  fill={color.flat}
-                  stroke={color.chalk}
+                  fill={white ? color.chalk : color.flat}
+                  stroke={ink}
                   strokeWidth={1.5}
                 />
                 <Circle cx={cxp} cy={cyp} r={camW * 0.35} fill={color.accent} />
@@ -461,7 +508,7 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
                 {/* The same words the director says on set: feet, and heights off your own body. */}
                 {label(`${feet(guide.camera.z)} ft`, dx, dy + 16, color.smoke, { anchor: 'middle' })}
                 {lx > (width || 320) / 2 ? label('Light', lx - 16, ly + 4, color.smoke, { size: 10, anchor: 'end' }) : label('Light', lx + 16, ly + 4, color.smoke, { size: 10 })}
-                {label(guide.pose === 'sit' ? 'Seat here' : 'Stand here', mx + 14, my + 4, color.accentText, { bold: true })}
+                {label(goes ? 'Start here' : guide.pose === 'sit' ? 'Seat here' : 'Stand here', mx + 14, my + 4, white ? color.accent : color.accentText, { bold: true })}
                 {/* On a stand: how high the phone goes. Filming: what the person holding it does. */}
                 {film
                   ? label(MOVE_NAME[guide.move], ohx, ohy - opHeadR - 8, color.chalk, { bold: true, anchor: 'middle' })
@@ -474,7 +521,7 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
         {!compact ? (
           <>
           <View style={styles.hint} pointerEvents="none">
-            <T v="micro" c="smoke">
+            <T v="micro" c={white ? 'ash' : 'smoke'}>
               {phoneView ? 'Pinch to zoom' : 'Drag to turn · pinch to zoom'}
             </T>
           </View>
@@ -491,8 +538,8 @@ export function SetGuide3D({ guide, height = 240, compact, filming, onFilming }:
                 Icon: RotateCcw,
                 label: 'Back to the start',
                 on: () => {
-                  setYaw(0.75);
-                  setPitch(0.5);
+                  setYaw(first.yaw);
+                  setPitch(first.pitch);
                   setZoom(1);
                   setView('set');
                 },

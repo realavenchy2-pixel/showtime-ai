@@ -32,6 +32,14 @@ function unb64url(text) {
   return atob(text.replace(/-/g, '+').replace(/_/g, '/'));
 }
 
+/** What a song comes apart into. */
+export const PARTS = ['drums', 'bass', 'other', 'vocals'];
+/** A link for every part, or nothing when one's missing. */
+const allParts = (out) => {
+  const links = Object.fromEntries(PARTS.map((name) => [name, out?.[name]?.url]));
+  return PARTS.every((name) => typeof links[name] === 'string') ? links : undefined;
+};
+
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
@@ -73,6 +81,7 @@ export function createBroll(cfg) {
 
   const sfxModel = cfg.falSfxModel || 'mirelo-ai/sfx2.0/video-to-audio';
   const fillModel = cfg.falFillModel || 'fal-ai/wan-vace-14b/inpainting';
+  const splitModel = cfg.falSplitModel || 'fal-ai/demucs';
 
   return {
     /** Premium sound effects run on fal: sound made from what's in the clip. */
@@ -107,6 +116,37 @@ export function createBroll(cfg) {
       const word = String(s.status ?? '').toUpperCase();
       if (word === 'COMPLETED') return falResult({ id, status: s, ask: () => fal('GET', responseUrl), pick: (out) => out?.audio?.[0]?.url, empty: 'The sound came back empty.', broke: 'The sound effects failed.' });
       if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? 'The sound effects failed.' };
+      return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
+    },
+
+    /** Taking a song apart: the drums, the bass, the voice and everything else, a file each. */
+    canSplit() {
+      return canFal();
+    },
+
+    /**
+     * Demucs on fal, its four-part model (https://fal.ai/models/fal-ai/demucs/llms.txt, 2026-12-30: $0.0007 a second).
+     * WAV comes back lined up to the sample; an MP3 of it starts a hair late.
+     * @param {{ audioUrl: string }} job
+     */
+    async split(job) {
+      if (!cfg.falKey) throw new ProviderError('Taking a song apart is not set up on this server.', 501, 'NO_SPLIT');
+      const q = await fal('POST', FAL_QUEUE + splitModel, { audio_url: String(job.audioUrl ?? ''), model: 'htdemucs', stems: PARTS, output_format: 'wav' });
+      if (!q?.status_url || !q?.response_url) throw new ProviderError('The song did not start coming apart.', 502);
+      return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued' };
+    },
+
+    /** Where that stands. Done, `parts` has a link for each of the four. */
+    async splitStatus(id) {
+      if (!id.startsWith('f:')) throw new ProviderError('Unknown song job.', 404);
+      const [statusUrl, responseUrl] = JSON.parse(unb64url(id.slice(2)));
+      const s = await fal('GET', statusUrl);
+      const word = String(s.status ?? '').toUpperCase();
+      if (word === 'COMPLETED') {
+        const { url: parts, ...rest } = await falResult({ id, status: s, ask: () => fal('GET', responseUrl), pick: allParts, empty: 'The song came back empty.', broke: "The song didn't come apart." });
+        return parts ? { ...rest, parts } : rest;
+      }
+      if (/FAIL|ERROR|CANCEL/.test(word)) return { id, status: 'failed', error: s.error ?? "The song didn't come apart." };
       return { id, status: word === 'IN_QUEUE' ? 'queued' : 'rendering' };
     },
 

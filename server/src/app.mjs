@@ -32,6 +32,7 @@
 //   GET  /v1/fetch?url=             a finished render, passed through so the browser can read it
 //   POST /v1/song/upload            a signed slot in fal storage for the artist's song
 //   POST /v1/song/read              the director's read of the song: genre, mood, energy, and songs it sounds like with their videos
+//   POST /v1/song/split            a stretch of the song taken apart: drums, bass, voice, the rest; GET /v1/song/split/:id says where it stands
 //   POST /v1/song/words             the words of one part of it, fifteen or thirty seconds of WAV: for the screen     (public, so many a day)
 //                                   ?again=1 when they didn't come out last time: the other listeners go first
 //
@@ -152,6 +153,10 @@ const FACE_USD = 0.14;
 const UPSCALE_USD = { clean: 0.08, detail: 0.26 };
 /** A second of a close-up that plays along with the song, at 720p. */
 const PLAYED_USD = 0.1;
+/** A second of a song, taken apart. */
+const SPLIT_USD = 0.0007;
+/** The longest stretch of one that gets taken apart at once: a whole song, and then some. */
+const MAX_SPLIT_SEC = 600;
 /** What passing a finished file through this server costs us, a byte. */
 const PASS_USD = 0.15 / 1e9;
 /** Errors that really are about who's asking, so they keep their 401. */
@@ -173,7 +178,7 @@ export function createApp(env, deps = {}) {
   const switchWhen = env.SWITCH_WHEN?.trim() || 'early January';
   const beeble = switchOn ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
-  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falWanModel: env.FAL_WAN_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, dry: purse.dry, fetch: doFetch });
+  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falWanModel: env.FAL_WAN_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falSplitModel: env.FAL_SPLIT_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, dry: purse.dry, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL, dry: purse.dry });
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, dry: () => purse.dry(), openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, watchHedgeMs: Number(env.WATCH_HEDGE_MS) || undefined, sounds: deps.sounds, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
@@ -565,6 +570,7 @@ export function createApp(env, deps = {}) {
       broll: broll.models(),
       sfx: broll.canSfx(),
       fill: broll.canFill(),
+      split: broll.canSplit(),
       // A look at them somewhere else before it's switched, so only once there's a switch.
       preview: switchOn && !!(painters.google || painters.openai),
       // eyes: it can look at the walkaround and the takes; face: it can talk face to face; watches: a clip they show it; links: a link too;
@@ -921,6 +927,19 @@ export function createApp(env, deps = {}) {
         return json(request, await upscale.upload(input));
       }
       if (method === 'POST' && path === '/v1/song/upload') return json(request, await upscale.uploadAudio(await body(request)));
+      // A stretch of the song taken apart: every player's own part, and the beat with nobody on it.
+      if (method === 'POST' && path === '/v1/song/split') {
+        const input = await body(request);
+        if (!inStorage(input.audioUrl)) throw new ProviderError('Send the song as an uploaded file.', 400);
+        if (!broll.canSplit()) throw new ProviderError('Taking a song apart is not set up on this server.', 501, 'NO_SPLIT');
+        const seconds = Math.max(1, Math.min(MAX_SPLIT_SEC, Number(input.seconds) || 60));
+        const started = await work('split', input, seconds * SPLIT_USD, () => broll.split({ audioUrl: input.audioUrl }));
+        await meter({ ref: `split:${started.id}`, provider: 'split', units: seconds, usd: seconds * SPLIT_USD });
+        return json(request, started);
+      }
+      const sp = path.match(/^\/v1\/song\/split\/([^/]+)$/);
+      if (method === 'GET' && sp) return json(request, await settled(await broll.splitStatus(decodeURIComponent(sp[1])), decodeURIComponent(sp[1])));
+
       if (method === 'POST' && path === '/v1/song/read') {
         // The song itself, when it's small enough to come along: then it's never stored anywhere. Otherwise, where it was put.
         const sent = /^audio\//.test(request.headers.get('content-type') ?? '');

@@ -1,4 +1,4 @@
-import type { FxPackId, FxPlan, Project } from './types';
+import type { FxPackId, FxPlan } from './types';
 
 // The stage light: the room behind them goes dark, they stay lit, and a colored light hits the wall behind them on the
 // beat. It turns a bedroom into a set. Which color, and how hard it's hitting at every moment of the song, is worked out
@@ -32,12 +32,6 @@ const LIGHTS: Record<FxPackId, Spotlight> = {
 /** The light on this video, when there is one. */
 export function spotlight(fx: Pick<FxPlan, 'spotlight' | 'pack'>): Spotlight | undefined {
   return fx.spotlight ? LIGHTS[fx.pack ?? 'trapHype'] : undefined;
-}
-
-/** Turns the light on or off, while the edit's open. */
-export function setSpotlight(p: Project, on: boolean): Project {
-  if (p.final.locked || p.job || !!p.fx.spotlight === on) return p;
-  return { ...p, fx: { ...p.fx, spotlight: on } };
 }
 
 /** How hard each beat of a bar hits. A song that counts double has its snare on the three. */

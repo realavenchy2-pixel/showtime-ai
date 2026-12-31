@@ -6,6 +6,7 @@ import { Button } from '@/components/Button';
 import { DirectorAvatar } from '@/components/director/DirectorAvatar';
 import { Reveal } from '@/components/director/Reveal';
 import { TakeVerdict } from '@/components/director/TakeVerdict';
+import { BitCard, BitSetUp, ShoesLine } from '@/components/record/BitCard';
 import { useProCamera } from '@/components/record/proCamera';
 import { RecorderChrome, type RecorderPhase } from '@/components/record/RecorderChrome';
 import { useLight } from '@/components/record/useLight';
@@ -14,6 +15,7 @@ import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
 import { friendFilms, moveLine } from '@/engine/crew';
 import { cssFilter } from '@/engine/cameraLooks';
+import { bitsOf, bitUp } from '@/engine/bits';
 import { hookCall } from '@/engine/hook';
 import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
@@ -25,7 +27,7 @@ import { addRecorded } from '@/lib/footage';
 import { haptic } from '@/lib/haptics';
 import { aimTake } from '@/lib/aim';
 import { hearPart } from '@/lib/hear';
-import { nextStep } from '@/lib/runSet';
+import { cutHookNow, nextStep } from '@/lib/runSet';
 import { pauseCall, resumeCall } from '@/live/call';
 import { directorCanSee, reviewTake } from '@/live/session';
 import { useTakeRange } from '@/lib/takeRange';
@@ -133,7 +135,14 @@ export default function RecordScreen() {
   const light = useLight(videoRef, hook && phase === 'idle' && !revealing);
   // Their first one: the picture, one line and the red button. The camera's own controls come once they've made one.
   const firstEver = useApp((s) => !hasSaved(Object.values(s.projects)));
-  const bare = hook && firstEver;
+  // Shot in a few bits, there's something to set up first, and the next bit's up as soon as one's kept.
+  const bit = project && bitUp(project);
+  const inBits = !!project && bitsOf(project).length > 0;
+  const bare = hook && firstEver && !inBits;
+  const [setUp, setSetUp] = useState(() => inBits && !project?.takes.length);
+  /** Sliding it to another part of the song, which is only up for changing before the first one's in. */
+  const [sliding, setSliding] = useState(false);
+  const moving = sliding && !project?.takes.length;
   const pro = useProCamera({
     videoRef,
     stream,
@@ -533,8 +542,11 @@ export default function RecordScreen() {
         onAgain={again}
         onKeep={() => {
           // A hook's one take is the whole video. A scene's is locked on its page, or on the call.
-          if (hook) nextStep(project.id, played.id);
+          if (hook || inBits) nextStep(project.id, played.id);
           else goBack(`/project/${project.id}`);
+          // There's another bit to shoot: the camera's right back on.
+          const after = useApp.getState().projects[project.id];
+          if (inBits && after && bitUp(after) && !after.shootLocked) again();
         }}
         // Called by voice, nobody's near the phone: the director comes back on and asks. A hook stays up: it's the
         // whole video, and it's theirs to say yes to.
@@ -542,6 +554,8 @@ export default function RecordScreen() {
       />
     );
   }
+  /** What's in is enough. A scene of a planned video gets locked on its page. */
+  const enough = () => (hook ? cutHookNow(project.id) : goBack(`/project/${project.id}`));
   const seen = watched && phase === 'idle' ? project.takes.find((t) => t.id === watched.takeId) : undefined;
   const seenN = seen ? (sceneIndex === undefined ? seen.n : project.takes.filter((t) => t.scene === seen.scene).findIndex((t) => t.id === seen.id) + 1) : 0;
 
@@ -616,15 +630,18 @@ export default function RecordScreen() {
                 onPick: (id) => apply(project.id, (p) => setCameraLook(p, id)),
               }
         }
-        viewfinder={bare ? undefined : pro.viewfinder}
+        viewfinder={bare || inBits ? undefined : pro.viewfinder}
         status={bare ? undefined : pro.status}
-        tools={bare ? undefined : pro.tools}
+        tools={bare || inBits ? undefined : pro.tools}
         readout={bare ? undefined : pro.readout}
-        simple={hook}
+        simple={hook || inBits}
+        clear={inBits && !moving}
         bare={bare}
         why={asking ? WHY : undefined}
         says={
-          hook ? (
+          inBits ? (
+            <BitCard project={project} light={light} moving={moving} onMove={() => setSliding((on) => !on)} onShow={() => setSetUp(true)} onEnough={enough} />
+          ) : hook ? (
             <View style={[styles.says, bare && styles.saysBare]}>
               <DirectorAvatar size={bare ? 48 : 40} />
               <T v={bare ? 'heading' : 'callout'} style={styles.flex} accessibilityLiveRegion="polite">
@@ -652,7 +669,9 @@ export default function RecordScreen() {
             filter: cssFilter(passing ?? project.cameraLook),
           }}
         />
+        {bit && phase === 'idle' && !moving && bit.doing !== 'headDown' ? <ShoesLine /> : null}
       </RecorderChrome>
+      {setUp && inBits && phase !== 'countin' && phase !== 'recording' ? <BitSetUp project={project} scene={sceneIndex ?? 0} onClose={() => setSetUp(false)} /> : null}
       {seen ? <TakeVerdict take={seen} n={seenN} watching={!!watched?.watching} onUse={() => goBack(`/project/${project.id}`)} onAgain={() => setWatched(undefined)} /> : null}
     </View>
   );

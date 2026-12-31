@@ -2,6 +2,7 @@ import { HOLD_SEC, videoRange } from '@/engine/actions';
 import { anglesOver, cutsAngles, faceIn, faceOver, type Crop } from '@/engine/angles';
 import { ANIME_FPS, animeCues } from '@/engine/anime';
 import { overHand } from '@/engine/byHand';
+import { cutsBits } from '@/engine/bits';
 import { cutawayWindows, performancePieces, type CutawayWindow } from '@/engine/broll';
 import { named } from '@/engine/edits';
 import { readyFills } from '@/engine/fill';
@@ -10,6 +11,7 @@ import { gameScreen, type GameScreen } from '@/engine/game';
 import { openingFlash } from '@/engine/hook';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
 import { spotlight, type Wash } from '@/engine/spotlight';
+import { behindThem, throwsOver, type Money } from '@/engine/whiteRoom';
 import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Song, Take, TakeAngle } from '@/engine/types';
 
 // Turns a project into what the player draws: which footage is on screen at every moment of the song,
@@ -36,6 +38,8 @@ export interface CompSegment {
   crop?: Crop;
   /** The room goes dark behind them here, and this is the light that hits it. */
   wash?: Wash;
+  /** There's no room behind them here: it's white, with money coming down. */
+  bare?: boolean;
   /** Performance a finished SwitchX shot covers (the file itself, or its stand-in in demo mode). */
   switched?: boolean;
   kind: 'take' | 'broll' | 'gap';
@@ -85,6 +89,8 @@ export interface Composition {
   game?: GameScreen;
   /** The song's name all over the wall behind them, when the light first hits. */
   sign?: Sign;
+  /** The money in the white room. */
+  money?: Money;
 }
 
 /** Words behind somebody. They're only drawn where there's a cutout of them to put it behind. */
@@ -250,11 +256,14 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
   const effects = opts.effects ?? p.final.builds > 0;
   const pack = effects ? fxPack(p.fx.pack, p.fx) : undefined;
   const range = videoRange(p);
-  if (effects && !solo && cutsAngles(p)) segments = withAngles(p, segments);
+  if (effects && !solo && cutsAngles(p) && !cutsBits(p)) segments = withAngles(p, segments);
   if (!solo) segments = segments.map((seg) => onTheFace(p, seg));
-  const light = effects && !solo ? spotlight(p.fx) : undefined;
+  const behind = effects && !solo ? behindThem(p.fx) : undefined;
+  const light = behind === 'light' ? spotlight(p.fx) : undefined;
   // Only their own room: somewhere new has its own light.
-  if (light) segments = segments.map((seg) => (seg.kind === 'take' && seg.source && !seg.switched && !seg.grade && takes.get(seg.source.id)?.mediaId ? { ...seg, wash: (seg.crop?.zoom ?? 1) >= RIGHT_UP_CLOSE ? light.close : light.main } : seg));
+  const own = (seg: CompSegment) => seg.kind === 'take' && !!seg.source && !seg.switched && !seg.grade && !!takes.get(seg.source.id)?.mediaId;
+  if (light) segments = segments.map((seg) => (own(seg) ? { ...seg, wash: (seg.crop?.zoom ?? 1) >= RIGHT_UP_CLOSE ? light.close : light.main } : seg));
+  if (behind === 'white') segments = segments.map((seg) => (own(seg) ? { ...seg, bare: true } : seg));
   const opens = effects && !solo ? opts.opens : undefined;
   const sign = signed(p.title, range.end, opts.credit, !!opens);
   const open = opens ? opening(opens, song, range.start, segments) : {};
@@ -262,6 +271,7 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
     ...sign,
     ...open,
     ...(opens ? nameOnTheWall(p, segments, open.rawUntil ?? range.start) : {}),
+    ...(segments.some((seg) => seg.bare) ? { money: { start: range.start, throws: throwsIn(p, segments, range), faces: takes.get(segments.find((seg) => seg.bare)!.source!.id)?.faces } } : {}),
     title: p.title,
     startSec: range.start,
     durationSec: range.end,
@@ -270,7 +280,8 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
     aspect: aspectOf(opts.format ?? previewFormat(p)),
     segments,
     sources: [...sources.values()],
-    cues: effects ? buildCues(song, p.fx) : [],
+    // In the white room the camera's on a stand and nobody touches it: it only comes in closer.
+    cues: effects ? buildCues(song, p.fx).filter((c) => behind !== 'white' || c.fx === 'punchIn') : [],
     // The camera look the artist picked, or the effects pack's grade on projects from before camera looks.
     ...(effects && p.cameraLook ? { look: cameraLook(p.cameraLook).science ? p.cameraLook : undefined, grade: lookGrade(p.cameraLook, pack?.grade) } : { grade: pack?.grade ?? NEUTRAL_GRADE }),
     letterbox: !!pack?.letterbox && (opts.format ?? previewFormat(p)) === '16:9',
@@ -284,6 +295,15 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
         })
       : [],
   };
+}
+
+/** This long before the cut to somebody counting money it goes up, so it's in the air when they're on the screen. */
+const THROW_LEAD_SEC = 0.75;
+
+/** When money goes up in the white room: for every piece where they're counting it, or every other bar when there's none. */
+function throwsIn(p: Picture, segments: CompSegment[], range: { start: number; end: number }): number[] {
+  const counting = segments.filter((seg) => seg.bare && p.takes.find((t) => t.id === seg.source?.id)?.bit === 'count').map((seg) => Math.max(range.start, seg.start - THROW_LEAD_SEC));
+  return counting.length ? counting : throwsOver(p.song!, range.start, range.end);
 }
 
 const signed = (title: string, end: number, credit: CompositionOptions['credit'], quick = false): Pick<Composition, 'credit'> =>
@@ -497,7 +517,7 @@ export function litStretches(comp: Composition): { mediaId: string; from: number
   for (const seg of comp.segments) {
     const start = Math.max(seg.start, comp.startSec);
     const end = Math.min(seg.end, comp.durationSec);
-    const mediaId = seg.wash && seg.source && comp.sources.find((s) => s.id === seg.source!.id)?.mediaId;
+    const mediaId = (seg.wash || seg.bare) && seg.source && comp.sources.find((s) => s.id === seg.source!.id)?.mediaId;
     if (!mediaId || end - start < 0.02) continue;
     const from = seg.source!.mediaAt + (start - seg.start);
     const to = from + (end - start);

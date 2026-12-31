@@ -1,5 +1,6 @@
 import { buildShots, skippedSeconds } from './broll';
 import { isOneTake } from './formats';
+import { bitCount, bitUp } from './bits';
 import { hookCall } from './hook';
 import { isRealLook, locationsToLock, nextScene, scenesOf } from './production';
 import { locationTitle } from './samples';
@@ -14,7 +15,7 @@ import { latestVersion } from './versions';
 // one big button is. With the studio server connected Claude writes the chat replies; these
 // lines stay the same either way so the app reads the same in demo mode.
 
-export type RunCommand = 'finishShooting' | 'keepHook' | 'approvePlan' | 'makePlates' | 'startSwitch' | 'generateBroll' | 'payForBroll' | 'buildEdit' | 'lockEdit' | 'skip';
+export type RunCommand = 'finishShooting' | 'keepHook' | 'keepBit' | 'approvePlan' | 'makePlates' | 'startSwitch' | 'generateBroll' | 'payForBroll' | 'buildEdit' | 'lockEdit' | 'skip';
 
 export interface NextAction {
   label: string;
@@ -46,7 +47,12 @@ export function nextActions(p: Project): ActionSet {
       return { primary: { label: 'Pick your song', open: 'song' } };
     case 'shoot': {
       const n = p.takes.length;
-      // One take is the whole video: shoot it, then keep it.
+      // One take is the whole video: shoot it, then keep it. Shot in bits, it's that for every bit, and any of them is enough.
+      const [bit, count] = [p.hook ? bitUp(p) : undefined, bitCount(p)];
+      if (bit && count) {
+        if (p.takes.some((t) => t.bit === bit.id)) return { primary: { label: count.done + 1 === count.of ? 'Keep it and finish' : 'Keep it', run: 'keepBit' }, secondary: { label: 'Run it back', open: 'record' } };
+        return { primary: { label: `Shoot it: ${bit.title.toLowerCase()}`, open: 'record' }, ...(count.done ? { secondary: { label: "That's enough, cut it", run: 'keepHook' } } : {}) };
+      }
       if (p.hook) return n ? { primary: { label: 'Keep it and finish', run: 'keepHook' }, secondary: { label: 'Run it back', open: 'record' } } : { primary: { label: 'Shoot my hook', open: 'record' } };
       // Scene by scene: the next scene to shoot is the one thing to do.
       if (p.guides?.length) {
@@ -235,6 +241,8 @@ export function callOpener(p: Project, typed = false): string {
       }
       return "Plan's locked. Let's lock the backgrounds and get you on camera.";
     case 'shoot': {
+      const bit = p.hook ? bitUp(p) : undefined;
+      if (bit) return p.takes.some((t) => t.bit === bit.id) ? 'We keeping that one, or running it back?' : hookCall(p);
       if (p.hook) return p.takes.length ? 'We keeping that one, or running it back?' : hookCall(p);
       if (boardIsNext(p)) return 'Your storyboard is ready. Look it over and tell me when you want to shoot.';
       const next = nextScene(p);

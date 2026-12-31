@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { buildComposition, litStretches, takeReveal } from '../../media/composition';
 import { addTake, createProject, setFxPack } from '../actions';
-import { lightHook, setUpHook, setUpNext, wrapHook } from '../hook';
+import { hookBehind, setUpHook, setUpNext, wrapHook } from '../hook';
 import { songFromImport, withScenes } from '../samples';
-import { lightHit, setSpotlight, spotlight } from '../spotlight';
+import { lightHit, spotlight } from '../spotlight';
+import { setBehind } from '../whiteRoom';
 import type { Project } from '../types';
 import { recipeOf } from '../versions';
 
@@ -56,7 +57,7 @@ describe('the light behind them', () => {
     const stretches = litStretches(comp);
     expect(stretches).toHaveLength(1);
     expect(stretches[0].to - stretches[0].from).toBeCloseTo(p.range!.end - p.range!.start, 1);
-    expect(litStretches(post(lightHook(p, false)))).toEqual([]);
+    expect(litStretches(post(hookBehind(p, undefined)))).toEqual([]);
   });
 
   it("puts the song's name on the wall as it first hits, and once more after the close-up", () => {
@@ -73,15 +74,15 @@ describe('the light behind them', () => {
       expect(end).toBeLessThanOrEqual(on.end + 1e-6);
       expect(on.crop?.zoom ?? 1).toBeLessThan(1.4);
     }
-    expect(post(lightHook(kept(), false)).sign).toBeUndefined();
+    expect(post(hookBehind(kept(), undefined)).sign).toBeUndefined();
     expect(post({ ...kept(), title: '  ' }).sign).toBeUndefined();
   });
 
   it('comes off and goes back on with a tap, and the file is made again that way', () => {
     const p = kept();
-    const off = lightHook(p, false);
+    const off = hookBehind(p, undefined);
     expect(off.fx.spotlight).toBe(false);
-    expect(lightHook(off, false)).toBe(off);
+    expect(hookBehind(off, undefined)).toBe(off);
     expect(recipeOf(off).fx).not.toBe(recipeOf(p).fx);
     // A video from before there was one is the same video.
     expect(recipeOf(off).fx).toBe(recipeOf({ ...p, fx: { ...p.fx, spotlight: undefined } }).fx);
@@ -92,9 +93,9 @@ describe('the light behind them', () => {
 
   it('is a switch in any edit that is still open', () => {
     const open: Project = { ...kept(), hook: undefined, final: { builds: 1, locked: false } };
-    expect(setSpotlight(open, false).fx.spotlight).toBe(false);
+    expect(setBehind(open, undefined).fx.spotlight).toBe(false);
     const locked: Project = { ...open, final: { builds: 1, locked: true } };
-    expect(setSpotlight(locked, false)).toBe(locked);
+    expect(setBehind(locked, undefined)).toBe(locked);
     for (const pack of ['drill', 'trapHype', 'melodic', 'boomBap', 'dark'] as const) expect(spotlight(setFxPack(open, pack).fx)).toMatchObject({ main: expect.any(Array), close: expect.any(Array) });
     expect(spotlight({ spotlight: false, pack: 'drill' })).toBeUndefined();
     // The angles, and the words on a hook, stay through a new set of effects too.

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createProject } from '@/engine/actions';
-import { fixHook, lightHook, setUpHook } from '@/engine/hook';
+import { fixHook, hookBehind, setUpHook } from '@/engine/hook';
 import { songFromImport } from '@/engine/samples';
 import { useApp } from '@/engine/store';
 import type { Project, Take } from '@/engine/types';
@@ -137,7 +137,7 @@ describe('making it before they sign in', () => {
     // Two changes, one after the other: the last one gets made.
     useApp.getState().apply(p.id, (x) => fixHook(x, { lines: ['came up from mudd', 'run it up'] }));
     void makeAhead(p.id);
-    useApp.getState().apply(p.id, (x) => lightHook(x, !x.fx.spotlight));
+    useApp.getState().apply(p.id, (x) => hookBehind(x, x.fx.spotlight ? undefined : 'light'));
     const last = makeAhead(p.id);
     await settle();
     await settle();
@@ -162,7 +162,7 @@ describe('making it before they sign in', () => {
     const p: Project = { ...ready(), takes: [{ id: 't1', start: 40, end: 56, kept: true, mediaId: 'm1', mediaOffsetSec: 0 } as Take] };
     const of = (x: Project) => markOf(buildComposition(x, { format: '9:16', effects: true })!);
     expect(of(p)).toBe(of({ ...p, song: { ...p.song!, lyrics: p.song!.lyrics.map(({ sectionId, words }) => ({ sectionId, words })) } }));
-    expect(of(p)).not.toBe(of(lightHook(p, !p.fx.spotlight)));
+    expect(of(p)).not.toBe(of(hookBehind(p, p.fx.spotlight ? undefined : 'light')));
     expect(of(p)).not.toBe(of(fixHook(p, { lines: ['came up from mudd', 'run it up'] })));
   });
 });

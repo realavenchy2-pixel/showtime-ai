@@ -1,5 +1,6 @@
 import { bandNames, bandOf, bandWords, cleanBand, closeUpsOn } from './band';
-import type { CameraMove, FormatPick, Framing, Pose, Project, ShotAngle, ShotCall, VideoMode } from './types';
+import type { Bit, CameraMove, FormatPick, Framing, Pose, Project, ShotAngle, ShotCall, VideoMode } from './types';
+import { PHONE, type Behind } from './whiteRoom';
 
 // The modes and their setups. A pro music video is scenes, worlds and b-roll. A live performance
 // is one take of the whole part, at a setup people know from the freestyle sets. A live band is
@@ -20,6 +21,14 @@ export interface FormatPreset {
   seconds?: number;
   /** The shot every take is framed as, and why, in the director's words. */
   shot: { framing: Framing; angle: ShotAngle; pose: Pose; move: CameraMove; why: string };
+  /** Where the phone goes when it has to be exactly there: how high, and how far from their mark, in meters. */
+  phone?: { height: number; away: number };
+  /** Shot in a few bits instead of one take: the same part again, doing something else (bits.ts). */
+  bits?: Bit[];
+  /** How it's cut between them, once around for every 15 seconds: which bit, and how much of it that is. */
+  cut?: [bit: string, share: number][][];
+  /** What the phone puts behind them. It's made on the phone, so it's always shot where they are. */
+  behind?: Behind;
   /** The place, written for the switch. Its words also give the props (a mic on a stand, a table). */
   place: string;
   /** What to look for when shooting it for real. */
@@ -152,6 +161,36 @@ export const PRESETS: FormatPreset[] = [
     setup: ['A real mic in your hand if you have one.', 'Window light from the side, never behind you.', 'Phone on a tripod at chest height, back far enough to see your shoes. It never moves.'],
   },
   // ---------- Snippets ----------
+  {
+    id: 'white',
+    mode: 'snippet',
+    title: 'White room',
+    seconds: 15,
+    pitch: 'Nothing behind you but white, money coming down. Shot in your own room, in four quick shots.',
+    shot: { framing: 'wide', angle: 'high', pose: 'stand', move: 'still', why: "The phone never moves. You do, right up into the lens, and that's the whole look." },
+    phone: { height: PHONE.height, away: PHONE.away },
+    place: 'A seamless white studio: a white wall that curves into a white floor with no corner, bright even light from everywhere, money scattered over the floor and more of it coming down.',
+    real: "Any room. The room comes out and the white goes in, so all that matters is a wall behind you that isn't the color of your clothes.",
+    setup: [
+      'Phone at eye height, tipped down until your shoes are in. Then nobody touches it, and no face tracking.',
+      'Two big steps back. That’s your mark.',
+      'Wear color. Not white, and not the color of the wall behind you.',
+      'Play money if you’ve got it. If not, it’s coming down anyway.',
+      'Somebody with you? They stand a step behind you.',
+    ],
+    behind: 'white',
+    bits: [
+      { id: 'walk', title: 'Walk up', say: 'Start back on your mark, shoes in the picture. Rap it and walk right up until your face fills the screen.', doing: 'walkUp', from: [0, 0], to: [0, 1.12] },
+      { id: 'count', title: 'Count it', say: 'Stay on your mark. Count your money, eyes up at the phone, and throw it all on the last line.', doing: 'count', from: [0, 0], to: [0, 0] },
+      { id: 'lean', title: 'Lean back', say: "Turn sideways, lean way back and rock with it. Don't even look at the phone.", doing: 'leanBack', from: [0.1, 0], to: [0.1, 0] },
+      { id: 'head', title: 'Head down', say: 'Get right up on the phone, head down, arms going. All they see is the top of your head.', doing: 'headDown', from: [0, 1], to: [0, 1] },
+    ],
+    // It lets the walk up run, then the money, and then it doesn't sit still anymore.
+    cut: [
+      [['walk', 28], ['count', 23], ['lean', 7], ['head', 4], ['lean', 7], ['count', 5], ['head', 6], ['count', 11], ['walk', 9]],
+      [['count', 20], ['lean', 8], ['head', 6], ['count', 9], ['walk', 20], ['lean', 7], ['head', 5], ['lean', 7], ['count', 9], ['walk', 9]],
+    ],
+  },
   {
     id: 'walkup',
     mode: 'snippet',

@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { bitCount, bitsOf, bitTakes, bitUp, guideNow, keepBit, pickBit } from '@/engine/bits';
 import { Check, ChevronDown, ChevronUp, Download, Lock, Sparkles, X } from '@/components/icons';
 import { filmLine, friendFilms, friendName, moveLine, setCrew } from '@/engine/crew';
 import { toYou } from '@/engine/follow';
@@ -101,10 +102,11 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
   const locked = isSceneLocked(project, scene.index);
   // The AI editor's best take, and the best of any other framing: the cut moves between them.
   const carry = coverageTakes(project, scene.index);
-  const guide = project.guides?.[scene.index];
+  const guide = guideNow(project, scene.index);
+  const bits = bitsOf(project);
   const shotAt = [...new Set(takes.map((t) => t.framing ?? guide?.framing))].filter((f) => f !== undefined);
   const cover = guide ? coverFor(guide) : undefined;
-  const offerCover = !!guide && !!cover && takes.length > 0 && shotAt.length === 1 && !shotAt.includes(cover) && canChangeShot(project, scene.index);
+  const offerCover = !bits.length && !!guide && !!cover && takes.length > 0 && shotAt.length === 1 && !shotAt.includes(cover) && canChangeShot(project, scene.index);
   const ref = locationRef(scene.look);
   const kind = scene.look && scene.look.location !== 'custom' ? scene.look.location : 'darkVoid';
   // Kept as shot in a switched video: no background, no switch.
@@ -164,6 +166,8 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
         </View>
       ) : null}
 
+      {bits.length ? <BitList project={project} locked={locked} /> : null}
+
       {/* What you got so far comes before how to set it up: once there's a take, it's about the take. */}
       {takes.length ? (
         <View style={styles.block}>
@@ -173,7 +177,7 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
                 <Frame kind="room" thumb={t.thumb} relit={false} rounded={false} fill />
               </View>
               <View style={styles.flex}>
-                <T v="callout">{t.scene === scene.index ? `${scene.take ? 'Try' : 'Take'} ${i + 1}` : `${t.label}, runs through here`}</T>
+                <T v="callout">{t.bit ? `${bits.find((b) => b.id === t.bit)?.title ?? 'Take'}, take ${takes.filter((o) => o.bit === t.bit).indexOf(t) + 1}` : t.scene === scene.index ? `${scene.take ? 'Try' : 'Take'} ${i + 1}` : `${t.label}, runs through here`}</T>
                 <T v="caption" c="smoke">{`${formatTime(t.end - t.start)}${t.framing ? ` · ${FRAMING_NAME[t.framing]}` : ''}${t.flag ? ` · ${t.flag}` : ''}`}</T>
                 {t.review ? (
                   <T v="caption" c={t.review.verdict === 'keep' ? 'success' : 'accentText'}>
@@ -222,9 +226,11 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
 
       {guide && !locked && !project.shootLocked ? (
         <>
-          <ShotPicker project={project} scene={scene} guide={guide} />
-          <SetGuide3D guide={guide} height={240} filming={friendFilms(project)} onFilming={(on) => apply(project.id, (p) => setCrew(p, on))} />
-          {friendFilms(project) ? (
+          {bits.length ? null : <ShotPicker project={project} scene={scene} guide={guide} />}
+          {bits.length ? <SetGuide3D key={guide.bit?.id} guide={guide} height={280} /> : <SetGuide3D guide={guide} height={240} filming={friendFilms(project)} onFilming={(on) => apply(project.id, (p) => setCrew(p, on))} />}
+          {bits.length ? (
+            <T v="body">{guide.bit?.say}</T>
+          ) : friendFilms(project) ? (
             <T v="body">{`${friendName(project)}: ${filmLine(guide)} ${moveLine(guide)}`}</T>
           ) : guide.say && guide.move !== 'still' ? (
             <T v="body">{`${toYou(guide.say)} Get somebody to hold the phone for it. On a stand, I add the moves after.`}</T>
@@ -239,6 +245,39 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
           {allSteps ? guide.steps.map((step, i) => <T key={i} v="caption" c="smoke">{`${i + 1}. ${step}`}</T>) : null}
         </>
       ) : null}
+    </View>
+  );
+}
+
+/** The few bits it's shot in, what's in, and the one that's up. Any of them can be shot again. */
+function BitList({ project, locked }: { project: Project; locked: boolean }) {
+  const apply = useApp((s) => s.apply);
+  const up = bitUp(project);
+  const carry = bitTakes(project);
+  return (
+    <View style={styles.bits} accessibilityRole="radiogroup" accessibilityLabel="What it's shot in">
+      {bitsOf(project).map((b, i) => {
+        const on = !locked && b.id === up?.id;
+        const done = !!carry.get(b.id)?.kept;
+        return (
+          <Press
+            key={b.id}
+            onPress={() => {
+              haptic.select();
+              apply(project.id, (p) => pickBit(p, b.id));
+            }}
+            disabled={locked || on || !!project.shootLocked}
+            style={[styles.bit, on && styles.bitOn]}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={`${i + 1}. ${b.title}${done ? ', got it' : ''}`}>
+            {done ? <Check size={14} color={on ? color.stage : color.success} /> : <T v="micro" c={on ? 'stage' : 'smoke'}>{String(i + 1)}</T>}
+            <T v="callout" c={on ? 'stage' : 'chalk'}>
+              {b.title}
+            </T>
+          </Press>
+        );
+      })}
     </View>
   );
 }
@@ -276,6 +315,38 @@ export function SceneFooter({ project, index, next, onGo }: { project: Project; 
   }
   // Scene 1 places a video nobody picked a part for, so it goes first.
   if (project.takes.length === 0 && index > 0 && !project.partPicked) return <Button label="Shoot scene 1 first" onPress={() => onGo(0)} />;
+  const [bit, count] = [bitUp(project), bitCount(project)];
+  if (bit && count) {
+    const mine = project.takes.some((t) => t.bit === bit.id);
+    return mine ? (
+      <>
+        <Button
+          label="Keep it"
+          icon={Check}
+          onPress={() => {
+            haptic.success();
+            apply(project.id, (p) => keepBit(p));
+          }}
+        />
+        <Button label="Run it again" variant="quiet" onPress={record} />
+      </>
+    ) : (
+      <>
+        <Button label={`Record: ${bit.title.toLowerCase()}`} onPress={record} />
+        {count.done ? (
+          <Button
+            label="That's enough, lock it in"
+            variant="quiet"
+            onPress={() => {
+              haptic.success();
+              apply(project.id, (p) => lockScene(p, index));
+              onGo(undefined);
+            }}
+          />
+        ) : null}
+      </>
+    );
+  }
   if (takes === 0) return <Button label={`Record scene ${n}`} onPress={record} />;
   return (
     <>
@@ -328,6 +399,9 @@ const styles = StyleSheet.create({
     backgroundColor: color.accentSoft,
   },
   cover: { gap: space.xs },
+  bits: { flexDirection: 'row', flexWrap: 'wrap', gap: space.s },
+  bit: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: space.m, borderRadius: radius.pill, borderWidth: 1, borderColor: color.hairlineStrong, backgroundColor: color.curtain },
+  bitOn: { backgroundColor: color.chalk, borderColor: color.chalk },
   stepsToggle: {
     flexDirection: 'row',
     alignItems: 'center',

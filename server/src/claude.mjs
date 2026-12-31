@@ -313,7 +313,7 @@ const CHANGE_TOOL = {
 };
 
 /** The setups a live performance or a snippet can start from. Mirrors PRESETS in src/engine/formats.ts; a test keeps them in step. */
-export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'patio', 'bar', 'loft', 'walkup', 'dash', 'floor', 'spin'];
+export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'patio', 'bar', 'loft', 'white', 'walkup', 'dash', 'floor', 'spin'];
 
 /** Who can be in a live band. Mirrors BAND in src/engine/band.ts; a test keeps them in step. */
 export const PLAYERS = ['drums', 'bass', 'keys', 'guitar', 'strings', 'horns', 'percussion', 'dj'];
@@ -329,7 +329,7 @@ const PLAN_TOOL = {
       setup: {
         type: 'string',
         enum: SETUPS,
-        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Band: patio (brick wall and a wood deck in daylight), bar (small old bar at night), loft (big windows, half circle). Snippet: walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
+        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Band: patio (brick wall and a wood deck in daylight), bar (small old bar at night), loft (big windows, half circle). Snippet: white (white room: nothing behind them but white and money coming down, made on their phone, shot in their own room in four quick shots with the phone still at eye height), walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
       },
       idea: { type: 'string', description: 'For live or a snippet when no ready setup is it: their own setup, in their words.' },
       address: { type: 'string', description: 'The street or the corner, when it happens on their own block.' },
@@ -739,7 +739,7 @@ const REVIEW_SCHEMA = {
 const REVIEW_BRIEF = (take, frames) => `The artist just recorded take ${take.n ?? '?'}${take.scene ? ` of scene ${take.scene}` : ''}. Above are ${frames} frames from it, in order${take.seconds ? `, across ${take.seconds} seconds` : ''}.
 How the scene was planned: ${JSON.stringify(take.plan ?? {}).slice(0, 1500)}
 
-Check what you can actually see: are they framed the way the shot was called, is anything important cut off, is there light on their face, is it sharp, is the phone steady enough, and does the performance read (energy, presence, looking where it should). If the scene gets switched into a new world, check they're clear of the background and doing what the stage line says. You only see stills: never judge lip sync, timing or sound. Keep it if it's usable; say again only when one more take would clearly fix something that hurts the video.`;
+Check what you can actually see: are they framed the way the shot was called, is anything important cut off, is there light on their face, is it sharp, is the phone steady enough, and does the performance read (energy, presence, looking where it should). If the scene gets switched into a new world, check they're clear of the background and doing what the stage line says. When "doing" is in the plan, this is one of a few quick shots of the same part with the phone locked in place, and that's what they were told to do in it: judge it on that. Walking up until their feet are gone, turning away, or hiding their face is right when that's what it says. You only see stills: never judge lip sync, timing or sound. Keep it if it's usable; say again only when one more take would clearly fix something that hurts the video.`;
 
 /** A friend shot this take, so the fix may be theirs to make. */
 const CREW_NOTE = (name) => `${name || 'A friend'} filmed this take, handheld on purpose, so don't ask for a stand. If the one fix is about the camera (the frame, the distance, the shake), say it to ${name || 'the friend'}: start with ${name ? 'their name' : '"Camera"'}. If it's the performance, say it to the artist.`;

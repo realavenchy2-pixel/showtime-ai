@@ -1,13 +1,16 @@
 import { addDirectorMessage, buildCut, pickPart, pitchPlan, revisit, setFormat, setLook, setLookPlace, setLookPrompt, videoRange } from './actions';
+import { bitCall, bitCount, bitsOf, keepBit, nextBitLine } from './bits';
 import { arrangeBroll } from './broll';
 import { formatTime } from './director';
 import { cleanTitle } from './edits';
+import { presetOf, shotCallFor } from './formats';
 import { LIGHT_MARK, type Light } from './light';
 import { lockScene, makeGuides, scenesOf, setBackgrounds } from './production';
 import { quickPart } from './quickstart';
 import { barSec } from './samples';
 import type { Project, ShotCall, Song } from './types';
 import { latestVersion, recipeOf } from './versions';
+import { behindThem, putBehind, type Behind } from './whiteRoom';
 import { goneOver, rewrite } from './words';
 
 // A hook: the part of the song that hits, one take, right where they are, and it's a finished video. It's
@@ -35,10 +38,10 @@ export function lastFix(p: Project | undefined): string | undefined {
  * Plans the whole thing: this part of the song, in one take, where they are. Ready to roll. `last` is the hook they
  * shot before it: the camera stays the one they had, and the director opens on what to do better, not on hello.
  */
-export function setUpHook(p: Project, opts: { from?: number; seconds?: number; last?: Project } = {}): Project {
+export function setUpHook(p: Project, opts: { from?: number; seconds?: number; last?: Project; preset?: string } = {}): Project {
   if (!p.song?.analyzed || p.planApproved || p.job || p.anime) return p;
   let next = setBackgrounds(p, 'real');
-  next = setFormat(next, { mode: 'snippet' });
+  next = setFormat(next, { mode: 'snippet', preset: opts.preset });
   next = pickPart(next, 'snippet', quickPart(p.song, opts.from, opts.seconds ?? HOOK_SECONDS[0]));
   next = pitchPlan(next);
   for (const s of next.song!.sections) next = setLookPlace(setLookPrompt(setLook(next, s.id, 'custom'), s.id, PLACE), s.id, { spot: 'Where you are' });
@@ -46,12 +49,12 @@ export function setUpHook(p: Project, opts: { from?: number; seconds?: number; l
   if (!scene) return p;
   next = {
     ...next,
-    shotCalls: { [scene.section.id]: SHOT },
+    shotCalls: { [scene.section.id]: shotCallFor(next) ?? SHOT },
     // Cutaways take minutes to make, so they're there to add after, never in the way of the first one.
     broll: { ...next.broll, ideas: next.broll.ideas.map((i) => ({ ...i, keep: false })) },
     // Most people scroll with the sound off: the words go on screen.
     // And the room goes dark behind them: it's the same bedroom, and it doesn't look like one.
-    fx: { ...next.fx, angles: true, spotlight: true, effects: { ...next.fx.effects, kineticLyrics: true } },
+    fx: { ...putBehind(next.fx, presetOf(next)?.behind ?? 'light'), angles: true, effects: { ...next.fx.effects, kineticLyrics: true } },
   };
   next = makeGuides(arrangeBroll({ ...next, planApproved: true, hook: true, boardSeen: true, quickStart: 'real' }));
   // It opens on a blink of the raw take, so the first thing anybody scrolling sees is it changing.
@@ -60,6 +63,9 @@ export function setUpHook(p: Project, opts: { from?: number; seconds?: number; l
     const fix = lastFix(opts.last);
     next = { ...next, lastTime: fix ? { fix } : {}, ...(opts.last.cameraLook ? { cameraLook: opts.last.cameraLook } : {}) };
   }
+  // Shot in bits, what's said first is the first bit.
+  const bit = bitCall(next);
+  if (bit) return addDirectorMessage({ ...next, lastTime: undefined }, `${bitsOf(next).length} quick shots, same part of the song every time, and the phone never moves. ${bit}`, { stage: 'shoot' });
   return addDirectorMessage(next, next.lastTime ? sameSpot(next) : 'One take, right where you are. Get your face in the light, do your thing, and I cut it.', { stage: 'shoot' });
 }
 
@@ -73,6 +79,8 @@ const sameSpot = (p: Project) => `Same spot as last time. ${p.lastTime?.fix ? se
  */
 export function hookCall(p: Project, light?: Light): string {
   const { start, end } = videoRange(p);
+  const bit = bitCall(p);
+  if (bit) return light && light !== 'good' ? `${LIGHT_MARK[light][0].toUpperCase()}${LIGHT_MARK[light].slice(1)}` : bit;
   // Light that would ruin the take comes before anything from the last one.
   if (p.lastTime && (!light || light === 'good')) return sameSpot(p);
   return `${formatTime(start)} to ${formatTime(end)} is the part: ${LIGHT_MARK[light ?? 'good']}`;
@@ -97,7 +105,7 @@ export function openingFlash(song: Song, start: number): number {
  */
 export function wrapHook(p: Project, takeId?: string): Project {
   if (!p.hook || p.shootLocked || p.job || !p.takes.length) return p;
-  const mine = p.takes.some((t) => t.id === takeId) ? { ...p, takes: p.takes.map((t) => (!!t.kept === (t.id === takeId) ? t : { ...t, kept: t.id === takeId || undefined })) } : p;
+  const mine = bitsOf(p).length ? (takeId ? keepBit(p, takeId) : p) : p.takes.some((t) => t.id === takeId) ? { ...p, takes: p.takes.map((t) => (!!t.kept === (t.id === takeId) ? t : { ...t, kept: t.id === takeId || undefined })) } : p;
   const shot: Project = { ...lockScene(mine, 0), shootLocked: true, retakeOrder: undefined };
   // Shot again after cutaways were made: they stay in.
   const made = shot.broll.ideas.some((i) => i.keep && i.status === 'clip');
@@ -110,6 +118,17 @@ export function wrapHook(p: Project, takeId?: string): Project {
     exportState: { ...shot.exportState, formats: shot.exportState.formats.length ? shot.exportState.formats : shot.formats },
   };
   return addDirectorMessage(next, "That's the one. Cut on the beat, graded and ready.", { stage: 'export' });
+}
+
+/**
+ * They kept a take. With another bit to shoot, that's what's up now; otherwise it's a finished video. `enough`: they've
+ * got what they need, and what's in gets cut.
+ */
+export function keepOnHook(p: Project, takeId?: string, enough = false): Project {
+  const kept = keepBit(p, takeId);
+  const count = bitCount(kept);
+  if (enough || !count || count.done === count.of) return wrapHook(kept, takeId);
+  return kept === p ? p : addDirectorMessage(kept, nextBitLine(kept), { stage: 'shoot' });
 }
 
 /** The loudest part of a song this long that none of these cover yet, right on a downbeat. None when it's all been shot. */
@@ -130,7 +149,7 @@ export function nextPart(song: Song, shot: { start: number; end: number }[], sec
 
 /** Another hook of the same song that looks like it came from the same shoot: the camera, the effects, how it opens and signs off, and who's filming carry over. */
 export function setUpNext(p: Project, last: Project, from: number): Project {
-  const next = setUpHook(p, { from, seconds: hookLength(last.range ?? { start: 0, end: 15 }), last });
+  const next = setUpHook(p, { from, seconds: hookLength(last.range ?? { start: 0, end: 15 }), last, preset: last.format?.preset });
   if (next === p) return p;
   const { rawFirst, noCredit } = last.exportState;
   return { ...next, cameraLook: last.cameraLook, fx: { ...last.fx, angles: true }, exportState: { ...next.exportState, rawFirst, noCredit }, ...(last.crew ? { crew: last.crew } : {}) };
@@ -190,10 +209,10 @@ export function reopenHook(p: Project): Project {
   return { ...revisit(p, 'export', { quiet: true }), lastJob: undefined };
 }
 
-/** The light behind them, on or off, on a hook that's finished. The one that's made is made again that way. */
-export function lightHook(p: Project, on: boolean): Project {
-  if (!p.hook || p.job || !!p.fx.spotlight === on) return p;
-  return reopenHook({ ...p, fx: { ...p.fx, spotlight: on } });
+/** What's behind them, on a hook that's finished: the light, the white room, or their own. The one that's made is made again that way. */
+export function hookBehind(p: Project, what: Behind | undefined): Project {
+  if (!p.hook || p.job || behindThem(p.fx) === what) return p;
+  return reopenHook({ ...p, fx: putBehind(p.fx, what) });
 }
 
 /** Whether the words came in, or were fixed, after the newest version was made. */

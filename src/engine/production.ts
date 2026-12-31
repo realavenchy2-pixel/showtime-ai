@@ -1054,13 +1054,18 @@ export function guideFor(
   const band = p && modeOf(p) === "band" ? bandOf(p) : undefined;
   const behind = band && Math.max(...band.map((id) => player(id).at[1])) + BAND_ROOM_M;
   const say = p?.shotCalls?.[scene.section.id]?.say;
-  const guide = { ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind, say }), ...(band ? { band } : {}) };
+  const setup = p ? presetOf(p) : undefined;
+  const guide = {
+    ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind, say, phone: setup?.phone }),
+    ...(band ? { band } : {}),
+    ...(setup?.behind === "white" ? { room: "white" as const } : {}),
+  };
   // A live or snippet setup says how to set it up before the guide's own steps. Where the phone goes in it is
   // for one take that never moves: following a video they showed, the take says that itself.
-  const preset = p ? presetOf(p) : undefined;
-  if (!preset) return guide;
-  const setup = say ? preset.setup.map((s) => (s.match(/[^.]+\.?/g) ?? []).filter((x) => !/^\s*(phone\b|it never moves)/i.test(x)).join("").trim()).filter(Boolean) : preset.setup;
-  return { ...guide, steps: [...setup, ...guide.steps] };
+  if (!setup) return guide;
+  const steps = say ? setup.setup.map((s) => (s.match(/[^.]+\.?/g) ?? []).filter((x) => !/^\s*(phone\b|it never moves)/i.test(x)).join("").trim()).filter(Boolean) : setup.setup;
+  // One that's shot in bits says all of it itself: where the phone goes, and what they do.
+  return { ...guide, steps: setup.bits ? steps : [...steps, ...guide.steps] };
 }
 
 export function makeGuides(p: Project): Project {
@@ -1339,7 +1344,7 @@ export function coverageTakes(p: Project, sceneIndex: number): Take[] {
   const out: Take[] = [];
   const seen = new Set<string>();
   for (const take of ranked) {
-    const key = take.framing ?? "";
+    const key = take.bit ?? take.framing ?? "";
     if (seen.has(key) || (out.length > 0 && take.flag)) continue;
     seen.add(key);
     out.push(take);

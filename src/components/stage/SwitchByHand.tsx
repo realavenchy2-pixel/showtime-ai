@@ -8,7 +8,8 @@ import { editFileName } from '@/engine/edits';
 import { useApp } from '@/engine/store';
 import { modeOf } from '@/engine/formats';
 import type { Held, Project, Take } from '@/engine/types';
-import { makeHandLook } from '@/lib/byHand';
+import { hasParts, partsOver } from '@/engine/parts';
+import { beatFile, makeHandLook, takeVoiceOut } from '@/lib/byHand';
 import { haptic } from '@/lib/haptics';
 import { copyLink } from '@/lib/insideApp';
 import { pool } from '@/live/runner';
@@ -50,6 +51,7 @@ export function SwitchByHand({ project }: { project: Project }) {
   /** The takes a finished frame's being made of right now. */
   const [looking, setLooking] = useState<string[]>([]);
   const [picked, setPicked] = useState<string>();
+  const [beating, setBeating] = useState(false);
   const stop = useRef<AbortController>(undefined);
   useEffect(() => () => stop.current?.abort(), []);
   if (project.isSample || project.anime || !takes.length) return null;
@@ -103,7 +105,10 @@ export function SwitchByHand({ project }: { project: Project }) {
     // One at a time stays in memory: a whole song of them is more than a phone holds.
     setMade(undefined);
     try {
-      const file = await makePiece(project, x, { signal: mine.signal, onProgress: (part) => !mine.signal.aborted && setMaking({ key, part }) });
+      // The beat goes out with it, not their voice: whoever gets put behind them would start saying the words too.
+      await takeVoiceOut(project.id);
+      if (mine.signal.aborted) return;
+      const file = await makePiece(now(), x, { signal: mine.signal, onProgress: (part) => !mine.signal.aborted && setMaking({ key, part }) });
       if (!mine.signal.aborted) setMade({ key, file });
     } catch (err) {
       if (!mine.signal.aborted) showToast((err as Error)?.message || "That piece didn't come out. Try it again.");
@@ -116,6 +121,16 @@ export function SwitchByHand({ project }: { project: Project }) {
     if (how === 'cancelled') return;
     haptic.success();
     showToast(saying(how));
+  };
+
+  const saveBeat = async () => {
+    haptic.select();
+    setBeating(true);
+    const blob = await beatFile(project.id).catch(() => undefined);
+    setBeating(false);
+    if (!blob) return showToast("It didn't come apart this time. Try it again.");
+    const how = await saveToDevice(blob, editFileName(project, 'beat, no vocals', 'wav'));
+    if (how !== 'cancelled') showToast(saying(how));
   };
 
   const bring = async (x: Piece) => {
@@ -238,6 +253,15 @@ export function SwitchByHand({ project }: { project: Project }) {
             </T>
           </View>
         ))}
+        {project.live?.split ? (
+          <Button
+            label={beating ? 'Taking your voice out' : hasParts(project.song, partsOver(project)) ? 'Save the beat, no vocals' : 'Get the beat with no vocals'}
+            icon={beating ? undefined : Download}
+            busy={beating}
+            variant="quiet"
+            onPress={() => void saveBeat()}
+          />
+        ) : null}
         <Button label="Copy the switch words" icon={Copy} variant="secondary" onPress={() => copy(switchWords(now()), 'Switch words')} />
         {pieces.map((x) => {
           const key = keyOf(x);

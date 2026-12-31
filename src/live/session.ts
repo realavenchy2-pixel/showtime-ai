@@ -13,6 +13,7 @@ import {
 import { applyReply, replyLocally } from "@/engine/agent";
 import { relineAnime } from "@/engine/anime";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
+import { bitsOf } from "@/engine/bits";
 import { modeOf } from "@/engine/formats";
 import {
   autoStills,
@@ -403,6 +404,7 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
   }
   const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
   const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
+  const bit = bitsOf(project).find((b) => b.id === take.bit);
   const plan = {
     framing: guide?.framing ?? take.framing,
     angle: guide?.angle,
@@ -414,6 +416,8 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
     spot: scene?.look?.spot,
     switched: scene ? !isRealLook(project, scene.look) : undefined,
     stage: scene?.look?.stage,
+    // One of a few quick shots of the same part: what they were told to do in this one.
+    ...(bit ? { doing: `${bit.title}: ${bit.say}` } : {}),
   };
   const n = take.scene === undefined ? take.n : project.takes.filter((t) => t.scene === take.scene).findIndex((t) => t.id === take.id) + 1;
   try {
