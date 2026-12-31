@@ -59,7 +59,7 @@ describe('the price on the screen and the price taken', () => {
     for (const bpm of [70, 95, 140, 168])
       for (const style of ['cel', 'game']) {
         const shots = animeSlots({ bpm, downbeatSec: 0 }, { start: 0, end: seconds }).map((s) => s.end - s.start + 0.2);
-        const all = 0.05 + drawUsd(style, true) + shots.reduce((sum, s) => sum + drawUsd(style, false) + moveUsd({ style }, s), 0);
+        const all = 0.05 + drawUsd(true) + shots.reduce((sum, s) => sum + drawUsd(false) + moveUsd({ style }, s), 0);
         const redo = moveUsd({ style, backup: true }, seconds / shots.length + 0.2);
         expect(server.MAKING[seconds > 20 ? 'anime30' : 'anime'] - all, `${bpm} bpm ${style}: ${all.toFixed(2)} to make, ${redo.toFixed(2)} a redo`).toBeGreaterThan(2 * redo);
       }

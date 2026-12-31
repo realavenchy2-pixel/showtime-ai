@@ -204,7 +204,7 @@ describe('the drawings', () => {
 
   it('puts the same hero in every shot, and the first shot shows the rest what the world looks like', async () => {
     await call('/v1/anime/draw', { owner: true, body: { what: 'shot', style: 'ink', hero: 'h', world: 'w', ...shot(2), heroArt: JPEG, seen: `data:image/jpeg;base64,${btoa('shot one')}`, aspect: '9:16' } });
-    expect(drawn[0]).toMatchObject({ by: 'google', pictures: ['a picture', 'shot one'], aspect: '9:16' });
+    expect(drawn[0]).toMatchObject({ by: 'openai', pictures: 2, size: '1008x1792' });
     expect(drawn[0].prompt).toMatch(/hero is the character in the first picture/);
     expect(drawn[0].prompt).toMatch(/second picture is another shot/);
     // No hero yet: there's nobody to put in it.
@@ -213,7 +213,7 @@ describe('the drawings', () => {
 
   it("draws the artist from their photo, in their own skin, and never anybody else's character", async () => {
     await call('/v1/anime/draw', { owner: true, body: { what: 'hero', style: 'gloss', hero: 'Locs, beard, gold chain', photo: JPEG } });
-    expect(drawn[0].pictures).toEqual(['a picture']);
+    expect(drawn[0].pictures).toBe(1);
     expect(drawn[0].prompt).toMatch(/Keep their skin tone exactly as it is/);
     await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(1), heroArt: JPEG } });
     for (const d of drawn) {
@@ -224,35 +224,36 @@ describe('the drawings', () => {
   });
 
   it('when one painter is down the other draws it, and a redo starts with the other one', async () => {
-    broken.add('google');
+    broken.add('openai');
     expect((await drawHero(undefined, {})).status).toBe(401);
     // Down at home, the same painter's still there on fal. Down there too, it's the other one.
     const hero = () => call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h' } });
     expect((await hero()).status).toBe(200);
-    expect(drawn.at(-1).by).toBe('fal google');
-    broken.add('fal google');
+    expect(drawn.at(-1).by).toBe('fal openai');
+    broken.add('fal openai');
     expect((await hero()).status).toBe(200);
-    expect(drawn.at(-1).by).toBe('openai');
+    expect(drawn.at(-1).by).toBe('google');
     broken.clear();
     await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h', redo: true } });
-    expect(drawn.at(-1).by).toBe('openai');
+    expect(drawn.at(-1).by).toBe('google');
   });
 
   it('draws with nothing on anybody but fal: the same painters are on there', async () => {
     broken.add('free plan');
     const one = await (await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(1), heroArt: JPEG, aspect: '9:16' } })).json();
     expect(drawn).toHaveLength(1);
-    // The anime painter, from the same picture, and nothing of it is kept over there.
-    expect(drawn[0]).toMatchObject({ by: 'fal google', model: 'google/nano-banana-3/edit', pictures: ['a picture'], aspect_ratio: '9:16', num_images: 1, output_format: 'jpeg', sync_mode: true });
+    // The same painter, from the same picture, and nothing of it is kept over there.
+    expect(drawn[0]).toMatchObject({ by: 'fal openai', model: 'openai/gpt-image-2.6/sunburst/edit', pictures: ['a picture'], image_size: { width: 1008, height: 1792 }, quality: 'high', num_images: 1, output_format: 'jpeg', sync_mode: true });
     expect(JSON.stringify(one)).toContain(PNG);
-    expect(JSON.stringify(one)).not.toMatch(/fal|google|nano|banana/i);
-    // A game's first drawing has nothing to go by, and it's the painter that does screenshots.
+    expect(JSON.stringify(one)).not.toMatch(/fal|openai|gpt|sunburst/i);
+    // The hero has nothing to go by, and gets the most care.
     await call('/v1/anime/draw', { owner: true, body: { what: 'hero', style: 'game', hero: 'h', aspect: '9:16' } });
-    expect(drawn[1]).toMatchObject({ by: 'fal openai', model: 'openai/gpt-image-2.5/sunburst/text-to-image', image_size: { width: 1792, height: 1008 }, quality: 'xhigh' });
+    expect(drawn[1]).toMatchObject({ by: 'fal openai', model: 'openai/gpt-image-2.6/sunburst/text-to-image', image_size: { width: 1792, height: 1008 }, quality: 'xhigh' });
     expect(drawn[1].image_urls).toBeUndefined();
     // Whoever said there's nothing to pay with isn't asked again for a while.
-    await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(2), heroArt: JPEG } });
-    expect(tried).toEqual(['google', 'openai']);
+    await call('/v1/anime/draw', { owner: true, body: { what: 'shot', hero: 'h', world: 'w', ...shot(2), heroArt: JPEG, redo: true } });
+    expect(drawn[2]).toMatchObject({ by: 'fal google', model: 'google/nano-banana-3/edit', aspect_ratio: '9:16' });
+    expect(tried).toEqual(['openai', 'google']);
   });
 
   it("goes to Meta's when both of them are full, and takes a file as well as a picture in the answer", async () => {
@@ -361,7 +362,7 @@ describe('what this server can do', () => {
     app = createApp({ ...ENV, GEMINI_API_KEY: undefined, OPENAI_API_KEY: undefined }, { sql: db, fetch: fetchFake, askMs: 1 });
     expect(await caps()).toBe(true);
     await call('/v1/anime/draw', { owner: true, body: { what: 'hero', hero: 'h' } });
-    expect(drawn.at(-1).by).toBe('fal google');
+    expect(drawn.at(-1).by).toBe('fal openai');
   });
 });
 
@@ -477,7 +478,7 @@ describe('the video game', () => {
     await drawHero(session, { style: 'game' });
     await drawShot(session, 1, { style: 'game', mode: 'drive' });
     // In the shape of the video, so nothing gets cropped off before it moves.
-    expect(drawn[0]).toMatchObject({ by: 'openai', model: 'gpt-image-2.5-sunburst', size: '1792x1008', quality: 'xhigh' });
+    expect(drawn[0]).toMatchObject({ by: 'openai', model: 'gpt-image-2.6-sunburst', size: '1792x1008', quality: 'xhigh' });
     // The hero gets the most care: every shot's drawn from it.
     expect(drawn[1]).toMatchObject({ by: 'openai', size: '1008x1792', quality: 'high', pictures: 1 });
     await drawShot(session, 1, { style: 'game', mode: 'drive', redo: true, jobId: 'again' });
@@ -586,12 +587,12 @@ describe('the finished frame, for switching by hand', () => {
   it("is the owner's: made from a frame of the take, with the artist left as they are", async () => {
     const res = await look({ owner: true });
     expect(res.status).toBe(200);
-    expect((await res.json()).dataUrl).toMatch(/^data:image\/png;base64,/);
-    expect(drawn[0]).toMatchObject({ by: 'google', aspect: '9:16', pictures: ['a picture'] });
+    expect((await res.json()).dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    expect(drawn[0]).toMatchObject({ by: 'openai', size: '1008x1792', quality: 'xhigh', pictures: 1 });
     for (const bit of [/artist does not change at all/, /becomes a real handheld wired vocal microphone/, /back patio with a drummer/, /No drawing, no illustration/]) expect(drawn[0].prompt).toMatch(bit);
     // A real mic is left alone, and another go starts with the other painter.
     await look({ owner: true }, { held: 'mic', redo: true, jobId: 'look-2' });
-    expect(drawn[1].by).toBe('openai');
+    expect(drawn[1].by).toBe('google');
     expect(drawn[1].prompt).toMatch(/microphone in their hand stays exactly as it is/);
   });
 

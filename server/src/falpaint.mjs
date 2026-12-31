@@ -1,10 +1,11 @@
 // Pictures through fal. The two painters the studio likes best are on there too, next to Meta's, so one prepaid
 // account is enough to draw with: when a painter's own account has nothing on it, the same painter is asked here.
 //
-// Checked on 2026-12-30 against https://fal.ai/models/openai/gpt-image-2.5/sunburst/edit/api,
+// Checked on 2026-12-30 against https://fal.ai/models/openai/gpt-image-2.6/sunburst/edit/llms.txt (the same asks as 2.5
+// at the same price, and `reasoning_effort`: how much it plans before it draws),
 // https://fal.ai/models/google/nano-banana-3/edit/api and https://fal.ai/models/meta/muse-image-2/edit/api: `image_urls`
 // takes data URIs, `sync_mode` answers with one and keeps nothing in their history. On arena.ai's board for editing
-// with several pictures (2026-12-16) they're 1st, 3rd and 4th of 52, and Meta's is a cent.
+// with several pictures (2026-12-29) they're 2nd, 3rd and 4th, and Meta's is a cent.
 
 import { ProviderError } from './beeble.mjs';
 import { falError } from './falresult.mjs';
@@ -15,9 +16,9 @@ const ASK_MS = 1200;
 /** Each one as fal has it: from words alone, and from pictures. `usd` is what one costs us, about. */
 export const FAL_PAINTERS = {
   openai: {
-    words: 'openai/gpt-image-2.5/sunburst/text-to-image',
-    pictures: 'openai/gpt-image-2.5/sunburst/edit',
-    ask: (aspect, fine) => ({ image_size: aspect === '16:9' ? { width: 1792, height: 1008 } : { width: 1008, height: 1792 }, quality: fine ? 'xhigh' : 'high', output_compression: 92 }),
+    words: 'openai/gpt-image-2.6/sunburst/text-to-image',
+    pictures: 'openai/gpt-image-2.6/sunburst/edit',
+    ask: (aspect, fine) => ({ image_size: aspect === '16:9' ? { width: 1792, height: 1008 } : { width: 1008, height: 1792 }, quality: fine ? 'xhigh' : 'high', reasoning_effort: fine ? 'high' : 'medium', output_compression: 92 }),
     usd: 0.12,
   },
   google: { words: 'google/nano-banana-3', pictures: 'google/nano-banana-3/edit', ask: (aspect) => ({ aspect_ratio: aspect, resolution: '1K' }), usd: 0.05 },
