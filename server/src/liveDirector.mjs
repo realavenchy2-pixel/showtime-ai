@@ -8,7 +8,7 @@ import { ProviderError } from './beeble.mjs';
 // The page runs the tools. Their AI label has to stay in view.
 
 export const LIVE_ID = 'live-nova';
-export const LIVE_NAME = 'Nova';
+export const LIVE_NAME = 'Nova Live';
 /** A call this long at most, in minutes, so one left open can't run for an hour. */
 export const LIVE_MINUTES = 15;
 /** What a minute costs the studio. */
