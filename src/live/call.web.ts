@@ -27,7 +27,7 @@ import { catchUp, keepInMind, knownNow } from './memory';
 import { IDLE, spoken, useCall, type CallEnd, type CallState } from './callState';
 import { director, directorRef, isLiveOne, pickDirector } from './cast';
 import { directorLive, endDirectorCall, readDirectorTool, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
-import { LiveDirector } from './liveDirector.web';
+import { LiveDirector, whyNot, wontHelp } from './liveDirector.web';
 import { projectForDirector } from './prices';
 import { directorTone, openCall, useServer } from './session';
 import { mayCall, runSetCall, type SetCall } from './setCalls';
@@ -122,6 +122,8 @@ let live: LiveDirector | undefined;
 let toLive: string[] = [];
 /** Something was just said to the live director to talk about: nothing else till they've had a chance to. */
 let liveBusy = 0;
+/** What they gave as the reason, when a call ended from their side. */
+let endWhy: string | undefined;
 let token: DirectorCallToken | undefined;
 let cfg: ServerConfig | undefined;
 let off: (() => void)[] = [];
@@ -1056,7 +1058,8 @@ function teardown(): number {
   const quick = paceLine();
   pace = [];
   lastPace = quick;
-  if (token && cfg) endDirectorCall(cfg, { callId: token.callId, seconds: ran, pace: quick });
+  if (token && cfg) endDirectorCall(cfg, { callId: token.callId, seconds: ran, pace: quick, why: endWhy });
+  endWhy = undefined;
   token = undefined;
   for (const stop of off) stop();
   off = [];
@@ -1117,6 +1120,8 @@ export interface CallOptions {
   muted?: boolean;
   loud?: boolean;
   typing?: boolean;
+  /** They didn't get on the first time, and this is the one more try. */
+  retry?: boolean;
 }
 
 /**
@@ -1197,7 +1202,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   newsSince = input.resume ? newsSince : Date.now();
 
   useCall.setState({ whole: !!token.live });
-  if (token.live) return startLive(mine, own, { camera, again, resume: !!input.resume });
+  if (token.live) return startLive(mine, own, { camera, again, resume: !!input.resume, retry: input.retry ? undefined : () => void startCall({ ...input, retry: true }) });
 
   const anam = createClient(token.sessionToken);
   client = anam;
@@ -1396,12 +1401,28 @@ function liveDone(cut: boolean): void {
 }
 let liveWords = '';
 
-async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: MediaStreamTrack }, how: { camera: boolean; again: boolean; resume: boolean }): Promise<void> {
+async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: MediaStreamTrack }, how: { camera: boolean; again: boolean; resume: boolean; retry?: () => void }): Promise<void> {
   // The call opens its own mic and camera, and a phone only lets one thing have them. They said yes already, so nobody's asked twice.
   own.audio?.stop();
   own.video?.stop();
   liveWords = '';
   let taping = false;
+  /** The owner hears the reason. */
+  const frank = !!token!.owner;
+  /** They never got on. One more try by itself with a new way in, and then it says so, with the reason for the owner. */
+  const neverOn = (why: string, say?: string) => {
+    if (mine !== run) return;
+    console.warn('live director', why);
+    endWhy = why;
+    if (!say && how.retry && !wontHelp(why)) {
+      teardown();
+      useCall.setState({ status: 'connecting' });
+      const then = run;
+      setTimeout(() => then === run && useCall.getState().status === 'connecting' && how.retry?.(), 1500);
+      return;
+    }
+    fail(`${say ?? LIVE_BUSY}${why && frank ? ` (${why})` : ''}`, undefined, true);
+  };
   const it = new LiveDirector(
     token!.sessionToken,
     { voice: voiceElement(), face: picture('face'), lens: picture('lens') },
@@ -1477,9 +1498,10 @@ async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: 
         toLive.push(text);
       },
       tool: liveTool,
-      ended: (say) => {
+      ended: (say, why) => {
         if (mine !== run) return;
-        if (useCall.getState().status !== 'live') return fail(say ?? 'The call dropped before it started. Tap to call your director back.');
+        if (useCall.getState().status !== 'live') return neverOn(why ?? '', say);
+        endWhy = why;
         if (say) {
           teardown();
           return fail(say);
@@ -1491,14 +1513,12 @@ async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: 
   );
   live = it;
   stayOn(mine);
-  const slow = setTimeout(() => mine === run && useCall.getState().status === 'connecting' && fail(LIVE_BUSY, undefined, true), LIVE_ON_MS);
+  const slow = setTimeout(() => mine === run && useCall.getState().status === 'connecting' && neverOn('nobody on after 55 s'), LIVE_ON_MS);
   off.push(() => clearTimeout(slow));
   try {
     await it.connect();
   } catch (err) {
-    if (mine !== run) return;
-    console.warn('live director', (err as { code?: string })?.code ?? (err as Error)?.name);
-    fail(LIVE_BUSY, undefined, true);
+    neverOn(whyNot(err));
   }
 }
 /** They take up to half a minute to get ready. */

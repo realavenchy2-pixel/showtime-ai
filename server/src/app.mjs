@@ -1159,7 +1159,7 @@ export function createApp(env, deps = {}) {
           const callId = crypto.randomUUID();
           const { sessionToken } = await need(liveDirector, 'That director').session({ brief: LIVE_BRIEF, tools: LIVE_TOOLS, how: LIVE_HOW, userId: account?.id });
           if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: LIVE_MINUTES, usd: LIVE_MINUTES * LIVE_USD });
-          return json(request, { live: true, sessionToken, callId, castId: LIVE_ID, name: LIVE_NAME, expressive: false, seconds: LIVE_MINUTES * 60, more: true, asks: liveAsks(project, input.known), about: aboutArtist(input.known) });
+          return json(request, { live: true, owner: !!admin, sessionToken, callId, castId: LIVE_ID, name: LIVE_NAME, expressive: false, seconds: LIVE_MINUTES * 60, more: true, asks: liveAsks(project, input.known), about: aboutArtist(input.known) });
         }
         const face = need(avatar, "The director's face");
         // Face time is billed by the minute, so each artist gets a share a day, out of what they have in all. The
@@ -1193,6 +1193,7 @@ export function createApp(env, deps = {}) {
         if (accounts) await accounts.endFace(`face:${String(input.callId ?? '').slice(0, 60)}`, user?.id, Number(input.seconds) || 0);
         // How long they waited for an answer, for the log: nothing anybody said is in it.
         if (typeof input.pace === 'string') console.log('studio: director answered in', input.pace.replace(/[^\w .:,]/g, '').slice(0, 90));
+        if (typeof input.why === 'string' && input.why) console.warn('studio: director call ended,', input.why.replace(/[^\w .:,/'-]/g, '').slice(0, 300));
         return json(request, { ok: true });
       }
 

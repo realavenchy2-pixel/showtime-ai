@@ -5,7 +5,7 @@ vi.mock('../session', async () => {
   const { create } = await import('zustand');
   return { useServer: create(() => ({ caps: undefined })), sameOriginServer: () => undefined };
 });
-const { notePieces, notesFor } = await import('../liveDirector.web');
+const { notePieces, notesFor, whyNot, wontHelp } = await import('../liveDirector.web');
 
 describe('the live one in the lineup', () => {
   it('is only there when the server says so, is the same one every time, and gives way when they go', async () => {
@@ -44,5 +44,20 @@ describe('keeping the live director told', () => {
     expect(pieces.length).toBe(3);
     expect(pieces.every((x) => x.length < 2000)).toBe(true);
     expect(pieces.map((x) => x.replace(/^App note\. project\.song, part \d of 3: /, '')).join('')).toBe(long);
+  });
+});
+
+describe("a call that never started", () => {
+  it('keeps the reason they gave', () => {
+    const err = Object.assign(new Error('Your balance is spent'), { name: 'ApiError', status: 429, code: 'credits_spent' });
+    expect(whyNot({ type: 'session-ended', reason: 'refused', message: err.message, error: err })).toBe('refused / 429 / credits_spent / ApiError / Your balance is spent');
+    expect(whyNot(Object.assign(new Error('no mic'), { name: 'MediaAccessError' }))).toBe('MediaAccessError / no mic');
+    expect(whyNot(undefined)).toBe('');
+  });
+  it('is only tried again when that could help', () => {
+    expect(wontHelp('refused / 429 / credits_spent')).toBe(true);
+    expect(wontHelp('refused / 403 / legal_required')).toBe(true);
+    expect(wontHelp('refused / 503 / unavailable')).toBe(false);
+    expect(wontHelp('refused / 401 / not_authenticated')).toBe(false);
   });
 });
