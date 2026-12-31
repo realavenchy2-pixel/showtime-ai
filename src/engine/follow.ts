@@ -88,7 +88,7 @@ const FROM_IT = 'The way they shot it in the video you showed me.';
 /** Each scene's shot: where the phone starts, what it does, and what's said to whoever's holding it. */
 export function takeCalls(song: Song, range: { start: number; end: number } | undefined, takes: ShownTake[]): Record<string, ShotCall> {
   const part = { start: range?.start ?? 0, end: Math.min(range?.end ?? song.durationSec, song.durationSec) };
-  return Object.fromEntries(layTakes(song, part, takes).map(({ take }, i) => [`scene-${i + 1}`, { framing: take.from, move: take.move, say: take.say, by: 'director', why: FROM_IT } satisfies ShotCall]));
+  return Object.fromEntries(layTakes(song, part, takes).map(({ take }, i) => [`scene-${i + 1}`, { framing: take.from, move: take.move, say: take.say, ...(take.to !== take.from ? { to: take.to } : {}), by: 'director', why: FROM_IT } satisfies ShotCall]));
 }
 
 const partOf = (p: Project) => ({ start: p.range?.start ?? 0, end: p.range?.end ?? p.song?.durationSec ?? 0 });

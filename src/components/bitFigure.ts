@@ -1,4 +1,4 @@
-import type { Bit } from '@/engine/types';
+import type { Bit, Walk } from '@/engine/types';
 
 // The artist in a bit, for the 3D guide: walking up on the phone, counting money, leaning back, head down. Joints in
 // meters, the same ones the standing figure has, moved to where they are at this moment of it.
@@ -95,4 +95,37 @@ export function bitFigure(bit: Bit, t: number): Figure {
   }
   const move = ([a, b, c]: Vec): Vec => [a + x, b, c + z];
   return { head: move(figure.head), torso: [move(figure.torso[0]), move(figure.torso[1])], arms: figure.arms.map((l) => l.map(move)), legs: figure.legs.map((l) => l.map(move)) };
+}
+
+// ---------- On a stand that turns with them ----------
+
+/** How long it takes them to get there on the guide, and there and back. */
+const THERE_SEC = 3.8;
+const BOTH_WAYS_SEC = 6.4;
+
+/** Where they are at this second, and how far into a step. */
+export function walkAt(walk: Walk, phone: { x: number; z: number }, t: number): { x: number; z: number; stride: number } {
+  const { from, to } = walk;
+  if (from[0] === to[0] && from[1] === to[1]) return { x: from[0], z: from[1], stride: 0 };
+  const there = (t % (THERE_SEC + STAY_SEC)) / THERE_SEC;
+  const u = walk.back ? 0.5 - 0.5 * Math.cos((t / BOTH_WAYS_SEC) * Math.PI * 2) : ease(Math.min(1, there));
+  const on = [from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u] as const;
+  const stride = walk.back || there < 1 ? Math.sin(t * Math.PI * 2 * 1.1) * 0.17 : 0;
+  if (!walk.around) return { x: on[0], z: on[1], stride };
+  const away = Math.hypot(phone.x, phone.z);
+  return { x: phone.x + Math.sin(on[0]) * away, z: phone.z - Math.cos(on[0]) * away, stride };
+}
+
+/** The standing figure, moved to there, with its feet going. */
+export function walked(figure: Figure, at: { x: number; z: number; stride: number }): Figure {
+  const move = ([a, b, c]: Vec): Vec => [a + at.x, b, c + at.z];
+  return {
+    head: move(figure.head),
+    torso: [move(figure.torso[0]), move(figure.torso[1])],
+    arms: figure.arms.map((l) => l.map(move)),
+    legs: figure.legs.map(([hip, knee, foot], i) => {
+      const s = at.stride * (i ? -1 : 1);
+      return [hip, [knee[0], knee[1], knee[2] + s * 0.6] as Vec, [foot[0], foot[1] + Math.max(0, s) * 0.2, foot[2] + s] as Vec].map(move);
+    }),
+  };
 }

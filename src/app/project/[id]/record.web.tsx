@@ -13,9 +13,8 @@ import { useLight } from '@/components/record/useLight';
 import { goBack } from '@/components/Screen';
 import { T } from '@/components/T';
 import { showToast } from '@/components/Toast';
-import { friendFilms, moveLine } from '@/engine/crew';
 import { cssFilter } from '@/engine/cameraLooks';
-import { bitsOf, bitUp } from '@/engine/bits';
+import { bitsOf, bitUp, cueNow } from '@/engine/bits';
 import { hookCall } from '@/engine/hook';
 import { recordLabel, setCameraLook, takesFor } from '@/engine/production';
 import { useApp, useProject } from '@/engine/store';
@@ -618,7 +617,7 @@ export default function RecordScreen() {
         onFlip={phase === 'blocked' ? undefined : () => void flip()}
         onClose={() => goBack(`/project/${project.id}`)}
         sceneLabel={sceneIndex !== undefined && !hook ? recordLabel(project, sceneIndex) : undefined}
-        cue={friendFilms(project) && sceneIndex !== undefined && project.guides?.[sceneIndex] ? moveLine(project.guides[sceneIndex]) : undefined}
+        cue={sceneIndex !== undefined ? cueNow(project, sceneIndex) : undefined}
         takeNumber={sceneIndex !== undefined ? takesFor(project, sceneIndex).length + 1 : undefined}
         camera={
           bare

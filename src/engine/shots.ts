@@ -65,6 +65,11 @@ export function frameWidth(distance: number, lensMm: number, upright = false): n
   return (distance * (upright ? FRAME_MM : FRAME_LONG_MM)) / lensMm;
 }
 
+/** How far back a level phone at this height has to be, held upright, to have their shoes in it. */
+export function levelDistance(height: number, lensMm: number): number {
+  return round1(((height + 0.05) * ROOM.medium * 2 * lensMm) / FRAME_LONG_MM);
+}
+
 export interface Rig {
   distance: number;
   height: number;

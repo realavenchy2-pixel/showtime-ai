@@ -1,5 +1,5 @@
 import { followShown, pickPart, setBrief, setFormat, snippetRange, stopFollowing, videoRange } from './actions';
-import { friendFilms, friendName } from './crew';
+import { friendName, filming } from './crew';
 import { formatTime } from './director';
 import { cleanBand } from './band';
 import { MODES, modeOf, presetOf, PRESETS } from './formats';
@@ -146,7 +146,7 @@ export function planSoFar(p: Project): PlanItem[] {
     { id: 'vision', label: 'You see', value: short(p.brief), ask: 'what they see when they hear it: places, moments, the outfit', needed: false },
     // Only once there's a video to want something from.
     ...(p.wants?.length || p.shown?.saw ? [{ id: 'feel' as const, label: 'From the video', value: short([...(p.follow ? ['Shot like it'] : []), ...(p.wants ?? [])].join(', '), 80), ask: 'which part of the video they showed you they want', needed: false }] : []),
-    { id: 'crew', label: 'Filming', value: !p.crew ? undefined : friendFilms(p) ? friendName(p) : 'Just you', ask: "who's filming: just them with the phone on a stand, or a friend, and the friend's name", needed: false },
+    { id: 'crew', label: 'Filming', value: !p.crew ? undefined : { friend: friendName(p), follows: 'Just you, on a stand that turns with you', stand: 'Just you' }[filming(p)], ask: "who's filming: just them with the phone on a stand, a stand or gimbal that turns with their face, or a friend, and the friend's name", needed: false },
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];
 }

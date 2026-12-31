@@ -1,5 +1,7 @@
+import { friendFilms, moveLine, onFollowStand, standFollows } from './crew';
 import { formatTime } from './director';
 import { presetOf } from './formats';
+import { scenesOf } from './production';
 import type { Bit, CutSegment, Project, SetGuide, Song, Take } from './types';
 
 // A setup that's shot in a few bits: the phone never moves, and the artist does the same part of the song a few times
@@ -69,11 +71,22 @@ export function nextBitLine(p: Project): string {
   return `Got it. ${count.of - count.done === 1 ? 'Last one' : 'Next one'}, same part of the song, phone stays right there. ${up.title}: ${up.say}`;
 }
 
-/** The set guide for a scene, with the bit that's up on it. */
+/** The set guide for a scene as it is right now: with the bit that's up on it, or for the stand that turns with them. */
 export function guideNow(p: Project, scene: number): SetGuide | undefined {
   const guide = p.guides?.[scene];
+  if (!guide) return undefined;
   const bit = bitUp(p) ?? bitsOf(p).at(-1);
-  return guide && bit ? { ...guide, bit } : guide;
+  // Shot in bits, the phone never moves, whatever it's on.
+  if (bit) return { ...guide, bit };
+  if (!standFollows(p)) return guide;
+  const part = scenesOf(p)[scene]?.section;
+  return onFollowStand(guide, part ? part.end - part.start : 0);
+}
+
+/** What stays up while it rolls: the move, for whoever makes it. */
+export function cueNow(p: Project, scene: number): string | undefined {
+  const guide = guideNow(p, scene);
+  return guide && (friendFilms(p) ? moveLine(guide) : guide.walk?.cue);
 }
 
 // ---------- The cut ----------

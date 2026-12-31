@@ -1,6 +1,6 @@
 import { finishShooting } from './actions';
-import { bitCount, bitsOf, bitUp, keepBit } from './bits';
-import { filmLine, friendFilms, moveLine } from './crew';
+import { bitCount, bitsOf, bitUp, guideNow, keepBit } from './bits';
+import { filmLine, friendFilms, moveLine, trackLine } from './crew';
 import { keepOnHook } from './hook';
 import { allScenesLocked, isRealLook, isSceneLocked, lockScene, nextScene, sceneName, scenesOf, type Scene } from './production';
 import { feet, FRAMING_NAME, heightWord, shotTitle } from './shots';
@@ -90,7 +90,7 @@ export function onSet(p: Project): OnSet | undefined {
   const scenes = scenesOf(p);
   const up = nextScene(p);
   if (!up) return allScenesLocked(p) ? { scene: scenes.length - 1, of: scenes.length, step: 'wrap', title: '', takes: p.takes.length } : undefined;
-  const guide = p.guides[up.index];
+  const guide = guideNow(p, up.index);
   const takes = ownTakes(p, up.index);
   const last = takes[takes.length - 1];
   const ok = agreed(p, up);
@@ -110,8 +110,8 @@ export function onSet(p: Project): OnSet | undefined {
       ? {
           shot: shotTitle(guide),
           stand: standLine(up, guide, isRealLook(p, up.look)),
-          phone: friendFilms(p) ? filmLine(guide) : phoneLine(guide),
-          ...(friendFilms(p) ? { move: moveLine(guide) } : {}),
+          phone: friendFilms(p) ? filmLine(guide) : guide.walk ? trackLine(guide) : phoneLine(guide),
+          ...(friendFilms(p) ? { move: moveLine(guide) } : guide.walk ? { move: guide.walk.say } : {}),
           frame: `${FRAMING_NAME[guide.framing]}, ${IN_FRAME[guide.framing]}`,
           light: guide.light === 'behind camera' ? 'light behind the phone, on your face' : guide.light === 'overhead' ? 'light from above' : `light on your ${guide.light}`,
         }

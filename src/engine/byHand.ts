@@ -1,7 +1,7 @@
 import { revisit, videoRange } from './actions';
 import { bandOf, bandWords } from './band';
 import { cutawayWindows } from './broll';
-import { friendFilms } from './crew';
+import { friendFilms, standFollows } from './crew';
 import { needsHands } from './follow';
 import { modeOf, presetOf, presetsFor, type FormatPreset } from './formats';
 import { barSec } from './samples';
@@ -244,9 +244,15 @@ export function switchWords(p: Placed): string {
     standIn: ' In their hand is a real handheld wired microphone with a plain white square flag, nothing printed on it.',
     nothing: '',
   }[heldOf(p)];
-  // Somebody was holding the phone: told it's on a stand, the switch would fight every step they took.
-  const moved = p.follow ? needsHands(p.follow) : friendFilms(p);
-  const camera = moved ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.' : 'The camera is locked off.';
+  // Somebody was holding the phone: told it's on a stand, the switch would fight every step they took. On a stand that
+  // turns with them it's the turning that has to be there, and nothing else.
+  const turns = standFollows(p);
+  const moved = !turns && (p.follow ? needsHands(p.follow) : friendFilms(p));
+  const camera = turns
+    ? 'The camera stands in one spot and only turns to keep them in the middle, exactly the way it was filmed, and the place turns with it.'
+    : moved
+      ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.'
+      : 'The camera is locked off.';
   // The words say it, and the pictures show it: the finished frame of this take first, then the room with the band in it.
   const shown = p.room && p.room.words === placeWords(p) ? '@Image1 is how this shot looks finished. @Image2 is the same room and the same band: keep those players, their clothes and their instruments. ' : '';
   return `${shown}${(placeWords(p) || 'A place that fits the song').replace(/([^.!?])$/, '$1.')} The artist stays exactly as filmed, performing to the camera, lit by this place.${mic} ${camera} Real camera footage, natural skin, true colors. No text, no logos.`;

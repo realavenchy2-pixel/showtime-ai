@@ -849,6 +849,8 @@ export interface ShotCall {
   why?: string;
   /** What to do with the phone all the way through it, when it follows a take of a video they showed. */
   say?: string;
+  /** How close that take ends, when it's not how it starts. */
+  to?: Framing;
   /** What the director had suggested before the artist picked their own. */
   suggested?: { framing: Framing; why: string };
 }
@@ -870,6 +872,10 @@ export interface SetGuide {
   by: 'director' | 'artist';
   /** What to do with the phone all the way through it, said to whoever's holding it, when it follows a take of a video they showed. */
   say?: string;
+  /** How close it ends, when it's not how it starts. */
+  to?: Framing;
+  /** The phone's on a stand that turns with them, so the move is theirs to walk. */
+  walk?: Walk;
   /** The part of the artist in shot, in meters from the floor. */
   frame: [number, number];
   /** The lens button to tap: 1 is the main camera, 1.5 and 2 are zoom. */
@@ -894,6 +900,21 @@ export interface SetGuide {
   room?: 'white';
   /** The bit that's up, in a setup that's shot in a few. */
   bit?: Bit;
+}
+
+/** What the artist does on a stand that turns with them: it can't come closer or back up, so they do. */
+export interface Walk {
+  /** All of it, said before the take. */
+  say: string;
+  /** A few words of it, up while they do it. Left out, there's nothing to remember. */
+  cue?: string;
+  /** Where they start and where they end up: across, and toward the phone, in meters from their mark. */
+  from: readonly [number, number];
+  to: readonly [number, number];
+  /** There and back again, for as long as it runs. */
+  back?: boolean;
+  /** Around the phone, always as far from it. */
+  around?: boolean;
 }
 
 export type PropKind = 'bar' | 'stand' | 'mic' | 'seat' | 'wall' | 'table' | 'steps';
@@ -1090,8 +1111,11 @@ export interface Project {
   boardSeen?: boolean;
   /** On set: what the artist and the director agreed on for a scene (0-based), before the camera rolls. */
   setUp?: { scene: number; spot?: boolean; phone?: boolean };
-  /** Who's holding the phone. `friend`: someone films the artist, and the director talks to both. Unset is a phone on a stand. */
-  crew?: { friend: boolean; name?: string };
+  /**
+   * Who's holding the phone. `friend`: someone films the artist, and the director talks to both. `follows`: it's on a
+   * stand or a gimbal that turns to keep their face in the picture. Neither is a phone on a stand that stays put.
+   */
+  crew?: { friend: boolean; name?: string; follows?: boolean };
   /** Every image this project generated. */
   library?: LibraryItem[];
   /** Every export, oldest first. */

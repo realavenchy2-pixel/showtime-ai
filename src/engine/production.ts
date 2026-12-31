@@ -1053,11 +1053,12 @@ export function guideFor(
   // A band needs somewhere to be: everybody who plays gets room behind the artist.
   const band = p && modeOf(p) === "band" ? bandOf(p) : undefined;
   const behind = band && Math.max(...band.map((id) => player(id).at[1])) + BAND_ROOM_M;
-  const say = p?.shotCalls?.[scene.section.id]?.say;
+  const { say, to } = p?.shotCalls?.[scene.section.id] ?? {};
   const setup = p ? presetOf(p) : undefined;
   const guide = {
     ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind, say, phone: setup?.phone }),
     ...(band ? { band } : {}),
+    ...(to ? { to } : {}),
     ...(setup?.behind === "white" ? { room: "white" as const } : {}),
   };
   // A live or snippet setup says how to set it up before the guide's own steps. Where the phone goes in it is
