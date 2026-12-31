@@ -458,10 +458,19 @@ async function theirTurnOver(mine: Line): Promise<void> {
   while (line === mine && talking()) await new Promise((r) => setTimeout(r, 80));
 }
 
+/** The part they're picking is playing out loud: the director would hear it as them. */
+let hushed = false;
+export function hushMic(on: boolean): void {
+  if (hushed === on) return;
+  hushed = on;
+  touched();
+  openMic();
+}
+
 /** The mic is on unless they turned it off, and on while they hold the button either way. */
 function openMic(): void {
   const s = useCall.getState();
-  if (mic) mic.enabled = !s.muted || s.holding;
+  if (mic) mic.enabled = (!s.muted && !hushed) || s.holding;
 }
 
 /** Asks the listening end to go by voices and let go of more of the room. Nothing changes if it can't. */
@@ -851,8 +860,8 @@ function tick(): void {
   }
   // Writing the shot list takes up to a minute, and so does watching a video: that quiet is theirs, not the artist's.
   const writing = (!!s.projectId && !!useServer.getState().thinking[s.projectId]) || !!project()?.shown?.watching;
-  if (s.hearing || s.holding || talking || line || s.scouting || writing) {
-    if (s.hearing || s.holding || line || writing) touched();
+  if (s.hearing || s.holding || talking || line || s.scouting || writing || hushed) {
+    if (s.hearing || s.holding || line || writing || hushed) touched();
     return;
   }
   const quiet = (now - quietSince) / 1000;

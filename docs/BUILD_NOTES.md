@@ -412,3 +412,9 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - Fifteen seconds in whole bars can be a hair more than a pass holds. It goes out as one piece that stops a hair sooner, and the video ends where that piece does (`endAt`).
 - The save sheet says Full song, Just the beat, Phone mic. "Just the beat" is the same one-pass clip.
 - A turn on a call keeps its rules in a cached system block, opens on a few quick words, and a sentence that trails off is over in 2 seconds, not 5. How much faster that is on a real call hasn't been timed.
+
+## The part of the song, slid or said (Dec 31)
+
+- One picker, `PartPick`: how long, a lit window that slides under a thumb, half-second arrows, a typed start. It saves as it's let go (`choosePart`), before the plan locks and after, until the first take (`partOpen`). The Song page used to show a part that was never saved.
+- On a call it's in the plan: it opens by itself when the part is the next thing to know and when the director writes one down, and a tap on Part opens it. The mic goes off while the part plays (`hushMic`).
+- `setPart` is the director's command for it after the plan locks. The song's words go along with every turn until something's shot, so "the hook" or a bar can be found by its words.

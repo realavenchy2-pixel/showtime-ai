@@ -9,10 +9,12 @@ import {
   approveCleanShots,
   approvePlan,
   buildEdit,
+  choosePart,
   finishShooting,
   generateBroll,
   lockCut,
   lockEdit,
+  partOpen,
   redoShot,
   reshuffleCut,
   revisit,
@@ -25,12 +27,15 @@ import {
   setLookPrompt,
   settle,
   skipStage,
+  snippetRange,
   startSwitch,
   toggleEffect,
+  videoLength,
+  videoRange,
 } from './actions';
 import { buildShots } from './broll';
 import { setFilming } from './crew';
-import { nextActions, STAGE_WORD } from './director';
+import { formatTime, nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
 import { isRealScene, isSceneLocked, scenesOf, setSceneShot, switchOpens } from './production';
@@ -122,6 +127,7 @@ export type AgentCommand =
   | { type: 'reshootScene'; scene: number }
   | { type: 'newBackground'; scene: number; note?: string }
   | { type: 'makeFull' }
+  | { type: 'setPart'; from?: number; seconds?: number }
   | { type: 'remakeBroll'; n: number }
   | { type: 'setShot'; scene: number; framing: Framing; angle?: ShotAngle; why?: string }
   | { type: 'setCrew'; friend: boolean; name?: string; follows?: boolean };
@@ -245,6 +251,14 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       if (cmd.scene < 1 || (sceneCount && cmd.scene > sceneCount)) return { project: p, ok: false, note: `There is no scene ${cmd.scene}. This video has ${sceneCount}.` };
       if (isRealScene(p, cmd.scene - 1)) return { project: p, ok: false, note: `Scene ${cmd.scene} stays the way you shot it, so it has no background to change. Reshoot it somewhere else, or keep it.` };
       return touched(newBackground(p, cmd.scene - 1, cmd.note), p.job ? 'Something is rendering. Ask me again when it is back.' : "That scene hasn't been switched yet, so change its background in the plan.");
+    case 'setPart': {
+      if (!partOpen(p)) return { project: p, ok: false, note: p.takes.length ? "You shot this part already. Another part is a new video." : "Bring the song in first." };
+      const now = videoRange(p);
+      const seconds = Math.max(5, Math.min(p.song!.durationSec, cmd.seconds ?? (videoLength(p) === 'full' ? 15 : now.end - now.start)));
+      const next = choosePart(p, 'snippet', snippetRange(p.song!, cmd.from ?? now.start, seconds));
+      const r = videoRange(next);
+      return { project: next, ok: true, note: next === p ? '' : `It's ${formatTime(r.start)} to ${formatTime(r.end)} now.` };
+    }
     case 'makeFull':
       return touched(makeFullSong(p), p.planApproved ? 'It already covers the whole song.' : 'Lock the plan first; you can pick the full song there.');
     case 'remakeBroll': {

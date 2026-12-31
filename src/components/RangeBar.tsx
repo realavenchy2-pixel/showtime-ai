@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import type { Song } from '@/engine/types';
 import { color, radius } from '@/theme/tokens';
@@ -13,12 +13,15 @@ export function RangeBar({
   range,
   mode,
   onChange,
+  onEnd,
   playhead,
 }: {
   song: Song;
   range: { start: number; end: number };
   mode: 'window' | 'trim';
   onChange: (r: { start: number; end: number }) => void;
+  /** They let go of it. */
+  onEnd?: () => void;
   /** Where the song is playing, in seconds. */
   playhead?: number;
 }) {
@@ -34,11 +37,13 @@ export function RangeBar({
 
   return (
     <View
-      style={styles.wrap}
+      style={[styles.wrap, HOLD_STILL]}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
       onResponderTerminationRequest={() => false}
+      onResponderRelease={onEnd}
+      onResponderTerminate={onEnd}
       onResponderGrant={(e) => {
         const t = toSec(e.nativeEvent.locationX);
         const edge = mode === 'window' ? 'both' : Math.abs(t - range.start) < Math.abs(t - range.end) ? 'start' : 'end';
@@ -81,6 +86,9 @@ export function RangeBar({
     </View>
   );
 }
+
+/** A thumb sliding this isn't scrolling the page. */
+const HOLD_STILL = Platform.OS === 'web' ? ({ touchAction: 'none', userSelect: 'none' } as unknown as ViewStyle) : undefined;
 
 const styles = StyleSheet.create({
   wrap: { height: 64, borderRadius: radius.m, backgroundColor: color.flat, overflow: 'hidden', justifyContent: 'center' },

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Platform, StyleSheet, View, type GestureResponderEvent } from 'react-native';
 
 import { Check, Music, Pause, Play, Upload } from '@/components/icons';
@@ -46,12 +46,14 @@ interface Props {
   ask?: SongAsk;
   /** The song's in and there's nothing more to ask about it: the page goes straight on. False when it couldn't. */
   onSong?: (song: Song) => boolean | void;
+  /** The part's picked on a video that's already going: this goes where hearing the song would. */
+  part?: ReactNode;
   /** Right in the tap that brings the song, before anything's picked or read. */
   onTap?: () => void;
 }
 
 /** Stage 1: the track. Where it gets posted is picked at export. The video is laid out in scenes by time, not by verse and hook. */
-export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds, ask, onSong, onTap }: Props) {
+export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, onSeconds, ask, onSong, part, onTap }: Props) {
   const [busy, setBusy] = useState(false);
   /** What's being read right now, by name. It stays up until the page it's for is there. */
   const [listening, setListening] = useState<string | undefined>();
@@ -198,7 +200,7 @@ export function SongForm({ value, onChange, seconds = QUICK_SECONDS, lengths, on
         {earlier}
       </View>
 
-      {song ? (
+      {song && part ? <View style={styles.mapped}>{part}</View> : song ? (
         <View style={styles.mapped}>
           <Listen song={song} autoplay={!!song.audioId && song.audioId === fresh} seconds={seconds} from={value.from} onFrom={(from) => onChange({ ...value, from })} />
           {lengths && onSeconds ? <Chips label="How long" value={seconds} onChange={onSeconds} options={lengths.map((n) => ({ value: n, label: `${n} seconds` }))} /> : null}

@@ -4,9 +4,11 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { BoardStrip } from '@/components/board/Storyboard';
 import { Check, ChevronDown, ChevronUp, Film, UsersRound, type LucideIcon } from '@/components/icons';
+import { PartPick } from '@/components/PartPick';
 import { Press } from '@/components/Press';
 import { SetGuide3D } from '@/components/SetGuide3D';
 import { T } from '@/components/T';
+import { partOpen } from '@/engine/actions';
 import { currentStage } from '@/engine/stages';
 import { guideNow } from '@/engine/bits';
 import { filming, friendFilms, friendName, setFilming, withoutFriend, type Filming } from '@/engine/crew';
@@ -155,7 +157,7 @@ export function CallWork({ project, setup }: { project: Project; setup: ReturnTy
       <View style={styles.plan}>
         {/* Up while the video is, and until they've said what they want from it. */}
         {together || !project.wants?.length ? <ShownPicks project={project} onCall onAnother={() => setShowing(true)} /> : null}
-        <PlanChips project={project} writing={writing} />
+        <PlanTalk project={project} writing={writing} together={together} />
       </View>
     );
   const now = onSet(project);
@@ -165,8 +167,54 @@ export function CallWork({ project, setup }: { project: Project; setup: ReturnTy
   return <SetCard project={project} now={now} setup={setup} />;
 }
 
+/** How long the part stays up after the director writes it down, to see it and slide it. */
+const PART_UP_MS = 9000;
+
+/**
+ * The plan, and the part of the song when that's what they're on: they can say it or slide it. It opens by itself when
+ * it's the next thing to know, and once more when the director's written it down, so they see it landed right.
+ */
+function PlanTalk({ project, writing, together }: { project: Project; writing: boolean; together: boolean }) {
+  const items = planSoFar(project);
+  const part = items.find((x) => x.id === 'part')?.value;
+  const next = items.find((x) => x.needed && !x.value)?.id === 'part';
+  /** They opened it or closed it themselves, for the part it is now. */
+  const [said, setSaid] = useState<{ open: boolean; part?: string }>();
+  const [was, setWas] = useState(part);
+  const [fresh, setFresh] = useState(false);
+  if (was !== part) {
+    setWas(part);
+    setFresh(!!part);
+  }
+  useEffect(() => {
+    if (!fresh) return;
+    const timer = setTimeout(() => setFresh(false), PART_UP_MS);
+    return () => clearTimeout(timer);
+  }, [fresh, part]);
+  const can = partOpen(project) && !!project.song?.analyzed && !writing && !together;
+  const open = can && (said && (said.open || said.part === part) ? said.open : next || fresh);
+  return (
+    <>
+      <PlanChips project={project} writing={writing} onPart={can ? () => setSaid({ open: !open, part }) : undefined} partUp={open} />
+      {open ? (
+        <View style={styles.card}>
+          <View style={styles.partTop}>
+            <T v="callout" style={styles.flex}>
+              Which part?
+            </T>
+            <Press onPress={() => setSaid({ open: false, part })} hitSlop={8} style={styles.partDone} accessibilityLabel="That's the part">
+              <T v="callout">{part ? "That's it" : 'Not yet'}</T>
+            </Press>
+          </View>
+          <PartPick project={project} onCall />
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 /** The plan filling in while they talk. What's still missing shows as an open outline, not as a to-do list. */
-function PlanChips({ project, writing }: { project: Project; writing: boolean }) {
+function PlanChips({ project, writing, onPart, partUp }: { project: Project; writing: boolean; onPart?: () => void; partUp: boolean }) {
   const { clips: canShow } = useWatches();
   const together = useCall((s) => s.together);
   // Until there's one up or the plan's ready, the button under this says it. While one's up, it's with the picks.
@@ -188,11 +236,12 @@ function PlanChips({ project, writing }: { project: Project; writing: boolean })
           onLayout={(e) => {
             starts.current[x.id] = e.nativeEvent.layout.x;
           }}
-          // The video they showed is a tap away for as long as it's up.
-          onPress={() => setTogether(true)}
-          disabled={x.id !== 'feel' || !project.shown?.saw || project.shown.from === 'camera'}
-          scaleTo={x.id === 'feel' ? 0.97 : 1}
-          style={[styles.chip, x.value ? styles.chipIn : styles.chipOpen, landed === x.id && styles.chipNew, writing && styles.dim]}>
+          // The part opens to slide. The video they showed is a tap away for as long as it's up.
+          onPress={() => (x.id === 'part' ? onPart?.() : setTogether(true))}
+          disabled={x.id === 'part' ? !onPart : x.id !== 'feel' || !project.shown?.saw || project.shown.from === 'camera'}
+          scaleTo={x.id === 'feel' || x.id === 'part' ? 0.97 : 1}
+          accessibilityState={x.id === 'part' ? { expanded: partUp } : undefined}
+          style={[styles.chip, x.value ? styles.chipIn : styles.chipOpen, (landed === x.id || (x.id === 'part' && partUp)) && styles.chipNew, writing && styles.dim]}>
           <T v="micro" c={landed === x.id ? 'chalk' : x.value ? 'smoke' : 'ash'}>
             {x.label}
           </T>
@@ -349,6 +398,8 @@ const styles = StyleSheet.create({
   chipNew: { borderColor: color.chalk, backgroundColor: color.rig },
   chipOpen: { borderStyle: 'dashed', borderColor: color.hairlineStrong, backgroundColor: 'rgba(0,0,0,0.35)' },
   dim: { opacity: 0.6 },
+  partTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
+  partDone: { minHeight: 32, justifyContent: 'center' },
   card: { gap: space.s, padding: space.m, borderRadius: radius.m, backgroundColor: 'rgba(7,7,10,0.78)', borderWidth: 1, borderColor: color.hairlineStrong },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: space.m },
   steps: { flexDirection: 'row', gap: 6 },
