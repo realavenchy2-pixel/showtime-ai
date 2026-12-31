@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.mjs';
 import { LIVE_BRIEF, LIVE_HOW, LIVE_TOOLS, readTool } from '../src/claude.mjs';
 
-const ENV = { SHOWTIME_APP_KEY: 'let-me-in', NUANCE_API_KEY: 'nk_x', ANTHROPIC_API_KEY: 'ak' };
+const ENV = { SHOWTIME_APP_KEY: 'let-me-in', NUANCE_API_KEY: 'nk_x', LIVE_DIRECTOR: 'on', ANTHROPIC_API_KEY: 'ak' };
 const req = (app, path, body, code = 'let-me-in') => app(new Request(`http://studio.test${path}`, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-showtime-key': code }, ...(body ? { body: JSON.stringify(body) } : {}) }));
 
 describe('the director who listens and talks at once', () => {
@@ -35,6 +35,9 @@ describe('the director who listens and talks at once', () => {
     expect((await (await req(on, '/v1/capabilities')).json()).liveDirector).toEqual({ id: 'live-nova', name: 'Nova Live' });
     const off = createApp({ ...ENV, NUANCE_API_KEY: '' }, { fetch: async () => Response.json({}) });
     expect((await (await req(off, '/v1/capabilities')).json()).liveDirector).toBeUndefined();
+    // A key on its own doesn't put them on.
+    const shut = createApp({ ...ENV, LIVE_DIRECTOR: undefined }, { fetch: async () => Response.json({}) });
+    expect((await (await req(shut, '/v1/capabilities')).json()).liveDirector).toBeUndefined();
     expect((await req(on, '/v1/director/call', { castId: 'live-nova' }, 'nope')).status).toBe(401);
   });
 

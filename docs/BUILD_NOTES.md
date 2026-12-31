@@ -436,3 +436,7 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 ### A live call that never starts (Dec 31)
 
 What the service gave as the reason is kept (`whyNot`), goes to the server's log with the end of the call, and shows on the owner's screen under the message. One more try happens by itself with a new token, unless the reason says it can't help (`wontHelp`).
+
+### The live director is switched off (Dec 31)
+
+The first real call came back `403 legal_blocked`. Their developer terms (section 2.3) leave out anybody in, or living in, Colorado, Connecticut, Illinois, Texas and Quebec: the developer and everybody on a call. They also rule out getting around it. So it's off unless `LIVE_DIRECTOR=on`, whoever had her picked gets the regular lineup, and nothing should be built on her unless those terms change. Before the next service like it: read who may use it, and where, first.
