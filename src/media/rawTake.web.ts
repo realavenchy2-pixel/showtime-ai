@@ -49,7 +49,8 @@ async function roomSound(file: Blob): Promise<AudioBuffer | undefined> {
   }
 }
 
-export async function makeRawTake(p: Project, take: Take, sound: RawSound, opts: { onProgress?: (fraction: number) => void; signal?: AbortSignal } = {}): Promise<RawTake> {
+/** `beat` gives the beat for a stretch of the song: it's only there once the song's been taken apart. */
+export async function makeRawTake(p: Project, take: Take, sound: RawSound, opts: { onProgress?: (fraction: number) => void; signal?: AbortSignal; beat?: (start: number, seconds: number) => Promise<AudioBuffer | undefined> } = {}): Promise<RawTake> {
   const file = take.mediaId ? await mediaBlob(take.mediaId) : undefined;
   if (!file) throw new Error("That take isn't on this device anymore.");
   const mb = await import('mediabunny');
@@ -68,10 +69,11 @@ export async function makeRawTake(p: Project, take: Take, sound: RawSound, opts:
       opts.onProgress?.(1);
       return { blob: file, extension: /quicktime/.test(file.type) ? 'mov' : 'mp4' };
     }
-    if (file.size > MOST_BYTES) throw new Error(sound === 'song' ? "This one's too big to put the song on here. Save it with the sound of the room." : "This one's too big to save here.");
+    if (file.size > MOST_BYTES) throw new Error(sound !== 'room' ? "This one's too big to put the song on here. Save it with the sound of the room." : "This one's too big to save here.");
     const first = await track.getFirstTimestamp();
     const seconds = (await track.computeDuration()) - first;
-    const heard = sound === 'song' ? await songUnder(p, take, seconds) : await roomSound(file);
+    const heard = sound === 'song' ? await songUnder(p, take, seconds) : sound === 'beat' ? await opts.beat?.(take.start - take.mediaOffsetSec, seconds) : await roomSound(file);
+    if (sound === 'beat' && !heard) throw new Error("The vocals didn't come out this time. Try it again.");
     stopped();
     opts.onProgress?.(0.2);
 

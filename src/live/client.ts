@@ -44,6 +44,8 @@ export interface ServerCaps {
   sfx?: boolean;
   /** Change any part of the finished video. Missing on older servers. */
   fill?: boolean;
+  /** Take a song apart: the drums, the bass, the voice and the rest. Missing on older servers. */
+  split?: boolean;
   /** Previews of the artist switched into a scene's background. Missing on older servers. */
   preview?: boolean;
   /** eyes: it can look at the walkaround and the takes. face: it can talk face to face. watches: a clip they show it. links: a link too. moving: a clip is watched as the video it is, not as stills. Missing on older servers. */
@@ -178,6 +180,7 @@ export function toLiveCaps(caps: ServerCaps): LiveCaps | undefined {
     songRead: !!caps.songRead?.listen,
     ...(sw ? {} : { switch: false, switchSoon: caps.switchSoon ?? 'a few weeks' }),
     ...(caps.admin && caps.anime ? { room: true } : {}),
+    ...(caps.split ? { split: true } : {}),
   };
 }
 
@@ -189,6 +192,8 @@ export interface RemoteJob {
   alphaUrl?: string;
   url?: string;
   dataUrl?: string;
+  /** A song that was taken apart: a link for each part of it. */
+  parts?: Record<'drums' | 'bass' | 'other' | 'vocals', string>;
   error?: string;
   model?: string;
 }
@@ -567,6 +572,15 @@ export async function fetchRender(cfg: ServerConfig, url: string): Promise<Blob>
 /** A signed slot in the server's storage for the artist's song. */
 export function songUpload(cfg: ServerConfig, input: { filename: string; contentType: string }): Promise<{ uploadUrl: string; fileUrl: string }> {
   return call(cfg, 'POST', '/v1/song/upload', input);
+}
+
+/** A stretch of the song, already uploaded, taken apart. */
+export function splitSong(cfg: ServerConfig, job: { audioUrl: string; seconds: number; jobId: string }): Promise<RemoteJob> {
+  return call(cfg, 'POST', '/v1/song/split', job);
+}
+
+export function splitStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> {
+  return call(cfg, 'GET', `/v1/song/split/${encodeURIComponent(id)}`);
 }
 
 /** What the song read sends back: the app adds the energy curve from its own waveform. */

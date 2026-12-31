@@ -32,7 +32,7 @@ function lastHook(): Project | undefined {
 }
 
 /** A new hook of this song, planned and ready to roll. Returns its id. */
-export const newHook = (song: Song, input: { format: Format; from?: number; seconds: number }) => {
+export const newHook = (song: Song, input: { format: Format; from?: number; seconds: number; preset?: string }) => {
   const last = lastHook();
   return open(song, input.format, (p) => setUpHook(p, { ...input, last }));
 };

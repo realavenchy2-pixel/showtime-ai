@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 
 import { friendFilms } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
+import { keepOnHook } from '@/engine/hook';
 import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
 import { planReady } from '@/engine/planTalk';
 import { currentStage } from '@/engine/stages';
@@ -46,12 +47,9 @@ export function nextStep(projectId: string, takeId?: string): void {
     haptic.success();
     apply(projectId, (x) => nextOnSet(x, takeId));
     // The shoot's over, so the video itself is what to look at while it's cut. A hook's done already: it plays, on the
-    // whole screen, with nobody on a call over it.
+    // whole screen, with nobody on a call over it. One that's shot in bits stays on the set until the last one's in.
     if (p.hook) {
-      letCallGo();
-      setView('mini');
-      router.dismissTo(`/project/${projectId}`);
-      router.push(`/project/${projectId}/export`);
+      if (useApp.getState().projects[projectId]?.shootLocked) watchHook(projectId);
     } else if (now.step === 'wrap') router.dismissTo(`/project/${projectId}`);
     return;
   }
@@ -63,6 +61,20 @@ export function nextStep(projectId: string, takeId?: string): void {
   if (!next) return;
   setView('mini');
   runAction(projectId, next);
+}
+
+function watchHook(projectId: string): void {
+  letCallGo();
+  setView('mini');
+  router.dismissTo(`/project/${projectId}`);
+  router.push(`/project/${projectId}/export`);
+}
+
+/** The bits that are in are enough: the hook's cut from those. */
+export function cutHookNow(projectId: string): void {
+  haptic.success();
+  useApp.getState().apply(projectId, (p) => keepOnHook(p, undefined, true));
+  if (useApp.getState().projects[projectId]?.shootLocked) watchHook(projectId);
 }
 
 export function runSet(call: SetCall, projectId: string): void {

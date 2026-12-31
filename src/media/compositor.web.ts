@@ -5,6 +5,7 @@ import { lightHit } from '@/engine/spotlight';
 import type { CameraLookId, FxCue, FxEffectId, LyricLine, TakeAngle } from '@/engine/types';
 
 import { nextSource, segmentAt, type CompSegment, type Composition, type Credit, type Sign } from './composition';
+import { Bills, type Through } from './bills.web';
 import { unpack } from './cutNet';
 import type { Cuts } from './cutouts';
 import { drawDone, drawHud, drawOpening, gameCard, hudShare, hudUp } from './gameHud';
@@ -66,6 +67,9 @@ uniform vec3 uWash;
 uniform float uHit;
 uniform sampler2D uSign;
 uniform vec4 uSignOn;
+uniform float uWhite;
+uniform sampler2D uFar;
+uniform sampler2D uNear;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
@@ -145,10 +149,9 @@ void feel(vec2 uv) {
 
 // The lights go down on the room and stay up on them. There's a light behind them, up high, with haze in it, and it
 // hits on the beat. It catches the top of them the way it would, and there's a little of its color in every shadow.
-vec3 lit(vec3 col, vec2 uv) {
+vec3 lit(vec3 col, vec2 uv, float m) {
   float wide = uSize.y / uSize.x;
   float spin = hash(uv * 173.0) * 6.2832;
-  float m = smoothstep(0.42, 0.86, them(uv));
   float up = 0.42 + 0.58 * uHit;
 
   // The room, soft and far away. Only the room goes in: a hand next to the wall doesn't smear over it.
@@ -202,6 +205,93 @@ vec3 lit(vec3 col, vec2 uv) {
   return mix(col, mix(room, they, m), uLight);
 }
 
+// How much of this spot is them, to the hair. The cutout says about where the edge is. What's on both sides of it says
+// the rest: a spot that's the color of their jacket is jacket, and one that's the color of the wall is wall. The wall's
+// share of the color is taken out, so none of the old room comes along.
+float mine(inout vec3 col, vec2 uv) {
+  // Most of the picture isn't near an edge, and there's nothing to work out.
+  if (cover > 0.985) return 1.0;
+  if (cover < 0.012) return 0.0;
+  float wide = uSize.y / uSize.x;
+  vec3 they = vec3(0.0);
+  vec3 wall = vec3(0.0);
+  vec2 n = vec2(0.0);
+  float near = 0.0;
+  for (int i = 0; i < 16; i++) {
+    float k = float(i);
+    float a = k * 2.39996 + 0.6;
+    float r = sqrt((k + 0.5) / 16.0);
+    vec2 q = uv + vec2(cos(a) * wide, sin(a)) * r * 0.017;
+    float t = them(q);
+    if (i < 7) near += t / 7.0;
+    vec3 c = src(q);
+    vec2 w = vec2(smoothstep(0.72, 0.96, t), 1.0 - smoothstep(0.04, 0.26, t));
+    they += c * w.x;
+    wall += c * w.y;
+    n += w;
+  }
+  float about = smoothstep(0.34, 0.72, near);
+  // In the dark, where the colors don't say, a soft edge and the color from a step further in do better than one that
+  // follows the grain. On white every speck shows, so there it always goes by the colors.
+  vec3 inner = uLight > 0.0 ? src(uv + inward * vec2(wide, 1.0) * 0.011 * smoothstep(0.96, 0.5, cover)) : col;
+  if (n.x < 0.5 || n.y < 0.5) {
+    col = mix(col, inner, uLight);
+    return about;
+  }
+  they /= n.x;
+  wall /= n.y;
+  vec3 d = they - wall;
+  float apart = dot(d, d);
+  float is = smoothstep(0.1, 0.86, dot(col - wall, d) / max(0.0005, apart));
+  float sure = uLight > 0.0 ? smoothstep(0.05, 0.3, apart) : smoothstep(0.012, 0.09, apart);
+  float a = mix(about, is, sure * 0.9);
+  // Only near the edge: a white shirt in front of a white wall is still them all the way through.
+  a = max(a * smoothstep(0.03, 0.3, near), smoothstep(0.8, 0.98, near));
+  vec3 clean = clamp(col + (1.0 - a) * d, 0.0, 1.0);
+  col = mix(col, mix(clean, mix(inner, clean, sure), step(0.001, uLight)), max(uLight, uWhite));
+  return a;
+}
+
+// Nothing behind them but white. The light's everywhere, so it comes around their edges and into their blacks, the floor
+// barely has a shadow on it, and there's money: on the floor and behind them, and some between them and the lens.
+vec3 bare(vec3 col, vec2 uv, float m) {
+  float wide = uSize.y / uSize.x;
+
+  // A wall that turns into a floor with no corner in it. It goes gray only at the edges of the frame.
+  float far_ = smoothstep(0.34, 0.86, length((vUv - vec2(0.5, 0.42)) * vec2(0.86, 1.0)));
+  vec3 room = mix(vec3(0.957, 0.966, 0.955), vec3(0.912, 0.936, 0.917), far_);
+
+  // What little shadow there is: right under them, soft, gone a step away.
+  if (vUv.y < 0.62 && m < 0.99) {
+    float under = 0.0;
+    float spin = hash(uv * 91.0) * 0.8;
+    for (int i = 0; i < 10; i++) {
+      float n = (float(i) + spin) / 10.0;
+      float a = n * 23.0;
+      under += them(uv + vec2(cos(a) * wide * 0.02 * (0.35 + n), 0.004 + 0.034 * n * n)) * (1.0 - n * 0.7);
+    }
+    under = min(1.0, under / 6.5);
+    room *= 1.0 - vec3(0.4, 0.33, 0.36) * under * under * smoothstep(0.62, 0.2, vUv.y);
+  }
+
+  vec4 back = texture2D(uFar, vUv);
+  room = room * (1.0 - back.a) + back.rgb;
+
+  // They're lit from everywhere: bright, rich, and their blacks never get all the way down.
+  float l = dot(col, vec3(0.299, 0.587, 0.114));
+  vec3 they = mix(vec3(l), col, 1.16);
+  they = clamp((they - 0.42) * 1.12 + 0.47, 0.0, 1.0);
+  they = they * 0.9 + vec3(0.082, 0.1, 0.09) * (1.0 - they);
+  // The white behind them spills a little over the edge of them.
+  float edge = smoothstep(0.94, 0.45, cover);
+  they = mix(they, vec3(0.96, 0.97, 0.96), 0.18 * edge * edge);
+
+  vec3 all = mix(room, they, m);
+  vec4 front = texture2D(uNear, vUv);
+  all = all * (1.0 - front.a) + front.rgb;
+  return mix(col, all, uWhite);
+}
+
 void main() {
   vec2 uv = vUv;
   float frame = floor(uTime * 24.0);
@@ -211,12 +301,8 @@ void main() {
   }
   if (uVhs > 0.0) uv.x += (hash(vec2(floor(uv.y * 220.0), frame)) - 0.5) * 0.004 * uVhs;
 
-  // Right at the edge of them the camera saw a bit of the room mixed in. A step further in there's only them.
-  vec2 here = uv;
-  if (uLight > 0.0 && uHasSrc > 0.5) {
-    feel(uv);
-    uv += inward * vec2(uSize.y / uSize.x, 1.0) * 0.011 * smoothstep(0.96, 0.5, cover) * uLight;
-  }
+  bool alone = max(uLight, uWhite) > 0.0 && uHasSrc > 0.5;
+  if (alone) feel(uv);
 
   float split = uRgb * 0.012 + uVhs * 0.002 + uGlitch * 0.006;
   vec3 col;
@@ -227,6 +313,9 @@ void main() {
   } else {
     col = src(uv);
   }
+
+  float me = 1.0;
+  if (alone) me = mine(col, uv);
 
   // Grade: temperature, tint, saturation, contrast, crushed blacks.
   col.r += uTemp * 0.07;
@@ -241,7 +330,8 @@ void main() {
   // The camera look: the light spreads first, the way it does in film, then the color.
   if (uHalation > 0.0 && uHasSrc > 0.5) col += halo(uv, frame) * vec3(1.0, 0.36, 0.12) * uHalation;
   if (uLutOn > 0.5) col = look(col);
-  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, here);
+  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, uv, me);
+  if (uWhite > 0.0 && uHasSrc > 0.5) col = bare(col, uv, me);
 
   if (uVhs > 0.0) col *= 1.0 - 0.1 * uVhs * step(0.5, fract(vUv.y * 160.0));
   col *= 1.0 - uVignette * smoothstep(0.3, 0.9, distance(vUv, vec2(0.5)));
@@ -273,7 +363,7 @@ void main() {
 const UNIFORMS = [
   'uSrc', 'uOverlay', 'uCover', 'uPan', 'uHasSrc', 'uOverlayOn', 'uTime', 'uZoom', 'uShake', 'uRgb', 'uGlitch', 'uVhs', 'uFlash',
   'uTemp', 'uTint', 'uContrast', 'uSat', 'uCrush', 'uGrain', 'uVignette', 'uLetterbox',
-  'uLut', 'uLutOn', 'uHalation', 'uSize', 'uHud', 'uHudOn', 'uHudTall', 'uThem', 'uLight', 'uWash', 'uHit', 'uSign', 'uSignOn',
+  'uLut', 'uLutOn', 'uHalation', 'uSize', 'uHud', 'uHudOn', 'uHudTall', 'uThem', 'uLight', 'uWash', 'uHit', 'uSign', 'uSignOn', 'uWhite', 'uFar', 'uNear',
 ] as const;
 
 type Uniform = (typeof UNIFORMS)[number];
@@ -310,6 +400,9 @@ export interface Picture {
   at?: number;
 }
 
+/** How far down the picture the first row of words is in the white room, upright. */
+export const WORDS_ON_WHITE = 0.148;
+
 /** How many rows of the song's name fit on the wall. */
 const SIGN_ROWS = 8;
 
@@ -340,6 +433,16 @@ export class Compositor {
   private hudTex: WebGLTexture;
   private themTex: WebGLTexture;
   private signTex: WebGLTexture;
+  /** The money in the white room, from the first time there is any. */
+  private bills?: Bills;
+  private billsOf?: Composition['money'];
+  /** Their face is on it. */
+  private faced = false;
+  /** What draws the picture, and the corners of it. */
+  private readonly program: WebGLProgram;
+  private readonly corners: WebGLBuffer;
+  /** It's white behind the words. */
+  private onWhite = false;
   /** The look that's in the LUT texture right now. */
   private lutOf?: CameraLookId;
   private comp?: Composition;
@@ -372,6 +475,7 @@ export class Compositor {
   /** The cutout that's in the texture, and the room it was unpacked in. */
   private themOf?: Uint8Array;
   private themPage = new Uint8Array(0);
+  private themSize = { w: 0, h: 0 };
   /** A player got to a new frame. */
   onFrame?: () => void;
   /** What's up is waiting for its cutout. */
@@ -398,9 +502,12 @@ export class Compositor {
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? 'Shader failed');
       gl.attachShader(program, shader);
     }
+    // The corners are the first ones, so whatever else gets drawn leaves them where they are.
+    gl.bindAttribLocation(program, 0, 'aPos');
     gl.linkProgram(program);
     gl.useProgram(program);
-    const buffer = gl.createBuffer();
+    this.program = program;
+    const buffer = (this.corners = gl.createBuffer()!);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const pos = gl.getAttribLocation(program, 'aPos');
@@ -419,6 +526,8 @@ export class Compositor {
     gl.uniform1i(this.loc.uHud, 3);
     gl.uniform1i(this.loc.uThem, 4);
     gl.uniform1i(this.loc.uSign, 5);
+    gl.uniform1i(this.loc.uFar, 6);
+    gl.uniform1i(this.loc.uNear, 7);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
     this.standIn.width = 640;
     this.standIn.height = 360;
@@ -582,6 +691,7 @@ export class Compositor {
     if (!them) return 0;
     if (them.packed !== this.themOf) {
       this.themOf = them.packed;
+      this.themSize = { w: them.w, h: them.h };
       if (this.themPage.length !== them.w * them.h) this.themPage = new Uint8Array(them.w * them.h);
       const gl = this.gl;
       gl.activeTexture(gl.TEXTURE4);
@@ -725,7 +835,7 @@ export class Compositor {
       if (video.readyState >= 2 && video.videoWidth > 0 && !video.seeking && !astray) {
         this.drawnStep = drawing;
         if (!hold && !held) {
-          this.srcAt = this.draw(video, !!seg.wash);
+          this.srcAt = this.draw(video, !!(seg.wash || seg.bare));
           this.srcAspect = video.videoWidth / video.videoHeight;
         }
         hasSrc = true;
@@ -751,20 +861,28 @@ export class Compositor {
     const grade = raw ? NEUTRAL_GRADE : mixGrade(comp.grade, seg?.grade);
     const look = raw ? undefined : comp.look;
     const shakeAmt = fx.shake * 0.014;
+    const bare = raw || !seg?.bare ? 0 : this.lightUp(comp, seg, t, playing);
+    if (this.onWhite !== bare > 0.5) {
+      this.onWhite = bare > 0.5;
+      this.overlayKey = '';
+    }
     const overlayOn = !raw && this.drawOverlay(comp, t);
     const hudOn = raw ? 0 : this.drawScreen(t);
     // A closer angle: it centers on their face, and stops at the edge of what was shot.
     const crop = raw ? undefined : seg?.crop;
     const reach = (at: number, of: number) => Math.max(-0.5 + of / 2, Math.min(0.5 - of / 2, at - 0.5));
-    gl.uniform2f(this.loc.uPan, crop ? reach(crop.x, cover[0] / crop.zoom) : 0, crop ? reach(1 - crop.y, cover[1] / crop.zoom) : 0);
+    const pan: [number, number] = crop ? [reach(crop.x, cover[0] / crop.zoom), reach(1 - crop.y, cover[1] / crop.zoom)] : [0, 0];
+    gl.uniform2f(this.loc.uPan, pan[0], pan[1]);
 
     gl.uniform2f(this.loc.uCover, cover[0], cover[1]);
     gl.uniform1f(this.loc.uHasSrc, hasSrc ? 1 : 0);
     gl.uniform1f(this.loc.uOverlayOn, overlayOn ? 1 : 0);
     gl.uniform1f(this.loc.uTime, t);
     const pushed = seg?.push ? (seg.push * (t - seg.start)) / Math.max(0.1, seg.end - seg.start) : 0;
-    gl.uniform1f(this.loc.uZoom, (crop?.zoom ?? 1) * (1 + pushed + fx.punchIn * 0.12 + fx.stutter * 0.04 * (step + 1)));
-    gl.uniform2f(this.loc.uShake, Math.sin(t * 91.7) * shakeAmt, Math.cos(t * 73.3) * shakeAmt);
+    const zoom = (crop?.zoom ?? 1) * (1 + pushed + fx.punchIn * 0.12 + fx.stutter * 0.04 * (step + 1));
+    const shake: [number, number] = [Math.sin(t * 91.7) * shakeAmt, Math.cos(t * 73.3) * shakeAmt];
+    gl.uniform1f(this.loc.uZoom, zoom);
+    gl.uniform2f(this.loc.uShake, shake[0], shake[1]);
     gl.uniform1f(this.loc.uRgb, fx.rgbSplit);
     gl.uniform1f(this.loc.uGlitch, fx.glitch);
     gl.uniform1f(this.loc.uVhs, fx.vhs);
@@ -774,14 +892,16 @@ export class Compositor {
     gl.uniform1f(this.loc.uContrast, grade.contrast);
     gl.uniform1f(this.loc.uSat, grade.saturation);
     gl.uniform1f(this.loc.uCrush, grade.crush);
-    gl.uniform1f(this.loc.uGrain, grade.grain);
-    gl.uniform1f(this.loc.uVignette, grade.vignette);
+    gl.uniform1f(this.loc.uGrain, grade.grain * (1 - 0.5 * bare));
+    // Dark corners and heavy grain would make a white room look dirty.
+    gl.uniform1f(this.loc.uVignette, grade.vignette * (1 - 0.85 * bare));
     gl.uniform1f(this.loc.uLutOn, look ? 1 : 0);
     gl.uniform1f(this.loc.uHalation, look ? cameraLook(look).halation : 0);
     gl.uniform2f(this.loc.uSize, this.canvas.width, this.canvas.height);
     const light = raw || !seg?.wash ? 0 : this.lightUp(comp, seg, t, playing);
-    this.unlit = !light && !raw && !!seg?.wash;
+    this.unlit = !light && !bare && !raw && !!(seg?.wash || seg?.bare);
     gl.uniform1f(this.loc.uLight, light);
+    gl.uniform1f(this.loc.uWhite, bare);
     if (light && seg?.wash) {
       gl.uniform3f(this.loc.uWash, ...(seg.wash as [number, number, number]));
       gl.uniform1f(this.loc.uHit, lightHit(comp, t));
@@ -793,7 +913,67 @@ export class Compositor {
     gl.uniform1f(this.loc.uHudOn, hudOn);
     gl.uniform1f(this.loc.uHudTall, this.hud.height / this.canvas.height);
     gl.uniform1f(this.loc.uLetterbox, comp.letterbox && !raw ? (1 - (16 / 9) / 2.39) / 2 : 0);
+    if (bare) this.drawMoney(comp, t, { cover, pan, shake, zoom, upright: this.srcAspect < 1 }, picture?.image ?? video);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  /**
+   * Their face, for the money: cut out of the frame that's up, from where it was found in the take. Undefined when nobody
+   * found it, or it's too small to be anything.
+   */
+  private faceNow(comp: Composition, image: TexImageSource | undefined): HTMLCanvasElement | undefined {
+    const { srcAt, themPage: page } = this;
+    const seen = comp.money?.faces;
+    if (!seen?.length || srcAt === undefined || !image || !this.themSize.w) return undefined;
+    const face = seen.reduce((a, b) => (Math.abs(b.t - srcAt) < Math.abs(a.t - srcAt) ? b : a));
+    const { w, h } = this.themSize;
+    const x = Math.round(face.x * w);
+    // Up from the middle of their face until there's nothing of them left: that's half a head.
+    let top = Math.round(face.y * h);
+    const from = top;
+    while (top > 0 && page[top * w + x] > 90) top -= 1;
+    const half = (from - top) / h;
+    if (half < 0.02 || half > 0.3) return undefined;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d')!;
+    const [iw, ih] = 'videoWidth' in image ? [image.videoWidth, image.videoHeight] : [(image as HTMLCanvasElement).width, (image as HTMLCanvasElement).height];
+    const side = half * ih * 2.5;
+    try {
+      g.drawImage(image as CanvasImageSource, face.x * iw - side / 2, face.y * ih - side * 0.52, side, side, 0, 0, 128, 128);
+      // Only them: the wall behind them isn't on the money.
+      const pic = g.getImageData(0, 0, 128, 128);
+      for (let i = 0; i < 128 * 128; i++) {
+        const [u, v] = [face.x + ((i % 128) / 128 - 0.5) * (side / iw), face.y + (Math.floor(i / 128) / 128 - 0.52) * (side / ih)];
+        const at = Math.floor(v * h) * w + Math.floor(u * w);
+        pic.data[i * 4 + 3] = u < 0 || v < 0 || u >= 1 || v >= 1 ? 0 : page[at];
+      }
+      g.putImageData(pic, 0, 0);
+    } catch {
+      return undefined;
+    }
+    return c;
+  }
+
+  /** The money for this moment, in its two textures, and everything back the way the picture needs it. */
+  private drawMoney(comp: Composition, t: number, through: Through, image: TexImageSource | undefined): void {
+    const { gl } = this;
+    this.bills ??= new Bills(gl, [8, 6, 7]);
+    if (this.billsOf !== comp.money) {
+      this.billsOf = comp.money;
+      this.bills.set(comp.money ?? { start: comp.startSec, throws: [] });
+      this.faced = false;
+    }
+    // Their face goes on every bill, as soon as there's one to put there.
+    if (!this.faced) {
+      const face = this.faceNow(comp, image);
+      if (face) this.bills.print(face);
+      this.faced = !!face || !comp.money?.faces?.length;
+    }
+    this.bills.draw(t, through, this.canvas.width, this.canvas.height);
+    gl.useProgram(this.program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
   }
 
   /** Puts a page in its texture. */
@@ -861,7 +1041,8 @@ export class Compositor {
   /** The end of a music video: its name, and who directed it, over the last shot. */
   private drawCredit(credit: Credit, t: number): void {
     const up = Math.min(1, (t - credit.at) / (credit.quick ? 0.1 : 0.28));
-    const key = `credit:${Math.round(up * 10)}:${this.canvas.width}`;
+    const white = this.onWhite;
+    const key = `credit:${Math.round(up * 10)}:${this.canvas.width}:${white}`;
     if (key === this.overlayKey) return;
     this.overlayKey = key;
     const c = this.overlay;
@@ -869,7 +1050,7 @@ export class Compositor {
     c.height = this.canvas.height;
     const g = c.getContext('2d')!;
     g.globalAlpha = up;
-    g.fillStyle = 'rgba(0,0,0,0.62)';
+    g.fillStyle = white ? 'rgba(244,247,244,0.74)' : 'rgba(0,0,0,0.62)';
     g.fillRect(0, 0, c.width, c.height);
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
@@ -883,14 +1064,14 @@ export class Compositor {
     if (longest > wide) g.font = font(size * Math.max(0.5, wide / longest));
     // Upright, everything sits above the middle: the apps put their own words over the bottom.
     let y = c.height * (c.height > c.width ? 0.42 : 0.46) - (rows.length - 1) * size * 0.98;
-    g.fillStyle = '#F2F0EC';
+    g.fillStyle = white ? '#131110' : '#F2F0EC';
     rows.forEach((row, i) => g.fillText(row, c.width / 2, y + i * size * 0.98, wide));
     y += (rows.length - 1) * size * 0.98 + s * (credit.quick ? 0.1 : 0.09);
     g.font = `600 ${Math.round(s * (credit.quick ? 0.044 : 0.05))}px Sora_600SemiBold, Sora, sans-serif`;
     g.fillText(`Directed by ${credit.by}`, c.width / 2, y, wide);
     y += s * 0.058;
     g.font = `500 ${Math.round(s * 0.034)}px Inter_500Medium, Inter, system-ui, sans-serif`;
-    g.fillStyle = 'rgba(242,240,236,0.78)';
+    g.fillStyle = white ? 'rgba(19,17,16,0.72)' : 'rgba(242,240,236,0.78)';
     g.fillText(credit.where, c.width / 2, y, wide);
     this.load(1, this.overlayTex, this.overlay);
   }
@@ -931,7 +1112,9 @@ export class Compositor {
   private drawWords(g: CanvasRenderingContext2D, { line, said, whole }: WordsUp, pop: number): void {
     const words = (whole ? line.words : line.words.slice(0, said)).map((w) => w.text.toUpperCase());
     const c = this.overlay;
-    const size = Math.round(Math.min(c.width * 0.085, c.height * 0.11));
+    // The white room leaves all that white over their head, and that's where the words go, in black.
+    const high = this.onWhite && c.width / c.height < 0.7;
+    const size = Math.round(Math.min(c.width * (high ? 0.098 : 0.085), c.height * 0.11));
     g.font = `800 ${size}px Sora_800ExtraBold, Sora, sans-serif`;
     g.textAlign = 'left';
     g.textBaseline = 'alphabetic';
@@ -959,15 +1142,17 @@ export class Compositor {
     g.lineJoin = 'round';
     rows.forEach((row, i) => {
       const x = (c.width - g.measureText(row.join(' ')).width) / 2;
-      const y = c.height * (tall ? 0.74 : 0.82) + (i - (rows.length - 1)) * size * 1.05;
+      const y = high ? c.height * WORDS_ON_WHITE + i * size * 1.05 : c.height * (tall ? 0.74 : 0.82) + (i - (rows.length - 1)) * size * 1.05;
       const at = (n: number) => x + (n ? g.measureText(`${row.slice(0, n).join(' ')} `).width : 0);
       const sung = Math.max(0, Math.min(row.length, said - before));
-      g.strokeStyle = 'rgba(0,0,0,0.85)';
+      // Light words with a dark edge, or the other way around in front of white.
+      const white = high;
+      g.strokeStyle = white ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.85)';
       g.strokeText(row.join(' '), x, y);
-      g.fillStyle = '#F2F0EC';
+      g.fillStyle = white ? '#131110' : '#F2F0EC';
       if (sung) g.fillText(row.slice(0, sung).join(' '), x, y);
       if (sung < row.length) {
-        g.fillStyle = 'rgba(242,240,236,0.62)';
+        g.fillStyle = white ? 'rgba(19,17,16,0.42)' : 'rgba(242,240,236,0.62)';
         g.fillText(row.slice(sung).join(' '), at(sung), y);
       }
       // The newest word lands in accent and settles to white.
@@ -1075,6 +1260,7 @@ export class Compositor {
     for (const video of this.videos.values()) this.letGo(video);
     this.videos.clear();
     this.stills.clear();
+    this.bills?.dispose();
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

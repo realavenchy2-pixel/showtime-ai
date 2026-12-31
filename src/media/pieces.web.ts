@@ -2,6 +2,7 @@ import { PIECE_FPS, type Piece } from '@/engine/byHand';
 import type { Project } from '@/engine/types';
 
 import { mediaBlob } from './library';
+import { beatUnder } from './parts.web';
 import { pickVideos } from './pick';
 import { songUnder } from './rawTake.web';
 import { SOUND, soundOut } from './soundOut.web';
@@ -66,7 +67,10 @@ export async function makePiece(p: Project, piece: Piece, opts: { onProgress?: (
       }
       if (!seen) throw new Error('That part of the take came out empty.');
       picture.close();
-      await audio.add(await songUnder(p, { start: piece.start, mediaOffsetSec: 0 }, frames / PIECE_FPS));
+      // The beat with nobody on it, once the song's been taken apart: the switch hears what's under it, and with a voice
+      // in there the people behind them start saying the words too.
+      const under = p.song && (await beatUnder(p.song, piece.start, frames / PIECE_FPS).catch(() => undefined));
+      await audio.add(under ?? (await songUnder(p, { start: piece.start, mediaOffsetSec: 0 }, frames / PIECE_FPS)));
       audio.close();
       stopped();
       await output.finalize();

@@ -18,7 +18,7 @@ with its keys; without one, the same steps run in the demo with stand-ins.
 
 1. Make: Live performance, then a setup: Radio booth freestyle, Lunch table cypher, On the block (type the address), Live on stage, or describe your own.
 2. Where: on the switch, the setup becomes the background (the address steers it; snap a photo there and use it as the background for the exact block). Shot where you are, it's the real place.
-3. Each scene is one take with the setup's framing, pose and move; the setup's props and steps come first in the 3D guide.
+3. Who's filming: on a stand, a stand that follows your face, or a friend. On one that follows you, you walk the move and the guide says how many steps. Each scene is one take with the setup's framing, pose and move; the setup's props and steps come first in the 3D guide.
 4. No director b-roll (it's a performance); your own cutaways still go in. Then switch (if any), edit, export.
 
 ## Shoot it like a video you love
@@ -31,9 +31,11 @@ with its keys; without one, the same steps run in the demo with stand-ins.
 
 ## Snippet
 
-1. Make: Snippet, then a setup: Walk-up, Dashboard freestyle, Phone on the floor, The spin, or custom. The setup sets the length (15 or 30 seconds) and the director picks the loudest stretch.
+1. Make: Snippet, then a setup: White room, Walk-up, Dashboard freestyle, Phone on the floor, The spin, or custom. The setup sets the length (15 or 30 seconds) and the director picks the loudest stretch.
 2. Each scene is one take; the 3D guide shows exactly how to stand and where the phone goes.
 3. Cut, switch (if any), edit, export.
+
+White room is shot where they are and made on the phone: four quick shots of the same part with the phone never moving (walk up, count it, lean back, head down), any of them again, and one's enough. More ways, White room goes straight from the song to the camera. On any finished hook, the chip under it goes from the stage light to the white room to their own room.
 
 ## Free first hook
 

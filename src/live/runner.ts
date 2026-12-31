@@ -3,12 +3,15 @@ import { handsOf, playedOver, startsIn } from '@/engine/bandShots';
 import { brollPrompt } from '@/engine/broll';
 import type { BrollIdea, Project } from '@/engine/types';
 import { HANDLE_SEC } from '@/engine/switchx';
+import { hears, wantsParts } from '@/engine/parts';
 import { cutPart } from '@/media/audio';
 import { mediaBlob, saveMedia } from '@/media/library';
 import { lineUp } from '@/media/lineUp';
+import { cutOf } from '@/media/parts';
 
 import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, songUpload, startBroll, startSfx, startSwitch, StudioError, switchStatus, type Played, type RemoteJob, type ServerConfig } from './client';
 import { JobFailed, jobName, startOnce } from './jobs';
+import { takeApart } from './parts';
 import { makeRoomShot, needsRoom, roomPicture } from './room';
 import { trimShot } from './trim';
 
@@ -19,6 +22,8 @@ import { trimShot } from './trim';
 export interface RunnerHost {
   project: (id: string) => Project | undefined;
   apply: (id: string, fn: (p: Project) => Project) => void;
+  /** Every video on this device, for what was made for another one of the same song. */
+  all?: () => Project[];
 }
 
 /** Shots sent to the provider at once from this device. Uploads are the bottleneck, not the provider. */
@@ -172,10 +177,12 @@ export async function runSwitch(host: RunnerHost, cfg: ServerConfig, projectId: 
 
 /** What a close-up of the band needs to be played to the song. Nothing without a picture of their room: then it's a clip like any other. */
 async function playedFor(cfg: ServerConfig, p: Project, idea: BrollIdea): Promise<Played | undefined> {
-  if (!p.song || !handsOf(idea)) return undefined;
+  const who = handsOf(idea);
+  if (!p.song || !who) return undefined;
   const room = await roomPicture(p);
   const { from, seconds, beats } = playedOver(p.song, idea);
-  const part = room && (await cutPart(p.song, from, from + seconds));
+  // Only their own part of it, when the song's been taken apart: nobody drums to somebody's voice.
+  const part = room && ((await cutOf(p.song, hears(who), from, from + seconds)) ?? (await cutPart(p.song, from, from + seconds)));
   if (!room || !part) return undefined;
   const slot = await songUpload(cfg, { filename: 'part.wav', contentType: 'audio/wav' });
   await putFile(cfg, slot.uploadUrl, part, 'audio/wav');
@@ -187,7 +194,16 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   const alive = () => get()?.job?.id === jobId;
   // The band's close-ups all come from one picture of their room, so that's made first.
   const before = get();
-  if (before && needsRoom(before)) await makeRoomShot(host, cfg, projectId).catch(() => undefined);
+  const band = !!before && before.broll.ideas.some((i) => i.keep && i.status === 'idea' && !i.remoteId && i.at !== undefined && handsOf(i));
+  // And the song comes apart, so each of them plays to their own part of it.
+  const [room, parts] = [!!before && needsRoom(before), band && !!before.live?.split && wantsParts(before)];
+  if (before?.job && (room || parts)) {
+    const { label } = before.job;
+    const say = (what: string) => host.apply(projectId, (p) => (p.job?.id === jobId ? setJobProgress(p, 0, what) : p));
+    say('Getting your band ready');
+    await Promise.all([room && makeRoomShot(host, cfg, projectId).catch(() => undefined), parts && takeApart(host, cfg, projectId, { pollMs }).catch(() => false)]);
+    say(label);
+  }
   const p0 = get();
   if (!p0 || !alive()) return;
   // Only cutaways with a place in the video: anything else would be paid for and never shown.
@@ -220,7 +236,7 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
       if (!address) throw new Error('The clip came back empty.');
       const clip = await fetchRender(cfg, address);
       // Played to the song, it's slid to where its own sound says it is.
-      const inAt = over && p0.song ? startsIn(idea, (await lineUp(clip, p0.song, over.from)) ?? over.from, over.seconds) : undefined;
+      const inAt = over && p0.song ? startsIn(idea, (await lineUp(clip, p0.song, over.from, hears(handsOf(idea)!))) ?? over.from, over.seconds) : undefined;
       const mediaId = await saveMedia(clip, 'clip');
       host.apply(projectId, (p) => updateBroll(p, idea.id, { mediaId, url: job.url, remoteId: job.id, ...(inAt === undefined ? {} : { inAt }), ...(played && p0.room ? { roomId: p0.room.mediaId } : {}) }));
     } catch (err) {

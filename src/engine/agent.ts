@@ -29,7 +29,7 @@ import {
   toggleEffect,
 } from './actions';
 import { buildShots } from './broll';
-import { setCrew } from './crew';
+import { setFilming } from './crew';
 import { nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
@@ -124,7 +124,7 @@ export type AgentCommand =
   | { type: 'makeFull' }
   | { type: 'remakeBroll'; n: number }
   | { type: 'setShot'; scene: number; framing: Framing; angle?: ShotAngle; why?: string }
-  | { type: 'setCrew'; friend: boolean; name?: string };
+  | { type: 'setCrew'; friend: boolean; name?: string; follows?: boolean };
 
 export interface CommandResult {
   project: Project;
@@ -272,11 +272,11 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       return result(next, `Scene ${cmd.scene} is a ${name} now. The set guide moved with it.`, blocked);
     }
     case 'setCrew': {
-      const next = setCrew(p, cmd.friend, cmd.name);
+      const next = setFilming(p, cmd.friend ? 'friend' : cmd.follows ? 'follows' : 'stand', cmd.name);
       // Said twice, it's still true: nothing to report.
       if (next === p) return { project: p, ok: true, note: '' };
       const who = next.crew?.name ?? 'your friend';
-      return { project: next, ok: true, note: cmd.friend ? `Got it, ${who} is on the camera. The setup for each scene is for the two of you now.` : 'Got it, just you. The phone goes on a stand.' };
+      return { project: next, ok: true, note: cmd.friend ? `Got it, ${who} is on the camera. The setup for each scene is for the two of you now.` : cmd.follows ? "Got it, your stand turns with you. It can't come closer, so you do the walking. Every scene's set up for that now." : 'Got it, just you. The phone goes on a stand.' };
     }
     case 'idea': {
       const status = stageStatus(p, cmd.stage);
@@ -402,6 +402,8 @@ export function parseCommands(input: string, p: Project): AgentCommand[] {
   // "My cousin Dre is filming", "it's just me".
   const films = text.match(/\b(?:my )?(?:friend|homie|homeboy|homegirl|cousin|brother|sister|bro|boy|girl|girlfriend|boyfriend|wife|husband|mom|dad|buddy|manager)(?: [a-z]+)?(?: is|'s| will| gonna| going to| can)?(?: be)? (?:filming|recording me|holding the (?:phone|camera)|on (?:the )?camera|shooting (?:me|it|this))\b/);
   if (films) out.push({ type: 'setCrew', friend: true });
+  // "It's on my gimbal", "the stand tracks my face".
+  else if (/\b(?:gimbal|face[- ]?track\w*|(?:track|follow|turn)(?:s|ing)? (?:with )?(?:me|my face)|(?:stand|tripod) that (?:tracks|follows|turns))\b/.test(text)) out.push({ type: 'setCrew', friend: false, follows: true });
   else if (/\b(?:filming (?:it )?(?:myself|alone|by myself)|it'?s just me|just me (?:today|here|on this)|phone(?:'s| is)? on a (?:stand|tripod))\b/.test(text)) out.push({ type: 'setCrew', friend: false });
 
   if (out.length === 0) {

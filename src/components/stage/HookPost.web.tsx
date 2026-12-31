@@ -5,13 +5,14 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Ellipsis, Lightbulb, Pencil, Play, X } from '@/components/icons';
+import { Ellipsis, Pencil, Play, Sparkles, X } from '@/components/icons';
 import { markSaved } from '@/engine/actions';
 import { named } from '@/engine/edits';
-import { behindOnWords, fixHook, lightHook, nextUp, reopenHook } from '@/engine/hook';
+import { behindOnWords, fixHook, hookBehind, nextUp, reopenHook } from '@/engine/hook';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
+import { BEHIND, behindThem } from '@/engine/whiteRoom';
 import { videoLines } from '@/engine/words';
 import { captionFor, finishing } from '@/lib/credit';
 import { exportFileName, exportOver } from '@/lib/exportRun';
@@ -40,6 +41,8 @@ export const canShowPost = typeof document !== 'undefined';
 
 /** Where the words are drawn, down the picture: tapping there fixes them. */
 const WORDS = { top: '60%', height: '21%' } as const;
+/** In the white room they're up over their head. */
+const WORDS_HIGH = { top: '8%', height: '17%' } as const;
 /** Around again after this long on the last frame, the way it will in a feed. */
 const LOOP_MS = 350;
 
@@ -147,8 +150,7 @@ export function HookPost({ project }: { project: Project }) {
   const written = writtenOn(project);
   const made = useRef(written);
   const again = useEffectEvent(async () => {
-    await exportOver(project.id);
-    apply(project.id, reopenHook);
+    await exportOver(project.id, () => apply(project.id, reopenHook));
   });
   useEffect(() => {
     if (made.current === written) return;
@@ -170,8 +172,7 @@ export function HookPost({ project }: { project: Project }) {
   /** Changes what's on it, and it's made again that way. */
   const change = async (how: (p: Project) => Project) => {
     const before = useApp.getState().projects[project.id];
-    await exportOver(project.id);
-    apply(project.id, how);
+    await exportOver(project.id, () => apply(project.id, how));
     const after = useApp.getState().projects[project.id];
     made.current = writtenOn(after);
     run.clear();
@@ -190,12 +191,14 @@ export function HookPost({ project }: { project: Project }) {
     play(true);
   };
 
-  // The light behind them, where it can tell them from the room. A car or a skyline is worth seeing, so it's a tap to turn off.
+  // What's behind them, where it can tell them from the room: a light, the white room, or what was really there. A car or
+  // a skyline is worth seeing. One tap goes to the next one, and it's up right away.
   const shot = project.takes.map((t) => t.mediaId);
   const sure = useSure(shot);
   const cutting = useCutting(shot);
-  const lit = !!project.fx.spotlight;
-  const canLight = canCutOut() && sure !== false;
+  const canChange = canCutOut() && sure !== false;
+  const at = BEHIND.findIndex((x) => x.id === (behindThem(project.fx) ?? 'room'));
+  const [behind, after] = [BEHIND[at], BEHIND[(at + 1) % BEHIND.length]];
 
   // ---------- Handing it over ----------
 
@@ -331,7 +334,7 @@ export function HookPost({ project }: { project: Project }) {
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.5)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.86)']} locations={[0, 0.12, 0.72, 0.9]} style={StyleSheet.absoluteFill} />
       <View style={[styles.stage, { top, height: h }]} pointerEvents="box-none">
         <View style={{ width: w, height: h }} pointerEvents="box-none">
-          <Press onPress={() => edit(Math.max(0, now.line))} disabled={!lines.length} scaleTo={1} style={[styles.words, WORDS]} accessibilityLabel={`The words: ${lines[now.line]?.text ?? lines[0]?.text ?? 'none yet'}. Tap to fix them`} />
+          <Press onPress={() => edit(Math.max(0, now.line))} disabled={!lines.length} scaleTo={1} style={[styles.words, behind.id === 'white' && canChange && aspect < 0.7 ? WORDS_HIGH : WORDS]} accessibilityLabel={`The words: ${lines[now.line]?.text ?? lines[0]?.text ?? 'none yet'}. Tap to fix them`} />
         </View>
       </View>
 
@@ -352,23 +355,25 @@ export function HookPost({ project }: { project: Project }) {
             <Pencil size={14} color={color.chalk} />
             <T v="callout">{wordsLabel}</T>
           </Press>
-          {canLight ? (
+          {canChange ? (
             <Press
               onPress={() => {
                 haptic.select();
-                void change((p) => lightHook(p, !lit));
+                void change((p) => hookBehind(p, after.id === 'room' ? undefined : after.id));
               }}
               hitSlop={6}
-              style={[styles.tool, lit && styles.toolOn]}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: lit }}
-              accessibilityLabel="Stage light"
-              accessibilityHint="The room goes dark behind you and a light hits on the beat">
-              <Lightbulb size={14} color={lit ? color.stage : color.chalk} />
-              <T v="callout" c={lit ? 'stage' : 'chalk'}>
-                {lit && cutting ? 'Setting the light' : 'Stage light'}
-              </T>
+              style={styles.tool}
+              accessibilityLabel={`Behind you: ${behind.title}. ${behind.detail}`}
+              accessibilityHint={`Changes it to ${after.title.toLowerCase()}`}>
+              <Sparkles size={14} color={color.chalk} />
+              <T v="callout">{cutting && behind.id !== 'room' ? 'Setting it up' : behind.title}</T>
             </Press>
+          ) : behind.id === 'white' ? (
+            <View style={styles.tool}>
+              <T v="callout" c="smoke">
+                You blend into that wall
+              </T>
+            </View>
           ) : null}
         </View>
         {loose ? <SaveBanner inset /> : null}
@@ -410,7 +415,6 @@ const styles = StyleSheet.create({
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, width: '100%', maxWidth, alignSelf: 'center', marginHorizontal: 'auto', paddingHorizontal: space.l, gap: space.s },
   tools: { flexDirection: 'row', justifyContent: 'center', gap: space.s },
   tool: { flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: 36, paddingHorizontal: space.m, borderRadius: radius.pill, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
-  toolOn: { backgroundColor: color.chalk, borderColor: color.chalk },
   save: { minHeight: 60, borderRadius: radius.pill, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.rig },
   saveWaiting: { borderWidth: 1, borderColor: color.hairlineStrong },
   saveFill: { backgroundColor: color.accent },

@@ -5,7 +5,7 @@ import { Button } from '@/components/Button';
 import { Check } from '@/components/icons';
 import { T } from '@/components/T';
 import { canFollow, followShown, roomForAll, stopFollowing } from '@/engine/actions';
-import { friendFilms } from '@/engine/crew';
+import { filming } from '@/engine/crew';
 import { fitOf, follows, needsHands, takeLines, takesTitle } from '@/engine/follow';
 import { usd, videoPrice } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
@@ -51,9 +51,9 @@ export function ShownTakes({ project }: { project: Project }) {
         ))}
       </View>
       {cut ? <Button label={`Show all ${lines.length}`} variant="quiet" onPress={() => setAll(true)} /> : null}
-      {needsHands(takes) && !friendFilms(project) ? (
+      {needsHands(takes) && filming(project) !== 'friend' ? (
         <T v="caption" c="smoke">
-          The camera moves while you perform, so somebody has to hold the phone.
+          {filming(project) === 'follows' ? 'The camera moves while you perform. Your stand turns with you, so you walk it instead.' : 'The camera moves while you perform, so somebody has to hold the phone, or it goes on a stand that follows you.'}
         </T>
       ) : null}
       {on ? (

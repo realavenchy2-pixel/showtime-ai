@@ -1,7 +1,7 @@
 import { revisit, videoRange } from './actions';
 import { bandOf, bandWords } from './band';
 import { cutawayWindows } from './broll';
-import { friendFilms } from './crew';
+import { friendFilms, standFollows } from './crew';
 import { needsHands } from './follow';
 import { modeOf, presetOf, presetsFor, type FormatPreset } from './formats';
 import { barSec } from './samples';
@@ -244,9 +244,15 @@ export function switchWords(p: Placed): string {
     standIn: ' In their hand is a real handheld wired microphone with a plain white square flag, nothing printed on it.',
     nothing: '',
   }[heldOf(p)];
-  // Somebody was holding the phone: told it's on a stand, the switch would fight every step they took.
-  const moved = p.follow ? needsHands(p.follow) : friendFilms(p);
-  const camera = moved ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.' : 'The camera is locked off.';
+  // Somebody was holding the phone: told it's on a stand, the switch would fight every step they took. On a stand that
+  // turns with them it's the turning that has to be there, and nothing else.
+  const turns = standFollows(p);
+  const moved = !turns && (p.follow ? needsHands(p.follow) : friendFilms(p));
+  const camera = turns
+    ? 'The camera stands in one spot. If it turns, it turns only the way it was filmed, and the place turns with it and never by itself.'
+    : moved
+      ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.'
+      : 'The camera is locked off.';
   // The words say it, and the pictures show it: the finished frame of this take first, then the room with the band in it.
   const shown = p.room && p.room.words === placeWords(p) ? '@Image1 is how this shot looks finished. @Image2 is the same room and the same band: keep those players, their clothes and their instruments. ' : '';
   return `${shown}${(placeWords(p) || 'A place that fits the song').replace(/([^.!?])$/, '$1.')} The artist stays exactly as filmed, performing to the camera, lit by this place.${mic} ${camera} Real camera footage, natural skin, true colors. No text, no logos.`;
@@ -256,15 +262,15 @@ export function switchWords(p: Placed): string {
 export const MIC_WORDS =
   'A real handheld wired vocal microphone with a worn black metal grille and a plain white square mic flag with nothing printed on it, held in the same hand, in the same place, at the same angle and moving with it, its black cable hanging down out of the frame. The same light and the same shadows on the fingers.';
 
-/** What to do with each piece, in order. */
-export function handSteps(p: Placed): string[] {
+/** What to do with each piece, in order. `beat`: the voice comes out of the song first. */
+export function handSteps(p: Placed, beat = false): string[] {
   const pick = {
     mic: 'Pick what stays: use Select, tap yourself, then tap the mic. Anybody behind you that you leave out gets replaced.',
     standIn: "Pick what stays: use Select and tap yourself. Leave what's in your hand out, so it turns into the mic in the finished frame.",
     nothing: 'Pick what stays: use Select and tap yourself. Anybody behind you that you leave out gets replaced.',
   }[heldOf(p)];
   return [
-    'Get it ready, save it, and put it in the switch.',
+    `Get it ready, save it, and put it in the switch.${beat ? ' It goes out with the beat and no vocals, so nobody behind you starts saying your words.' : ''}`,
     pick,
     `Add ${roomShot(p) ? "that take's finished frame as the first reference and your room as the second" : 'the finished frame as the reference'}, paste the switch words, and run it at 1080p.`,
     'Download the MP4 and bring it back. It drops in right where you shot it, with your song, cuts and words on top.',

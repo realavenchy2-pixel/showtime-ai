@@ -70,8 +70,19 @@ export interface Song {
   peaks?: number[];
   /** Which beat finder mapped it (`BEAT_FINDER`). A song an older one mapped gets mapped again for its next video. */
   mappedBy?: number;
+  /** A stretch of it taken apart, for a band to play (parts.ts). */
+  parts?: SongParts;
   /** Where the words are right: listened to up close, or fixed by the artist. Hearing the whole song doesn't write over these. */
   known?: { start: number; end: number }[];
+}
+
+/** A stretch of a song taken apart: what the drums, the bass and everything else but the voice do in it, a file each on this device. */
+export interface SongParts {
+  from: number;
+  to: number;
+  drums: string;
+  bass: string;
+  other: string;
 }
 
 /** A video the artist showed their director while planning. Nothing of it is kept, only what the director saw in it. */
@@ -218,6 +229,8 @@ export interface Take {
   review?: TakeReview;
   /** The artist watched it back and said keep it. Whatever anybody else thought of it, it's the one. */
   kept?: boolean;
+  /** Which bit of the setup this is, when it's shot in a few: walking up, counting money. */
+  bit?: string;
   /** Where their face was, moment by moment, found on this device: what a close-up is centered on. Empty when nobody could be found. */
   faces?: FaceSeen[];
 }
@@ -700,6 +713,8 @@ export interface FxPlan {
   angles?: boolean;
   /** Where it was shot where they are, the room goes dark behind them and a light hits it on the beat. */
   spotlight?: boolean;
+  /** No room behind them at all: white from edge to edge, with money on the floor. Instead of the light. */
+  white?: boolean;
 }
 
 /** One effect hit on the timeline. The player and the exporter both read these. */
@@ -804,6 +819,22 @@ export type ShotAngle = 'low' | 'level' | 'high';
 /** What someone filming does during the scene. A phone on a stand stays still; the editor adds the moves. */
 export type CameraMove = 'still' | 'push' | 'pull' | 'arc' | 'sway';
 
+/** What the artist's doing in a bit, for the figure in the 3D guide. */
+export type Doing = 'walkUp' | 'count' | 'leanBack' | 'headDown';
+
+/** One bit of a setup that's shot in a few: the same part of the song, doing something else. */
+export interface Bit {
+  id: string;
+  /** What it's called, in a word or two. */
+  title: string;
+  /** What to do, said before it rolls. */
+  say: string;
+  doing: Doing;
+  /** Where they start and where they end up: across, and toward the phone, in meters from their mark. */
+  from: readonly [number, number];
+  to: readonly [number, number];
+}
+
 /** A scene's shot, picked on purpose by the director or the artist. The rest of the set guide follows from it. */
 export interface ShotCall {
   framing: Framing;
@@ -817,6 +848,8 @@ export interface ShotCall {
   why?: string;
   /** What to do with the phone all the way through it, when it follows a take of a video they showed. */
   say?: string;
+  /** How close that take ends, when it's not how it starts. */
+  to?: Framing;
   /** What the director had suggested before the artist picked their own. */
   suggested?: { framing: Framing; why: string };
 }
@@ -838,6 +871,12 @@ export interface SetGuide {
   by: 'director' | 'artist';
   /** What to do with the phone all the way through it, said to whoever's holding it, when it follows a take of a video they showed. */
   say?: string;
+  /** How close it ends, when it's not how it starts. */
+  to?: Framing;
+  /** The phone's on a stand that turns with them, so the move is theirs to walk. */
+  walk?: Walk;
+  /** Why that stand holds still for this one. */
+  hold?: string;
   /** The part of the artist in shot, in meters from the floor. */
   frame: [number, number];
   /** The lens button to tap: 1 is the main camera, 1.5 and 2 are zoom. */
@@ -858,6 +897,25 @@ export interface SetGuide {
   upright?: boolean;
   /** Who plays behind them, so there's room left for everybody. */
   band?: BandPlayer[];
+  /** What's around them once it's finished: nothing but white. */
+  room?: 'white';
+  /** The bit that's up, in a setup that's shot in a few. */
+  bit?: Bit;
+}
+
+/** What the artist does on a stand that turns with them: it can't come closer or back up, so they do. */
+export interface Walk {
+  /** All of it, said before the take. */
+  say: string;
+  /** A few words of it, up while they do it. Left out, there's nothing to remember. */
+  cue?: string;
+  /** Where they start and where they end up: across, and toward the phone, in meters from their mark. */
+  from: readonly [number, number];
+  to: readonly [number, number];
+  /** There and back again, for as long as it runs. */
+  back?: boolean;
+  /** Around the phone, always as far from it. */
+  around?: boolean;
 }
 
 export type PropKind = 'bar' | 'stand' | 'mic' | 'seat' | 'wall' | 'table' | 'steps';
@@ -913,6 +971,8 @@ export interface LiveCaps {
   switchSoon?: string;
   /** It makes the picture of a band's room. The owner's only, until new places open. */
   room?: boolean;
+  /** It takes a song apart. */
+  split?: boolean;
 }
 
 export interface Project {
@@ -1032,6 +1092,8 @@ export interface Project {
   quickStart?: 'real' | 'new';
   /** One take of the part that hits, right where they are: planned on the spot, finished as soon as they keep it (hook.ts). */
   hook?: boolean;
+  /** The bit they went back to shoot again, in a setup that's shot in a few (bits.ts). */
+  bitNow?: string;
   /** They've done this before: the same spot, and the one thing to do better than on their last take. */
   lastTime?: { fix?: string };
   /** Change any part: redrawn stretches of the finished video. */
@@ -1050,8 +1112,11 @@ export interface Project {
   boardSeen?: boolean;
   /** On set: what the artist and the director agreed on for a scene (0-based), before the camera rolls. */
   setUp?: { scene: number; spot?: boolean; phone?: boolean };
-  /** Who's holding the phone. `friend`: someone films the artist, and the director talks to both. Unset is a phone on a stand. */
-  crew?: { friend: boolean; name?: string };
+  /**
+   * Who's holding the phone. `friend`: someone films the artist, and the director talks to both. `follows`: it's on a
+   * stand or a gimbal that turns to keep their face in the picture. Neither is a phone on a stand that stays put.
+   */
+  crew?: { friend: boolean; name?: string; follows?: boolean };
   /** Every image this project generated. */
   library?: LibraryItem[];
   /** Every export, oldest first. */

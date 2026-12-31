@@ -8,7 +8,8 @@ import { Press } from '@/components/Press';
 import { SetGuide3D } from '@/components/SetGuide3D';
 import { T } from '@/components/T';
 import { currentStage } from '@/engine/stages';
-import { friendFilms, friendName, setCrew } from '@/engine/crew';
+import { guideNow } from '@/engine/bits';
+import { filming, friendFilms, friendName, setFilming, withoutFriend, type Filming } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
 import { approvePhone, approveSpot, onSet, type OnSet } from '@/engine/onSet';
 import { planReady, planSoFar, type PlanItem } from '@/engine/planTalk';
@@ -242,13 +243,15 @@ const STEPS = [
   { id: 'roll', label: 'Roll' },
 ] as const;
 
-/** Alone or with a friend holding the phone, one tap either way. */
-function changeHands(project: Project) {
-  const on = !friendFilms(project);
+/** Alone, on a stand that turns with them, or with a friend holding the phone. Left out, it's the friend that comes or goes. */
+function changeHands(project: Project, how?: Filming) {
+  const was = filming(project);
+  if (how === was) return;
+  const friend = how ? how === 'friend' : was !== 'friend';
   haptic.select();
-  useApp.getState().apply(project.id, (p) => setCrew(p, on));
-  if (on) void filmThem();
-  else if (onSet(project)?.step === 'phone') void faceMe();
+  useApp.getState().apply(project.id, (p) => (how ? setFilming(p, how) : friend ? setFilming(p, 'friend') : withoutFriend(p)));
+  if (friend) void filmThem();
+  else if (was === 'friend' && onSet(project)?.step === 'phone') void faceMe();
 }
 
 /** A line and who it's for, once there are two of them. */
@@ -267,7 +270,7 @@ function Says({ to, children }: { to?: string; children: string }) {
 
 /** The scene that's up: which step it's on, and the one line that matters for it. The full setup in 3D is a tap away. */
 function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup: ReturnType<typeof useSetup> }) {
-  const guide = project.guides?.[now.scene];
+  const guide = guideNow(project, now.scene);
   const at = now.step === 'check' ? STEPS.length : Math.max(0, STEPS.findIndex((x) => x.id === now.step));
   const friend = friendFilms(project);
   const them = friendName(project);
@@ -286,7 +289,7 @@ function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup:
         </View>
         {guide ? <Icon size={18} color={color.smoke} /> : null}
       </Press>
-      {setup.open && guide ? <SetGuide3D key={now.scene} guide={guide} height={friend ? 180 : 210} filming={friend} onFilming={(on) => on !== friend && changeHands(project)} /> : null}
+      {setup.open && guide ? <SetGuide3D key={now.scene} guide={guide} height={friend ? 180 : 210} how={filming(project)} onHow={(how) => changeHands(project, how)} /> : null}
       <View style={styles.steps}>
         {STEPS.map((x, i) => (
           <View key={x.id} style={[styles.step, i === at && styles.stepOn]} accessibilityLabel={`${x.label}${i < at ? ', done' : i === at ? ', now' : ''}`}>
@@ -298,7 +301,7 @@ function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup:
         ))}
       </View>
       {line ? <Says to={!friend || now.step === 'check' ? undefined : now.step === 'phone' ? them : 'You'}>{line}</Says> : null}
-      {friend && now.move && !setup.open && (now.step === 'phone' || now.step === 'roll') ? <Says to={now.step === 'roll' ? them : undefined}>{now.move}</Says> : null}
+      {now.move && !setup.open && (now.step === 'roll' || (friend && now.step === 'phone')) ? <Says to={friend && now.step === 'roll' ? them : undefined}>{now.move}</Says> : null}
       {now.step === 'phone' && now.light && !(friend && setup.open) ? (
         <T v="caption" c="smoke">
           {`${now.light.charAt(0).toUpperCase()}${now.light.slice(1)}.`}

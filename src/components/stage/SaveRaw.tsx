@@ -5,6 +5,9 @@ import { Share2 } from '@/components/icons';
 import { cleanTitle, editFileName, rawTitle } from '@/engine/edits';
 import type { Project, Take } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
+import { takeOnBeat } from '@/lib/byHand';
+import { useOwner } from '@/live/account';
+import { canSplit, useServer } from '@/live/session';
 import { saveToDevice } from '@/media/library';
 import { makeRawTake } from '@/media/rawTake';
 import type { RawSound, RawTake } from '@/media/types';
@@ -23,6 +26,9 @@ import { showToast } from '../Toast';
  */
 export function SaveRaw({ project, take, onClose }: { project: Project; take: Take; onClose: () => void }) {
   const [sound, setSound] = useState<RawSound>('song');
+  // The owner switches takes by hand until it runs from here, and those go out with nobody's voice on them.
+  const splits = useServer(canSplit);
+  const beat = useOwner() && splits && !!project.song?.audioId;
   const [title, setTitle] = useState(() => rawTitle(project, take));
   const [made, setMade] = useState<Partial<Record<RawSound, RawTake>>>({});
   const [progress, setProgress] = useState(0);
@@ -34,7 +40,8 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
   useEffect(() => {
     if (ready) return;
     const stop = new AbortController();
-    void makeRawTake(from.current, take, sound, { signal: stop.signal, onProgress: (f) => !stop.signal.aborted && setProgress(f) })
+    const opts = { signal: stop.signal, onProgress: (f: number) => !stop.signal.aborted && setProgress(f) };
+    void (sound === 'beat' ? takeOnBeat(from.current.id, take, opts) : makeRawTake(from.current, take, sound, opts))
       .then((file) => !stop.signal.aborted && setMade((m) => ({ ...m, [sound]: file })))
       .catch((err) => !stop.signal.aborted && setFailed((err as Error)?.message || "That one didn't come out."));
     return () => stop.abort();
@@ -42,7 +49,7 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
 
   const save = async () => {
     if (!ready) return;
-    const how = await saveToDevice(ready.blob, editFileName(project, title, ready.extension));
+    const how = await saveToDevice(ready.blob, editFileName(project, sound === 'beat' ? `${title}, no vocals` : title, ready.extension));
     if (how === 'cancelled') return;
     haptic.success();
     showToast(how === 'shared' ? 'Sent' : 'Saved to your downloads');
@@ -67,6 +74,7 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
             }}
             options={[
               { value: 'song', label: 'With the song', detail: 'Clean, lined up to you' },
+              ...(beat ? [{ value: 'beat' as const, label: 'With the beat', detail: 'No vocals, for the switch' }] : []),
               { value: 'room', label: 'As the mic heard it', detail: 'The room, song and all' },
             ]}
           />
@@ -77,7 +85,7 @@ export function SaveRaw({ project, take, onClose }: { project: Project; take: Ta
             </T>
           ) : null}
           <View style={styles.actions}>
-            <Button label={ready ? 'Save or post it' : failed ? "Couldn't make it" : `Getting it ready${progress > 0.02 ? `, ${Math.round(progress * 100)}%` : ''}`} icon={ready ? Share2 : undefined} disabled={!ready} onPress={() => void save()} />
+            <Button label={ready ? 'Save or post it' : failed ? "Couldn't make it" : sound === 'beat' && progress < 0.02 ? 'Taking your vocals out' : `Getting it ready${progress > 0.02 ? `, ${Math.round(progress * 100)}%` : ''}`} icon={ready ? Share2 : undefined} disabled={!ready} onPress={() => void save()} />
             <Button label="Close" variant="quiet" onPress={onClose} />
           </View>
         </View>

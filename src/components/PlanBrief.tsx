@@ -10,6 +10,7 @@ import {
   snippetRange,
   videoRange,
 } from "@/engine/actions";
+import { bitsOf } from "@/engine/bits";
 import { formatTime } from "@/engine/director";
 import { minutesOf, PRICE, usd } from "@/engine/pricing";
 import { BAND, bandOf, closeUpsOn, heardBand, player, toggleBand } from "@/engine/band";
@@ -35,6 +36,7 @@ import { directorCanSee, useServer } from "@/live/session";
 import { useWatches } from "@/live/showing";
 import { pickImage } from "@/media/pick";
 import { useSongPreview } from "@/media/preview";
+import { canCutOut } from "@/media/cutouts";
 import { color, radius, space } from "@/theme/tokens";
 
 import { Button } from "./Button";
@@ -192,7 +194,8 @@ export function PlanBrief({
     apply(project.id, (p) =>
       setFormat(p, { mode: making, preset: p.format?.preset ?? (custom.trim() ? "custom" : undefined), custom, address, band: p.format?.band, closeUps: p.format?.closeUps }),
     );
-    setStep("where");
+    // Made on the phone around them, there's one place it's shot: where they are.
+    setStep(preset?.behind ? "part" : "where");
   };
 
   const chooseMode = (m: VideoLength) => {
@@ -311,7 +314,7 @@ export function PlanBrief({
               <T v="caption" c="smoke">
                 Each one comes with the shot, the place and a 3D guide for how to stand and where the phone goes.
               </T>
-              {presetsFor(making).map((x) => (
+              {presetsFor(making).filter((x) => !x.behind || canCutOut()).map((x) => (
                 <Mode
                   key={x.id}
                   title={x.seconds ? `${x.title} · ${x.seconds}s` : x.title}
@@ -703,7 +706,8 @@ export function PlanBrief({
 
       {step === "camera" ? (
         <View style={styles.group}>
-          <WhoFilms project={project} />
+          {/* Shot in bits, the phone stands still and nobody holds it. */}
+          {bitsOf(project).length ? null : <WhoFilms project={project} />}
           <T v="heading">Pick your camera</T>
           <T v="caption" c="smoke">
             {real

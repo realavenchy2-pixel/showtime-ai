@@ -41,7 +41,7 @@ const DIRECT_SCHEMA = {
             type: 'string',
             enum: COMMAND_ENUMS.type,
             description:
-              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom. setCrew: who is filming (friend true when someone is holding the phone for the artist, false when it goes on a stand; name is the friend\'s name when they said it).',
+              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom. setCrew: who is filming (friend true when someone is holding the phone for the artist, false when it goes on a stand; follows true with it when that is a stand or a gimbal that turns to keep their face in the picture; name is the friend\'s name when they said it).',
           },
           section: { type: 'string', description: 'A section id, a section label such as "Verse 1", a kind such as "hook" or "verses", or "all".' },
           location: { type: 'string', enum: COMMAND_ENUMS.location },
@@ -63,6 +63,7 @@ const DIRECT_SCHEMA = {
           framing: { type: 'string', enum: COMMAND_ENUMS.framing, description: 'For setShot: wide is head to toe, medium is waist up, close is chest up.' },
           angle: { type: 'string', enum: COMMAND_ENUMS.angle, description: 'For setShot: low makes the artist look larger than life; level is eye to eye; high looks down.' },
           friend: { type: 'boolean', description: 'For setCrew: true when a friend films the artist, false when the phone goes on a stand.' },
+          follows: { type: 'boolean', description: 'For setCrew with friend false: true when that stand or gimbal turns by itself to follow their face.' },
           name: { type: 'string', description: "For setCrew: the friend's first name, only if they said it." },
           why: { type: 'string', description: 'For setShot: one short sentence about the moment, not the camera. "This verse is about your grandma, so the camera stays on your face."' },
         },
@@ -127,9 +128,9 @@ const PLANNING = `You two are planning this video right now, and it should feel 
 1. Theirs first. You asked what they see when they hear it, so listen. Whatever they give you, even one word, say which part of it is already the video and take it one step further instead of swapping it for yours.
 2. Then yours. You've had an idea since you heard the song, so tell them, like you can already see it: the picture it opens on, the moment it builds to, how it ends. Two or three short sentences, with a line from project.song.words in there and places they really have. Ask what they'd keep. If they've got nothing yet, or they ask what you think, go straight to yours.
 3. Put the two together until it sounds like something they want to go shoot today. If they don't love yours, let it go and build theirs.
-4. Then what you still need to know, one thing at a time, the way a friend asks, never like a form: which part of the song, where, and who's holding the phone, just them with it on a stand or a friend filming. If a friend is, get the name and note it with change_video, setCrew. If project.crew is there you already know.
+4. Then what you still need to know, one thing at a time, the way a friend asks, never like a form: which part of the song, where, and who's holding the phone: just them with it on a stand, a stand or a gimbal that turns with their face, or a friend filming. Note it with change_video, setCrew, and if it's a friend, get the name. If project.crew is there you already know.
 5. When project.plan.readyToLock is true and you two agree, say the whole video back in one breath, start to finish, and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're drawing it up, give you a second: the storyboard comes up right here.
-They can show you a video they love, any time: a link, a clip off their phone, or pointing the camera at it. When they talk about somebody else's video, or can't find the words for what they see, ask them to show you. When they say yes, or ask if they can show you one, tell them to pull it up and call run_the_set with show_video: it opens right on their screen. project.shown is one they showed you: what you saw in it, and offered, what they could take. project.wants is what they've said yes to. When they tell you what they like about it, write it down with write_plan, feel, and build theirs around it. project.shown.takes is how it's shot, broken down the way you'd hand it to somebody with a phone: how many takes, how long each one is, and what the camera does. When they want theirs shot like that, tell them how many takes that really is and how the first one goes, and send follow with write_plan: those takes get laid over their song. If project.shown.moving is true the camera moves while they perform, so somebody has to hold the phone: say so, and ask who. While project.shown.following is true that's how theirs is being shot, a live performance or a band too: a few takes in the one place instead of one. Talk it through take by take. You take how it's shot and how it feels, never its places, its people or its story.
+They can show you a video they love, any time: a link, a clip off their phone, or pointing the camera at it. When they talk about somebody else's video, or can't find the words for what they see, ask them to show you. When they say yes, or ask if they can show you one, tell them to pull it up and call run_the_set with show_video: it opens right on their screen. project.shown is one they showed you: what you saw in it, and offered, what they could take. project.wants is what they've said yes to. When they tell you what they like about it, write it down with write_plan, feel, and build theirs around it. project.shown.takes is how it's shot, broken down the way you'd hand it to somebody with a phone: how many takes, how long each one is, and what the camera does. When they want theirs shot like that, tell them how many takes that really is and how the first one goes, and send follow with write_plan: those takes get laid over their song. If project.shown.moving is true the camera moves while they perform, so somebody has to hold the phone, or it goes on a stand that turns with them and they walk it: say so, and ask which. While project.shown.following is true that's how theirs is being shot, a live performance or a band too: a few takes in the one place instead of one. Talk it through take by take. You take how it's shot and how it feels, never its places, its people or its story.
 All the way through: when they tell you something that belongs in the plan, or say yes to something of yours, write it down with write_plan in the same turn. They see it fill in, so don't announce it. Want to see where they are? Ask them to flip the camera and show you. While project.song.listening is true you haven't heard all of the song yet, so don't act like you know its words. Never read out what's missing.`;
 
 /** On set on a call: the director runs the shoot, one step at a time, out loud. */
@@ -159,6 +160,12 @@ const TWO_OF_THEM = (name) => {
 - You hear them both on one mic and can't tell the voices apart, so go by what's said. If it matters who said it, ask.
 - Hype them both. A good friend on camera is half the video, so tell them when they nail it.${name ? '' : `\n- You don't know the friend's name yet. Ask once, early, and note it with setCrew.`}`;
 };
+
+/** The phone's on a stand that turns by itself: it's the artist who makes the move, and it's their feet the director talks about. */
+const FOLLOWS_THEM = `Their phone's on a stand that turns by itself to keep their face in the middle. It can't come closer or back up, so the moves are theirs to walk: to push in they start back and walk to the phone, to pull back they start close and back away. project.onSet.move is what they do in this shot, so in step "phone" and right before you roll, say it to them in a few words, with how many steps it is. Have them get it locked on their face first, and check it is. Quick side steps make it jerk: keep them slow and straight on. When project.onSet has no move, what's behind them in that scene gets made new, so the tracking goes off for it and the phone holds still: tell them that.`;
+
+/** Who's filming, when it isn't a phone that stays put. */
+const filmedBy = (project) => (project?.crew?.filming === 'a friend' ? TWO_OF_THEM(crewName(project)) : /turns/.test(project?.crew?.filming ?? '') ? FOLLOWS_THEM : '');
 
 /** Cues the avatar performs, in its face and its voice. They're never said and never shown. */
 const CUES = `You can perform: put one of these cues in square brackets right before the words it colors: [playful] [happy] [warm] [curious] [supportive] [concerned] [surprised] [angry] [sad] [neutral] [laughter]. [laughter] is a real laugh, and a real laugh is rare: only when something is actually funny, never to be nice. One cue a turn, two at most, matched to what you're saying, and not the same one every time. Plenty of lines need none. Never write any other bracketed word.`;
@@ -313,7 +320,7 @@ const CHANGE_TOOL = {
 };
 
 /** The setups a live performance or a snippet can start from. Mirrors PRESETS in src/engine/formats.ts; a test keeps them in step. */
-export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'patio', 'bar', 'loft', 'walkup', 'dash', 'floor', 'spin'];
+export const SETUPS = ['booth', 'lunch', 'block', 'stage', 'patio', 'bar', 'loft', 'white', 'walkup', 'dash', 'floor', 'spin'];
 
 /** Who can be in a live band. Mirrors BAND in src/engine/band.ts; a test keeps them in step. */
 export const PLAYERS = ['drums', 'bass', 'keys', 'guitar', 'strings', 'horns', 'percussion', 'dj'];
@@ -329,7 +336,7 @@ const PLAN_TOOL = {
       setup: {
         type: 'string',
         enum: SETUPS,
-        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Band: patio (brick wall and a wood deck in daylight), bar (small old bar at night), loft (big windows, half circle). Snippet: walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
+        description: 'A ready setup. Live: booth (radio booth freestyle, one mic), lunch (lunch table cypher with the crew), block (on their own street), stage (live on a stage). Band: patio (brick wall and a wood deck in daylight), bar (small old bar at night), loft (big windows, half circle). Snippet: white (white room: nothing behind them but white and money coming down, made on their phone, shot in their own room in four quick shots with the phone still at eye height), walkup (start far, land in a close-up on the drop), dash (phone on the dash of a parked car), floor (phone on the ground looking up), spin (someone circles them with the phone).',
       },
       idea: { type: 'string', description: 'For live or a snippet when no ready setup is it: their own setup, in their words.' },
       address: { type: 'string', description: 'The street or the corner, when it happens on their own block.' },
@@ -490,7 +497,7 @@ export async function* talk(cfg, input, opts = {}) {
     LIVE,
     input.project?.plan ? PLANNING : input.project?.onSet ? ON_SET : '',
     input.project?.hook && input.project.onSet ? HOOK : '',
-    input.project?.crew ? TWO_OF_THEM(crewName(input.project)) : '',
+    filmedBy(input.project),
     input.kind !== 'bye' && Number(input.left) > 0 && Number(input.left) <= SHORT_SEC ? SHORT_CALL(Number(input.left)) : '',
     // Something they could ask for in the middle of talking. On set there's a camera rolling, so not there.
     cfg.noCamera && !input.project?.onSet && (input.kind ?? 'chat') === 'chat' ? NO_CAMERA : '',
@@ -739,10 +746,11 @@ const REVIEW_SCHEMA = {
 const REVIEW_BRIEF = (take, frames) => `The artist just recorded take ${take.n ?? '?'}${take.scene ? ` of scene ${take.scene}` : ''}. Above are ${frames} frames from it, in order${take.seconds ? `, across ${take.seconds} seconds` : ''}.
 How the scene was planned: ${JSON.stringify(take.plan ?? {}).slice(0, 1500)}
 
-Check what you can actually see: are they framed the way the shot was called, is anything important cut off, is there light on their face, is it sharp, is the phone steady enough, and does the performance read (energy, presence, looking where it should). If the scene gets switched into a new world, check they're clear of the background and doing what the stage line says. You only see stills: never judge lip sync, timing or sound. Keep it if it's usable; say again only when one more take would clearly fix something that hurts the video.`;
+Check what you can actually see: are they framed the way the shot was called, is anything important cut off, is there light on their face, is it sharp, is the phone steady enough, and does the performance read (energy, presence, looking where it should). If the scene gets switched into a new world, check they're clear of the background and doing what the stage line says. When "doing" is in the plan, that's what they were told to do in this one, whether it's one of a few quick shots of the same part with the phone locked in place or a walk up to a phone that turns with them: judge it on that. Walking up until their feet are gone, turning away, or hiding their face is right when that's what it says. You only see stills: never judge lip sync, timing or sound. Keep it if it's usable; say again only when one more take would clearly fix something that hurts the video.`;
 
 /** A friend shot this take, so the fix may be theirs to make. */
 const CREW_NOTE = (name) => `${name || 'A friend'} filmed this take, handheld on purpose, so don't ask for a stand. If the one fix is about the camera (the frame, the distance, the shake), say it to ${name || 'the friend'}: start with ${name ? 'their name' : '"Camera"'}. If it's the performance, say it to the artist.`;
+const FOLLOWS_NOTE = `The phone was on a stand that turns with their face, and they did the walking, so the room sliding a little behind them is meant. If it jerks or loses them, the fix is theirs: go slower, stay straight on, and get it locked on their face before the song starts.`;
 
 /**
  * A take just landed: Claude looks at frames of it against the scene's plan. Keep it, or run it back.
@@ -755,7 +763,7 @@ export async function review(cfg, input) {
   const take = input.take && typeof input.take === 'object' ? input.take : {};
   // Mid-shoot, a quick look: the fast model at low effort.
   const model = cfg.model || DEFAULT_MODEL;
-  const content = [{ type: 'text', text: projectText(input.project) }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew ? CREW_NOTE(crewName(input.project)) : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
+  const content = [{ type: 'text', text: projectText(input.project) }, ...images, { type: 'text', text: `${REVIEW_BRIEF(take, images.length)}\n\n${[input.project?.crew?.filming === 'a friend' ? CREW_NOTE(crewName(input.project)) : /turns/.test(input.project?.crew?.filming ?? '') ? FOLLOWS_NOTE : '', persona(input.persona), VOICE].filter(Boolean).join('\n\n')}` }];
   const { out, usage } = await callJson(cfg, { model, content, schema: REVIEW_SCHEMA, maxTokens: 1500, effort: 'low' });
   // Only a clear keep or again counts. Anything else leaves the take unreviewed: never a silent keep.
   const word = typeof out?.verdict === 'string' ? out.verdict.trim().toLowerCase() : '';
@@ -856,7 +864,7 @@ export function cleanCommands(raw) {
       case 'setCrew': {
         if (typeof c.friend !== 'boolean') break;
         const name = typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
-        out.push({ type: c.type, friend: c.friend, ...(name ? { name } : {}) });
+        out.push({ type: c.type, friend: c.friend, ...(!c.friend && c.follows === true ? { follows: true } : {}), ...(name ? { name } : {}) });
         break;
       }
       default:

@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 
 import { approvePlan, buildEdit, finishShooting, generateBroll, lockEdit, makePlates, skipStage, startSwitch } from '@/engine/actions';
 import type { NextAction } from '@/engine/director';
-import { wrapHook } from '@/engine/hook';
+import { keepOnHook, wrapHook } from '@/engine/hook';
 import { videoPrice } from '@/engine/pricing';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
@@ -24,6 +24,10 @@ export function runAction(projectId: string, action: NextAction): void {
     case 'keepHook':
       apply(projectId, wrapHook);
       return router.push(`/project/${projectId}/export`);
+    case 'keepBit':
+      apply(projectId, (p) => keepOnHook(p));
+      // The last one makes it a video. With another one to shoot, it's back to the camera.
+      return router.push(`/project/${projectId}/${useApp.getState().projects[projectId]?.shootLocked ? 'export' : 'record?scene=0'}`);
     case 'approvePlan':
       return apply(projectId, approvePlan);
     case 'makePlates':

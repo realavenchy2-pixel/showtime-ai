@@ -93,6 +93,8 @@ interface Props {
   simple?: boolean;
   /** Their first one: nothing but the picture, one line and the red button. */
   bare?: boolean;
+  /** Head to toe is in the picture and they have to see it: before it rolls, nothing's over the bottom of it but the button. */
+  clear?: boolean;
   /** What the director says while they get set, over the picture. */
   says?: ReactNode;
 }
@@ -116,7 +118,7 @@ function currentLines(lines: LyricLine[], t: number): { current?: LyricLine; nex
 
 /** Everything on top of the camera: the take, the count-in, the prompter, the song and the record button. */
 export function RecorderChrome(props: Props) {
-  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout, simple, bare, why, says } = props;
+  const { phase, beat, song, songTime, from, to, takes, planned, first, latest, endOf, scenes, presets, note, turn, cue, peaks, blocked, listening, onSlide, onStartAt, onPreset, onTrimStart, onTrimEnd, onStartHere, onListen, onCancel, onRecord, onStop, onFlip, onClose, children, sceneLabel, takeNumber, camera, viewfinder, status, tools, readout, simple, bare, clear, why, says } = props;
   const insets = useSafeAreaInsets();
   const [sliding, setSliding] = useState<number | undefined>();
   const n = takes.length;
@@ -144,6 +146,7 @@ export function RecorderChrome(props: Props) {
 
   /** Before their first take there's one thing on the screen. The rest comes up once it's counting. */
   const quiet = !!bare && !recording && !counting;
+  const open = !!clear && !recording && !counting;
 
   return (
     <View style={styles.page}>
@@ -264,11 +267,11 @@ export function RecorderChrome(props: Props) {
         </View>
       ) : null}
 
-      <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)']} locations={[0, 0.42]} style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]} pointerEvents="box-none">
+      <LinearGradient colors={['rgba(0,0,0,0)', open ? 'rgba(0,0,0,0.4)' : 'rgba(0,0,0,0.82)']} locations={[0, 0.42]} style={[styles.bottom, { paddingBottom: insets.bottom + space.l }]} pointerEvents="box-none">
         <View style={styles.column}>
           {quiet && idle && !turn ? says : null}
           {/* Before the take, the room goes to the picture unless there are words to read. */}
-          {quiet || (idle && !song.lyrics.length) ? null : (
+          {quiet || open || (idle && !song.lyrics.length) ? null : (
           <View style={styles.prompter} accessibilityLabel="Prompter">
             {bare ? null : (
               <T v="micro" c="smoke">
@@ -297,7 +300,7 @@ export function RecorderChrome(props: Props) {
           )}
 
           {/* Their first one: the words and the button, rolling too. */}
-          {bare ? null : (
+          {bare || open ? null : (
           <View style={styles.song}>
             {idle && !simple ? (
               <View style={styles.ask}>
@@ -403,7 +406,7 @@ export function RecorderChrome(props: Props) {
               onPress={idle ? onRecord : recording ? onStop : counting ? onCancel : undefined}
             />
             <View style={styles.side}>
-              {idle && n > 0 && !quiet ? (
+              {idle && n > 0 && !quiet && !clear ? (
                 <Press onPress={onClose} style={styles.done} accessibilityLabel="Done recording">
                   <T v="callout">Done</T>
                 </Press>

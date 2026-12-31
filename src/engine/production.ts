@@ -1,5 +1,6 @@
 import { bandOf, cleanBand, player } from "./band";
 import { cameraLook } from "./cameraLooks";
+import { onFollowStand, onHeldStand, standFollows } from "./crew";
 import { modeOf, formatSummary, presetOf } from "./formats";
 import { locationPreset, locationTitle } from "./samples";
 import { moodWords, readSong, referenceIdea, storyIdea, type HeardLine } from "./songread";
@@ -1053,14 +1054,31 @@ export function guideFor(
   // A band needs somewhere to be: everybody who plays gets room behind the artist.
   const band = p && modeOf(p) === "band" ? bandOf(p) : undefined;
   const behind = band && Math.max(...band.map((id) => player(id).at[1])) + BAND_ROOM_M;
-  const say = p?.shotCalls?.[scene.section.id]?.say;
-  const guide = { ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind, say }), ...(band ? { band } : {}) };
+  const { say, to } = p?.shotCalls?.[scene.section.id] ?? {};
+  const setup = p ? presetOf(p) : undefined;
+  const guide = {
+    ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind, say, phone: setup?.phone }),
+    ...(band ? { band } : {}),
+    ...(to ? { to } : {}),
+    ...(setup?.behind === "white" ? { room: "white" as const } : {}),
+  };
   // A live or snippet setup says how to set it up before the guide's own steps. Where the phone goes in it is
   // for one take that never moves: following a video they showed, the take says that itself.
-  const preset = p ? presetOf(p) : undefined;
-  if (!preset) return guide;
-  const setup = say ? preset.setup.map((s) => (s.match(/[^.]+\.?/g) ?? []).filter((x) => !/^\s*(phone\b|it never moves)/i.test(x)).join("").trim()).filter(Boolean) : preset.setup;
-  return { ...guide, steps: [...setup, ...guide.steps] };
+  if (!setup) return guide;
+  const steps = say ? setup.setup.map((s) => (s.match(/[^.]+\.?/g) ?? []).filter((x) => !/^\s*(phone\b|it never moves)/i.test(x)).join("").trim()).filter(Boolean) : setup.setup;
+  // One that's shot in bits says all of it itself: where the phone goes, and what they do.
+  return { ...guide, steps: setup.bits ? steps : [...steps, ...guide.steps] };
+}
+
+/**
+ * A scene's guide for a stand that turns with their face. Where they really are, it follows them and they walk the
+ * move. Going somewhere else, here or switched by hand, it holds still: a place that's made around them has to turn
+ * exactly when the phone does, and that's where it gives itself away.
+ */
+export function forTheirStand(p: Project, sceneIndex: number, guide: SetGuide): SetGuide {
+  const scene = scenesOf(p)[sceneIndex];
+  const elsewhere = !!p.room || !!p.byHand || (!!scene && !isRealLook(p, scene.look));
+  return elsewhere ? onHeldStand(guide) : onFollowStand(guide, scene ? scene.section.end - scene.section.start : 0);
 }
 
 export function makeGuides(p: Project): Project {
@@ -1127,8 +1145,9 @@ export function suggestedShot(p: Project, sceneIndex: number): { framing: Framin
   if (!scene) return undefined;
   const call = p.shotCalls?.[scene.section.id];
   const guide = p.guides?.[sceneIndex];
-  // The guide the director made is its suggestion, word for word.
-  if (!call?.suggested && guide?.by === "director") return { framing: guide.framing, why: guide.why };
+  // The guide the director made is its suggestion, word for word, and for the stand they've got.
+  if (!call?.suggested && guide?.by === "director")
+    return { framing: guide.framing, why: standFollows(p) ? forTheirStand(p, sceneIndex, guide).why : guide.why };
   const before = (p.guides ?? []).slice(0, sceneIndex).map((g) => g.framing);
   return suggestShot(readScene(p, scene, before), call);
 }
@@ -1339,7 +1358,7 @@ export function coverageTakes(p: Project, sceneIndex: number): Take[] {
   const out: Take[] = [];
   const seen = new Set<string>();
   for (const take of ranked) {
-    const key = take.framing ?? "";
+    const key = take.bit ?? take.framing ?? "";
     if (seen.has(key) || (out.length > 0 && take.flag)) continue;
     seen.add(key);
     out.push(take);

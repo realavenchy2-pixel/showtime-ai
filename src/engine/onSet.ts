@@ -1,6 +1,7 @@
 import { finishShooting } from './actions';
-import { filmLine, friendFilms, moveLine } from './crew';
-import { wrapHook } from './hook';
+import { bitCount, bitsOf, bitUp, guideNow, keepBit } from './bits';
+import { filmLine, friendFilms, moveLine, trackLine } from './crew';
+import { keepOnHook } from './hook';
 import { allScenesLocked, isRealLook, isSceneLocked, lockScene, nextScene, sceneName, scenesOf, type Scene } from './production';
 import { feet, FRAMING_NAME, heightWord, shotTitle } from './shots';
 import { currentStage } from './stages';
@@ -37,9 +38,15 @@ export interface OnSet {
   /** What the director said about the last one. */
   verdict?: 'keep' | 'again';
   note?: string;
+  /** Shot in a few bits: the one that's up, out of how many, and what they do in it. */
+  bit?: { n: number; of: number; title: string; say: string };
 }
 
-const ownTakes = (p: Project, scene: number) => p.takes.filter((t) => t.scene === scene);
+/** The takes of the scene that's up, and of the bit that's up when it's shot in a few. */
+const ownTakes = (p: Project, scene: number) => {
+  const bit = bitUp(p)?.id;
+  return p.takes.filter((t) => t.scene === scene && (!bit || t.bit === bit));
+};
 
 /** What the artist agreed on for this scene. The same spot as the scene before stays agreed. */
 function agreed(p: Project, scene: Scene): { spot: boolean; phone: boolean } {
@@ -83,7 +90,7 @@ export function onSet(p: Project): OnSet | undefined {
   const scenes = scenesOf(p);
   const up = nextScene(p);
   if (!up) return allScenesLocked(p) ? { scene: scenes.length - 1, of: scenes.length, step: 'wrap', title: '', takes: p.takes.length } : undefined;
-  const guide = p.guides[up.index];
+  const guide = guideNow(p, up.index);
   const takes = ownTakes(p, up.index);
   const last = takes[takes.length - 1];
   const ok = agreed(p, up);
@@ -92,17 +99,19 @@ export function onSet(p: Project): OnSet | undefined {
   const unpicked = !isRealLook(p, up.look) && !!up.look?.options?.length && !up.look.locationLocked;
   // A hook is one take where they already are: it can roll from the first second.
   const step: SetStep = p.hook ? (takes.length && !moved ? 'check' : 'roll') : boardIsNext(p) ? 'board' : unpicked ? 'background' : takes.length && !moved ? 'check' : !ok.spot ? 'spot' : !ok.phone ? 'phone' : 'roll';
+  const [bit, count] = [bitUp(p), bitCount(p)];
   return {
     scene: up.index,
     of: scenes.length,
     step,
+    ...(bit && count ? { bit: { n: count.n, of: count.of, title: bit.title, say: bit.say } } : {}),
     title: sceneName(up).split(' · ').pop() ?? '',
     ...(guide
       ? {
           shot: shotTitle(guide),
           stand: standLine(up, guide, isRealLook(p, up.look)),
-          phone: friendFilms(p) ? filmLine(guide) : phoneLine(guide),
-          ...(friendFilms(p) ? { move: moveLine(guide) } : {}),
+          phone: friendFilms(p) ? filmLine(guide) : guide.walk ? trackLine(guide) : `${phoneLine(guide)}${guide.hold ? ' Face tracking off for this one.' : ''}`,
+          ...(friendFilms(p) ? { move: moveLine(guide) } : guide.walk ? { move: guide.walk.say } : {}),
           frame: `${FRAMING_NAME[guide.framing]}, ${IN_FRAME[guide.framing]}`,
           light: guide.light === 'behind camera' ? 'light behind the phone, on your face' : guide.light === 'overhead' ? 'light from above' : `light on your ${guide.light}`,
         }
@@ -149,10 +158,15 @@ export function nextOnSet(p: Project, takeId?: string): Project {
   const now = onSet(p);
   if (!now) return p;
   if (now.step === 'board') return markBoardSeen(p);
-  // Keeping a hook's take is the whole shoot, and the video.
-  if (p.hook) return wrapHook(p, takeId);
+  // Keeping a hook's take is the whole shoot, and the video. Shot in bits, it's on to the next one.
+  if (p.hook) return keepOnHook(p, takeId);
   if (now.step === 'wrap') return finishShooting(p);
   if (!ownTakes(p, now.scene).length || isSceneLocked(p, now.scene)) return p;
+  if (bitsOf(p).length) {
+    const kept = keepBit(p, takeId);
+    if (bitUp(kept)) return kept;
+    return lockScene(kept, now.scene);
+  }
   return lockScene(p, now.scene);
 }
 
@@ -185,6 +199,7 @@ export function onSetFor(p: Project): Record<string, unknown> | undefined {
     move: now.move,
     frame: now.frame,
     light: now.light,
+    bit: now.bit && { ...now.bit, note: 'Shot in a few bits of the same part, phone in the same place. Any of them is enough for a video.' },
     takes: now.takes,
     lastTake: now.verdict ? { verdict: now.verdict, note: now.note?.slice(0, 200) } : undefined,
   };

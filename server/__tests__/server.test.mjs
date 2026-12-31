@@ -495,6 +495,25 @@ describe('B-roll', () => {
     expect(createBroll({ fetch }).canSfx()).toBe(false);
   });
 
+  it('takes a song apart on fal into four parts, and only says so when all four are there', async () => {
+    const at = 'https://queue.fal.run/fal-ai/demucs/requests/d1';
+    const parts = Object.fromEntries(['drums', 'bass', 'other', 'vocals'].map((name) => [name, { url: `https://v3b.fal.media/files/${name}.wav`, content_type: 'audio/wav' }]));
+    const fetch = fakeFetch({
+      'POST queue.fal.run/fal-ai/demucs': { request_id: 'd1', status_url: `${at}/status`, response_url: at },
+      'GET /requests/d1/status': { status: 'COMPLETED' },
+      'GET /requests/d1': parts,
+    });
+    const broll = createBroll({ falKey: 'fk', fetch });
+    expect(broll.canSplit()).toBe(true);
+    const started = await broll.split({ audioUrl: 'https://v3.fal.media/files/part.wav' });
+    expect(fetch.calls[0].body).toEqual({ audio_url: 'https://v3.fal.media/files/part.wav', model: 'htdemucs', stems: ['drums', 'bass', 'other', 'vocals'], output_format: 'wav' });
+    expect(await broll.splitStatus(started.id)).toEqual({ id: started.id, status: 'ready', parts: { drums: parts.drums.url, bass: parts.bass.url, other: parts.other.url, vocals: parts.vocals.url } });
+    delete parts.bass;
+    expect(await broll.splitStatus(started.id)).toMatchObject({ status: 'failed' });
+    expect(createBroll({ fetch }).canSplit()).toBe(false);
+    expect(createBroll({ falKey: 'fk', dry: () => true, fetch }).canSplit()).toBe(false);
+  });
+
   it('changes one part of a stretch on fal: the box on the first frame, the rest kept', async () => {
     const fetch = fakeFetch({
       'POST queue.fal.run/fal-ai/wan-vace-14b/inpainting': { request_id: 'v1', status_url: 'https://queue.fal.run/fal-ai/wan-vace-14b/requests/v1/status', response_url: 'https://queue.fal.run/fal-ai/wan-vace-14b/requests/v1' },

@@ -5,7 +5,7 @@ import { buildEdit, lockEdit, setCopiedFx, setFxIntensity, setFxPack, setSfx, to
 import { cutawayWindows } from '@/engine/broll';
 import { setAngles } from '@/engine/angles';
 import { setCameraLook, switchOpens } from '@/engine/production';
-import { setSpotlight } from '@/engine/spotlight';
+import { BEHIND, behindThem, setBehind, type Behind } from '@/engine/whiteRoom';
 import { canMakeSfx, makeSoundEffects } from '@/live/session';
 import { copyFxFromVideo } from '@/media/copyFx';
 import { canCutOut, useSure } from '@/media/cutouts';
@@ -41,6 +41,7 @@ export function EditStage({ project }: { project: Project }) {
   // The light's for the takes that stay where they were shot: somewhere new has its own.
   const shotHere = project.takes.filter((t) => t.mediaId && !project.shots.some((s) => s.takeId === t.id && (s.status === 'ready' || s.status === 'approved'))).map((t) => t.mediaId);
   const sure = useSure(shotHere);
+  const behind = behindThem(project.fx) ?? 'room';
   // Sound effects: made from each cutaway's clip, mixed under the song.
   const shown = cutawayWindows(project, 'shown').map((w) => project.broll.ideas.find((i) => i.id === w.ideaId)).filter((i) => !!i);
   const sfxReady = shown.filter((i) => !!i.sfxMediaId).length;
@@ -180,21 +181,21 @@ export function EditStage({ project }: { project: Project }) {
         />
       </View>
 
+      {canCutOut() && shotHere.length ? (
+        <View style={stageStyles.block}>
+          <SectionTitle detail={sure === false ? "I can't tell you from the wall in this one: you're too close in color. It stays the way you shot it." : BEHIND.find((x) => x.id === behind)?.detail}>Behind you</SectionTitle>
+          <Chips<Behind | 'room'>
+            label="What's behind you"
+            value={sure === false ? 'room' : behind}
+            disabled={locked || sure === false}
+            onChange={(v) => apply(project.id, (p) => setBehind(p, v === 'room' ? undefined : v))}
+            options={BEHIND.map((x) => ({ value: x.id, label: x.title }))}
+          />
+        </View>
+      ) : null}
+
       <View style={stageStyles.block}>
         <SectionTitle>Effects</SectionTitle>
-        {canCutOut() && shotHere.length ? (
-          <View style={styles.row}>
-            <View style={stageStyles.flex}>
-              <T v="callout" c={sure === false ? 'smoke' : 'chalk'}>
-                Stage light
-              </T>
-              <T v="caption" c="ash">
-                {sure === false ? 'You and the room are too close in color in this one' : 'The room goes dark behind you, a light hits on the beat'}
-              </T>
-            </View>
-            <Toggle value={!!project.fx.spotlight && sure !== false} onChange={(v) => apply(project.id, (p) => setSpotlight(p, v))} label="Stage light" disabled={locked || sure === false} />
-          </View>
-        ) : null}
         {project.takes.length && project.format?.mode !== 'live' ? (
           <View style={styles.row}>
             <View style={stageStyles.flex}>

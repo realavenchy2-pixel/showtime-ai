@@ -1,17 +1,19 @@
+import { videoRange } from '@/engine/actions';
 import { handLook, heldOf, piecesOf, placeWords, roomShot, setHandLook } from '@/engine/byHand';
-import { useApp } from '@/engine/store';
 import type { Take } from '@/engine/types';
 import { drawLook } from '@/live/client';
+import { takeApart } from '@/live/parts';
 import { makeRoomShot, roomPicture } from '@/live/room';
-import { studioFor } from '@/live/session';
+import { canSplit, host, studioFor } from '@/live/session';
 import { frameAt } from '@/media/frames';
 import { mediaBlob, removeMedia } from '@/media/library';
+import { beatUnder, beatWav } from '@/media/parts';
 import { keepPicture } from '@/media/pictures';
+import { makeRawTake } from '@/media/rawTake';
+import type { RawTake } from '@/media/types';
 
 /** Big enough to see a chain and a mic grille in, small enough to send. */
 const FRAME_SIDE = 1600;
-
-const host = { project: (id: string) => useApp.getState().projects[id], apply: (id: string, fn: Parameters<ReturnType<typeof useApp.getState>['apply']>[1]) => useApp.getState().apply(id, fn) };
 
 function studio(projectId: string) {
   const cfg = studioFor(projectId);
@@ -21,6 +23,29 @@ function studio(projectId: string) {
 
 /** The room with the band in it, or another go at it. */
 export const makeRoom = async (projectId: string): Promise<void> => makeRoomShot(host, studio(projectId), projectId);
+
+/** Takes their voice out of the song, so what goes along with a piece, or this take, is the beat. Whether it is by now. */
+export async function takeVoiceOut(projectId: string, take?: Take): Promise<boolean> {
+  if (!canSplit()) return false;
+  return takeApart(host, studio(projectId), projectId, { take }).catch(() => false);
+}
+
+/** A take the way the camera saw it, with the beat under it and no voice: what the switch gets, so nobody it puts behind them starts saying the words. */
+export async function takeOnBeat(projectId: string, take: Take, opts: { signal?: AbortSignal; onProgress?: (fraction: number) => void }): Promise<RawTake> {
+  const out = await takeVoiceOut(projectId, take);
+  const p = host.project(projectId);
+  if (!out || !p?.song) throw new Error("The vocals didn't come out this time. Try it again.");
+  const { song } = p;
+  return makeRawTake(p, take, 'beat', { ...opts, beat: (start, seconds) => beatUnder(song, start, seconds, { any: true }) });
+}
+
+/** The beat under the video with nobody on it, as a file. */
+export async function beatFile(projectId: string): Promise<Blob | undefined> {
+  const p = host.project(projectId);
+  if (!p?.song || !(await takeVoiceOut(projectId))) return undefined;
+  const { start, end } = videoRange(p);
+  return beatWav(host.project(projectId)!.song!, start, end);
+}
 
 /** One frame of the take, where the first piece starts, with the whole new place around them already. With a picture of the room, it's that room. */
 export async function makeHandLook(projectId: string, take: Take): Promise<void> {

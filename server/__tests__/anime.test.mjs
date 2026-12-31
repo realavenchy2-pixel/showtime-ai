@@ -604,6 +604,26 @@ describe("a close-up of the band, played to the song", () => {
   });
 });
 
+describe('a song taken apart', () => {
+  const PART = 'https://v3.fal.media/files/part.wav';
+  const split = (body, who = { owner: true }) => call('/v1/song/split', { ...who, project: 'band-1', body: { audioUrl: PART, seconds: 19, jobId: 'split-1', ...body } });
+
+  it('goes to fal once, and comes back in four', async () => {
+    const res = await split({});
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    expect(moved.at(-1)).toMatchObject({ audio_url: PART, model: 'htdemucs', output_format: 'wav' });
+    expect(await (await split({})).json()).toMatchObject({ id });
+    expect(moved).toHaveLength(1);
+  });
+
+  it('only opens a song the app put in storage', async () => {
+    expect((await split({ audioUrl: 'https://evil.example.com/song.mp3' })).status).toBe(400);
+    expect((await split({ audioUrl: undefined })).status).toBe(400);
+    expect(moved).toHaveLength(0);
+  });
+});
+
 describe('the finished frame, for switching by hand', () => {
   const look = (who, more = {}) => call('/v1/look', { ...who, project: 'take-1', body: { photo: JPEG, words: 'A back patio with a drummer behind.', held: 'standIn', aspect: '9:16', jobId: 'look-1', ...more } });
 
