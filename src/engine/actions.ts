@@ -358,6 +358,27 @@ export function moveVideo(p: Project, start: number): Project {
   return p.guides?.length && scenesOf(next).length !== p.guides.length ? makeGuides(next) : next;
 }
 
+/** Whether the part can still move. Once something's shot, it was shot to that part. */
+export const partOpen = (p: Project): boolean => !!p.song && !p.job && !p.takes.length && !p.shootLocked && !p.versions?.length;
+
+/**
+ * The part of the song, wherever the artist is when they pick it. While the plan's open it's one of its answers. Once
+ * it's locked, the plan is laid over the new part: the same places and shots, in the same order.
+ */
+export function choosePart(p: Project, length: VideoLength, range: { start: number; end: number }): Project {
+  if (!partOpen(p)) return p;
+  if (!p.planApproved) return pickPart(p, length, range);
+  const song = p.song!;
+  const start = round(clamp(range.start, 0, Math.max(0, song.durationSec - 2)));
+  const end = round(clamp(range.end, start + 2, song.durationSec));
+  const now = videoRange(p);
+  if (Math.abs(start - now.start) < 0.005 && Math.abs(end - now.end) < 0.005 && length === videoLength(p)) return p;
+  const whole = start < 0.05 && end > song.durationSec - 0.05;
+  const next: Project = { ...layOver(p, whole ? undefined : { start, end }), length, partPicked: true };
+  // Longer or shorter can mean more scenes or fewer: the set guides follow.
+  return p.guides?.length && scenesOf(next).length !== p.guides.length ? makeGuides(next) : next;
+}
+
 function placementLine(p: Project): string {
   const r = videoRange(p);
   if (p.length === 'snippet') return `The video starts at ${formatTime(r.start)} and runs ${Math.round(r.end - r.start)} seconds. Every take after this one stays inside it.`;

@@ -1,4 +1,4 @@
-import { coverage, videoLength, videoRange } from './actions';
+import { coverage, partOpen, videoLength, videoRange } from './actions';
 import { estimateBudget } from './agent';
 import { animeStep } from './anime';
 import { crewFor } from './crew';
@@ -43,7 +43,8 @@ export function summarize(p: Project): Record<string, unknown> {
           seconds: Math.round(p.song.durationSec),
           hasLyrics: p.song.lyrics.length > 0,
           // Its words, while the video's still being talked about, and whether it's still being listened to.
-          words: !p.planApproved || p.hook ? wordsOf(p) : undefined,
+          // Until something's shot the part can move, and they name it by its words.
+          words: !p.planApproved || p.hook || partOpen(p) ? wordsOf(p) : undefined,
           listening: p.songReadState === 'reading' || undefined,
           // Scenes are the plan's units; "Before" and "After" are song outside the video.
           sections: sections.map((s) => ({ id: s.id, label: s.label, kind: s.scene ? 'scene' : s.kind, start: Math.round(s.start), end: Math.round(s.end) })),

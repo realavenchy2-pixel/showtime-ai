@@ -51,6 +51,7 @@ import { WhoFilms } from "./WhoFilms";
 import { useStepBack } from "./StepBack";
 import { useSwitchOpens } from "@/live/account";
 import { T } from "./T";
+import { TimeRow } from "./TimeRow";
 import { showToast } from "./Toast";
 import { Toggle } from "./Toggle";
 import { WhatChanges } from "./stage/WhatChanges";
@@ -805,49 +806,6 @@ function ListenButton({ label, on, disabled, onPress }: { label: string; on: boo
   );
 }
 
-/** Type a time as 1:23 or 83. */
-function TimeRow({
-  label,
-  value,
-  onChange,
-  trailing,
-}: {
-  label: string;
-  value: number;
-  onChange: (t: number) => void;
-  trailing?: string;
-}) {
-  const [text, setText] = useState<string | null>(null);
-  const commit = () => {
-    if (text === null) return;
-    const m = /^(\d+):(\d{1,2})$/.exec(text.trim());
-    const t = m ? Number(m[1]) * 60 + Number(m[2]) : Number(text.trim());
-    if (Number.isFinite(t) && t >= 0) onChange(t);
-    setText(null);
-  };
-  return (
-    <View style={styles.timeRow}>
-      <T v="callout" style={styles.timeLabel}>
-        {label}
-      </T>
-      <TextInput
-        value={text ?? formatTime(value)}
-        onChangeText={setText}
-        onBlur={commit}
-        onSubmitEditing={commit}
-        keyboardType="numbers-and-punctuation"
-        style={styles.time}
-        accessibilityLabel={`${label}, type a time like 1:05`}
-      />
-      {trailing ? (
-        <T v="caption" c="smoke" style={styles.flex}>
-          {trailing}
-        </T>
-      ) : null}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   wrap: { gap: space.l },
   group: { gap: space.m },
@@ -924,18 +882,6 @@ const styles = StyleSheet.create({
     paddingVertical: space.s,
     borderRadius: radius.pill,
     backgroundColor: color.accentSoft,
-  },
-  timeRow: { flexDirection: "row", alignItems: "center", gap: space.m },
-  timeLabel: { width: 72 },
-  time: {
-    width: 76,
-    minHeight: 40,
-    paddingHorizontal: space.m,
-    borderRadius: radius.s,
-    backgroundColor: color.flat,
-    color: color.chalk,
-    fontSize: 16,
-    textAlign: "center",
   },
   box: {
     minHeight: 96,
