@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app.mjs';
 import { cleanPlan, talk, toolsFor } from '../src/claude.mjs';
-import { cleanWatch, looksFor, MOST_FRAMES, watchLink } from '../src/watch.mjs';
+import { BAND } from '../../src/engine/band.ts';
+import { BAND_IDS, cleanTakes, cleanWatch, looksFor, MOST_FRAMES, MOST_SHOTS, shotsBetween, watchLink } from '../src/watch.mjs';
 
 // A video the artist shows their director: a link watched where it is, or frames of a clip. What gets asked,
 // what comes back to the app, and what the director does with it on a call.
@@ -75,7 +76,7 @@ describe('a link', () => {
     expect(contents[0].parts[0]).toEqual({ file_data: { file_uri: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, video_metadata: { start_offset: '0s', end_offset: '240s', fps: 2 } });
     expect(generationConfig).toMatchObject({ responseMimeType: 'application/json', mediaResolution: 'MEDIA_RESOLUTION_LOW' });
     const brief = contents[0].parts[1].text;
-    for (const bit of ['Broke Lil B', 'Coming up from nothing', 'Basement, Back porch', 'I love how nobody cuts', 'Never its story, its exact shots', 'never repeat its lyrics']) expect(brief).toContain(bit);
+    for (const bit of ['Broke Lil B', 'Coming up from nothing', 'Basement, Back porch', 'I love how nobody cuts', 'Never its story, its place', 'never repeat its lyrics', 'every stretch without a cut']) expect(brief).toContain(bit);
     expect(brief).not.toMatch(/undefined|\[object|frames of it/);
   });
 
@@ -198,7 +199,7 @@ describe('a clip that came as stills', () => {
     expect(content.filter((x) => x.type === 'image')).toHaveLength(MOST_FRAMES);
     expect(content.at(-1).text).toMatch(/16 frames of it, in order, across 31 seconds\. They come in pairs/);
     expect(content.at(-1).text).toMatch(/say nothing about the sound/);
-    expect(looked[0].output_config.format.schema.required).toEqual(['saw', 'hits', 'picks']);
+    expect(looked[0].output_config.format.schema.required).toEqual(['saw', 'hits', 'picks', 'takes']);
     expect(watched).toHaveLength(0);
   });
 
@@ -227,6 +228,90 @@ describe('a clip that came as stills', () => {
   }, 20_000);
 });
 
+describe('how it is shot, take by take', () => {
+  /** A live session: seven shots, and what the watcher says about each. */
+  const CUTS = [7.55, 10.47, 25.28, 28.17, 39.15, 39.6, 42.58];
+  const take = (n, who, more = {}) => ({ n, who, seconds: 99, from: 'medium', to: 'close', move: 'push', say: `Order ${n}`, player: 'none', ...more });
+  const TAKES = [take(1, 'artist'), take(2, 'people', { player: 'bass', move: 'sway' }), take(3, 'artist', { from: 'wide', to: 'medium' }), take(4, 'people', { player: 'drums' }), take(5, 'artist'), take(6, 'people', { player: 'drums' }), take(7, 'people', { player: 'keys', say: 'Whip over to the keys' }), take(8, 'artist', { move: 'arc' })];
+
+  it('goes by where it was measured to cut, with every shot numbered, and a flash put back where it came from', async () => {
+    claude = () => ({ ...SEEN, takes: TAKES });
+    const out = await (await watch({ images: Array(16).fill(JPEG), seconds: 51.2, cuts: CUTS, byShot: true })).json();
+    expect(out.takes.map((t) => [t.who, t.seconds, t.player])).toEqual([
+      ['artist', 7.6, undefined],
+      ['people', 2.9, 'bass'],
+      ['artist', 14.8, undefined],
+      ['people', 2.9, 'drums'],
+      ['artist', 11, undefined],
+      ['people', 3.4, 'keys'],
+      ['artist', 8.6, undefined],
+    ]);
+    expect(out.takes[2]).toMatchObject({ from: 'wide', to: 'medium', move: 'push', say: 'Order 3' });
+    expect(out.takes[5].say).toBe('Whip over to the keys');
+    expect(Object.keys(out.takes[0])).not.toContain('n');
+    const { text } = looked[0].messages[0].content.at(-1);
+    expect(text).toMatch(/It has 8 shots: 1\. 0 to 7\.6 seconds; 2\. 7\.6 to 10\.5 seconds/);
+    expect(text).toMatch(/where a shot starts, and where it ends/);
+    expect(text).toMatch(/nothing about the place, the clothes/);
+  });
+
+  it("isn't a list when it cuts too fast, and says so", async () => {
+    claude = () => ({ ...SEEN, takes: [take(0, 'artist', { seconds: 12 }), take(0, 'artist', { seconds: 8, say: 'Low, looking up at them' })] });
+    const out = await (await watch({ images: Array(16).fill(JPEG), seconds: 60, cuts: Array.from({ length: 40 }, (_, i) => 1 + i * 1.4) })).json();
+    expect(looked[0].messages[0].content.at(-1).text).toMatch(/It cuts 40 times, too fast to list/);
+    expect(out.takes.map((t) => t.seconds)).toEqual([12, 8]);
+  });
+
+  it('keeps out what it could not say, and has none with nobody performing', () => {
+    const read = (takes, more = {}) => cleanWatch({ ...SEEN, takes }, more)?.takes;
+    expect(read([take(1, 'artist'), take(1, 'artist'), take(9, 'artist')], { cuts: [5], seconds: 10 })).toHaveLength(1);
+    expect(read([{ who: 'artist', seconds: 4, say: ' ' }, 'x', null, { who: 'nobody', seconds: '6', say: 'Stay put', from: 'tiny' }])).toEqual([{ who: 'artist', seconds: 6, from: 'medium', to: 'medium', move: 'sway', say: 'Stay put' }]);
+    expect(read([take(1, 'people', { player: 'bass' })])).toBeUndefined();
+    expect(read(undefined)).toBeUndefined();
+    expect(cleanTakes(Array.from({ length: 30 }, (_, i) => take(0, i % 2 ? 'people' : 'artist')))).toHaveLength(MOST_SHOTS);
+    expect(shotsBetween([3, 1, 3, 99, 'x'], 10)).toEqual([{ start: 0, end: 1 }, { start: 1, end: 3 }, { start: 3, end: 10 }]);
+    expect(shotsBetween([1], undefined)).toBeUndefined();
+  });
+
+  it('names the same players the app has', () => {
+    expect(BAND_IDS.toSorted()).toEqual(BAND.map((x) => x.id).toSorted());
+  });
+});
+
+describe('watching with one prepaid account', () => {
+  const paid = [];
+  let onFal;
+  beforeEach(() => {
+    paid.length = 0;
+    onFal = () => Response.json({ output: `\`\`\`json\n${JSON.stringify(SEEN)}\n\`\`\`` });
+    const fetch = async (url, init) => (String(url).includes('openrouter/router/video') ? (paid.push(JSON.parse(init.body)), onFal(paid.length)) : fetchFake(url, init));
+    app = createApp({ ...ENV, FAL_KEY: 'f', WATCH_HEDGE_MS: '20' }, { fetch });
+  });
+
+  it('goes there first, from where the clip already is, and nobody else is asked', async () => {
+    expect((await watch({ clipUrl: CLIP, seconds: 31 })).status).toBe(200);
+    expect(paid[0]).toMatchObject({ video_urls: [CLIP], model: 'google/gemini-3.8-flash' });
+    expect((await watch({ url: LINK })).status).toBe(200);
+    expect(paid[1].video_urls).toEqual(['https://www.youtube.com/watch?v=dQw4w9WgXcQ']);
+    expect(watched).toHaveLength(0);
+  });
+
+  it('falls back on the free one when that says no or takes too long, and a long clip goes to whoever can stop', async () => {
+    onFal = () => Response.json({ detail: 'User is locked. Reason: Exhausted balance.' }, { status: 403 });
+    expect((await watch({ clipUrl: CLIP, seconds: 31 })).status).toBe(200);
+    expect(paid).toHaveLength(2);
+    expect(watched).toHaveLength(1);
+    onFal = () => new Promise(() => {});
+    expect((await watch({ url: LINK })).status).toBe(200);
+    expect(watched).toHaveLength(2);
+    paid.length = 0;
+    expect((await watch({ clipUrl: CLIP, seconds: 900 })).status).toBe(200);
+    expect(paid).toHaveLength(0);
+    expect((await watch({ clipUrl: 'https://evil.example.com/clip.mp4' })).status).toBe(400);
+    expect(paid).toHaveLength(0);
+  });
+});
+
 describe('what this studio can watch', () => {
   it('is a clip wherever there is a director, and a link where somebody can go in', async () => {
     const caps = async () => (await (await app(new Request('https://x.app/api/v1/capabilities', { headers: { 'x-showtime-key': 'owner-code' } }))).json()).director;
@@ -236,6 +321,9 @@ describe('what this studio can watch', () => {
     app = createApp({ ...ENV, GEMINI_API_KEY: undefined }, { fetch: fetchFake });
     expect(await caps()).toMatchObject({ watches: true, links: false });
     expect((await watch({ url: LINK })).status).toBe(501);
+    // One prepaid account is enough for this too.
+    app = createApp({ ...ENV, GEMINI_API_KEY: undefined, FAL_KEY: 'f' }, { fetch: fetchFake });
+    expect(await caps()).toMatchObject({ watches: true, links: true, moving: true });
   });
 });
 
@@ -284,7 +372,10 @@ describe('on the call', () => {
     const tool = chat.sent.tools.find((t) => t.name === 'write_plan');
     expect(tool.input_schema.properties.feel.type).toBe('array');
     expect(chat.text).toMatch(/project\.shown is one they showed you/);
-    expect(chat.text).toMatch(/never the same shots, places or story/);
+    expect(chat.text).toMatch(/never its places, its people or its story/);
+    expect(tool.input_schema.properties.follow.type).toBe('boolean');
+    expect(cleanPlan({ follow: false })).toEqual({ follow: false });
+    expect(cleanPlan({ follow: 'yes' })).toBeUndefined();
     expect(toolsFor({ onSet: {} }, 'chat').map((t) => t.name)).not.toContain('write_plan');
     expect(cleanPlan({ feel: [' One take,  no cuts ', 4, '', 'x'.repeat(90)] })).toEqual({ feel: ['One take, no cuts', 'x'.repeat(60)] });
     // They changed their mind about all of it: that has to get through.

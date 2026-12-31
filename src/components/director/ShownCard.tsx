@@ -6,6 +6,7 @@ import { ChevronRight, Film, X } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { StageGlyph } from '@/components/StageGlyph';
 import { T } from '@/components/T';
+import { stopFollowing } from '@/engine/actions';
 import { putAway } from '@/engine/shown';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
@@ -16,6 +17,7 @@ import { color, radius, space } from '@/theme/tokens';
 
 import { ShownPicks } from './ShownPicks';
 import { ShownStill } from './ShownStill';
+import { ShownTakes } from './ShownTakes';
 import { ShowVideo } from './ShowVideo';
 
 /** On the plan they type themselves: show the director a video, what they saw in it, and what to take from it. */
@@ -53,7 +55,7 @@ export function ShownCard({ project }: { project: Project }) {
             <Press
               onPress={() => {
                 haptic.select();
-                useApp.getState().apply(project.id, putAway);
+                useApp.getState().apply(project.id, (p) => putAway(stopFollowing(p)));
               }}
               hitSlop={8}
               style={styles.off}
@@ -63,11 +65,16 @@ export function ShownCard({ project }: { project: Project }) {
           </View>
           {shown.error ? <T v="callout">{shown.error}</T> : null}
           {shown.hits ? <T v="body">{shown.hits}</T> : null}
-          {shown.saw?.map((line) => (
-            <T key={line} v="caption" c="smoke">
-              {line}
-            </T>
-          ))}
+          {/* Broken down, how it's shot says more than what was in it. */}
+          {shown.takes?.length ? (
+            <ShownTakes project={project} />
+          ) : (
+            shown.saw?.map((line) => (
+              <T key={line} v="caption" c="smoke">
+                {line}
+              </T>
+            ))
+          )}
           <ShownPicks project={project} />
           {shown.watching ? null : <Button label="Show another one" variant="quiet" onPress={show} />}
         </View>
@@ -79,7 +86,7 @@ export function ShownCard({ project }: { project: Project }) {
           <View style={styles.flex}>
             <T v="callout">{`Show ${director ? name : 'your director'} a video`}</T>
             <T v="caption" c="smoke">
-              One you want yours to feel like. They watch it and pull out what you can use.
+              One you want yours to look like. They break it down: how many takes, how long, and how to shoot each one.
             </T>
           </View>
           <ChevronRight size={18} color={color.smoke} />

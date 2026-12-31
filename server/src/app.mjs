@@ -164,7 +164,7 @@ export function createApp(env, deps = {}) {
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
   const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, dry: purse.dry, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL, dry: purse.dry });
-  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, dry: () => purse.dry(), openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, sounds: deps.sounds, fetch: doFetch });
+  const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, dry: () => purse.dry(), openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, watchHedgeMs: Number(env.WATCH_HEDGE_MS) || undefined, sounds: deps.sounds, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
@@ -1006,15 +1006,16 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/director/watch') {
         const input = await body(request);
         const project = input.project && typeof input.project === 'object' ? input.project : undefined;
+        const measured = { cuts: input.cuts, seconds: input.seconds };
         const answer = (raw, about = {}) => {
-          const seen = cleanWatch(raw);
+          const seen = cleanWatch(raw, measured);
           if (!seen) throw new ProviderError("I couldn't make out enough of that one. Try another, or show me a different part of it.", 502, 'NO_ANSWER');
-          return json(request, { ...about, saw: seen.saw.map(plainWords), hits: plainWords(seen.hits), picks: seen.picks.map((x) => ({ label: plainWords(x.label), why: plainWords(x.why) })) });
+          return json(request, { ...about, saw: seen.saw.map(plainWords), hits: plainWords(seen.hits), picks: seen.picks.map((x) => ({ label: plainWords(x.label), why: plainWords(x.why) })), ...(seen.takes ? { takes: seen.takes.map((x) => ({ ...x, say: plainWords(x.say) })) } : {}) });
         };
         if (input.clipUrl !== undefined) {
           const set = await light('watch');
           try {
-            const seen = await songRead.seeClip({ url: input.clipUrl, mime: input.mime, seconds: input.seconds }, watchBrief(project, { said: input.said, filmed: input.filmed === true }));
+            const seen = await songRead.seeClip({ url: input.clipUrl, mime: input.mime, seconds: input.seconds }, watchBrief(project, { said: input.said, filmed: input.filmed === true, ...measured }));
             return answer(seen);
           } catch (err) {
             await took(set);
@@ -1023,7 +1024,7 @@ export function createApp(env, deps = {}) {
         }
         if (input.url === undefined) {
           const brain = need(claude, 'The director');
-          const { out } = await thinking('watch', () => watchClip(brain, { project, images: input.images, seconds: input.seconds, said: input.said }));
+          const { out } = await thinking('watch', () => watchClip(brain, { project, images: input.images, byShot: input.byShot === true, said: input.said, ...measured }));
           return answer(out);
         }
         const link = watchLink(input.url);

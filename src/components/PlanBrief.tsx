@@ -125,6 +125,12 @@ export function PlanBrief({
   const [listening, setListening] = useState<"part" | "full">("part");
   const preview = useSongPreview(song, { stopAt: listening === "part" ? range.end : undefined });
   const playingPart = preview.playing && listening === "part";
+  // The takes of a video they showed can need more of the song than was picked here.
+  const [laid, setLaid] = useState(project.range);
+  if (project.range !== laid) {
+    setLaid(project.range);
+    if (project.partPicked) setRange(current);
+  }
   /** Moves the part; a part that's playing follows it. */
   const movePart = (r: { start: number; end: number }) => {
     if (playingPart && Math.abs(r.start - range.start) > 0.25) preview.seek(r.start);
@@ -150,6 +156,8 @@ export function PlanBrief({
   if (!song) return null;
   const busy = project.planApproved || !!project.job || thinking;
   const isVision = project.path === "vision";
+  // Shooting it like one they showed is a vision too.
+  const nothingSaid = isVision && !vision.trim() && !project.follow;
   const real = project.backgrounds === "real";
   // The price of the part picked, said where it's picked.
   const partPrice = (seconds: number) =>
@@ -687,7 +695,7 @@ export function PlanBrief({
 
           <Button
             label="Next"
-            disabled={busy || (isVision && !vision.trim())}
+            disabled={busy || nothingSaid}
             onPress={saveMusts}
           />
         </View>
@@ -709,7 +717,7 @@ export function PlanBrief({
           <Button
             label={thinking ? "Writing your shot list" : "Make my shot list"}
             busy={thinking}
-            disabled={busy || (isVision && !vision.trim())}
+            disabled={busy || nothingSaid}
             onPress={finish}
           />
           <T v="caption" c="ash" style={styles.center}>

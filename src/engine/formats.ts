@@ -211,10 +211,9 @@ export function modeOf(p: Pick<Project, 'format'>): VideoMode {
   return p.format?.mode ?? 'music';
 }
 
-/** A live performance, a live band or a snippet is filmed in one take: one scene over the whole part. */
-export function isOneTake(p: Pick<Project, 'format'>): boolean {
-  const mode = modeOf(p);
-  return mode !== 'music';
+/** A live performance, a live band or a snippet is filmed in one take: one scene over the whole part. Unless it follows a video they showed: then it's as many as that one took. */
+export function isOneTake(p: Pick<Project, 'format' | 'follow'>): boolean {
+  return !p.follow && modeOf(p) !== 'music';
 }
 
 /** A tidy pick: a known mode, a known preset (or custom with words), an address only where it's used. */

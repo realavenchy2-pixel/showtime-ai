@@ -6,7 +6,7 @@ import type { CameraMove, Project, SetGuide } from './types';
 // the phone goes and the move they make.
 
 /** A friend is holding the phone. */
-export function friendFilms(p: Project | undefined): boolean {
+export function friendFilms(p: Pick<Project, 'crew'> | undefined): boolean {
   return !!p?.crew?.friend;
 }
 
@@ -42,7 +42,7 @@ const MOVE: Record<CameraMove, string> = {
 };
 
 export function moveLine(guide: SetGuide): string {
-  return `${MOVE[guide.move]}.`;
+  return guide.say ?? `${MOVE[guide.move]}.`;
 }
 
 /** Where the friend stands and how they hold the phone, in a line said to them. */

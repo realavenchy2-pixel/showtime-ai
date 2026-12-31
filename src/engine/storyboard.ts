@@ -1,7 +1,8 @@
 import { videoRange } from './actions';
 import { formatTime } from './director';
 import { bandCutTitle } from './bandShots';
-import { modeOf, MODES, presetOf } from './formats';
+import { toYou } from './follow';
+import { isOneTake, modeOf, MODES, presetOf } from './formats';
 import { firstWords, isRealLook, sceneName, shotList } from './production';
 import { feet, shotTitle } from './shots';
 import type { BrollIdea, Look, Project, SetGuide } from './types';
@@ -60,10 +61,12 @@ export function storyboard(p: Project): Board {
   const range = videoRange(p);
   const mode = modeOf(p);
   const setup = presetOf(p);
-  const oneTake = mode !== 'music';
+  const oneTake = isOneTake(p);
+  // One place the whole way through, whether that's one take of it or a few.
+  const placed = mode !== 'music' ? setup : undefined;
   const scenes: BoardFrame[] = shotList(p).map(({ scene, lyrics, guide }) => {
     const look = scene.look;
-    const title = oneTake && setup ? setup.title : (sceneName(scene).split(' · ').pop() ?? `Scene ${scene.index + 1}`);
+    const title = placed ? (p.follow ? `Take ${scene.index + 1}` : placed.title) : (sceneName(scene).split(' · ').pop() ?? `Scene ${scene.index + 1}`);
     const call = guide ?? p.shotCalls?.[scene.section.id];
     return {
       id: scene.section.id,
@@ -72,9 +75,10 @@ export function storyboard(p: Project): Board {
       start: Math.max(0, scene.section.start - range.start),
       end: Math.min(range.end, scene.section.end) - range.start,
       title,
-      what: gist(oneTake && setup ? setup.pitch : look?.prompt),
+      what: gist(guide?.say ? toYou(guide.say) : placed ? placed.pitch : look?.prompt),
       shot: guide ? shotTitle(guide) : undefined,
-      why: call?.why || undefined,
+      // How it's shot is the thing to know about a take that follows a video.
+      why: guide?.say ? toYou(guide.say) : call?.why || undefined,
       words: lyrics ? gist(lyrics, 90) : undefined,
       spot: look?.spot && look.spot !== title ? look.spot : undefined,
       switched: !!look && !isRealLook(p, look),
@@ -97,7 +101,7 @@ export function storyboard(p: Project): Board {
   const steps = oneTake ? [...(setup?.setup ?? []), ...(!setup && guide ? [`Phone ${guide.upright ? 'upright' : 'sideways'}, about ${feet(guide.camera.z)} feet from you.`] : [])] : [];
   return {
     title: mode === 'music' ? 'Your storyboard' : MODES.find((m) => m.id === mode)!.title,
-    line: [formatTime(seconds), oneTake ? 'one take' : many(scenes.length, 'scene'), cutaways.length ? many(cutaways.length, 'cutaway') : '', where].filter(Boolean).join(' · '),
+    line: [formatTime(seconds), oneTake ? 'one take' : many(scenes.length, p.follow ? 'take' : 'scene'), cutaways.length ? many(cutaways.length, 'cutaway') : '', where].filter(Boolean).join(' · '),
     oneTake,
     frames,
     steps,

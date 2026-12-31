@@ -74,7 +74,7 @@ export function ShowVideo({ visible, onClose, projectId, onCall }: { visible: bo
             </Press>
           </View>
           <T v="body" c="smoke">
-            One you love, or one you want yours to feel like. They watch it and tell you what you could take from it.
+            One you love, or one you want yours to look like. They watch it and break it down: how many takes, how long, and how to shoot each one.
           </T>
           {links ? (
             <View style={styles.linkRow}>
@@ -115,7 +115,7 @@ export function ShowVideo({ visible, onClose, projectId, onCall }: { visible: bo
             />
           ) : null}
           <T v="caption" c="ash">
-            They take the feel of it, never the shots. The video itself isn&apos;t kept.
+            They take how it&apos;s shot, never what&apos;s in it. The video itself isn&apos;t kept.
           </T>
         </View>
       </View>

@@ -19,6 +19,9 @@ const rig = vi.hoisted(() => ({
   /** What went up, and what stops it. */
   up: [] as { name: string; type: string; size: number }[],
   noUp: undefined as Error | undefined,
+  /** Where it cuts, and the stills taken by shot. */
+  cuts: undefined as number[] | undefined,
+  shots: [] as { start: number; end: number }[],
   /** What the project said about it while it was only just open. */
   early: undefined as unknown,
 }));
@@ -42,7 +45,9 @@ vi.mock('@/media/frames', () => ({
     rig.early = shown();
     return rig.look;
   },
+  shotFrames: async (_: unknown, shots: { start: number; end: number }[]) => ((rig.shots = shots), shots.flatMap((_, i) => [`${i} in`, `${i} out`])),
 }));
+vi.mock('@/media/breaks', () => ({ breaksOf: async () => rig.cuts && { cuts: rig.cuts, seconds: 51.2 } }));
 
 const OUT = rig.answer;
 let id: string;
@@ -53,7 +58,7 @@ beforeEach(() => {
   const p = createProject({ song: songFromDemo(DEMO_TRACKS[0]), formats: ['9:16'], path: 'ai' });
   id = p.id;
   useApp.setState({ projects: { [id]: p }, order: [id] });
-  Object.assign(rig, { connected: true, asked: [], up: [], noUp: undefined, answer: OUT, early: undefined, look: { frames: ['a', 'b', 'c', 'd'], seconds: 31, wide: false, thumb: 'small' } });
+  Object.assign(rig, { connected: true, asked: [], up: [], noUp: undefined, cuts: undefined, shots: [], answer: OUT, early: undefined, look: { frames: ['a', 'b', 'c', 'd'], seconds: 31, wide: false, thumb: 'small' } });
   useClip.setState({ id: undefined, uri: undefined });
   useServer.setState({ caps: { director: { watches: true, links: true, moving: false } } } as never);
 });
@@ -103,6 +108,37 @@ describe('showing the director a video', () => {
     expect(await showDirector(id, { frames: ['a', 'b', 'c', 'd'], said: 'the light', film, seconds: 12.4 })).toBe(true);
     expect(rig.up[1]).toEqual({ name: 'clip.webm', type: 'video/webm', size: 6 });
     expect(rig.asked[1]).toMatchObject({ clipUrl: 'https://v3.fal.media/files/clip', mime: 'video/webm', filmed: true, said: 'the light', seconds: 12.4 });
+  });
+
+  it('says where it cuts, so how long each take runs is measured, and the takes land on the plan', async () => {
+    moving();
+    rig.cuts = [7.6, 10.5];
+    const takes = [{ who: 'artist', seconds: 7.6, from: 'medium', to: 'close', move: 'push', say: 'Walk in to their face.' }];
+    rig.answer = async () => ({ saw: ['One camera'], hits: 'It never stops.', picks: [], takes });
+    expect(await showDirector(id, CLIP)).toBe(true);
+    expect(rig.asked[0]).toMatchObject({ clipUrl: 'https://v3.fal.media/files/clip', cuts: [7.6, 10.5], seconds: 31 });
+    expect(shown()!.takes).toEqual(takes);
+    expect(rig.shots).toEqual([]);
+    // It can't go up: the stills are how each shot starts and ends.
+    rig.noUp = new Error('offline');
+    expect(await showDirector(id, CLIP)).toBe(true);
+    expect(rig.shots).toEqual([{ start: 0, end: 7.6 }, { start: 7.6, end: 10.5 }, { start: 10.5, end: 31 }]);
+    expect(rig.asked[1]).toMatchObject({ byShot: true, cuts: [7.6, 10.5], images: ['0 in', '0 out', '1 in', '1 out', '2 in', '2 out'] });
+    // Too many to have two of each: moments spread over it, like before.
+    rig.cuts = Array.from({ length: 20 }, (_, i) => i + 1);
+    expect(await showDirector(id, CLIP)).toBe(true);
+    expect(rig.asked[2]).toMatchObject({ images: ['a', 'b', 'c', 'd'] });
+    expect(rig.asked[2]).not.toHaveProperty('byShot');
+    // It won't play here, but it went up: it gets watched all the same.
+    rig.noUp = undefined;
+    rig.look = undefined;
+    rig.cuts = [7.6];
+    expect(await showDirector(id, CLIP)).toBe(true);
+    expect(rig.asked[3]).toMatchObject({ clipUrl: 'https://v3.fal.media/files/clip', cuts: [7.6], seconds: 51.2 });
+    rig.asked.length = 3;
+    // A link is never opened here.
+    expect(await showDirector(id, { link: 'https://youtu.be/dQw4w9WgXcQ' })).toBe(true);
+    expect(rig.asked[3]).not.toHaveProperty('cuts');
   });
 
   it("sends the stills when the clip can't go up or can't be watched, and stops when that wouldn't help", async () => {

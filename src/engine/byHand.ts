@@ -1,5 +1,8 @@
 import { revisit, videoRange } from './actions';
 import { bandOf, bandWords } from './band';
+import { cutawayWindows } from './broll';
+import { friendFilms } from './crew';
+import { needsHands } from './follow';
 import { modeOf, presetOf, presetsFor, type FormatPreset } from './formats';
 import { barSec } from './samples';
 import { RECORD_FPS } from './switchx';
@@ -36,15 +39,21 @@ export function shotTakes(p: Project): Take[] {
 
 /**
  * A take in as few pieces as the switch allows, all about as long as each other, cut on the downbeats and on
- * the video's own frames.
+ * the video's own frames. Following a video they showed, the takes were made to fit one pass each: what's under a
+ * cut to the band is never on screen, so it's left out, and every piece ends where a cut was going to be anyway.
  */
 export function piecesOf(p: Project, take: Take): Piece[] {
+  const range = videoRange(p);
+  let parts = [{ start: Math.max(range.start, take.start), end: Math.min(range.end, take.end) }];
+  if (p.follow) for (const w of cutawayWindows(p)) parts = parts.flatMap((x) => (w.end <= x.start || w.start >= x.end ? [x] : [{ start: x.start, end: w.start }, { start: w.end, end: x.end }].filter((y) => y.end - y.start > 0.05)));
+  return parts.flatMap((x) => cutUp(p, take, x.start, x.end)).map((x, i) => ({ ...x, n: i + 1 }));
+}
+
+function cutUp(p: Project, take: Take, from: number, to: number): Piece[] {
   const song = p.song;
   if (!song) return [];
   const range = videoRange(p);
   const onFrame = (t: number) => range.start + Math.round((t - range.start) * PIECE_FPS) / PIECE_FPS;
-  const from = Math.max(range.start, take.start);
-  const to = Math.min(range.end, take.end);
   const bar = barSec(song.bpm);
   // Two frames under, so rounding never puts one over.
   const most = (MOST_FRAMES - 2) / PIECE_FPS;
@@ -195,7 +204,7 @@ export const CHANGES_SUMMARY = 'Where you are, nothing changes. Somewhere new, y
 /** The same for the owner, switching it himself. */
 export const BY_HAND_SUMMARY = 'Pick yourself and your mic, and both stay just how you shot them. Everything you leave out gets made new, people in the back too.';
 
-type Placed = Pick<Project, 'format' | 'songRead' | 'looks' | 'backgrounds' | 'byHand'>;
+type Placed = Pick<Project, 'format' | 'songRead' | 'looks' | 'backgrounds' | 'byHand' | 'follow' | 'crew'>;
 
 /** Where the take goes and who's in it with them: theirs, or the room's. Empty until there is one. */
 export function placeWords(p: Placed): string {
@@ -215,7 +224,10 @@ export function switchWords(p: Placed): string {
     standIn: ' In their hand is a real handheld wired microphone with a plain white square flag, nothing printed on it.',
     nothing: '',
   }[heldOf(p)];
-  return `${(placeWords(p) || 'A place that fits the song').replace(/([^.!?])$/, '$1.')} The artist stays exactly as filmed, performing to the camera, lit by this place.${mic} The camera is locked off. Real camera footage, natural skin, true colors. No text, no logos.`;
+  // Somebody was holding the phone: told it's on a stand, the switch would fight every step they took.
+  const moved = p.follow ? needsHands(p.follow) : friendFilms(p);
+  const camera = moved ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.' : 'The camera is locked off.';
+  return `${(placeWords(p) || 'A place that fits the song').replace(/([^.!?])$/, '$1.')} The artist stays exactly as filmed, performing to the camera, lit by this place.${mic} ${camera} Real camera footage, natural skin, true colors. No text, no logos.`;
 }
 
 /** The words for the fill that turns whatever they held into a microphone. */

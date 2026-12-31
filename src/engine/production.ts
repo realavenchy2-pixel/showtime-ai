@@ -406,7 +406,8 @@ export function composeBrief(p: Project): string {
     p.songAbout?.trim() ? `The song is about: ${p.songAbout.trim()}` : "",
     p.songMessage?.trim() ? `The message: ${p.songMessage.trim()}` : "",
     mustHaveList(p).length ? `Must have: ${mustHaveList(p).join("; ")}.` : "",
-    p.wants?.length ? `From a video they showed you they want the feel of this, never its shots: ${p.wants.join("; ")}.` : p.inspiration ? `Reference video: ${p.inspiration}` : "",
+    p.follow ? "Shoot mine like the video I showed you, take for take." : "",
+    p.wants?.length ? `From the video I showed you I want: ${p.wants.join("; ")}.` : p.inspiration ? `Reference video: ${p.inspiration}` : "",
     p.planRefs?.length
       ? `The artist attached ${p.planRefs.length} reference image${p.planRefs.length === 1 ? "" : "s"}.`
       : "",
@@ -417,11 +418,12 @@ export function composeBrief(p: Project): string {
 }
 
 /** What they're making, in one line for the brief. */
-export function formatBrief(p: Pick<Project, "format" | "backgrounds" | "songRead">): string {
+export function formatBrief(p: Pick<Project, "format" | "backgrounds" | "songRead" | "follow">): string {
   const f = formatSummary(p);
   if (!f || f.mode === "music") return "";
+  const takes = p.follow ? "in a few takes, all in the same place" : "one take";
   const what =
-    f.mode === "live" ? "a live performance, one take" : f.mode === "band" ? "a live band performance, one take" : "a snippet, one short take made to stop the scroll";
+    f.mode === "live" ? `a live performance, ${takes}` : f.mode === "band" ? `a live band performance, ${takes}` : p.follow ? "a snippet made to stop the scroll" : "a snippet, one short take made to stop the scroll";
   const band = f.band ? ` The band: ${f.band}.` : "";
   return `Making ${what}${f.setup ? `: ${f.setup}` : ""}.${band}${f.place ? ` The place: ${f.place}` : ""}`;
 }
@@ -1046,10 +1048,14 @@ export function guideFor(
   // A band needs somewhere to be: everybody who plays gets room behind the artist.
   const band = p && modeOf(p) === "band" ? bandOf(p) : undefined;
   const behind = band && Math.max(...band.map((id) => player(id).at[1])) + BAND_ROOM_M;
-  const guide = { ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind }), ...(band ? { band } : {}) };
-  // A live or snippet setup says how to set it up before the guide's own steps.
+  const say = p?.shotCalls?.[scene.section.id]?.say;
+  const guide = { ...buildGuide(scene.index, pick, { side, light, real: p ? isRealLook(p, scene.look) : false, upright: !!p && isUpright(p), behind, say }), ...(band ? { band } : {}) };
+  // A live or snippet setup says how to set it up before the guide's own steps. Where the phone goes in it is
+  // for one take that never moves: following a video they showed, the take says that itself.
   const preset = p ? presetOf(p) : undefined;
-  return preset ? { ...guide, steps: [...preset.setup, ...guide.steps] } : guide;
+  if (!preset) return guide;
+  const setup = say ? preset.setup.map((s) => (s.match(/[^.]+\.?/g) ?? []).filter((x) => !/^\s*(phone\b|it never moves)/i.test(x)).join("").trim()).filter(Boolean) : preset.setup;
+  return { ...guide, steps: [...setup, ...guide.steps] };
 }
 
 export function makeGuides(p: Project): Project {
@@ -1081,6 +1087,8 @@ export function setSceneShot(
   if (!scene || !canChangeShot(p, sceneIndex)) return p;
   const why = opts.why?.trim().slice(0, 200);
   const now = p.guides?.[sceneIndex] ?? p.shotCalls?.[scene.section.id];
+  // A take that follows a video they showed is shot the way that one was, until they say different themselves.
+  if (opts.by === "director" && now?.say) return p;
   if (now?.framing === framing && (!opts.angle || now.angle === opts.angle) && !why) return p;
   const by = opts.by ?? "artist";
   // The artist's pick never erases the director's: the suggestion stays marked, to come back to.

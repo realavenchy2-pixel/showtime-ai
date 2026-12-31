@@ -21,6 +21,14 @@ with its keys; without one, the same steps run in the demo with stand-ins.
 3. Each scene is one take with the setup's framing, pose and move; the setup's props and steps come first in the 3D guide.
 4. No director b-roll (it's a performance); your own cutaways still go in. Then switch (if any), edit, export.
 
+## Shoot it like a video you love
+
+1. Under Musts on the plan, or on a call: "Show Nova a video". A clip off your phone (screen record it if it's on Instagram or TikTok), a YouTube link, or your camera pointed at it.
+2. It comes back broken down: how many takes there are of you, how long each one runs, how close it starts and ends, which way whoever's holding the phone walks, and where it cuts to the band or to something else.
+3. "Shoot mine like this" lays those takes over your song on whole bars. A part you picked stays the part; if it's too short for all of them, it says how many fit and what all of them need.
+4. Each take is a scene with that take's shot and move. A live performance or a live band is a few takes in the one place then, not one long one. If the camera moves in it, somebody has to hold the phone, and it says so.
+5. The cuts stay where the video had them: your band's hands in a band, your own ideas or the director's anywhere else.
+
 ## Snippet
 
 1. Make: Snippet, then a setup: Walk-up, Dashboard freestyle, Phone on the floor, The spin, or custom. The setup sets the length (15 or 30 seconds) and the director picks the loudest stretch.

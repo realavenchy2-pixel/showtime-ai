@@ -166,9 +166,16 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
     }
   }
 
+  // A cut that belongs between two takes already has its place.
+  for (const i of ideas) {
+    if (!i.pin || i.at === undefined || placed.has(i.id) || !(i.keep || i.id === prefer)) continue;
+    windows.push({ start: i.at, end: i.at + i.durationSec });
+    placed.set(i.id, { at: i.at, durationSec: i.durationSec });
+  }
+
   // Everything that wants a place, best first. An idea the artist turned off stays off.
   const wanting = ideas
-    .filter((i) => (i.keep || i.bumped || i.id === prefer) && !placed.has(i.id) && (i.status === 'idea' || !frozen))
+    .filter((i) => !i.pin && (i.keep || i.bumped || i.id === prefer) && !placed.has(i.id) && (i.status === 'idea' || !frozen))
     .sort((a, b) => rank(a, prefer) - rank(b, prefer) || index.get(a.id)! - index.get(b.id)!);
   const used = new Set<string>();
   const covering = new Set<string>();
@@ -273,7 +280,7 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
     } else if (i.id.startsWith(`${MADE}-`) && !frozen) {
       // One the director brought in for a gap that's gone now.
       continue;
-    } else if (frozen && i.status !== 'idea') {
+    } else if (i.pin || (frozen && i.status !== 'idea')) {
       out.push(i);
     } else if (i.keep || i.bumped || i.id === prefer) {
       out.push({ ...i, at: undefined, sectionId: undefined, keep: false, bumped: true, cover: undefined });

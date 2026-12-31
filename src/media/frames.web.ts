@@ -106,6 +106,23 @@ export async function lookOver(blob: Blob, onOpen?: (wide: boolean) => void, mom
   });
 }
 
+/** Each shot of it, two frames each: how it starts and how it ends. A shot that won't give up both throws off every one after it, so then there's nothing. */
+export async function shotFrames(blob: Blob, shots: { start: number; end: number }[]): Promise<string[]> {
+  const frames = await opened(blob, async (el) => {
+    const out: string[] = [];
+    for (const { start, end } of shots) {
+      const in_ = Math.min(0.15, (end - start) / 4);
+      for (const t of [start + in_, end - in_]) {
+        const frame = (await goTo(el, t)) ? frameOf(el, 640, 0.66) : undefined;
+        if (!frame) return [];
+        out.push(frame);
+      }
+    }
+    return out;
+  });
+  return frames ?? [];
+}
+
 /** One frame of a clip at `sec` seconds in, as a JPEG. */
 export async function frameAt(blob: Blob, sec: number, width = 1024): Promise<string | undefined> {
   if (typeof document === 'undefined') return undefined;

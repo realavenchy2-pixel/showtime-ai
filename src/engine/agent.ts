@@ -261,6 +261,8 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       const i = cmd.scene - 1;
       // With a reason, it's the director's call; without one, the director is doing what the artist asked.
       const next = setSceneShot(p, i, cmd.framing, { by: cmd.why ? 'director' : 'artist', angle: cmd.angle, why: cmd.why });
+      // The video they're following called it already, and there's nothing to say about that.
+      if (next === p && cmd.why && p.follow) return { project: p, ok: true, note: '' };
       const name = FRAMING_NAME[cmd.framing].toLowerCase();
       const blocked = p.shootLocked
         ? `The shoot is wrapped. Reshoot scene ${cmd.scene} to change its shot.`

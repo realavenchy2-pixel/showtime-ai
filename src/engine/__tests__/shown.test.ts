@@ -139,7 +139,7 @@ describe('what they want from it', () => {
 
   it('is in the brief as a feel, never as shots to copy, and stays when the video is taken off', () => {
     const p = pickFromIt(watched(), 'One take, no cuts');
-    expect(composeBrief(p)).toContain('they want the feel of this, never its shots: One take, no cuts.');
+    expect(composeBrief(p)).toContain('From the video I showed you I want: One take, no cuts.');
     expect(composeBrief(p)).not.toContain(URL_);
     const off = putAway(p);
     expect(off.shown).toBeUndefined();

@@ -97,6 +97,23 @@ export interface ShownVideo {
   hits?: string;
   /** Things in it they could have in theirs, and how. */
   picks?: { label: string; why: string }[];
+  /** What there'd be to shoot to have it, in the order it comes. */
+  takes?: ShownTake[];
+}
+
+/** One thing there is to shoot in a video they showed: a stretch of it with no cut. How it's shot, never what's in it. */
+export interface ShownTake {
+  /** Who it's on: the artist, the people around them (a cut to the band), or a place or a thing. */
+  who: 'artist' | 'people' | 'else';
+  seconds: number;
+  /** How close it starts, and how close it ends. */
+  from: Framing;
+  to: Framing;
+  move: CameraMove;
+  /** What to do, said to whoever's holding the phone. */
+  say: string;
+  /** Who's playing, in a cut to the band. */
+  player?: BandPlayer;
 }
 
 /** A song that sounds like the artist's, and what its video does. Inspiration for the plan, never a template. */
@@ -587,6 +604,8 @@ export interface BrollIdea {
   model: BrollModel;
   /** How many bars it runs, when it isn't the usual two. */
   bars?: number;
+  /** It has a place of its own, between two takes: it stays there, on or off. */
+  pin?: boolean;
   /** One of the artist's own uploaded clips instead of a generated one. */
   clipId?: string;
   remoteId?: string;
@@ -786,6 +805,8 @@ export interface ShotCall {
   by: 'director' | 'artist';
   /** The director's reason, one sentence the artist reads on set. */
   why?: string;
+  /** What to do with the phone all the way through it, when it follows a take of a video they showed. */
+  say?: string;
   /** What the director had suggested before the artist picked their own. */
   suggested?: { framing: Framing; why: string };
 }
@@ -805,6 +826,8 @@ export interface SetGuide {
   why: string;
   /** Who picked the shot: the director's read of the scene, or the artist. */
   by: 'director' | 'artist';
+  /** What to do with the phone all the way through it, said to whoever's holding it, when it follows a take of a video they showed. */
+  say?: string;
   /** The part of the artist in shot, in meters from the floor. */
   frame: [number, number];
   /** The lens button to tap: 1 is the main camera, 1.5 and 2 are zoom. */
@@ -958,6 +981,8 @@ export interface Project {
   shown?: ShownVideo;
   /** What they want from videos they showed, a few words each. */
   wants?: string[];
+  /** Theirs is shot like a video they showed: its takes, in order, laid over their song (follow.ts). */
+  follow?: ShownTake[];
   /** The part of the song was picked in the plan, so the first take doesn't place the video. */
   partPicked?: boolean;
   /** What the song is about and its message, in the artist's words. Explicit is fine. */

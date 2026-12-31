@@ -1,8 +1,10 @@
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { Check, Film } from '@/components/icons';
+import { Check, Clapperboard, Film } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
+import { canFollow, followShown, stopFollowing } from '@/engine/actions';
+import { follows } from '@/engine/follow';
 import { pickFromIt, wantsIt } from '@/engine/shown';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
@@ -14,16 +16,24 @@ import { FADE } from './fade';
 
 /**
  * What they could take from the video they showed, one tap each. It goes in the plan right there. On a call
- * the director hears about it too, the way they'd hear it said out loud. `onAnother`: none of these is it.
+ * the director hears about it too, the way they'd hear it said out loud, and all of it at once is one of them:
+ * shot like that, take for take. `onAnother`: none of these is it.
  */
 export function ShownPicks({ project, onCall, onAnother }: { project: Project; onCall?: boolean; onAnother?: () => void }) {
   const picks = project.shown?.picks ?? [];
-  if (!picks.length) return null;
+  const takes = onCall && canFollow(project) ? (project.shown?.takes ?? []).filter((t) => t.who === 'artist').length : 0;
+  if (!picks.length && !takes) return null;
   const tap = (label: string) => {
     haptic.select();
     const adding = !wantsIt(project, label);
     useApp.getState().apply(project.id, (p) => pickFromIt(p, label));
     if (onCall && adding) say(`I want that from it: ${label}.`);
+  };
+  const like = follows(project);
+  const shootIt = () => {
+    haptic.select();
+    useApp.getState().apply(project.id, like ? stopFollowing : followShown);
+    if (!like) say('Shoot mine like that one, take for take.');
   };
   const chips = picks.map(({ label, why }) => {
     const on = wantsIt(project, label);
@@ -59,6 +69,12 @@ export function ShownPicks({ project, onCall, onAnother }: { project: Project; o
       </T>
       {onCall ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.bleed, FADE]} contentContainerStyle={styles.chips}>
+          {takes ? (
+            <Press onPress={shootIt} style={[styles.chip, like && styles.on]} accessibilityRole="checkbox" accessibilityState={{ checked: like }} accessibilityLabel={`Shoot yours like it, in ${takes === 1 ? '1 take' : `${takes} takes`}`}>
+              {like ? <Check size={14} color={color.stage} strokeWidth={3} /> : <Clapperboard size={16} color={color.chalk} />}
+              <T v="callout" c={like ? 'stage' : 'chalk'}>{`Shoot it like this, ${takes === 1 ? '1 take' : `${takes} takes`}`}</T>
+            </Press>
+          ) : null}
           {chips}
           {onAnother ? (
             <Press onPress={onAnother} style={[styles.chip, styles.another]} accessibilityLabel="Show them another video">
