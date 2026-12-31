@@ -1,11 +1,15 @@
 import { addDirectorMessage, brollOwes, failJob, finishJob, setBrollSfx, setJobProgress, sfxToMake, switchProgress, updateBroll, updateShot } from '@/engine/actions';
+import { handsOf, playedOver, startsIn } from '@/engine/bandShots';
 import { brollPrompt } from '@/engine/broll';
-import type { Project } from '@/engine/types';
+import type { BrollIdea, Project } from '@/engine/types';
 import { HANDLE_SEC } from '@/engine/switchx';
+import { cutPart } from '@/media/audio';
 import { mediaBlob, saveMedia } from '@/media/library';
+import { lineUp } from '@/media/lineUp';
 
-import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, startBroll, startSfx, startSwitch, StudioError, switchStatus, type RemoteJob, type ServerConfig } from './client';
+import { brollStatus, createUpload, fetchRender, putFile, sfxStatus, songUpload, startBroll, startSfx, startSwitch, StudioError, switchStatus, type Played, type RemoteJob, type ServerConfig } from './client';
 import { JobFailed, jobName, startOnce } from './jobs';
+import { makeRoomShot, needsRoom, roomPicture } from './room';
 import { trimShot } from './trim';
 
 // Runs a project's live jobs against the studio server and reports back through the engine.
@@ -166,11 +170,26 @@ export async function runSwitch(host: RunnerHost, cfg: ServerConfig, projectId: 
   if (alive()) host.apply(projectId, (p) => switchProgress(p));
 }
 
+/** What a close-up of the band needs to be played to the song. Nothing without a picture of their room: then it's a clip like any other. */
+async function playedFor(cfg: ServerConfig, p: Project, idea: BrollIdea): Promise<Played | undefined> {
+  if (!p.song || !handsOf(idea)) return undefined;
+  const room = await roomPicture(p);
+  const { from, seconds, beats } = playedOver(p.song, idea);
+  const part = room && (await cutPart(p.song, from, from + seconds));
+  if (!room || !part) return undefined;
+  const slot = await songUpload(cfg, { filename: 'part.wav', contentType: 'audio/wav' });
+  await putFile(cfg, slot.uploadUrl, part, 'audio/wav');
+  return { room, audioUrl: slot.fileUrl, bpm: p.song.bpm, beats };
+}
+
 export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: string, jobId: string, pollMs = POLL_MS): Promise<void> {
   const get = () => host.project(projectId);
   const alive = () => get()?.job?.id === jobId;
+  // The band's close-ups all come from one picture of their room, so that's made first.
+  const before = get();
+  if (before && needsRoom(before)) await makeRoomShot(host, cfg, projectId).catch(() => undefined);
   const p0 = get();
-  if (!p0) return;
+  if (!p0 || !alive()) return;
   // Only cutaways with a place in the video: anything else would be paid for and never shown.
   const ideas = p0.broll.ideas.filter((i) => i.keep && i.status === 'idea' && !i.clipId && i.at !== undefined);
   // Cutaways come in the video's main frame.
@@ -186,8 +205,10 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
     if (!alive() || owes) return;
     try {
       // A clip already started (the tab reloaded mid-render) is picked back up, never paid for twice.
-      const ask = { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect };
-      let job: RemoteJob = idea.remoteId ? { id: idea.remoteId, status: 'rendering' } : await startOnce(() => startBroll(cfg, { ...ask, jobId: jobName(idea.id, ask, idea.tries) }), alive, pollMs);
+      const played = idea.remoteId ? undefined : await playedFor(cfg, p0, idea).catch(() => undefined);
+      const over = p0.song && handsOf(idea) ? playedOver(p0.song, idea) : undefined;
+      const ask = played && over ? { model: idea.model, prompt: idea.shot, durationSec: over.seconds, aspect } : { model: idea.model, prompt: brollPrompt(p0, idea), durationSec: idea.durationSec, aspect };
+      let job: RemoteJob = idea.remoteId ? { id: idea.remoteId, status: 'rendering' } : await startOnce(() => startBroll(cfg, { ...ask, played, jobId: jobName(idea.id, ask, idea.tries) }), alive, pollMs);
       if (!idea.remoteId && job.status !== 'ready') host.apply(projectId, (p) => updateBroll(p, idea.id, { remoteId: job.id }));
       if (job.status !== 'ready') {
         const id = job.id;
@@ -197,8 +218,11 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
       }
       const address = job.url ?? job.dataUrl;
       if (!address) throw new Error('The clip came back empty.');
-      const mediaId = await saveMedia(await fetchRender(cfg, address), 'clip');
-      host.apply(projectId, (p) => updateBroll(p, idea.id, { mediaId, url: job.url, remoteId: job.id }));
+      const clip = await fetchRender(cfg, address);
+      // Played to the song, it's slid to where its own sound says it is.
+      const inAt = over && p0.song ? startsIn(idea, (await lineUp(clip, p0.song, over.from)) ?? over.from, over.seconds) : undefined;
+      const mediaId = await saveMedia(clip, 'clip');
+      host.apply(projectId, (p) => updateBroll(p, idea.id, { mediaId, url: job.url, remoteId: job.id, ...(inAt === undefined ? {} : { inAt }), ...(played && p0.room ? { roomId: p0.room.mediaId } : {}) }));
     } catch (err) {
       if (err instanceof StudioError && err.status === 402) {
         owes = true;

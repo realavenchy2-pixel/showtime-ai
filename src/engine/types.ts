@@ -156,6 +156,12 @@ export interface SongRead {
 /** What the artist had in their hand: a real mic, something standing in for one, or nothing. */
 export type Held = 'mic' | 'standIn' | 'nothing';
 
+/** One finished frame of a take, and how many times it's been made. */
+export interface HandLook {
+  mediaId: string;
+  tries: number;
+}
+
 /**
  * A stretch of a take that was switched outside the app and brought back. It starts on the take's own frame at
  * `start`, and plays in place of the take from there to `end`. The take itself stays as it was shot.
@@ -613,6 +619,10 @@ export interface BrollIdea {
   tries?: number;
   url?: string;
   mediaId?: string;
+  /** How far into its own file it starts, when it was played to the song and slid onto the beat. */
+  inAt?: number;
+  /** The picture of the band's room it was made from. */
+  roomId?: string;
   /** Premium sound effects for this cutaway, made from the clip itself and mixed under the song. */
   sfxMediaId?: string;
   sfxState?: 'making' | 'failed';
@@ -901,6 +911,8 @@ export interface LiveCaps {
   switch?: boolean;
   /** When that opens, in words ("early January"). Set while `switch` is false. */
   switchSoon?: string;
+  /** It makes the picture of a band's room. The owner's only, until new places open. */
+  room?: boolean;
 }
 
 export interface Project {
@@ -927,7 +939,9 @@ export interface Project {
   /** Pieces of the takes switched outside the app and brought back. */
   handSwitches?: HandSwitch[];
   /** For switching by hand: what they held, the room or the place in their own words, and the finished frame every piece is switched to look like. */
-  byHand?: { held: Held; room?: string; words?: string; look?: { mediaId: string; tries: number } };
+  byHand?: { held: Held; room?: string; words?: string; look?: HandLook; /** The finished frames of the takes after the first, by take. */ more?: Record<string, HandLook> };
+  /** The place with the band in it and nobody at the mic, as one picture. Every finished frame and every close-up of the band is made from it, so nobody changes between two shots. */
+  room?: { mediaId: string; words: string; tries: number };
   /** What the director said right before each scene rolled, for "How we shot it" (behind.ts). */
   rollCalls?: RollCall[];
   /** An anime snippet: no shoot, every shot is drawn (anime.ts). */

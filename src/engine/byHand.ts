@@ -6,7 +6,7 @@ import { needsHands } from './follow';
 import { modeOf, presetOf, presetsFor, type FormatPreset } from './formats';
 import { barSec } from './samples';
 import { RECORD_FPS } from './switchx';
-import type { HandSwitch, Held, Project, Take } from './types';
+import type { HandLook, HandSwitch, Held, Project, Take } from './types';
 
 // Switching a take outside the app and bringing it back: the take goes out in pieces short enough for one pass,
 // cut on the bar so no seam lands in the middle of anything, and each piece that comes back plays in its place.
@@ -133,7 +133,7 @@ export const heldOf = (p: Pick<Project, 'byHand'>): Held => p.byHand?.held ?? 'm
 /** What was in their hand. A finished frame made for something else no longer fits. */
 export function setHeld(p: Project, held: Held): Project {
   if (heldOf(p) === held) return p;
-  const { look: _old, ...rest } = p.byHand ?? { held };
+  const { look: _old, more: _more, ...rest } = p.byHand ?? { held };
   return { ...p, byHand: { ...rest, held } };
 }
 
@@ -157,9 +157,29 @@ export function setHandWords(p: Project, words: string): Project {
   return { ...p, byHand: said.trim() && said !== placeWords({ ...p, byHand: rest }) ? { ...rest, words: said } : rest };
 }
 
-/** The finished frame every piece gets switched to look like. */
-export function setHandLook(p: Project, mediaId: string): Project {
-  return { ...p, byHand: { ...(p.byHand ?? { held: heldOf(p) }), look: { mediaId, tries: (p.byHand?.look?.tries ?? 0) + 1 } } };
+/** Whether it's the take the first finished frame is of. Without one named, it is. */
+const isFirst = (p: Project, takeId: string | undefined) => !takeId || takeId === shotTakes(p)[0]?.id;
+
+/** The finished frame that goes with a take. */
+export const handLook = (p: Project, takeId?: string): HandLook | undefined => (isFirst(p, takeId) ? p.byHand?.look : p.byHand?.more?.[takeId!]);
+
+/** The finished frame every piece of a take gets switched to look like. */
+export function setHandLook(p: Project, mediaId: string, takeId?: string): Project {
+  const look = { mediaId, tries: (handLook(p, takeId)?.tries ?? 0) + 1 };
+  const now = p.byHand ?? { held: heldOf(p) };
+  return { ...p, byHand: isFirst(p, takeId) ? { ...now, look } : { ...now, more: { ...now.more, [takeId!]: look } } };
+}
+
+/** Every finished frame there is, for letting go of the ones that no longer fit. */
+export const handLooks = (p: Pick<Project, 'byHand'>): string[] => [p.byHand?.look, ...Object.values(p.byHand?.more ?? {})].flatMap((x) => (x ? [x.mediaId] : []));
+
+/** The room with the band in it, while it's still a picture of this place and these players. */
+export const roomShot = (p: Pick<Project, 'room'> & Placed): Project['room'] => (p.room && p.room.words === placeWords(p) ? p.room : undefined);
+
+/** Another picture of the room. The finished frames were made from the last one, so they go. */
+export function setRoomShot(p: Project, mediaId: string): Project {
+  const { look: _look, more: _more, ...rest } = p.byHand ?? { held: heldOf(p) };
+  return { ...p, room: { mediaId, words: placeWords(p), tries: (p.room?.tries ?? 0) + 1 }, byHand: rest };
 }
 
 export interface Change {
@@ -204,7 +224,7 @@ export const CHANGES_SUMMARY = 'Where you are, nothing changes. Somewhere new, y
 /** The same for the owner, switching it himself. */
 export const BY_HAND_SUMMARY = 'Pick yourself and your mic, and both stay just how you shot them. Everything you leave out gets made new, people in the back too.';
 
-type Placed = Pick<Project, 'format' | 'songRead' | 'looks' | 'backgrounds' | 'byHand' | 'follow' | 'crew'>;
+type Placed = Pick<Project, 'format' | 'songRead' | 'looks' | 'backgrounds' | 'byHand' | 'follow' | 'crew' | 'room'>;
 
 /** Where the take goes and who's in it with them: theirs, or the room's. Empty until there is one. */
 export function placeWords(p: Placed): string {
@@ -227,7 +247,9 @@ export function switchWords(p: Placed): string {
   // Somebody was holding the phone: told it's on a stand, the switch would fight every step they took.
   const moved = p.follow ? needsHands(p.follow) : friendFilms(p);
   const camera = moved ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.' : 'The camera is locked off.';
-  return `${(placeWords(p) || 'A place that fits the song').replace(/([^.!?])$/, '$1.')} The artist stays exactly as filmed, performing to the camera, lit by this place.${mic} ${camera} Real camera footage, natural skin, true colors. No text, no logos.`;
+  // The words say it, and the pictures show it: the finished frame of this take first, then the room with the band in it.
+  const shown = p.room && p.room.words === placeWords(p) ? '@Image1 is how this shot looks finished. @Image2 is the same room and the same band: keep those players, their clothes and their instruments. ' : '';
+  return `${shown}${(placeWords(p) || 'A place that fits the song').replace(/([^.!?])$/, '$1.')} The artist stays exactly as filmed, performing to the camera, lit by this place.${mic} ${camera} Real camera footage, natural skin, true colors. No text, no logos.`;
 }
 
 /** The words for the fill that turns whatever they held into a microphone. */
@@ -235,7 +257,7 @@ export const MIC_WORDS =
   'A real handheld wired vocal microphone with a worn black metal grille and a plain white square mic flag with nothing printed on it, held in the same hand, in the same place, at the same angle and moving with it, its black cable hanging down out of the frame. The same light and the same shadows on the fingers.';
 
 /** What to do with each piece, in order. */
-export function handSteps(p: Pick<Project, 'byHand'>): string[] {
+export function handSteps(p: Placed): string[] {
   const pick = {
     mic: 'Pick what stays: use Select, tap yourself, then tap the mic. Anybody behind you that you leave out gets replaced.',
     standIn: "Pick what stays: use Select and tap yourself. Leave what's in your hand out, so it turns into the mic in the finished frame.",
@@ -244,7 +266,7 @@ export function handSteps(p: Pick<Project, 'byHand'>): string[] {
   return [
     'Get it ready, save it, and put it in the switch.',
     pick,
-    'Add the finished frame as the reference, paste the switch words, and run it at 1080p.',
+    `Add ${roomShot(p) ? "that take's finished frame as the first reference and your room as the second" : 'the finished frame as the reference'}, paste the switch words, and run it at 1080p.`,
     'Download the MP4 and bring it back. It drops in right where you shot it, with your song, cuts and words on top.',
   ];
 }

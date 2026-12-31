@@ -16,7 +16,7 @@ import { kindOf, needsUpscale, sizePrice, usd, videoPrice } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
-import { follows, pinCuts, runsFor, takeCalls, takeScenes } from './follow';
+import { follows, pinCuts, runsFor, runsLong, takeCalls, takeScenes } from './follow';
 import { modeOf, cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
 import { bandCutaways } from './bandShots';
 import { plainWords } from './whitelabel';
@@ -245,7 +245,8 @@ export function followShown(p: Project): Project {
   if (!canFollow(p) || !p.song || !takes || follows(p)) return p;
   const song = p.song;
   const runs = runsFor(song, takes);
-  const next: Project = { ...p, follow: takes };
+  // The effects go by it too: long takes get a light hand.
+  const next: Project = { ...p, follow: takes, fx: { ...p.fx, intensity: runsLong(takes) ? 'Clean' : p.follow ? 'Hype' : p.fx.intensity } };
   const relaid = () => pitchPlan({ ...next, ...laidOut(next, song, next.range), looks: {} });
   if (p.partPicked || runs >= song.durationSec) return relaid();
   const part = snippetRange(song, smartSnippetStart(song, runs), runs);
@@ -265,7 +266,7 @@ export function roomForAll(p: Project): Project {
 export function stopFollowing(p: Project): Project {
   if (!p.follow || p.planApproved || p.job || !p.song) return p;
   const { follow: _follow, ...rest } = p;
-  const next: Project = rest;
+  const next: Project = { ...rest, fx: { ...rest.fx, intensity: runsLong(p.follow) ? 'Hype' : rest.fx.intensity } };
   return pitchPlan({ ...next, ...laidOut(next, p.song, next.range), looks: {}, broll: { ...next.broll, ideas: next.broll.ideas.filter((i) => !i.pin) } });
 }
 
@@ -1228,7 +1229,7 @@ export function generateBroll(p: Project, opts: { external?: boolean } = {}): Pr
   return startJob(p, 'broll', `Generating ${count} b-roll ${count === 1 ? 'clip' : 'clips'}`, 4200, opts.external ?? liveStage(p, 'broll'));
 }
 
-export function updateBroll(p: Project, ideaId: string, patch: Partial<Pick<BrollIdea, 'status' | 'keep' | 'remoteId' | 'tries' | 'url' | 'mediaId'>>): Project {
+export function updateBroll(p: Project, ideaId: string, patch: Partial<Pick<BrollIdea, 'status' | 'keep' | 'remoteId' | 'tries' | 'url' | 'mediaId' | 'inAt' | 'roomId'>>): Project {
   return { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, ...patch } : i)) } };
 }
 

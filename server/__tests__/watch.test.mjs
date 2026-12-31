@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.mjs';
 import { cleanPlan, talk, toolsFor } from '../src/claude.mjs';
 import { BAND } from '../../src/engine/band.ts';
-import { BAND_IDS, cleanTakes, cleanWatch, looksFor, MOST_FRAMES, MOST_SHOTS, shotsBetween, watchLink } from '../src/watch.mjs';
+import { BAND_IDS, cleanTakes, cleanWatch, fit, looksFor, MOST_FRAMES, MOST_SHOTS, shotsBetween, watchLink } from '../src/watch.mjs';
 
 // A video the artist shows their director: a link watched where it is, or frames of a clip. What gets asked,
 // what comes back to the app, and what the director does with it on a call.
@@ -281,19 +281,49 @@ describe('how it is shot, take by take', () => {
 describe('watching with one prepaid account', () => {
   const paid = [];
   let onFal;
+  let length;
+  let fetch;
   beforeEach(() => {
     paid.length = 0;
     onFal = () => Response.json({ output: `\`\`\`json\n${JSON.stringify(SEEN)}\n\`\`\`` });
-    const fetch = async (url, init) => (String(url).includes('openrouter/router/video') ? (paid.push(JSON.parse(init.body)), onFal(paid.length)) : fetchFake(url, init));
-    app = createApp({ ...ENV, FAL_KEY: 'f', WATCH_HEDGE_MS: '20' }, { fetch });
+    length = undefined;
+    fetch = async (url, init) =>
+      String(url).includes('openrouter/router/video')
+        ? (paid.push(JSON.parse(init.body)), onFal(paid.length))
+        : String(url).includes('/youtube/v3/videos?part=contentDetails')
+          ? Response.json({ items: length ? [{ contentDetails: { duration: length } }] : [] })
+          : fetchFake(url, init);
+    app = createApp({ ...ENV, YOUTUBE_API_KEY: 'y', FAL_KEY: 'f', WATCH_HEDGE_MS: '20' }, { fetch });
   });
 
   it('goes there first, from where the clip already is, and nobody else is asked', async () => {
     expect((await watch({ clipUrl: CLIP, seconds: 31 })).status).toBe(200);
     expect(paid[0]).toMatchObject({ video_urls: [CLIP], model: 'google/gemini-3.8-flash' });
+    length = 'PT3M41S';
     expect((await watch({ url: LINK })).status).toBe(200);
     expect(paid[1].video_urls).toEqual(['https://www.youtube.com/watch?v=dQw4w9WgXcQ']);
     expect(watched).toHaveLength(0);
+  });
+
+  it('never sits through two hours of something on it', async () => {
+    length = 'PT2H1M';
+    expect((await watch({ url: LINK })).status).toBe(200);
+    expect(paid).toHaveLength(0);
+    expect(watched).toHaveLength(1);
+    // Nobody can say how long it is: the free one first, and the paid one only when that says no.
+    length = undefined;
+    expect((await watch({ url: LINK })).status).toBe(200);
+    expect(paid).toHaveLength(0);
+    expect(watched).toHaveLength(2);
+    gemini = () => Response.json({ error: { message: 'You exceeded your current quota' } }, { status: 429 });
+    expect((await watch({ url: LINK })).status).toBe(200);
+    expect(paid).toHaveLength(1);
+    // With only the paid one, a long one's turned down in words.
+    length = 'PT2H1M';
+    app = createApp({ ...ENV, YOUTUBE_API_KEY: 'y', GEMINI_API_KEY: undefined, FAL_KEY: 'f' }, { fetch });
+    const res = await watch({ url: LINK });
+    expect(res.status).toBe(413);
+    expect((await res.json()).error.message).toMatch(/too long for me to sit through/);
   });
 
   it('falls back on the free one when that says no or takes too long, and a long clip goes to whoever can stop', async () => {
@@ -328,6 +358,13 @@ describe('what this studio can watch', () => {
 });
 
 describe('kept to what fits', () => {
+  it('never stops in the middle of a word', () => {
+    expect(fit('Framing close to the face makes it feel like you are right there with them.', 40)).toBe('Framing close to the face makes it feel');
+    expect(fit('Walk in slow. Then hold it there until the hook hits, and back up again.', 24)).toBe('Walk in slow.');
+    expect(fit('x'.repeat(50), 20)).toHaveLength(20);
+    expect(fit(undefined, 20)).toBe('');
+  });
+
   it('drops doubles, empties and anything that is not words', () => {
     expect(cleanWatch({ saw: ['a', 4, ' ', 'b'], hits: 3, picks: [{ label: ' One   take. ' }, { label: 'ONE TAKE' }, {}, { why: 'x' }, 'y'] })).toEqual({ saw: ['a', 'b'], hits: '', picks: [{ label: 'One take', why: '' }] });
     expect(cleanWatch({ saw: ['a'], picks: [] })).toBeUndefined();

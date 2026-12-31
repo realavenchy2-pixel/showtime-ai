@@ -120,6 +120,17 @@ export const WATCH_SCHEMA = {
 
 const tenth = (n) => Math.round(n * 10) / 10;
 
+/** Kept short without stopping in the middle of a word: at the end of a sentence when one's far enough in, or after a word. */
+export function fit(value, most) {
+  const t = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+  if (t.length <= most) return t;
+  const head = t.slice(0, most + 1);
+  const stop = Math.max(...['. ', '! ', '? '].map((x) => head.lastIndexOf(x)));
+  if (stop >= most / 2) return head.slice(0, stop + 1);
+  const word = head.lastIndexOf(' ');
+  return word > most / 3 ? head.slice(0, word).replace(/[\s,;:.-]+$/, '') : t.slice(0, most);
+}
+
 /** The shots between the cuts, or nothing when nobody measured any, or there are too many to list. */
 export function shotsBetween(cuts, seconds) {
   const end = Number(seconds);
@@ -196,7 +207,7 @@ export function cleanTakes(raw, { cuts, seconds } = {}) {
         from,
         to: one(x.to, ['wide', 'medium', 'close'], from),
         move: one(x.move, ['still', 'push', 'pull', 'arc', 'sway'], 'sway'),
-        say: String(x.say ?? '').replace(/\s+/g, ' ').trim().slice(0, 160),
+        say: fit(x.say, 160),
         ...(who === 'people' && player ? { player } : {}),
       };
     })
@@ -217,14 +228,13 @@ export function cleanTakes(raw, { cuts, seconds } = {}) {
 
 /** Kept to what the app can show. Nothing in it means it wasn't really seen. */
 export function cleanWatch(raw, measured) {
-  const text = (value, most) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, most) : '');
   const seen = new Set();
   const picks = (Array.isArray(raw?.picks) ? raw.picks : [])
-    .map((x) => ({ label: text(x?.label, 40).replace(/[.!]+$/, ''), why: text(x?.why, 120) }))
+    .map((x) => ({ label: fit(x?.label, 40).replace(/[.!]+$/, ''), why: fit(x?.why, 130) }))
     .filter((x) => x.label && !seen.has(x.label.toLowerCase()) && seen.add(x.label.toLowerCase()))
     .slice(0, 5);
-  const saw = (Array.isArray(raw?.saw) ? raw.saw : []).map((x) => text(x, 120)).filter(Boolean).slice(0, 5);
+  const saw = (Array.isArray(raw?.saw) ? raw.saw : []).map((x) => fit(x, 120)).filter(Boolean).slice(0, 5);
   if (!saw.length || !picks.length) return undefined;
   const takes = cleanTakes(raw?.takes, measured);
-  return { saw, hits: text(raw.hits, 200), picks, ...(takes.some((t) => t.who === 'artist') ? { takes } : {}) };
+  return { saw, hits: fit(raw.hits, 200), picks, ...(takes.some((t) => t.who === 'artist') ? { takes } : {}) };
 }

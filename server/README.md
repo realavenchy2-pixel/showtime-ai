@@ -101,7 +101,9 @@ Each request carries a `jobId`. Asked for twice by the same name, it's done and 
 
 ## Switching by hand
 
-`POST /v1/look` is for the owner only, until the switch runs from here. It takes a frame of a take (`photo`), the place in words (`words`), what they hold (`held`: `mic`, `standIn` or `nothing`) and the shape (`aspect`), and answers with that frame finished: the artist as they were, the new place, band and light around them. It needs `GEMINI_API_KEY` or `OPENAI_API_KEY` and costs about 14 cents. `redo: true` starts with the other one of the two.
+`POST /v1/look` is for the owner only, until the switch runs from here. With `what: "room"` it takes the place in words (`words`) and answers with a picture of it, the band in it and nobody at the mic. Otherwise it takes a frame of a take (`photo`), the words, what they hold (`held`: `mic`, `standIn` or `nothing`), the shape (`aspect`) and that picture of the room when there is one (`room`), and answers with the frame finished: the artist as they were, the new place, band and light around them. It needs `FAL_KEY` (or `GEMINI_API_KEY` or `OPENAI_API_KEY`) and costs about 12 cents.
+
+`POST /v1/broll` takes `played` for a close-up of somebody in the band: the picture of their `room`, that part of the song in storage (`audioUrl`), its `bpm` and where the `beats` fall. The clip comes back playing along, with the song on it, at 10 cents a second. `redo: true` starts with the other one of the two.
 
 The song read names the players a live band would need for the song (`band`), loudest first.
 

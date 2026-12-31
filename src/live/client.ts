@@ -177,6 +177,7 @@ export function toLiveCaps(caps: ServerCaps): LiveCaps | undefined {
     director: !!caps.director,
     songRead: !!caps.songRead?.listen,
     ...(sw ? {} : { switch: false, switchSoon: caps.switchSoon ?? 'a few weeks' }),
+    ...(caps.admin && caps.anime ? { room: true } : {}),
   };
 }
 
@@ -255,7 +256,15 @@ export function switchStatus(cfg: ServerConfig, id: string): Promise<RemoteJob> 
   return call(cfg, 'GET', `/v1/switch/${encodeURIComponent(id)}`);
 }
 
-export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: string; durationSec: number; aspect: string; jobId: string }): Promise<RemoteJob> {
+/** What somebody in the band plays along to: a picture of the room they're in, that part of the song in storage, and where its beat falls. */
+export interface Played {
+  room: string;
+  audioUrl: string;
+  bpm: number;
+  beats: { t: number; one: boolean }[];
+}
+
+export function startBroll(cfg: ServerConfig, job: { model: BrollModel; prompt: string; durationSec: number; aspect: string; played?: Played; jobId: string }): Promise<RemoteJob> {
   // Omni straight from Google answers with the finished clip, so this call can run for minutes.
   return call(cfg, 'POST', '/v1/broll', job, 280000);
 }
@@ -305,8 +314,11 @@ export function startMotion(cfg: ServerConfig, input: { still: string; motion: s
   return call(cfg, 'POST', '/v1/anime/move', input, 120000);
 }
 
-/** The owner's: one frame of a take with the new place already around them, for switching it by hand. */
-export function drawLook(cfg: ServerConfig, input: { photo: string; words: string; held: string; aspect: string; redo?: boolean; jobId: string }): Promise<{ dataUrl: string }> {
+/**
+ * The owner's, for switching it by hand: the room with the band in it and nobody at the mic (`what: 'room'`), or one
+ * frame of a take (`photo`) with the new place already around them, made from that picture of the room when there is one.
+ */
+export function drawLook(cfg: ServerConfig, input: { what?: 'room'; photo?: string; room?: string; words: string; held?: string; aspect: string; redo?: boolean; jobId: string }): Promise<{ dataUrl: string }> {
   return call(cfg, 'POST', '/v1/look', input, 280000);
 }
 
