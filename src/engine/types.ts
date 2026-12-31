@@ -76,14 +76,13 @@ export interface Song {
   known?: { start: number; end: number }[];
 }
 
-/** A stretch of a song taken apart: what the drums, the bass, the voice and everything else do in it, a file each on this device. */
+/** A stretch of a song taken apart: what the drums, the bass and everything else but the voice do in it, a file each on this device. */
 export interface SongParts {
   from: number;
   to: number;
   drums: string;
   bass: string;
   other: string;
-  vocals: string;
 }
 
 /** A video the artist showed their director while planning. Nothing of it is kept, only what the director saw in it. */

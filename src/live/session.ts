@@ -93,6 +93,7 @@ export const useServer = create<ServerState>(() => ({
 export const host: RunnerHost = {
   project: (id) => useApp.getState().projects[id],
   apply: (id, fn) => useApp.getState().apply(id, fn),
+  all: () => Object.values(useApp.getState().projects),
 };
 
 function liveConfig(): ServerConfig | undefined {

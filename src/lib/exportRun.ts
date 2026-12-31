@@ -99,10 +99,36 @@ export function cancelExport(projectId: string, opts: { quiet?: boolean } = {}):
   now?.abort();
 }
 
-/** Stops the one that's running, if there is one, and waits until it has let go. */
-export async function exportOver(projectId: string): Promise<void> {
-  cancelExport(projectId, { quiet: true });
-  for (let i = 0; i < 400 && running.has(projectId); i++) await new Promise((r) => setTimeout(r, 25));
+/** What's waiting for one to let go. */
+const waiting = new Map<string, (() => void)[]>();
+/** One that hasn't let go by now isn't going to. */
+const LETS_GO_MS = 10_000;
+
+function letGo(projectId: string): void {
+  running.delete(projectId);
+  const then = waiting.get(projectId) ?? [];
+  waiting.delete(projectId);
+  for (const run of then) run();
+}
+
+/**
+ * Stops the one that's running, if there is one, and does this the moment it has let go. The next one starts by
+ * itself as soon as it can, so anything that changes what's on it has to get in before that.
+ */
+export async function exportOver(projectId: string, then: () => void = () => {}): Promise<void> {
+  if (!running.has(projectId)) return then();
+  await new Promise<void>((done) => {
+    let ran = false;
+    const go = () => {
+      if (ran) return;
+      ran = true;
+      then();
+      done();
+    };
+    waiting.set(projectId, [...(waiting.get(projectId) ?? []), go]);
+    setTimeout(go, LETS_GO_MS);
+    cancelExport(projectId, { quiet: true });
+  });
 }
 
 // ---------- Made ahead of time ----------
@@ -262,7 +288,7 @@ export async function runExport(projectId: string, audio?: ExportAudio, opts: { 
   const controller = new AbortController();
   if (onServer) {
     running.set(projectId, controller);
-    const settled = await settleOnServer(project).finally(() => running.delete(projectId));
+    const settled = await settleOnServer(project).finally(() => letGo(projectId));
     if (settled === 'unpaid') return 'unpaid';
     // Called off while the studio was being asked: it's settled, and the next go settles nothing new.
     if (controller.signal.aborted) return 'cancelled';
@@ -383,7 +409,7 @@ export async function runExport(projectId: string, audio?: ExportAudio, opts: { 
     state.apply(projectId, (p) => failJob(p, cancelled ? `the export was cancelled.${back}` : `${(err as Error)?.message ?? 'the render stopped.'}${back}`, { stopped: cancelled, quiet: cancelled && quietly.has(controller) }));
     return cancelled ? 'cancelled' : 'failed';
   } finally {
-    running.delete(projectId);
+    letGo(projectId);
     sleep();
     // One more video the director knows about.
     catchUp();

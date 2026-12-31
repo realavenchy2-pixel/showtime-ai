@@ -149,10 +149,9 @@ void feel(vec2 uv) {
 
 // The lights go down on the room and stay up on them. There's a light behind them, up high, with haze in it, and it
 // hits on the beat. It catches the top of them the way it would, and there's a little of its color in every shadow.
-vec3 lit(vec3 col, vec2 uv) {
+vec3 lit(vec3 col, vec2 uv, float m) {
   float wide = uSize.y / uSize.x;
   float spin = hash(uv * 173.0) * 6.2832;
-  float m = smoothstep(0.42, 0.86, them(uv));
   float up = 0.42 + 0.58 * uHit;
 
   // The room, soft and far away. Only the room goes in: a hand next to the wall doesn't smear over it.
@@ -218,7 +217,6 @@ float mine(inout vec3 col, vec2 uv) {
   vec3 wall = vec3(0.0);
   vec2 n = vec2(0.0);
   float near = 0.0;
-  float most = 0.0;
   for (int i = 0; i < 16; i++) {
     float k = float(i);
     float a = k * 2.39996 + 0.6;
@@ -226,7 +224,6 @@ float mine(inout vec3 col, vec2 uv) {
     vec2 q = uv + vec2(cos(a) * wide, sin(a)) * r * 0.017;
     float t = them(q);
     if (i < 7) near += t / 7.0;
-    most = max(most, t);
     vec3 c = src(q);
     vec2 w = vec2(smoothstep(0.72, 0.96, t), 1.0 - smoothstep(0.04, 0.26, t));
     they += c * w.x;
@@ -234,16 +231,24 @@ float mine(inout vec3 col, vec2 uv) {
     n += w;
   }
   float about = smoothstep(0.34, 0.72, near);
-  if (n.x < 0.5 || n.y < 0.5) return about;
+  // In the dark, where the colors don't say, a soft edge and the color from a step further in do better than one that
+  // follows the grain. On white every speck shows, so there it always goes by the colors.
+  vec3 inner = uLight > 0.0 ? src(uv + inward * vec2(wide, 1.0) * 0.011 * smoothstep(0.96, 0.5, cover)) : col;
+  if (n.x < 0.5 || n.y < 0.5) {
+    col = mix(col, inner, uLight);
+    return about;
+  }
   they /= n.x;
   wall /= n.y;
   vec3 d = they - wall;
   float apart = dot(d, d);
   float is = smoothstep(0.1, 0.86, dot(col - wall, d) / max(0.0005, apart));
-  float a = mix(about, is, smoothstep(0.012, 0.09, apart) * 0.9);
+  float sure = uLight > 0.0 ? smoothstep(0.05, 0.3, apart) : smoothstep(0.012, 0.09, apart);
+  float a = mix(about, is, sure * 0.9);
   // Only near the edge: a white shirt in front of a white wall is still them all the way through.
   a = max(a * smoothstep(0.03, 0.3, near), smoothstep(0.8, 0.98, near));
-  col = clamp(col + (1.0 - a) * d, 0.0, 1.0);
+  vec3 clean = clamp(col + (1.0 - a) * d, 0.0, 1.0);
+  col = mix(col, mix(clean, mix(inner, clean, sure), step(0.001, uLight)), max(uLight, uWhite));
   return a;
 }
 
@@ -296,12 +301,8 @@ void main() {
   }
   if (uVhs > 0.0) uv.x += (hash(vec2(floor(uv.y * 220.0), frame)) - 0.5) * 0.004 * uVhs;
 
-  // Right at the edge of them the camera saw a bit of the room mixed in. A step further in there's only them.
-  vec2 here = uv;
-  if (max(uLight, uWhite) > 0.0 && uHasSrc > 0.5) {
-    feel(uv);
-    uv += inward * vec2(uSize.y / uSize.x, 1.0) * 0.011 * smoothstep(0.96, 0.5, cover) * uLight;
-  }
+  bool alone = max(uLight, uWhite) > 0.0 && uHasSrc > 0.5;
+  if (alone) feel(uv);
 
   float split = uRgb * 0.012 + uVhs * 0.002 + uGlitch * 0.006;
   vec3 col;
@@ -314,7 +315,7 @@ void main() {
   }
 
   float me = 1.0;
-  if (uWhite > 0.0 && uHasSrc > 0.5) me = mine(col, uv);
+  if (alone) me = mine(col, uv);
 
   // Grade: temperature, tint, saturation, contrast, crushed blacks.
   col.r += uTemp * 0.07;
@@ -329,8 +330,8 @@ void main() {
   // The camera look: the light spreads first, the way it does in film, then the color.
   if (uHalation > 0.0 && uHasSrc > 0.5) col += halo(uv, frame) * vec3(1.0, 0.36, 0.12) * uHalation;
   if (uLutOn > 0.5) col = look(col);
-  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, here);
-  if (uWhite > 0.0 && uHasSrc > 0.5) col = bare(col, here, me);
+  if (uLight > 0.0 && uHasSrc > 0.5) col = lit(col, uv, me);
+  if (uWhite > 0.0 && uHasSrc > 0.5) col = bare(col, uv, me);
 
   if (uVhs > 0.0) col *= 1.0 - 0.1 * uVhs * step(0.5, fract(vUv.y * 160.0));
   col *= 1.0 - uVignette * smoothstep(0.3, 0.9, distance(vUv, vec2(0.5)));

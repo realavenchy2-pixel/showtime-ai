@@ -1,20 +1,17 @@
 import { videoRange } from '@/engine/actions';
 import { handLook, heldOf, piecesOf, placeWords, roomShot, setHandLook } from '@/engine/byHand';
-import { useApp } from '@/engine/store';
 import type { Take } from '@/engine/types';
 import { drawLook } from '@/live/client';
 import { takeApart } from '@/live/parts';
 import { makeRoomShot, roomPicture } from '@/live/room';
-import { studioFor } from '@/live/session';
+import { host, studioFor } from '@/live/session';
 import { frameAt } from '@/media/frames';
 import { mediaBlob, removeMedia } from '@/media/library';
-import { cutOf } from '@/media/parts';
+import { beatWav } from '@/media/parts';
 import { keepPicture } from '@/media/pictures';
 
 /** Big enough to see a chain and a mic grille in, small enough to send. */
 const FRAME_SIDE = 1600;
-
-const host = { project: (id: string) => useApp.getState().projects[id], apply: (id: string, fn: Parameters<ReturnType<typeof useApp.getState>['apply']>[1]) => useApp.getState().apply(id, fn) };
 
 function studio(projectId: string) {
   const cfg = studioFor(projectId);
@@ -27,9 +24,8 @@ export const makeRoom = async (projectId: string): Promise<void> => makeRoomShot
 
 /** Takes their voice out of the song, so what goes along with a piece is the beat. Whether it is by now. */
 export async function takeVoiceOut(projectId: string): Promise<boolean> {
-  const { projects } = useApp.getState();
-  if (!projects[projectId]?.live?.split) return false;
-  return takeApart(host, studio(projectId), projectId, Object.values(projects)).catch(() => false);
+  if (!host.project(projectId)?.live?.split) return false;
+  return takeApart(host, studio(projectId), projectId).catch(() => false);
 }
 
 /** The beat under the video with nobody on it, as a file. */
@@ -37,7 +33,7 @@ export async function beatFile(projectId: string): Promise<Blob | undefined> {
   const p = host.project(projectId);
   if (!p?.song || !(await takeVoiceOut(projectId))) return undefined;
   const { start, end } = videoRange(p);
-  return cutOf(host.project(projectId)!.song!, 'beat', start, end);
+  return beatWav(host.project(projectId)!.song!, start, end);
 }
 
 /** One frame of the take, where the first piece starts, with the whole new place around them already. With a picture of the room, it's that room. */
