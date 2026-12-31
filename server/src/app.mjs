@@ -68,7 +68,7 @@ import { neon } from '@neondatabase/serverless';
 
 import { createAccounts, GOOGLE_RETURN, MAX_FINISHED_SECONDS, publicUser } from './accounts.mjs';
 import { FAL_PAINTERS, falPicture } from './falpaint.mjs';
-import { animeBoard, DRAW_USD, drawUsd, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, painterFor, picture } from './anime.mjs';
+import { animeBoard, DRAW_USD, drawUsd, framePrompt, heroPrompt, MOVE_USD, moverFor, movePrompt, moveUsd, picture } from './anime.mjs';
 import { createAvatar } from './avatar.mjs';
 import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
@@ -304,11 +304,13 @@ export function createApp(env, deps = {}) {
   };
 
   /**
-   * Drawings made from other pictures (the hero in every shot) have painters of their own: the two that do
-   * that best, checked on arena.ai's multi-image edits on 2026-12-28. `usd` is what one costs us, about.
+   * Drawings made from other pictures (the hero in every shot, the artist in a finished frame) have settings of their
+   * own. The first one is Avery's pick: checked on 2026-12-30, it's what kept one person the same from shot to shot and
+   * followed the camera best, side by side with the one before it (dev.to/flixly, frameloop.ai), and it's 1st on
+   * Artificial Analysis and 2nd on arena.ai, where only its medium setting is ranked. `usd` is what one costs us, about.
    */
   const drawers = {
-    openai: env.OPENAI_API_KEY ? { model: env.OPENAI_DRAW_MODEL || 'gpt-image-2.5-sunburst', quality: env.OPENAI_DRAW_QUALITY || 'xhigh', tall: '1008x1792', wide: '1792x1008', usd: 0.12 } : undefined,
+    openai: env.OPENAI_API_KEY ? { model: env.OPENAI_DRAW_MODEL || 'gpt-image-2.6-sunburst', quality: env.OPENAI_DRAW_QUALITY || 'xhigh', tall: '1008x1792', wide: '1792x1008', usd: 0.12 } : undefined,
     google: env.GEMINI_API_KEY ? { model: env.GEMINI_DRAW_MODEL || 'gemini-nano-banana-3', size: '1K', usd: 0.04 } : undefined,
   };
 
@@ -422,11 +424,12 @@ export function createApp(env, deps = {}) {
   }
 
   /**
-   * One drawing, and what it cost. `first` is the painter that suits it; the other covers, and goes first on a redo.
-   * Meta's is behind them both. The whole of it has to fit in one request, so whoever goes later has what's left.
+   * One drawing, and what it cost. The same painter goes first at all of them; the other covers, for one it turns down
+   * too, and goes first on a redo. Meta's is behind them both. The whole of it has to fit in one request, so whoever
+   * goes later has what's left. `fine`: the one the rest are drawn from.
    */
-  async function draw(prompt, pictures, aspect, { redo = false, first = 'google', fine = true } = {}) {
-    const order = [...((first === 'openai') !== redo ? ['openai', 'google'] : ['google', 'openai']), 'muse'].flatMap(waysTo);
+  async function draw(prompt, pictures, aspect, { redo = false, fine = true } = {}) {
+    const order = [...(redo ? ['google', 'openai'] : ['openai', 'google']), 'muse'].flatMap(waysTo);
     const end = Date.now() + 280_000;
     let last;
     for (const way of order) {
@@ -837,7 +840,7 @@ export function createApp(env, deps = {}) {
         const input = await body(request);
         const photo = picture(input.photo);
         if (!photo || !String(input.words ?? '').trim()) throw new ProviderError('It needs a frame of the take and the new place.', 400);
-        if (!painters.openai && !painters.google) throw new ProviderError('Pictures are not set up on this server yet.', 501, 'NOT_CONFIGURED');
+        if (!painters.openai && !painters.google && !broll.canAnimate()) throw new ProviderError('Pictures are not set up on this server yet.', 501, 'NOT_CONFIGURED');
         const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', { redo: input.redo === true }));
         await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });
         return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
@@ -866,8 +869,8 @@ export function createApp(env, deps = {}) {
           const [photo, heroArt, seen] = given;
           if (!hero && !heroArt) throw new ProviderError('Draw the hero first, so every shot has the same one.', 400, 'NO_HERO');
           // Every shot's drawn from the hero, so that one gets the most care. It all moves at 720p after.
-          const how = { redo: input.redo === true, first: painterFor(input.style), fine: hero };
-          const made = await work('anime-art', input, drawUsd(input.style, hero), () =>
+          const how = { redo: input.redo === true, fine: hero };
+          const made = await work('anime-art', input, drawUsd(hero), () =>
             hero ? draw(heroPrompt(input, !!photo), photo ? [photo] : [], '16:9', how) : draw(framePrompt(input, !!seen), [heroArt, seen].filter(Boolean), aspect, how),
           );
           await meter({ ref: `anime-art:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });

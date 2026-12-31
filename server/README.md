@@ -38,7 +38,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings a drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and the other one (`meta/muse-video-2/image-to-video`, $0.08 a second). An anime starts with the first, a video game with the second, and each takes over when the other can't. `kling/v4/flash/image-to-video` takes the same request as the first for $0.094 a second. | Optional |
 | `FAL_WORDS_MODEL` | One of the two that hear a hook's words, next to Google (`fal-ai/elevenlabs/speech-to-text/scribe-v2`, $0.008 a minute). See The words of a hook. | Optional |
 | `CLAUDE_WORDS_MODEL` | Who works out what was really said when the two of them heard it differently. Defaults to `claude-opus-5-6`. | Optional |
-| `OPENAI_DRAW_MODEL`, `OPENAI_DRAW_QUALITY`, `GEMINI_DRAW_MODEL` | Who paints the shots of a snippet: `gpt-image-2.5-sunburst` (first for a video game; the hero at `xhigh`, about 12 cents, and every shot at `high`, about half of that) and `gemini-nano-banana-3` (about 4 cents, first for an anime). | Optional |
+| `OPENAI_DRAW_MODEL`, `OPENAI_DRAW_QUALITY`, `GEMINI_DRAW_MODEL` | Who paints the pictures made from other pictures: `gpt-image-2.6-sunburst` first (the hero at `xhigh`, about 12 cents, and every shot at `high`, about half of that), then `gemini-nano-banana-3` (about 4 cents), which goes first on a redo. | Optional |
 | `FREE_FIRST_VIDEO` | `off` turns off the free first hook. On by default. | Optional |
 | `SWITCHX_VERSION` | Force a version: `switchx-3.0`, `switchx-2.0` or `public`. | Optional |
 | `CLAUDE_MODEL` | Defaults to `claude-sonnet-5-6`. | Optional |

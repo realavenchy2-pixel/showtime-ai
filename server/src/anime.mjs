@@ -17,12 +17,11 @@ import { ProviderError } from './beeble.mjs';
 import { callJson, DEFAULT_SMART_MODEL, imageBlocks } from './claude.mjs';
 import { actionOf, cityOf, CUTSCENE_LOOK, GAME_CHARACTER, GAME_LOOK, gameSystem, isPlayed, playFields, playFrame, playMove, playOf, SCREENSHOT } from './game.mjs';
 
-/** What's set aside for a drawing, by who's asked first (what it came to is what's logged), and what a second of motion costs on each engine. */
+/** What's set aside for a drawing (what it came to is what's logged), and what a second of motion costs on each engine. */
 export const DRAW_USD = 0.14;
-export const drawUsd = (style, hero) => (isGame(style) ? (hero ? 0.12 : 0.07) : 0.06);
+export const drawUsd = (hero) => (hero ? 0.12 : 0.07);
 export const MOVE_USD = { kling: 0.157, muse: 0.08 };
-/** Who goes first for how it looks: at drawing it, and at moving it. A game is asked for as a screenshot, and one of them gives you one. */
-export const painterFor = (style) => (isGame(style) ? 'openai' : 'google');
+/** Who moves a shot first, whatever it looks like. Who draws it is `draw` in app.mjs: one painter goes first at every picture there is. */
 export const moverFor = () => 'muse';
 /** The least each engine makes, however short the shot. */
 const LEAST_SEC = { kling: 3, muse: 4 };
