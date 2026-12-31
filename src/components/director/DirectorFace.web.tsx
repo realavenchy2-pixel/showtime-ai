@@ -7,7 +7,7 @@ import { color } from '@/theme/tokens';
 
 const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 30%', background: '#000', display: 'block' };
 
-function Live({ stream, mirror, whole }: { stream: MediaStream; mirror?: boolean; whole?: boolean }) {
+function Live({ stream, mirror }: { stream: MediaStream; mirror?: boolean }) {
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     const el = ref.current;
@@ -18,16 +18,15 @@ function Live({ stream, mirror, whole }: { stream: MediaStream; mirror?: boolean
       el.srcObject = null;
     };
   }, [stream]);
-  return <video ref={ref} muted playsInline autoPlay style={{ ...fill, transform: mirror ? 'scaleX(-1)' : undefined, ...(whole ? { objectFit: 'contain' as const, objectPosition: '50% 50%', background: 'transparent' } : {}) }} />;
+  return <video ref={ref} muted playsInline autoPlay style={{ ...fill, transform: mirror ? 'scaleX(-1)' : undefined }} />;
 }
 
 /** The director's live face. The voice plays on its own, so this can come and go with the screen. */
 export function DirectorFace({ style }: { style?: StyleProp<ViewStyle> }) {
   const stream = useCall((s) => s.video);
-  const whole = useCall((s) => s.whole);
   return (
     <View style={[styles.box, style]} pointerEvents="none">
-      {stream ? <Live stream={stream} whole={whole} /> : null}
+      {stream ? <Live stream={stream} /> : null}
     </View>
   );
 }

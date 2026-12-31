@@ -3,12 +3,12 @@ import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { AudioLines, Plus, SlidersHorizontal } from '@/components/icons';
+import { Plus, SlidersHorizontal } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
-import { isLiveOne, pickDirector, useCast, useDirector, useLineup } from '@/live/cast';
+import { pickDirector, useCast, useDirector } from '@/live/cast';
 import { color, space } from '@/theme/tokens';
 
 import { DirectorHero } from './DirectorHero';
@@ -20,7 +20,7 @@ import { playTag } from './tag';
  * their own.
  */
 export function DirectorLineup({ children, short, onMake = () => router.push('/director') }: { children?: ReactNode; short?: boolean; onMake?: () => void }) {
-  const cast = useLineup();
+  const cast = useCast((s) => s.cast);
   const made = useCast((s) => !!s.own);
   const director = useDirector();
   if (!director) return null;
@@ -54,9 +54,9 @@ export function DirectorLineup({ children, short, onMake = () => router.push('/d
                 accessibilityRole="radio"
                 accessibilityState={{ selected: on }}
                 accessibilityLabel={`${m.name}${m.style ? `, ${m.style.toLowerCase()}` : ''}`}>
-                <View style={[styles.face, isLiveOne(m.id) && styles.make, on && styles.faceOn]}>{m.image ? <Image source={{ uri: m.image }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top center" /> : isLiveOne(m.id) ? <AudioLines size={28} color={color.success} strokeWidth={2.4} /> : null}</View>
+                <View style={[styles.face, on && styles.faceOn]}>{m.image ? <Image source={{ uri: m.image }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition="top center" /> : null}</View>
                 <T v="caption" c={on ? 'chalk' : 'smoke'} numberOfLines={1}>
-                  {isLiveOne(m.id) ? m.name : firstName(m.name)}
+                  {firstName(m.name)}
                 </T>
               </Press>
             );

@@ -26,7 +26,7 @@ const { rig, Events } = vi.hoisted(() => ({
   Events: new Proxy({} as Record<string, string>, { get: (_, name) => String(name) }),
   rig: {
     anam: undefined as undefined | { emit: (event: string, ...args: unknown[]) => void; heard: { enabled: boolean }[]; id: number; lines: number; stops: number; sent: string[] },
-    turns: [] as { kind: string; text?: string }[],
+    turns: [] as { kind: string; text?: string; behind?: boolean }[],
     /** Who the director was told it's talking to. */
     known: undefined as unknown,
     /** How loud the artist's mic and the director's voice are, when the test can hear. */
@@ -34,6 +34,10 @@ const { rig, Events } = vi.hoisted(() => ({
     /** The director who listens and talks at once, when a test puts them on. */
     live: undefined as undefined | { said: [string, unknown?][]; to: Record<string, (...a: unknown[]) => unknown> },
     liveOn: false,
+    /** Each call that was opened, and if it asked for the live voice. */
+    opened: [] as boolean[],
+    /** The live voice can't get on, and why. */
+    noVoice: undefined as unknown,
     /** Nobody can be put on the line, and why not. */
     refuse: undefined as unknown,
     /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
@@ -87,27 +91,28 @@ vi.mock('@anam-ai/js-sdk', () => {
 vi.mock('../session', async () => {
   const { create } = await import('zustand');
   return {
-    useServer: create(() => ({ watching: undefined, thinking: {} })),
+    useServer: create(() => ({ watching: undefined, thinking: {}, caps: { get liveVoice() { return rig.liveOn; } } })),
     sameOriginServer: () => undefined,
     directorTone: () => undefined,
-    openCall: async () => {
+    openCall: async (_id: unknown, _who: unknown, _tall: unknown, about?: { live?: boolean }) => {
+      rig.opened.push(!!about?.live);
       if (rig.refuse) throw rig.refuse;
-      return { cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true, ...(rig.liveOn ? { live: true, about: 'Their name is Avery.', asks: { open: 'Open it.', board: 'Walk them through the board.', event: 'This happened: "%s"', bye: 'Say bye (%s).', nudge: 'Nudge.' } } : {}) } };
+      return { cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true, ...(rig.liveOn && about?.live ? { live: true, asks: { open: 'Open it.', board: 'Walk them through the board.', event: 'This happened: "%s"', bye: 'Say bye (%s).', nudge: 'Nudge.', resume: 'It did not roll.' } } : {}) } };
     },
   };
 });
-vi.mock('../liveDirector.web', () => ({
+vi.mock('../liveDirector.web', async (original) => ({
+  ...(await original<typeof import('../liveDirector.web')>()),
   LiveDirector: class {
     said: [string, unknown?][] = [];
-    lens = undefined;
-    mic = undefined;
-    voice = undefined;
-    constructor(_token: string, _el: unknown, public to: Record<string, (...a: unknown[]) => unknown>) {
+    sound = new MediaStream();
+    constructor(_line: unknown, public to: Record<string, (...a: unknown[]) => unknown>) {
       rig.live = this;
     }
-    connect = async () => {};
-    setMic = async (on: boolean) => void this.said.push(['mic', on]);
-    setCamera = async () => {};
+    connect = async () => {
+      if (rig.noVoice) throw rig.noVoice;
+    };
+    see = (x: unknown) => void this.said.push(['see', !!x]);
     note = (x: string) => void this.said.push(['note', x]);
     tell = (x: unknown) => void this.said.push(['tell', x]);
     say = (x: string) => void this.said.push(['say', x]);
@@ -120,9 +125,8 @@ vi.mock('../liveDirector.web', () => ({
 vi.mock('../client', async (original) => ({
   ...(await original<typeof import('../client')>()),
   endDirectorCall: () => {},
-  readDirectorTool: async (_cfg: unknown, name: string, args: Record<string, unknown>) => ({ commands: [], ...(name === 'write_plan' ? { plan: args } : {}), ...(name === 'run_the_set' ? { set: args.call } : {}), ...(name === 'remember' ? { remember: args } : {}) }),
   directorLive: async function* (_cfg: unknown, input: LiveTurnInput) {
-    rig.turns.push({ kind: input.kind, text: input.text });
+    rig.turns.push({ kind: input.kind, text: input.text, ...(input.behind ? { behind: true } : {}) });
     rig.known = input.known;
     const { text, set, plan, commands, remember } = rig.answer(input);
     if (text) yield { text };
@@ -237,7 +241,7 @@ beforeEach(() => {
   blocked = false;
   videoWidth = 0;
 
-  Object.assign(rig, { live: undefined, liveOn: false, sound: undefined, taped: false, kept: [], removed: [], shown: [], refuse: undefined });
+  Object.assign(rig, { live: undefined, liveOn: false, opened: [], noVoice: undefined, sound: undefined, taped: false, kept: [], removed: [], shown: [], refuse: undefined });
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
@@ -602,42 +606,64 @@ describe('the director who listens and talks at once', () => {
   };
   const says = (kind: string) => rig.live!.said.filter(([k]) => k === kind).map(([, x]) => x);
 
-  it('gets told about the video and who they are before the hello', async () => {
+  it('opens on the hello, and nobody else is thinking up lines for them', async () => {
     const it = await on(onTheMark());
     const order = it.said.map(([k]) => k);
-    expect(useCall.getState()).toMatchObject({ status: 'live', whole: true });
-    expect(says('note')[0]).toBe('Their name is Avery.');
+    expect(useCall.getState()).toMatchObject({ status: 'live', aside: 'New voice' });
     expect(says('say')).toEqual(['Open it.']);
     expect(order.indexOf('tell')).toBeLessThan(order.indexOf('say'));
-    // Nobody else is thinking up lines for them.
     expect(rig.turns).toEqual([]);
   });
 
-  it('rolls when they call it, after their word for it, and not if the artist talks first', async () => {
+  it('rolls when the brain calls it, after their word for it, and not if the artist talks first', async () => {
     const it = await on(onTheMark());
     await wait(5000);
-    expect(await it.to.tool('run_the_set', { call: 'roll' })).toMatchObject({ out: { ok: true } });
+    rig.answer = () => ({ text: 'Rolling.', set: 'roll' });
+    it.to.heard('roll it');
+    expect(await it.to.ask()).toBe('Rolling.');
+    expect(rig.turns).toEqual([{ kind: 'chat', text: 'roll it', behind: true }]);
     expect(done).toEqual([]);
     it.to.hearing(true);
     it.to.hearing(false);
-    await wait(3000);
+    await wait(4000);
     expect(done).toEqual([]);
-    await it.to.tool('run_the_set', { call: 'roll' });
-    await wait(1500);
+    // It was only a sound: they hear that it didn't roll.
+    it.to.heard('yeah roll it');
+    await it.to.ask();
+    await wait(2600);
     expect(done.map(([c]) => c)).toEqual(['roll']);
   });
 
-  it("says so when it can't be done, instead of acting like it was", async () => {
+  it("says it didn't happen when it can't, instead of acting like it did", async () => {
     const it = await on(onTheMark());
-    expect(await it.to.tool('run_the_set', { call: 'lock_plan' })).toMatchObject({ out: { ok: false }, reply: true });
-    expect(await it.to.tool('change_video', {})).toMatchObject({ out: { ok: false }, reply: true });
-    expect(await it.to.tool('remember', { note: 'Shoots at night' })).toMatchObject({ out: { ok: true } });
+    rig.answer = () => ({ text: 'Locked it.', set: 'lock_plan' });
+    it.to.heard('lock it');
+    expect(await it.to.ask()).toMatch(/didn't lock/);
+    rig.answer = () => ({ remember: { note: 'Shoots at night' } });
+    it.to.heard('I only shoot at night');
+    expect(await it.to.ask()).toBeUndefined();
+    expect(mind.kept.at(-1)).toEqual({ note: 'Shoots at night' });
   });
 
-  it('thinks it through with the other brain when it asks', async () => {
-    const it = await on(onTheMark());
-    rig.answer = () => ({ text: 'Open on your hands.' });
-    expect(await it.to.tool('think_it_through', { question: 'how do we open' })).toEqual({ out: { answer: 'Open on your hands.' }, reply: true });
+  it('tries once more when the voice cannot get on, then the director picks up the way they always did', async () => {
+    rig.liveOn = true;
+    rig.noVoice = Object.assign(new Error('500 server_error'), { status: 503, code: 'NO_VOICE' });
+    void startCall({ projectId: onTheMark().id });
+    await wait(700);
+    expect(rig.opened).toEqual([true, true]);
+    await wait(700);
+    expect(rig.opened).toEqual([true, true, false]);
+    emit('SESSION_READY');
+    await wait(100);
+    expect(useCall.getState()).toMatchObject({ status: 'live', aside: 'Old voice: 503 / NO_VOICE / 500 server_error' });
+  });
+
+  it("doesn't try again when the account's empty", async () => {
+    rig.liveOn = true;
+    rig.noVoice = Object.assign(new Error('429 insufficient_quota'), { status: 503, code: 'NO_VOICE' });
+    void startCall({ projectId: onTheMark().id });
+    await wait(700);
+    expect(rig.opened).toEqual([true, false]);
   });
 
   it('puts the talk in the chat, and what was cut off as far as it got', async () => {
@@ -655,7 +681,7 @@ describe('the director who listens and talks at once', () => {
     const it = await on(onTheMark());
     say('yo');
     expect(says('typed')).toEqual(['yo']);
-    it.to.ended();
+    it.to.ended('closed / expired');
     expect(useCall.getState().status).toBe('ended');
     expect(it.said.at(-1)).toEqual(['close']);
   });

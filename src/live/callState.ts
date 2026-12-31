@@ -70,8 +70,8 @@ export interface CallState {
   toCamera?: { id: string; why?: string };
   /** The browser won't play the director's voice until the artist taps something. */
   tapForSound: boolean;
-  /** Their picture says it's an AI on it, so all of it is shown: never cropped, and nothing over it. */
-  whole: boolean;
+  /** A word about this call for whoever runs the studio: which voice it is, and why it isn't the other one. */
+  aside?: string;
   /** The director's face. Web only. */
   video?: MediaStream;
   /** When the call went live, and when its time is up. */
@@ -120,7 +120,7 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   asking: false,
   toCamera: undefined,
   tapForSound: false,
-  whole: false,
+  aside: undefined,
   video: undefined,
   since: undefined,
   until: undefined,

@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { create } from 'zustand';
 
 import { getCast, getDirectorOptions, sameOriginServer, type CastMember, type DirectorOptions, type DirectorRef, type OwnDirector } from './client';
@@ -129,50 +128,12 @@ export function saveOwnDirector(own: OwnDirector): void {
   keep();
 }
 
-/** The one who listens and talks at the same time: there only for whoever the server tells about them. */
-function liveOne(): CastMember | undefined {
-  const it = useServer.getState().caps?.liveDirector;
-  // The same one every time it's asked for: a new one each time and the screen never stops drawing.
-  if (it && liveMember?.id !== it.id) liveMember = { id: it.id, name: it.name, style: 'The live one', line: 'Talks and listens at the same time. Cut her off whenever.' };
-  return it && liveMember;
-}
-let liveMember: CastMember | undefined;
-
-/** The first time there's a live one, that's who picks up. After that it's whoever they choose. */
-const MET = 'showtime:met-live';
-function meetLive(id: string): void {
-  try {
-    if (!storage() || storage()!.getItem(MET)) return;
-    storage()!.setItem(MET, '1');
-  } catch {
-    return;
-  }
-  pickDirector(id);
-}
-
-/** Is this the director who listens and talks at once. */
-export const isLiveOne = (id: string | undefined): boolean => !!id && id === useServer.getState().caps?.liveDirector?.id;
-
-/** Everyone there is to pick from. */
-export function useLineup(): CastMember[] {
-  const cast = useCast((s) => s.cast);
-  const live = useServer((s) => s.caps?.liveDirector?.id);
-  const one = live ? liveOne() : undefined;
-  return one ? [one, ...cast] : cast;
-}
-
 function current(s: CastState): CastMember | undefined {
-  const one = s.pickedId ? liveOne() : undefined;
-  return (one?.id === s.pickedId ? one : undefined) ?? s.cast.find((c) => c.id === s.pickedId) ?? s.cast[0];
+  return s.cast.find((c) => c.id === s.pickedId) ?? s.cast[0];
 }
 
 /** The artist's director: the one they picked, or the first in the lineup until they do. */
 export function useDirector(): CastMember | undefined {
-  // Who there is depends on who's signed in too.
-  const id = useServer((s) => s.caps?.liveDirector?.id);
-  useEffect(() => {
-    if (id) meetLive(id);
-  }, [id]);
   return useCast(current);
 }
 
