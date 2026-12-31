@@ -13,7 +13,7 @@ describe('the director who listens and talks at once', () => {
     const app = createApp(ENV, { fetch });
     const res = await req(app, '/v1/director/call', { castId: 'live-nova', project: { title: 'I Need', plan: {} }, known: { name: 'Avery' } });
     const out = await res.json();
-    expect(out).toMatchObject({ live: true, sessionToken: 'st_1', name: 'Nova', castId: 'live-nova' });
+    expect(out).toMatchObject({ live: true, sessionToken: 'st_1', name: 'Nova Live', castId: 'live-nova' });
     expect(out.asks.open).toContain('The call just connected');
     expect(out.asks.event).toContain('%s');
     await req(app, '/v1/director/call', { castId: 'live-nova', project: { title: 'Another' } });
@@ -32,7 +32,7 @@ describe('the director who listens and talks at once', () => {
 
   it('is only there for the owner, and only with a key', async () => {
     const on = createApp(ENV, { fetch: async () => Response.json({}) });
-    expect((await (await req(on, '/v1/capabilities')).json()).liveDirector).toEqual({ id: 'live-nova', name: 'Nova' });
+    expect((await (await req(on, '/v1/capabilities')).json()).liveDirector).toEqual({ id: 'live-nova', name: 'Nova Live' });
     const off = createApp({ ...ENV, NUANCE_API_KEY: '' }, { fetch: async () => Response.json({}) });
     expect((await (await req(off, '/v1/capabilities')).json()).liveDirector).toBeUndefined();
     expect((await req(on, '/v1/director/call', { castId: 'live-nova' }, 'nope')).status).toBe(401);
