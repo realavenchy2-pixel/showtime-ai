@@ -6,6 +6,9 @@ import { T } from '@/components/T';
 import type { CastMember } from '@/live/client';
 import { color, radius, space } from '@/theme/tokens';
 
+import { AudioLines } from '@/components/icons';
+import { isLiveOne } from '@/live/cast';
+
 import { DirectorLoop } from './DirectorFace';
 import { HearVoice } from './HearVoice';
 
@@ -14,6 +17,11 @@ export function DirectorHero({ member, children, style, top }: { member: CastMem
   return (
     <View style={[styles.card, style]}>
       <DirectorLoop member={member} style={StyleSheet.absoluteFill} />
+      {isLiveOne(member.id) ? (
+        <View style={[StyleSheet.absoluteFill, styles.wave]}>
+          <AudioLines size={96} color={color.success} strokeWidth={2} />
+        </View>
+      ) : null}
       <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.35)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.92)']} locations={[0, 0.3, 1]} style={StyleSheet.absoluteFill} />
       <View style={styles.top}>
         {/* Said up front: these are AI directors, however real they look. */}
@@ -41,4 +49,5 @@ const styles = StyleSheet.create({
   tag: { paddingHorizontal: space.s, paddingVertical: 5, borderRadius: radius.pill, backgroundColor: color.scrim, borderWidth: 1, borderColor: color.hairlineStrong },
   bottom: { position: 'absolute', left: space.l, right: space.l, bottom: space.l, gap: space.m },
   words: { gap: 2 },
+  wave: { alignItems: 'center', justifyContent: 'center', paddingBottom: 72 },
 });

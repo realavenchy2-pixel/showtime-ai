@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
 
 import { getCast, getDirectorOptions, sameOriginServer, type CastMember, type DirectorOptions, type DirectorRef, type OwnDirector } from './client';
@@ -137,6 +138,18 @@ function liveOne(): CastMember | undefined {
 }
 let liveMember: CastMember | undefined;
 
+/** The first time there's a live one, that's who picks up. After that it's whoever they choose. */
+const MET = 'showtime:met-live';
+function meetLive(id: string): void {
+  try {
+    if (!storage() || storage()!.getItem(MET)) return;
+    storage()!.setItem(MET, '1');
+  } catch {
+    return;
+  }
+  pickDirector(id);
+}
+
 /** Is this the director who listens and talks at once. */
 export const isLiveOne = (id: string | undefined): boolean => !!id && id === useServer.getState().caps?.liveDirector?.id;
 
@@ -156,7 +169,10 @@ function current(s: CastState): CastMember | undefined {
 /** The artist's director: the one they picked, or the first in the lineup until they do. */
 export function useDirector(): CastMember | undefined {
   // Who there is depends on who's signed in too.
-  useServer((s) => s.caps?.liveDirector?.id);
+  const id = useServer((s) => s.caps?.liveDirector?.id);
+  useEffect(() => {
+    if (id) meetLive(id);
+  }, [id]);
   return useCast(current);
 }
 
