@@ -2,14 +2,16 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { Check, Copy, Download, RefreshCcw, WandSparkles } from '@/components/icons';
-import { bringBack, dropBack, handPieces, handSteps, heldOf, MIC_WORDS, placeWords, roomOf, roomsFor, setHandRoom, setHandWords, setHeld, shotTakes, switchWords, type Piece } from '@/engine/byHand';
+import { bringBack, dropBack, handLook, handLooks, handPieces, handSteps, heldOf, MIC_WORDS, placeWords, roomOf, roomsFor, setHandRoom, setHandWords, setHeld, shotTakes, switchWords, type Piece } from '@/engine/byHand';
 import { formatTime } from '@/engine/director';
 import { editFileName } from '@/engine/edits';
 import { useApp } from '@/engine/store';
-import type { Held, Project } from '@/engine/types';
+import { modeOf } from '@/engine/formats';
+import type { Held, Project, Take } from '@/engine/types';
 import { makeHandLook } from '@/lib/byHand';
 import { haptic } from '@/lib/haptics';
 import { copyLink } from '@/lib/insideApp';
+import { pool } from '@/live/runner';
 import { mediaBlob, removeMedia, saveToDevice } from '@/media/library';
 import { makePiece, pickPiece } from '@/media/pieces';
 import type { RawTake } from '@/media/types';
@@ -22,8 +24,14 @@ import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
 import { showToast } from '../Toast';
+import { RoomShot } from './RoomShot';
 import { stageStyles } from './StageChrome';
 import { WhatChanges } from './WhatChanges';
+
+/** What one finished frame costs the studio, in cents, about. */
+const FRAME_CENTS = 12;
+/** Frames made at the same time. */
+const AT_ONCE = 2;
 
 /** How far off a piece that comes back can run and still be that piece. */
 const CLOSE_SEC = 0.3;
@@ -39,15 +47,21 @@ export function SwitchByHand({ project }: { project: Project }) {
   const takes = useMemo(() => shotTakes(project), [project]);
   const [made, setMade] = useState<{ key: string; file: RawTake }>();
   const [making, setMaking] = useState<{ key: string; part: number }>();
-  const [looking, setLooking] = useState(false);
+  /** The takes a finished frame's being made of right now. */
+  const [looking, setLooking] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string>();
   const stop = useRef<AbortController>(undefined);
   useEffect(() => () => stop.current?.abort(), []);
   if (project.isSample || project.anime || !takes.length) return null;
 
   const held = heldOf(project);
   const rooms = roomsFor(project);
-  const look = project.byHand?.look;
   const place = placeWords(project);
+  const take = takes.find((t) => t.id === picked) ?? takes[0];
+  const look = handLook(project, take.id);
+  const missing = takes.filter((t) => !handLook(project, t.id));
+  // More than one take, or a band: they all have to be the same room, so there's a picture of it first.
+  const roomFirst = takes.length > 1 || modeOf(project) === 'band';
   const wide = takes[0].width > takes[0].height;
   const pieces = handPieces(project);
   const back = pieces.filter((x) => x.back).length;
@@ -55,28 +69,30 @@ export function SwitchByHand({ project }: { project: Project }) {
   /** Typing in the words ends as the button's tapped, so it reads what's there now. */
   const now = () => useApp.getState().projects[project.id] ?? project;
 
-  /** Something about the frame changed: one that no longer fits goes, file and all. */
+  /** Something about the frames changed: the ones that no longer fit go, files and all. */
   const change = (fn: (p: Project) => Project) => {
+    const had = handLooks(now());
     apply(project.id, fn);
-    if (look && now().byHand?.look?.mediaId !== look.mediaId) void removeMedia(look.mediaId);
+    const kept = handLooks(now());
+    for (const id of had) if (!kept.includes(id)) void removeMedia(id);
   };
 
-  const makeLook = async () => {
+  const makeLook = async (which: Take[]) => {
     haptic.select();
-    setLooking(true);
-    try {
-      await makeHandLook(project.id, takes[0]);
-      haptic.success();
-    } catch (err) {
-      showToast((err as Error)?.message || "That one didn't come out. Try it again.");
-    }
-    setLooking(false);
+    setLooking(which.map((t) => t.id));
+    let trouble: string | undefined;
+    await pool(which, AT_ONCE, async (t) => {
+      await makeHandLook(project.id, t).catch((err: Error) => void (trouble ??= err?.message || "That one didn't come out. Try it again."));
+      setLooking((all) => all.filter((id) => id !== t.id));
+    });
+    if (trouble) showToast(trouble);
+    else haptic.success();
   };
 
   const saveLook = async () => {
     const blob = look && (await mediaBlob(look.mediaId));
     if (!blob) return showToast("That picture isn't on this device anymore. Make another one.");
-    const how = await saveToDevice(blob, editFileName(project, 'finished frame', /png/.test(blob.type) ? 'png' : 'jpg'));
+    const how = await saveToDevice(blob, editFileName(project, takes.length > 1 ? `finished frame ${takes.indexOf(take) + 1} of ${takes.length}` : 'finished frame', /png/.test(blob.type) ? 'png' : 'jpg'));
     if (how !== 'cancelled') showToast(saying(how));
   };
 
@@ -167,9 +183,30 @@ export function SwitchByHand({ project }: { project: Project }) {
           style={styles.words}
           accessibilityLabel="The place, in your words"
         />
+        {roomFirst && place ? <RoomShot project={project} /> : null}
       </Step>
 
-      <Step n={3} title="Make the finished frame" detail={!place ? 'Pick where it goes first.' : looking ? 'Making it now. About a minute.' : look ? 'You in the new place. Not right? Make another one before you switch anything.' : "One picture of you, from this take, already in there. It goes with every piece, so the room and the band never change. About 15 cents of your studio's balance."}>
+      <Step
+        n={3}
+        title={takes.length > 1 ? 'Make a finished frame for each take' : 'Make the finished frame'}
+        detail={
+          !place
+            ? 'Pick where it goes first.'
+            : looking.length
+              ? 'Making it now. About a minute each.'
+              : look
+                ? 'You in the new place. Not right? Make another one before you switch anything.'
+                : `One picture of you, from ${takes.length > 1 ? 'each take' : 'this take'}, already in there. It goes with every piece${takes.length > 1 ? ' of that take' : ''}, so the room and the band never change. About ${FRAME_CENTS} cents${takes.length > 1 ? ' each' : ''} of your studio's balance.`
+        }>
+        {takes.length > 1 ? (
+          <Chips<string>
+            label="Which take"
+            value={take.id}
+            onChange={setPicked}
+            options={takes.map((t, i) => ({ value: t.id, label: `Take ${i + 1}`, detail: looking.includes(t.id) ? 'Making it' : handLook(project, t.id) ? 'Made' : 'Not made yet' }))}
+          />
+        ) : null}
+        {missing.length > 1 && !looking.length ? <Button label={`Make all ${missing.length}, about ${missing.length * FRAME_CENTS} cents`} icon={WandSparkles} variant="secondary" disabled={!place} onPress={() => void makeLook(missing)} /> : null}
         <View style={styles.look}>
           {look ? (
             <View style={[styles.picture, { aspectRatio: wide ? 16 / 9 : 9 / 16 }, wide ? styles.pictureWide : styles.pictureTall]}>
@@ -177,8 +214,17 @@ export function SwitchByHand({ project }: { project: Project }) {
             </View>
           ) : null}
           <View style={[stageStyles.flex, styles.lookSide]}>
-            {look ? <Button label="Save the frame" icon={Download} variant="secondary" disabled={looking} onPress={() => void saveLook()} /> : null}
-            <Button label={looking ? 'Making it' : look ? 'Make another one' : 'Make the frame'} icon={looking ? undefined : look ? RefreshCcw : WandSparkles} busy={looking} disabled={!place} variant={look ? 'quiet' : 'secondary'} onPress={() => void makeLook()} />
+            {look ? <Button label="Save the frame" icon={Download} variant="secondary" disabled={looking.includes(take.id)} onPress={() => void saveLook()} /> : null}
+            {looking.includes(take.id) || look || missing.length < 2 ? (
+              <Button
+                label={looking.includes(take.id) ? 'Making it' : look ? 'Make another one' : 'Make the frame'}
+                icon={looking.includes(take.id) ? undefined : look ? RefreshCcw : WandSparkles}
+                busy={looking.includes(take.id)}
+                disabled={!place || looking.length > 0}
+                variant={look ? 'quiet' : 'secondary'}
+                onPress={() => void makeLook([take])}
+              />
+            ) : null}
           </View>
         </View>
       </Step>

@@ -68,7 +68,7 @@ export function bandNames(players: BandPlayer[]): string {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** Whether it cuts away to the band's hands: what the artist said, or yes when the band is built around them. */
-export function closeUpsOn(p: Pick<Project, 'format' | 'backgrounds'>): boolean {
-  return p.format?.closeUps ?? p.backgrounds !== 'real';
+/** Whether it cuts away to the band's hands: what the artist said, or yes when the band is built around them, or when the video they're following does. */
+export function closeUpsOn(p: Pick<Project, 'format' | 'backgrounds' | 'follow'>): boolean {
+  return p.format?.closeUps ?? (p.backgrounds !== 'real' || !!p.follow);
 }

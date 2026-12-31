@@ -173,7 +173,7 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
                 <Frame kind="room" thumb={t.thumb} relit={false} rounded={false} fill />
               </View>
               <View style={styles.flex}>
-                <T v="callout">{t.scene === scene.index ? `Take ${i + 1}` : `${t.label}, runs through here`}</T>
+                <T v="callout">{t.scene === scene.index ? `${scene.take ? 'Try' : 'Take'} ${i + 1}` : `${t.label}, runs through here`}</T>
                 <T v="caption" c="smoke">{`${formatTime(t.end - t.start)}${t.framing ? ` · ${FRAMING_NAME[t.framing]}` : ''}${t.flag ? ` · ${t.flag}` : ''}`}</T>
                 {t.review ? (
                   <T v="caption" c={t.review.verdict === 'keep' ? 'success' : 'accentText'}>

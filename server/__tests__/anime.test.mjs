@@ -581,6 +581,29 @@ describe('the video game', () => {
   });
 });
 
+describe("a close-up of the band, played to the song", () => {
+  const PLAYED = { room: JPEG, audioUrl: 'https://v3.fal.media/files/part.wav', bpm: 82, beats: [{ t: 0.4, one: true }, { t: 1.13 }, { t: 1.86 }] };
+  const broll = (more = {}) => call('/v1/broll', { owner: true, project: 'take-1', kind: 'video', body: { model: 'muse', prompt: "Close on a drummer's hands and sticks", durationSec: 5, aspect: '9:16', jobId: 'hands-1', played: PLAYED, ...more } });
+
+  it('goes to the one that plays along, with the room and that part of the song', async () => {
+    const res = await broll();
+    expect(res.status).toBe(200);
+    const out = await res.json();
+    expect(moved[0]).toMatchObject({ reference_image_urls: ['https://v3.fal.media/stills/0.jpg'], reference_audio_urls: [PLAYED.audioUrl], duration: 5, resolution: '720p', aspect_ratio: '9:16', audio: true });
+    for (const bit of [/Image 1 is a room with a live band/, /drummer's hands and sticks\. It is the player from Image 1/, /82 beats a minute/, /The beat falls at 0\.40, 1\.13, 1\.86 seconds, and the first beat of each bar, the hardest one, at 0\.40\./, /no slow motion/, /No faces/, /Audio 1 as the soundtrack/]) expect(moved[0].prompt).toMatch(bit);
+    expect(await (await call(`/v1/broll/${encodeURIComponent(out.id)}`, { method: 'GET', owner: true })).json()).toMatchObject({ status: 'ready', url: 'https://v3.fal.media/files/shot.mp4' });
+    // A clip like any other when there's no room to put them in.
+    await broll({ played: undefined, jobId: 'hands-2' });
+    expect(moved[1]).not.toHaveProperty('reference_audio_urls');
+  });
+
+  it('only opens a song the app put in storage', async () => {
+    expect((await broll({ played: { ...PLAYED, audioUrl: 'https://evil.example.com/part.wav' } })).status).toBe(400);
+    expect((await broll({ played: { ...PLAYED, audioUrl: undefined }, jobId: 'hands-3' })).status).toBe(400);
+    expect(moved).toHaveLength(0);
+  });
+});
+
 describe('the finished frame, for switching by hand', () => {
   const look = (who, more = {}) => call('/v1/look', { ...who, project: 'take-1', body: { photo: JPEG, words: 'A back patio with a drummer behind.', held: 'standIn', aspect: '9:16', jobId: 'look-1', ...more } });
 
@@ -594,6 +617,20 @@ describe('the finished frame, for switching by hand', () => {
     await look({ owner: true }, { held: 'mic', redo: true, jobId: 'look-2' });
     expect(drawn[1].by).toBe('google');
     expect(drawn[1].prompt).toMatch(/microphone in their hand stays exactly as it is/);
+  });
+
+  it('is that room and that band when there is a picture of it, and the picture of it is made from words', async () => {
+    const res = await look({ owner: true }, { photo: undefined, what: 'room', jobId: 'room-1' });
+    expect(res.status).toBe(200);
+    expect(drawn[0]).toMatchObject({ by: 'openai', quality: 'xhigh' });
+    expect(drawn[0].pictures).toHaveLength(0);
+    for (const bit of [/Nobody is at the front/, /clear patch of empty floor/, /back patio with a drummer/, /two stops darker/, /never at the camera/]) expect(drawn[0].prompt).toMatch(bit);
+    await look({ owner: true }, { room: JPEG, jobId: 'look-room' });
+    expect(drawn[1].pictures).toBe(2);
+    expect(drawn[1].prompt).toMatch(/You get two pictures.*the place in the second picture: the same room, the same lamps, the same players/s);
+    expect(drawn[1].prompt).toMatch(/artist does not change at all/);
+    const { session } = { session: await signIn('b@example.com', 100) };
+    expect((await look({ session }, { photo: undefined, what: 'room' })).status).toBe(403);
   });
 
   it('turns everybody else away, and asks for what it needs', async () => {

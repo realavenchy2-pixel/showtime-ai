@@ -8,7 +8,11 @@ import { StudioError } from '../client';
 import { JobFailed, jobName, startOnce } from '../jobs';
 import { runBroll } from '../runner';
 
-vi.mock('@/media/library', () => ({ saveMedia: async () => 'clip-1', mediaBlob: async () => undefined }));
+const rig = vi.hoisted(() => ({ begins: undefined as number | undefined, cut: [] as number[][], kept: 0 }));
+vi.mock('@/media/library', () => ({ saveMedia: async () => 'clip-1', mediaBlob: async (id: string) => (id.startsWith('room') ? new Blob(['room']) : undefined), removeMedia: async () => undefined }));
+vi.mock('@/media/audio', () => ({ cutPart: async (_: unknown, from: number, to: number) => (rig.cut.push([from, to]), new Blob(['part'], { type: 'audio/wav' })) }));
+vi.mock('@/media/lineUp', () => ({ lineUp: async () => rig.begins }));
+vi.mock('@/media/pictures', () => ({ pictureData: async () => 'data:image/jpeg;base64,cm9vbQ==', keepPicture: async () => ({ mediaId: `room-${(rig.kept += 1)}` }) }));
 vi.mock('../trim', () => ({ trimShot: async () => undefined }));
 
 // What a dropped connection can and can't cost: the studio knows each job by name.
@@ -118,6 +122,69 @@ describe('b-roll over a bad connection', () => {
     await run();
     expect(p.broll.ideas.filter((i) => i.mediaId)).toHaveLength(1);
     expect(p.messages.map((m) => m.text).join(' ')).toContain("That's all the AI work this video comes with.");
+  });
+});
+
+describe("the band's close-ups", () => {
+  const hands = (id: string, at: number): BrollIdea => ({ id, lyric: '', shot: "Close on a drummer's hands", at, durationSec: 2.9, status: 'idea', keep: true, model: 'muse' });
+  type Ask = { played?: { room: string; audioUrl: string; bpm: number; beats: { t: number }[] }; durationSec: number; prompt: string };
+  let p: Project;
+  const host = { project: () => p, apply: (_: string, fn: (x: Project) => Project) => void (p = fn(p)) };
+  /** A studio that takes the song's part and draws rooms, unless it's told not to. */
+  const run = async (opts: { noRoom?: boolean } = {}) => {
+    const asks: Ask[] = [];
+    const rooms: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const answer = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } });
+      if (url.endsWith('/v1/look')) return rooms.push(JSON.parse(String(init.body))), opts.noRoom ? answer({ error: { message: 'no' } }, 502) : answer({ dataUrl: 'data:image/jpeg;base64,cm9vbQ==' });
+      if (url.endsWith('/v1/song/upload')) return answer({ uploadUrl: 'https://up.test/part', fileUrl: 'https://v3.fal.media/files/part.wav' });
+      if (url === 'https://up.test/part') return new Response('ok');
+      if (init.method === 'POST' && url.endsWith('/v1/broll')) return asks.push(JSON.parse(String(init.body))), answer({ id: `r${asks.length}`, status: 'queued' });
+      if (url.includes('/v1/broll/')) return answer({ id: 'x', status: 'ready', url: 'https://v3b.fal.media/files/x/clip.mp4' });
+      return new Response(new Blob(['clip'], { type: 'video/mp4' }));
+    });
+    p = { ...p, job: { id: 'j1', stage: 'broll', label: '', progress: 0, elapsedMs: 0, durationMs: 1, external: true } as Project['job'] };
+    await runBroll(host, { url: 'https://studio.test' }, p.id, 'j1', 1);
+    return { asks, rooms };
+  };
+  beforeEach(() => {
+    const made = settle(createProject({ song: songFromDemo(DEMO_TRACKS[0]), vibe: 'Drill', formats: ['9:16'], pipeline: 'live' }));
+    p = { ...made, live: { ...made.live!, room: true }, format: { mode: 'band', preset: 'bar' }, broll: { approved: false, ideas: [hands('band-drums-1', 20), hands('band-keys-2', 30)] } };
+    Object.assign(rig, { begins: undefined, cut: [], kept: 0 });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('get one picture of the room made first, and every one of them is played to its own part of the song', async () => {
+    rig.begins = 18.8;
+    const { asks, rooms } = await run();
+    expect(rooms).toHaveLength(1);
+    expect(rooms[0]).toMatchObject({ what: 'room', words: expect.stringMatching(/small old bar.*drummer/s) });
+    expect(p.room?.mediaId).toBe('room-1');
+    expect(asks).toHaveLength(2);
+    for (const a of asks) {
+      expect(a).toMatchObject({ durationSec: 5, prompt: "Close on a drummer's hands", played: { room: expect.stringMatching(/^data:image/), audioUrl: 'https://v3.fal.media/files/part.wav', bpm: p.song!.bpm } });
+      expect(a.played!.beats.length).toBeGreaterThan(4);
+    }
+    expect(rig.cut.map(([from, to]) => Math.round((to - from) * 10) / 10)).toEqual([5, 5]);
+    // Its own sound says it began on 18.8, so what belongs at 20 is 1.2 seconds in.
+    expect(p.broll.ideas[0]).toMatchObject({ mediaId: 'clip-1', inAt: 1.2 });
+    // They're there already: nothing's drawn again.
+    p = { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => ({ ...i, status: 'idea' as const, remoteId: undefined })) } };
+    expect((await run()).rooms).toHaveLength(0);
+  });
+
+  it('are taken at their word when they come back without the song on them, and come without a room when there is none', async () => {
+    const { asks } = await run();
+    expect(p.broll.ideas[0].inAt).toBeCloseTo(20 - rig.cut[0][0], 2);
+    expect(asks[0].played).toBeDefined();
+    p = { ...p, room: undefined, broll: { approved: false, ideas: [hands('band-bass-1', 12), { ...hands('b', 40), shot: 'Rain on a window' }] } };
+    const none = await run({ noRoom: true });
+    expect(none.asks.map((a) => a.played)).toEqual([undefined, undefined]);
+    expect(none.asks.some((a) => /^Rain on a window/.test(a.prompt))).toBe(true);
+    expect(p.broll.ideas.every((i) => i.mediaId === 'clip-1')).toBe(true);
+    // Somebody whose studio doesn't make rooms never asks for one.
+    p = { ...p, live: { ...p.live!, room: undefined }, broll: { approved: false, ideas: [hands('band-bass-1', 12)] } };
+    expect((await run()).rooms).toHaveLength(0);
   });
 });
 

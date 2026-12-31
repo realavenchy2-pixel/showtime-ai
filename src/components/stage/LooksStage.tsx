@@ -58,6 +58,8 @@ import {
 import { makeLocations } from "@/live/session";
 import { Press } from "../Press";
 import { CameraLookPicker } from "../camera/CameraLookPicker";
+import { modeOf } from "@/engine/formats";
+import { RoomShot } from "./RoomShot";
 
 const LOOK_OPTIONS: { value: LocationKind | "custom"; label: string }[] = [
   ...LOCATIONS.map((l) => ({ value: l.id, label: l.title })),
@@ -160,6 +162,14 @@ export function LooksStage({ project }: { project: Project }) {
         <View style={stageStyles.block}>
           <SceneSteps scenes={scenes} index={index} done={settled} onGo={goTo} />
           <LocationCard key={scene.section.id} project={project} scene={scene} lyrics={shotList(project)[index]?.lyrics} />
+        </View>
+      ) : null}
+
+      {/* The band's close-ups and every finished frame come from it, and it says how to light the real room. */}
+      {project.planApproved && project.live?.room && modeOf(project) === "band" ? (
+        <View style={stageStyles.block}>
+          <SectionTitle detail="Only you see this. It's where you end up once each take is switched by hand.">Your room and your band</SectionTitle>
+          <RoomShot project={project} />
         </View>
       ) : null}
 

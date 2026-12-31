@@ -24,7 +24,7 @@
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
 //   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
 //   POST /v1/director/call/end      the call is over: how long it really ran
-//   POST /v1/look                   the owner only: one frame of a take, finished, for switching it by hand
+//   POST /v1/look                   the owner only: the room with the band in it, or one frame of a take finished in it, for switching it by hand
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
 //   POST /v1/upscale/upload         a signed slot in fal storage for a rendered video (1440p and 4K)
 //   POST /v1/upscale                start a Topaz upscale               GET /v1/upscale/:id  where it stands
@@ -75,11 +75,20 @@ import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
 import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
-import { lookPrompt } from './look.mjs';
+import { handsPrompt, lookPrompt, roomPrompt } from './look.mjs';
 import { createPurse } from './purse.mjs';
-import { createSongRead, MAX_PART, MAX_PART_SEC, MAX_SONG, wavSeconds } from './songread.mjs';
+import { createSongRead, MAX_PART, MAX_PART_SEC, MAX_SONG, UPLOAD_HOSTS, wavSeconds } from './songread.mjs';
 import { createUpscale } from './upscale.mjs';
 import { aboutLink, CANT_OPEN, cleanWatch, watchBrief, watchLink } from './watch.mjs';
+
+/** Something the app put in storage itself, and nothing else on the internet. */
+const inStorage = (url) => {
+  try {
+    return UPLOAD_HOSTS.test(new URL(String(url)).hostname);
+  } catch {
+    return false;
+  }
+};
 
 const RESULT_HOSTS = /(^|\.)(beeble\.ai|higgsfield\.ai|amazonaws\.com|googleapis\.com|googleusercontent\.com|cloudfront\.net|fal\.media|fal\.run|r2\.cloudflarestorage\.com|blob\.core\.windows\.net)$/i;
 
@@ -141,6 +150,8 @@ const LIGHT_USD = { live: 0.012, chat: 0.02, plan: 0.12, scout: 0.06, review: 0.
 const FACE_USD = 0.14;
 /** What a second of 1440p or 4K costs us, and with max detail (fal's price above 1080p, 2026-12-25). */
 const UPSCALE_USD = { clean: 0.08, detail: 0.26 };
+/** A second of a close-up that plays along with the song, at 720p. */
+const PLAYED_USD = 0.1;
 /** What passing a finished file through this server costs us, a byte. */
 const PASS_USD = 0.15 / 1e9;
 /** Errors that really are about who's asking, so they keep their 401. */
@@ -162,7 +173,7 @@ export function createApp(env, deps = {}) {
   const switchWhen = env.SWITCH_WHEN?.trim() || 'early January';
   const beeble = switchOn ? createBeeble({ apiKey: env.BEEBLE_API_KEY, fetch: doFetch, prefer: env.SWITCHX_VERSION || undefined }) : undefined;
   const higgsfieldKey = env.HIGGSFIELD_API_KEY || (env.HF_API_KEY_ID && env.HF_API_KEY_SECRET ? `${env.HF_API_KEY_ID}:${env.HF_API_KEY_SECRET}` : undefined);
-  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, dry: purse.dry, fetch: doFetch });
+  const broll = createBroll({ falKey: env.FAL_KEY, geminiKey: env.GEMINI_API_KEY, higgsfieldKey, magiModel: env.HIGGSFIELD_MAGI_MODEL, falH3Model: env.FAL_H3_MODEL, falOmniModel: env.FAL_OMNI_MODEL, falMuseModel: env.FAL_MUSE_MODEL, falWanModel: env.FAL_WAN_MODEL, falSfxModel: env.FAL_SFX_MODEL, falFillModel: env.FAL_FILL_MODEL, falAnimeModel: env.FAL_ANIME_MODEL, falAnimeBackupModel: env.FAL_ANIME_BACKUP_MODEL, dry: purse.dry, fetch: doFetch });
   const upscale = createUpscale({ falKey: env.FAL_KEY, fetch: doFetch, restUrl: env.FAL_REST_URL, cleanModel: env.FAL_UPSCALE_MODEL, detailModel: env.FAL_UPSCALE_DETAIL_MODEL, dry: purse.dry });
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, dry: () => purse.dry(), openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, watchHedgeMs: Number(env.WATCH_HEDGE_MS) || undefined, sounds: deps.sounds, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
@@ -783,6 +794,18 @@ export function createApp(env, deps = {}) {
         if (!String(input.prompt ?? '').trim()) throw new ProviderError('B-roll needs a description of the shot.', 400);
         const durationSec = Math.max(1, Math.min(30, Number(input.durationSec) || 5));
         if (broll.models().length === 0) throw new ProviderError('No b-roll provider is set up on this server.', 501, 'NO_BROLL');
+        // One of the band, playing the artist's own song: their room and that part of the song go along with the words.
+        const room = input.played && picture(input.played.room);
+        if (room && broll.canPlayAlong()) {
+          const audioUrl = String(input.played.audioUrl ?? '');
+          if (!inStorage(audioUrl)) throw new ProviderError('Send the song as an uploaded file.', 400);
+          const seconds = Math.round(durationSec);
+          const started = await work('broll', input, seconds * PLAYED_USD, async () =>
+            broll.playAlong({ prompt: handsPrompt({ prompt: input.prompt, seconds, bpm: input.played.bpm, beats: input.played.beats }), imageUrl: await upscale.putPicture(room), audioUrl, seconds, aspect: input.aspect }),
+          );
+          await meter({ ref: `broll:${started.id}`, provider: 'wan', units: seconds, usd: seconds * PLAYED_USD });
+          return json(request, started);
+        }
         const started = await work('broll', input, durationSec * 0.08, () => broll.start({ model: ['muse', 'magi', 'omni', 'h3'].includes(input.model) ? input.model : 'muse', prompt: input.prompt, durationSec, aspect: input.aspect }));
         await meter({ ref: `broll:${started.id}`, provider: started.model ?? 'broll', units: durationSec, usd: durationSec * 0.08 });
         return json(request, started);
@@ -839,9 +862,13 @@ export function createApp(env, deps = {}) {
         if (!admin && !open) throw new ProviderError('That page is for the owner.', 403, 'OWNER_ONLY');
         const input = await body(request);
         const photo = picture(input.photo);
-        if (!photo || !String(input.words ?? '').trim()) throw new ProviderError('It needs a frame of the take and the new place.', 400);
+        const room = picture(input.room);
+        const empty = input.what === 'room';
+        if ((!photo && !empty) || !String(input.words ?? '').trim()) throw new ProviderError('It needs a frame of the take and the new place.', 400);
         if (!painters.openai && !painters.google && !broll.canAnimate()) throw new ProviderError('Pictures are not set up on this server yet.', 501, 'NOT_CONFIGURED');
-        const made = await work('look', input, DRAW_USD, () => draw(lookPrompt(input), [photo], input.aspect === '16:9' ? '16:9' : '9:16', { redo: input.redo === true }));
+        const made = await work('look', input, DRAW_USD, () =>
+          draw(empty ? roomPrompt(input) : lookPrompt(input, !!room), empty ? [] : [photo, room].filter(Boolean), input.aspect === '16:9' ? '16:9' : '9:16', { redo: input.redo === true }),
+        );
         await meter({ ref: `look:${crypto.randomUUID()}`, provider: 'image', units: 1, usd: made.usd ?? DRAW_USD });
         return json(request, { dataUrl: `data:${made.mime};base64,${made.b64}` });
       }

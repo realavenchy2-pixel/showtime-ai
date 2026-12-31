@@ -13,11 +13,13 @@ import {
 import { applyReply, replyLocally } from "@/engine/agent";
 import { relineAnime } from "@/engine/anime";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
+import { modeOf } from "@/engine/formats";
 import {
   autoStills,
   isRealLook,
   locationAspect,
   locationsToMake,
+  mustHaveList,
   previewDue,
   scenesOf,
   setLiveSongRead,
@@ -612,6 +614,9 @@ export function lockPlan(
       thinking: { ...s.thinking, [projectId]: on },
     }));
   setThinking(true);
+  // Shot like a video they showed, a band's cuts are its players. One more that nobody asked for would land in the
+  // middle of a take.
+  const handsOnly = !!project.follow && modeOf(project) === "band" && !project.brief?.trim() && !mustHaveList(project).length;
   const now = useApp.getState().projects[projectId];
   askDirector(cfg, {
     tone: directorTone(),
@@ -625,7 +630,7 @@ export function lockPlan(
       if (degraded) throw new Error("The director didn't answer");
       useApp
         .getState()
-        .apply(projectId, (p) => approvePlan(applyReply(p, reply, commands)));
+        .apply(projectId, (p) => approvePlan(applyReply(p, reply, handsOnly ? commands.filter((c) => c.type !== "addBroll") : commands)));
     })
     .catch(() =>
       useApp.getState().apply(projectId, (p) => {

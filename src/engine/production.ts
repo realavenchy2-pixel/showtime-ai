@@ -79,6 +79,8 @@ export interface Scene {
   look?: Look;
   /** It stays the way it's shot: no switch. */
   real?: boolean;
+  /** One of a few takes in the same place, like the video they're following. */
+  take?: boolean;
 }
 
 function rangeOf(p: Project): { start: number; end: number } {
@@ -93,14 +95,17 @@ export function scenesOf(p: Project): Scene[] {
   const sections = (p.song?.sections ?? []).filter(
     (s) => s.end > range.start + 0.01 && s.start < range.end - 0.01,
   );
+  // A band or a live performance shot like a video they showed is a few takes in the one place: the place is no name for them.
+  const takes = !!p.follow && modeOf(p) !== "music";
   return sections.map((section, index) => {
     const look = p.looks[section.id];
-    return { index, section, look, ...(isRealLook(p, look) ? { real: true } : {}) };
+    return { index, section, look, ...(isRealLook(p, look) ? { real: true } : {}), ...(takes ? { take: true } : {}) };
   });
 }
 
 export function sceneName(scene: Scene): string {
   const look = scene.look;
+  if (scene.take) return `Scene ${scene.index + 1} · Take ${scene.index + 1}`;
   const where = !look
     ? "Scene"
     : scene.real && look.spot
@@ -1134,8 +1139,8 @@ export function recordLabel(p: Project, sceneIndex: number): string | undefined 
   if (!scene) return undefined;
   const guide = p.guides?.[sceneIndex];
   return [
-    sceneName(scene),
-    `take ${takesFor(p, sceneIndex).length + 1}`,
+    scene.take ? `Take ${sceneIndex + 1}` : sceneName(scene),
+    `${scene.take ? "try" : "take"} ${takesFor(p, sceneIndex).length + 1}`,
     guide ? `${FRAMING_NAME[guide.framing]} ${zoomLabel(guide)}` : "",
     // The pose is the one thing that's easy to forget once the song starts.
     guide?.pose === "sit" ? "seated" : guide?.pose === "hang" ? "hanging on" : guide?.pose === "lean" ? "leaning" : "",

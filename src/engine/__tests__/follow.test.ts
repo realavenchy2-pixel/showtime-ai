@@ -5,7 +5,7 @@ import { cutawayWindows } from '../broll';
 import { handPieces, switchWords } from '../byHand';
 import { moveLine, setCrew } from '../crew';
 import { cutsOf, fitOf, layTakes, needsHands, ONE_PASS_SEC, runsFor, takeLines, takesTitle, toYou } from '../follow';
-import { guideFor, scenesOf, setBackgrounds, setSceneShot } from '../production';
+import { guideFor, recordLabel, scenesOf, setBackgrounds, setSceneShot } from '../production';
 import { barSec, withScenes } from '../samples';
 import { storyboard } from '../storyboard';
 import { shownFor, showVideo, videoWatched } from '../shown';
@@ -91,6 +91,11 @@ describe('shooting theirs like it', () => {
     expect(cutsOf(f).map((c) => c.take.player)).toEqual(['bass', 'drums', 'keys']);
     // Twice is once.
     expect(followShown(f)).toBe(f);
+    // Takes that run get a light hand with the effects, and a fast one keeps what was there.
+    expect(p.fx.intensity).toBe('Hype');
+    expect(f.fx.intensity).toBe('Clean');
+    expect(stopFollowing(f).fx.intensity).toBe('Hype');
+    expect(followShown(shown(SESSION.map((t) => ({ ...t, seconds: 2 })))).fx.intensity).toBe('Hype');
   });
 
   it('keeps the part they picked, and lays it out again when they pick another', () => {
@@ -170,6 +175,7 @@ describe('shooting theirs like it', () => {
     expect(board.line).toMatch(/^0:5\d · 4 takes · 3 cutaways · shot where you are$/);
     expect(board.frames.map((f) => f.title)).toEqual(['Take 1', expect.any(String), 'Take 2', expect.any(String), 'Take 3', expect.any(String), 'Take 4']);
     expect(board.frames[0].what).toBe('Start chest up and walk in to your face.');
+    expect(recordLabel(p, 1)).toMatch(/^Take 2 · try 1 · Wide/);
     const steps = p.guides![0].steps.join(' ');
     expect(steps).toContain('A real mic in your hand');
     expect(steps).not.toMatch(/never moves/);

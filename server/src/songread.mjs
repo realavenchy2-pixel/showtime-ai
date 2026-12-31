@@ -82,7 +82,7 @@ export const MAX_CLIP = 100 * 1024 * 1024;
 const CLIP_IN_REQUEST = 13 * 1024 * 1024;
 const MOODS = ['aggressive', 'energetic', 'uplifting', 'dark', 'sad', 'romantic', 'chill', 'sexy', 'scary'];
 /** Where the app's uploads go. Nothing else is fetched from here. */
-const UPLOAD_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
+export const UPLOAD_HOSTS = /(^|\.)(fal\.media|fal\.run|fal\.ai)$/i;
 
 const LISTEN = (name) => `You are a music video director listening to an artist's song${name ? ` called "${name}"` : ''} before planning the video.
 Answer only with JSON in exactly this shape:
@@ -563,6 +563,19 @@ export function createSongRead(cfg) {
       throw err?.errors?.toReversed().find((e) => e instanceof ProviderError && !USED_UP.test(e.message)) ?? err?.errors?.[0] ?? err;
     }
   }
+  /** How long a video on YouTube runs, in seconds. Nothing when there's no way to know. */
+  async function runs(url) {
+    const id = /[?&]v=([\w-]{11})/.exec(url)?.[1];
+    if (!id || !cfg.youtubeKey) return undefined;
+    try {
+      const res = await doFetch(`https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id=${id}&key=${encodeURIComponent(cfg.youtubeKey)}`, { signal: AbortSignal.timeout(5000) });
+      const m = /^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec((await res.json())?.items?.[0]?.contentDetails?.duration ?? '');
+      return m ? [86400, 3600, 60, 1].reduce((sum, each, i) => sum + each * (Number(m[i + 1]) || 0), 0) || undefined : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The paid way to watch, when there's something to pay with. */
   const paidEyes = (url, brief) => (cfg.falKey && !cfg.dry?.() ? () => watchOnFal(url, brief, 100_000) : undefined);
 
@@ -753,7 +766,12 @@ export function createSongRead(cfg) {
           return gemini([{ file_data }, { text: brief }], 120_000);
         }
       };
-      return either(paidEyes(url, brief), cfg.geminiKey ? own : undefined);
+      // The paid one watches all of it, whatever that costs. One that runs long, or that nobody can say how long it
+      // runs, goes to whoever can stop after the first few minutes.
+      const paid = paidEyes(url, brief);
+      const seconds = paid ? await runs(url) : undefined;
+      if (seconds > LONG_CLIP_SEC && !cfg.geminiKey) throw new ProviderError("That one's too long for me to sit through. Screen record the part you love and show me that.", 413, 'CANT_WATCH');
+      return seconds && seconds <= LONG_CLIP_SEC ? either(paid, cfg.geminiKey ? own : undefined) : either(cfg.geminiKey ? own : undefined, seconds ? undefined : paid);
     },
 
     /**

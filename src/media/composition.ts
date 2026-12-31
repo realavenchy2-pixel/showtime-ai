@@ -451,7 +451,8 @@ function withBroll(p: Picture, windows: CutawayWindow[], segments: CompSegment[]
     if (own?.mediaId || idea.mediaId || idea.url) {
       const id = `broll:${idea.id}`;
       sources.set(id, { id, mediaId: own?.mediaId ?? idea.mediaId, url: idea.url, angle: 'Wide' });
-      source = { id, mediaAt: 0 };
+      // One that was played to the song starts wherever in its file it's on the beat.
+      source = { id, mediaAt: idea.inAt === undefined ? 0 : idea.inAt + Math.max(0, w.start - (idea.at ?? w.start)) };
     }
     // Performance never sits under a cutaway now, but gaps can: trim whatever overlaps.
     const next: CompSegment[] = [];

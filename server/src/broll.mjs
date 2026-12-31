@@ -10,6 +10,11 @@
 // MAGI-2 checked against https://open.higgsfield.ai/models/sand/magi-2/text-to-video/api-reference and
 // https://docs.higgsfield.ai (submit, then poll status_url; a finished clip is video.url) on 2026-11-27.
 //
+// HappyWan checked against https://fal.ai/models/alibaba/happy-wan/reference-to-video/api on 2026-12-30: prompt,
+// reference_image_urls, reference_audio_urls (wav or mp3, 2 to 45 s, 15 MB), resolution 480p, 720p or 1080p,
+// aspect_ratio, duration 2 to 45 s; the clip is video.url; $0.10 a second at 720p, and pictures and sound cost
+// nothing extra. It's the one that plays along: a close-up of the band goes to it with their room and their song.
+//
 // fal H3 input checked against https://fal.ai/models/minimax/h3/text-to-video/llms.txt and Omni against
 // https://aistudio.google.com/docs/omni.md, both on 2026-11-14.
 
@@ -30,7 +35,7 @@ function unb64url(text) {
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
- * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, falAnimeModel?: string, falAnimeBackupModel?: string, dry?: () => boolean, fetch?: typeof fetch }} cfg
+ * @param {{ falKey?: string, geminiKey?: string, higgsfieldKey?: string, magiModel?: string, falH3Model?: string, falOmniModel?: string, falMuseModel?: string, falWanModel?: string, falAnimeModel?: string, falAnimeBackupModel?: string, dry?: () => boolean, fetch?: typeof fetch }} cfg
  *   `dry`: fal's account is empty, so nothing that runs there can be made (`purse.mjs`).
  */
 export function createBroll(cfg) {
@@ -38,6 +43,7 @@ export function createBroll(cfg) {
   const h3 = cfg.falH3Model || 'minimax/h3/text-to-video';
   const muse = cfg.falMuseModel || 'meta/muse-video-2/text-to-video';
   const magi = cfg.magiModel || 'sand/magi-2/text-to-video';
+  const wan = cfg.falWanModel || 'alibaba/happy-wan/reference-to-video';
   /** Something that runs on fal can be made: there's a key, and money on it. */
   const canFal = () => !!cfg.falKey && !cfg.dry?.();
 
@@ -176,6 +182,31 @@ export function createBroll(cfg) {
         }
       }
       throw last;
+    },
+
+    /** Something can be made here that plays along with a song. */
+    canPlayAlong() {
+      return canFal();
+    },
+
+    /**
+     * A clip that plays along: a picture of the room with the band in it, the part of the song, and the words. Asked
+     * about like any cutaway (`status`).
+     * @param {{ prompt: string, imageUrl: string, audioUrl: string, seconds: number, aspect: string }} job
+     */
+    async playAlong(job) {
+      if (!cfg.falKey) throw new ProviderError('No b-roll provider is set up on this server.', 501, 'NO_BROLL');
+      const q = await fal('POST', FAL_QUEUE + wan, {
+        prompt: job.prompt,
+        reference_image_urls: [job.imageUrl],
+        reference_audio_urls: [job.audioUrl],
+        resolution: '720p',
+        aspect_ratio: job.aspect === '16:9' ? '16:9' : '9:16',
+        duration: clamp(Math.round(job.seconds), 2, 45),
+        audio: true,
+      });
+      if (!q?.status_url || !q?.response_url) throw new ProviderError('The clip did not start.', 502);
+      return { id: `f:${b64url(JSON.stringify([q.status_url, q.response_url]))}`, status: 'queued', model: 'wan' };
     },
 
     /** Which b-roll models this server can run. */

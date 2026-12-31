@@ -1,4 +1,4 @@
-import { bandOf, player } from './band';
+import { bandOf, closeUpsOn, player } from './band';
 import { modeOf, presetOf } from './formats';
 import { barSec, BROLL_MODEL, brollShots } from './samples';
 import { RECORD_FPS, SWITCHX } from './switchx';
@@ -106,6 +106,12 @@ export function fitOf(p: Project): { takes: number; of: number; seconds: number 
 /** Theirs is laid out like the one that's up, and not like another they showed before it. */
 export const follows = (p: Pick<Project, 'follow' | 'shown'>): boolean => !!p.follow && JSON.stringify(p.follow) === JSON.stringify(p.shown?.takes);
 
+/** A video that lets its takes run isn't one that shakes on every snare. */
+export function runsLong(takes: ShownTake[]): boolean {
+  const mine = takes.filter(isArtist);
+  return mine.length > 0 && mine.reduce((sum, t) => sum + t.seconds, 0) / mine.length >= 6;
+}
+
 /** The phone goes somewhere while they perform, so somebody has to be holding it. */
 export const needsHands = (takes: ShownTake[]): boolean => takes.some((t) => isArtist(t) && t.move !== 'still');
 
@@ -122,7 +128,7 @@ export function pinCuts(p: Project): Project {
   const theirs = p.broll.ideas.filter((i) => i.clipId || (band && asked(i)));
   const rest = p.broll.ideas.filter((i) => !theirs.includes(i) && !i.id.startsWith('band-'));
   const mine = [...rest.filter(asked), ...rest.filter((i) => !asked(i))];
-  const place = (c: LaidTake['cuts'][number]) => ({ at: c.start, durationSec: round(c.end - c.start), pin: true, keep: p.format?.closeUps !== false });
+  const place = (c: LaidTake['cuts'][number]) => ({ at: c.start, durationSec: round(c.end - c.start), pin: true, keep: !band || closeUpsOn(p) });
   if (band) {
     const players = bandOf(p);
     const room = presetOf(p)?.room;
