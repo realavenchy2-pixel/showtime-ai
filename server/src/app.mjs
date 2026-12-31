@@ -23,7 +23,8 @@
 //   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
 //   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
-//   POST /v1/director/tool          what one of their tools means, for the director whose tools run on the page
+//   POST /v1/director/voice         the voice that listens and talks at once, on a call that's open: an offer in, an answer out
+//   POST /v1/director/face          the face again, in the middle of one of those
 //   POST /v1/director/call/end      the call is over: how long it really ran
 //   POST /v1/look                   the owner only: the room with the band in it, or one frame of a take finished in it, for switching it by hand
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
@@ -76,8 +77,8 @@ import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
-import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip, aboutArtist, LIVE_BRIEF, LIVE_HOW, LIVE_TOOLS, liveAsks, readTool } from './claude.mjs';
-import { createLiveDirector, LIVE_ID, LIVE_MINUTES, LIVE_NAME, LIVE_USD } from './liveDirector.mjs';
+import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip, liveAsks, liveBrief } from './claude.mjs';
+import { createLiveVoice, LIVE_MINUTES, LIVE_USD, liveVoiceFor } from './liveVoice.mjs';
 import { handsPrompt, lookPrompt, roomPrompt } from './look.mjs';
 import { createPurse } from './purse.mjs';
 import { createSongRead, MAX_PART, MAX_PART_SEC, MAX_SONG, UPLOAD_HOSTS, wavSeconds } from './songread.mjs';
@@ -185,8 +186,11 @@ export function createApp(env, deps = {}) {
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, dry: () => purse.dry(), openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, watchHedgeMs: Number(env.WATCH_HEDGE_MS) || undefined, sounds: deps.sounds, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
-  // Off until somebody says so: their terms leave out people in some states, whoever runs the studio included (BUILD_NOTES).
-  const liveDirector = env.NUANCE_API_KEY && env.LIVE_DIRECTOR === 'on' ? createLiveDirector({ apiKey: env.NUANCE_API_KEY, base: env.NUANCE_API_URL, fetch: doFetch }) : undefined;
+  // The voice that listens and talks at once. Its key can be one of its own, so what it spends is easy to see.
+  const liveKey = env.OPENAI_LIVE_KEY || env.OPENAI_API_KEY;
+  /** Who has it: one director at a time, and the rest stay the way they are. */
+  const liveCast = (env.LIVE_CAST || 'nova').split(',').map((x) => x.trim());
+  const liveVoice = liveKey ? createLiveVoice({ apiKey: liveKey, base: env.OPENAI_API_URL, model: env.OPENAI_LIVE_MODEL, fetch: doFetch }) : undefined;
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -741,7 +745,7 @@ export function createApp(env, deps = {}) {
         return json(request, { charged: out.charged, kind: out.kind, ...(out.free ? { free: true } : {}), balance: publicUser(await accounts.userBy('id', user.id)).balance });
       }
 
-      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? await accounts.describe(account) : undefined, admin, ...(admin && liveDirector ? { liveDirector: { id: LIVE_ID, name: LIVE_NAME } } : {}) });
+      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? await accounts.describe(account) : undefined, admin, ...(admin && liveVoice ? { liveVoice: true } : {}) });
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);
@@ -1112,6 +1116,7 @@ export function createApp(env, deps = {}) {
             image: input.image,
             known: input.known,
             left: Number(input.left) || undefined,
+            behind: input.behind === true,
           },
           // Hang up or cut the director off and the thinking stops too.
           { signal: request.signal, clean: plainWords, onUsage: (...x) => (used = x) },
@@ -1153,14 +1158,17 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director/call') {
         const input = await body(request);
-        // The one who listens and talks at once. Only whoever runs the studio, while it's being tried out.
-        if (input.castId === LIVE_ID) {
-          if (!admin) throw new ProviderError("That director isn't taking calls yet. Pick another one.", 403, 'OWNER_ONLY');
-          const project = input.project && typeof input.project === 'object' ? input.project : undefined;
+        // The voice that listens and talks at once. Only for whoever runs the studio, while it's being tried out. No face
+        // for it right now, and they still get on: the page has their picture.
+        const castId = typeof input.castId === 'string' ? input.castId : undefined;
+        if (input.live === true && admin && liveVoice && liveCast.includes(castId ?? 'nova')) {
           const callId = crypto.randomUUID();
-          const { sessionToken } = await need(liveDirector, 'That director').session({ brief: LIVE_BRIEF, tools: LIVE_TOOLS, how: LIVE_HOW, userId: account?.id });
-          if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: LIVE_MINUTES, usd: LIVE_MINUTES * LIVE_USD });
-          return json(request, { live: true, owner: !!admin, sessionToken, callId, castId: LIVE_ID, name: LIVE_NAME, expressive: false, seconds: LIVE_MINUTES * 60, more: true, asks: liveAsks(project, input.known), about: aboutArtist(input.known) });
+          const project = input.project && typeof input.project === 'object' ? input.project : undefined;
+          const minutes = Math.min(LIVE_MINUTES, (await avatar?.callMinutes().catch(() => undefined)) ?? LIVE_MINUTES);
+          const face = await avatar?.session({ castId, own: input.own, tall: input.tall === true, minutes, callId, lips: true }).catch((err) => (console.error('studio: live face', err?.message), undefined));
+          const who = face ?? { castId: castId ?? 'nova', name: (await personaFor(input))?.name ?? 'Nova' };
+          if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: LIVE_MINUTES, usd: LIVE_MINUTES * (LIVE_USD + (face ? FACE_USD : 0)) });
+          return json(request, { live: true, sessionToken: face?.sessionToken ?? '', callId, castId: who.castId, name: who.name, expressive: false, seconds: LIVE_MINUTES * 60, more: true, asks: liveAsks(project, input.known) });
         }
         const face = need(avatar, "The director's face");
         // Face time is billed by the minute, so each artist gets a share a day, out of what they have in all. The
@@ -1185,9 +1193,27 @@ export function createApp(env, deps = {}) {
         // `more`: this call has an end, but the day's share doesn't run out with it, so they can call right back.
         return json(request, { ...call, callId, more: !user || left - minutes >= 1 });
       }
-      if (method === 'POST' && path === '/v1/director/tool') {
+      // The same call, with the voice on it: the page's offer in, theirs back. And their face again, when a short plan
+      // lets go of it in the middle of the talk.
+      if (method === 'POST' && (path === '/v1/director/voice' || path === '/v1/director/face')) {
+        if (!admin || !liveVoice) throw new ProviderError("That isn't open yet.", 403, 'OWNER_ONLY');
         const input = await body(request);
-        return json(request, readTool(String(input.name ?? ''), input.arguments));
+        const callId = String(input.callId ?? '').slice(0, 60);
+        if (path === '/v1/director/face') {
+          const minutes = Math.min(LIVE_MINUTES, (await need(avatar, "The director's face").callMinutes().catch(() => undefined)) ?? LIVE_MINUTES);
+          const { sessionToken } = await avatar.session({ castId: input.castId, own: input.own, tall: input.tall === true, minutes, callId, lips: true });
+          return json(request, { sessionToken });
+        }
+        if (typeof input.sdp !== 'string' || !input.sdp.startsWith('v=0') || input.sdp.length > 60_000) throw new ProviderError('That call came in without a line to answer.', 400, 'NO_LINE');
+        const [persona, sound] = await Promise.all([personaFor(input), avatar?.sound(input.castId, input.own)]);
+        const instructions = liveBrief({ project: input.project && typeof input.project === 'object' ? input.project : undefined, persona, known: input.known, tone: input.tone, history: Array.isArray(input.history) ? input.history : [] });
+        try {
+          return json(request, await liveVoice.session({ sdp: input.sdp, instructions, voice: liveVoiceFor(sound), userId: account?.id }));
+        } catch (err) {
+          // It's their own studio: they get told why.
+          if (err?.why) throw new ProviderError(err.why, err.status, 'NO_VOICE');
+          throw err;
+        }
       }
       if (method === 'POST' && path === '/v1/director/call/end') {
         const input = await body(request);

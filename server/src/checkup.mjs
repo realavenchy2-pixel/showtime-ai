@@ -119,6 +119,15 @@ export async function checkup(cfg) {
       run: async () => from(await call('https://api.openai.com/v1/images/generations', json(env.OPENAI_API_KEY, { model: cfg.models.openaiImage, prompt: 'A plain grey wall.', size: '1024x1024', quality: 'low', n: 1 })), 'Paid up and painting.'),
     },
     {
+      id: 'voice',
+      name: 'OpenAI (voice)',
+      does: "Nova's voice that listens and talks at once",
+      fix: 'https://platform.openai.com/settings/organization/billing/overview',
+      key: env.OPENAI_LIVE_KEY || env.OPENAI_API_KEY,
+      // Free to ask, so it says the key can use it and not if there's money on it.
+      run: async () => from(await call(`https://api.openai.com/v1/models/${env.OPENAI_LIVE_MODEL || 'gpt-live-1.2'}`, { headers: { authorization: `Bearer ${env.OPENAI_LIVE_KEY || env.OPENAI_API_KEY}` } }), 'The key can use it. A call says if the account has a balance.'),
+    },
+    {
       id: 'stripe',
       name: 'Stripe',
       does: 'Payments',

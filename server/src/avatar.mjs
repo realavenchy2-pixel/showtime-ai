@@ -235,7 +235,7 @@ export function createAvatar(cfg) {
    * newest model, or a voice is gone, the call still happens: the next plainer setup is tried, down to
    * one with nothing on it that could be refused.
    */
-  async function openLine(pick, { minutes, tall, label = 'showtime-director' }) {
+  async function openLine(pick, { minutes, tall, label = 'showtime-director', lips = false }) {
     const setups = [{ model: pick.avatarModel, voice: pick.voiceId }];
     if (pick.avatarModel === NEWEST) setups.push({ model: 'cara-4', voice: pick.voiceId });
     const backup = LINEUP.find((d) => d.voice !== pick.voiceId && isLow(d.voice) === isLow(pick.voiceId)) ?? LINEUP[0];
@@ -261,10 +261,14 @@ export function createAvatar(cfg) {
           personaConfig: {
             name: pick.name,
             avatarId: face,
-            voiceId: voice,
-            llmId: 'CUSTOMER_CLIENT_V1',
             ...(model ? { avatarModel: model } : {}),
             ...(expressive ? { directorNotes: { presetStyle: pick.personality.style, expressivity: pick.personality.expressivity } } : {}),
+            // Only the face: the voice comes from somewhere else (liveVoice.mjs), and the page hands it over to be said.
+            ...(lips
+              ? { enableAudioPassthrough: true, maxSessionLengthSeconds: Math.round(minutes * 60) }
+              : {
+            voiceId: voice,
+            llmId: 'CUSTOMER_CLIENT_V1',
             ...(pick.moves && !plain ? { voiceGenerationOptions: { stability: pick.personality.steady } } : {}),
             // Quick to answer, like a person. The app handles the quiet moments itself, and someone who
             // types never makes a sound, so silence alone doesn't end it here. The length of the call does.
@@ -273,6 +277,7 @@ export function createAvatar(cfg) {
             languageCode: 'en',
             skipGreeting: true,
             maxSessionLengthSeconds: Math.round(minutes * 60),
+                }),
           },
         });
         if (typeof out?.sessionToken !== 'string') throw new ProviderError('The session came back without a token.', 502);
@@ -329,11 +334,20 @@ export function createAvatar(cfg) {
       return pick ? { name: pick.name, brief: pick.personality.brief } : undefined;
     },
 
+    /** Which of ours they are, when they are, and if they sound low: what a voice from somewhere else goes by. */
+    async sound(castId, own) {
+      const made = castId === OWN_ID ? ownDirector(own) : undefined;
+      if (made) return { low: isLow(made.voice) };
+      const cast = await castMembers().catch(() => []);
+      const pick = cast.find((c) => c.id === castId) ?? cast[0];
+      return pick ? { id: pick.id, low: isLow(pick.voiceId) } : {};
+    },
+
     /**
      * A one-time token for the browser to open a live session with one director. The avatar's own
      * brain is off: the app speaks the director's answers through it. `tall` is for a screen held
-     * upright, such as a phone.
-     * @param {{ castId?: string, own?: unknown, minutes?: number, tall?: boolean, callId?: string }} input
+     * upright, such as a phone. `lips`: only their face, saying what the page hands it.
+     * @param {{ castId?: string, own?: unknown, minutes?: number, tall?: boolean, callId?: string, lips?: boolean }} input
      */
     async session(input = {}) {
       const made = input.castId === OWN_ID ? ownDirector(input.own) : undefined;
@@ -344,7 +358,7 @@ export function createAvatar(cfg) {
         pick = cast.find((c) => c.id === input.castId) ?? cast[0];
       }
       const minutes = Math.max(1, Math.min(60, Number(input.minutes) || 10));
-      const line = await openLine(pick, { minutes, tall: input.tall === true, ...(input.callId ? { label: `showtime:${input.callId}` } : {}) }).catch((err) => {
+      const line = await openLine(pick, { minutes, tall: input.tall === true, lips: input.lips === true, ...(input.callId ? { label: `showtime:${input.callId}` } : {}) }).catch((err) => {
         // Every line is in use, or this month's minutes are gone: say it like a person, keep the chat open.
         if (err instanceof ProviderError && (err.status === 429 || err.status === 402)) throw new ProviderError("Your director's on another set right now. Try again in a minute, or type to them here.", 429, 'DIRECTOR_BUSY');
         if (err instanceof ProviderError && err.code === 'NO_FACE') throw new ProviderError("Your director can't get on camera right now. Try again in a minute, or type to them here.", 502, 'NO_FACE');

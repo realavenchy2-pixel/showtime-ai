@@ -1,7 +1,6 @@
 // Icons are imported one file at a time so the app only ships the ones it uses.
 export type { LucideIcon } from 'lucide-react-native';
 export { default as ArrowUp } from 'lucide-react-native/icons/arrow-up';
-export { default as AudioLines } from 'lucide-react-native/icons/audio-lines';
 export { default as Bell } from 'lucide-react-native/icons/bell';
 export { default as Camera } from 'lucide-react-native/icons/camera';
 export { default as Captions } from 'lucide-react-native/icons/captions';

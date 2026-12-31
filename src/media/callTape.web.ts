@@ -63,8 +63,6 @@ export interface TapeSource {
   mirrored: () => boolean;
   /** Everything that's heard: the director and the artist's mic. */
   sound: MediaStream[];
-  /** The director's picture has to be seen whole, with nothing over it. */
-  whole?: boolean;
   name: string;
   caption: () => { from: 'user' | 'director'; text: string } | undefined;
   /** It had to stop: nothing more can be clipped from this call. */
@@ -311,8 +309,7 @@ export class CallTape {
     g.fillStyle = '#000';
     g.fillRect(0, 0, TAPE_W, TAPE_H);
     // The director's upright picture has their face near the top. The artist holds the phone, so theirs is lower.
-    // One that has to be seen whole is a square, and fills the top exactly.
-    cover(g, this.src.director, 0, 0, TAPE_W, both || this.src.whole ? SEAM : TAPE_H, 0.18);
+    cover(g, this.src.director, 0, 0, TAPE_W, both ? SEAM : TAPE_H, 0.18);
     if (both) {
       cover(g, me, 0, SEAM, TAPE_W, TAPE_H - SEAM, 0.4, this.src.mirrored());
       g.fillStyle = '#000';
@@ -325,13 +322,12 @@ export class CallTape {
     g.font = '600 24px Inter_600SemiBold, Inter, system-ui, sans-serif';
     const tag = `${this.src.name} · AI director`;
     const w = g.measureText(tag).width + 36;
-    const top = this.src.whole ? SEAM + 24 : 32;
     g.fillStyle = 'rgba(0,0,0,0.6)';
     g.beginPath();
-    g.roundRect(28, top, w, 48, 24);
+    g.roundRect(28, 32, w, 48, 24);
     g.fill();
     g.fillStyle = '#fff';
-    g.fillText(tag, 46, top + 25);
+    g.fillText(tag, 46, 57);
     g.textAlign = 'right';
     g.font = '700 24px Sora_700Bold, Sora, system-ui, sans-serif';
     g.shadowColor = 'rgba(0,0,0,0.8)';

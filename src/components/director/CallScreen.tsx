@@ -69,10 +69,7 @@ export function CallScreen() {
   // How much of the bottom is taken, so a video gets the rest.
   const [under, setUnder] = useState({ bottom: 0, side: 0 });
   // On a short phone there's not always room for all of it: the artist's own picture gives.
-  /** All of their picture, in a square under the top bar, with nothing of ours over it. */
-  const square = s.whole && !side ? { top: insets.top + 56, height: Math.max(150, Math.min(width, 520, height - under.bottom - insets.top - 56 - (live && !together ? 104 : space.m))) } : undefined;
-  const tight = !side && height - under.bottom < insets.top + 72 + ME.height + space.s + 40;
-  const cramped = tight || (!!square && !mine);
+  const cramped = !side && height - under.bottom < insets.top + 72 + ME.height + space.s + 40;
   // On a phone the setup in 3D takes the room your camera was in, until it's closed.
   const setup = useSetup(project);
   const name = s.name ?? member?.name ?? 'Your director';
@@ -95,12 +92,12 @@ export function CallScreen() {
   return (
     <View style={styles.page} accessibilityViewIsModal accessibilityLabel={`On a call with ${name}, your AI director`}>
       {/* On a phone the bottom half is the work and the buttons, so their face sits a little higher. */}
-      <View style={[StyleSheet.absoluteFill, !side && !square && styles.lift]}>
+      <View style={[StyleSheet.absoluteFill, !side && styles.lift]}>
         <DirectorLoop member={member} style={[StyleSheet.absoluteFill, !live && styles.waiting]} />
-        {!mine && s.video ? <DirectorFace style={square ? [styles.square, square] : StyleSheet.absoluteFill} /> : null}
+        {!mine && s.video ? <DirectorFace style={StyleSheet.absoluteFill} /> : null}
       </View>
       {mine ? <MyCamera style={StyleSheet.absoluteFill} /> : null}
-      {square && !mine ? null : <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)']} locations={[0, 0.2, 0.5, 1]} style={StyleSheet.absoluteFill} />}
+      <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0.65)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0)', 'rgba(0,0,0,0.88)']} locations={[0, 0.2, 0.5, 1]} style={StyleSheet.absoluteFill} />
       {together ? <WatchTogether shown={together} name={name} floor={Math.max(under.bottom, side ? under.side + insets.bottom + space.l : 0)} /> : null}
 
       <View style={[styles.top, { paddingTop: insets.top + space.m }]}>
@@ -115,6 +112,11 @@ export function CallScreen() {
           <View style={styles.tag}>
             <T v="micro">AI director</T>
           </View>
+          {s.aside && s.status !== 'error' ? (
+            <T v="caption" c="smoke" numberOfLines={2} style={styles.aside}>
+              {s.aside}
+            </T>
+          ) : null}
           {left !== undefined && left <= 60 ? (
             <T v="caption" c="smoke" style={styles.tabular}>{`${formatTime(left)} left`}</T>
           ) : null}
@@ -139,7 +141,7 @@ export function CallScreen() {
       </View>
 
       {live && !together && (side || !setup.open) ? (
-        <View style={[styles.corner, { top: square && !mine ? (width - square.height >= 236 ? square.top : square.top + square.height + space.s) : insets.top + 72 }, cramped && styles.cornerRow]}>
+        <View style={[styles.corner, { top: insets.top + 72 }, cramped && styles.cornerRow]}>
           <View style={[styles.me, cramped && styles.meSmall]}>
             {s.camera ? (
               <Press onPress={() => setBig(mine ? 'director' : 'me')} style={StyleSheet.absoluteFill} accessibilityLabel={mine ? `Make ${firstName(name)} big again` : 'Make your camera big'}>
@@ -388,9 +390,9 @@ function useTimeLeft(until: number | undefined): number | undefined {
 const ME = { width: 104, height: 146 };
 
 const styles = StyleSheet.create({
+  aside: { flexShrink: 1 },
   page: { ...StyleSheet.absoluteFill, backgroundColor: '#000', zIndex: 60 },
   waiting: { opacity: 0.55 },
-  square: { position: 'absolute', left: 0, right: 0 },
   lift: { transform: [{ translateY: -56 }] },
   top: { position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.m, paddingHorizontal: space.l },
   who: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.s, flexWrap: 'wrap' },

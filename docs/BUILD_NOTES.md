@@ -425,18 +425,16 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - On a call the talk runs on `claude-sonnet-5-5` with `thinking: between_tools`, so nothing's thought before the first word. The newest quick model always thinks first. Refused, `CLAUDE_MODEL` answers instead.
 - After a call, whoever runs the studio sees how long answers took: to hear, to think, to speak. The same line goes in the server's log, with nothing anybody said in it.
 
-## A director who listens and talks at once (Dec 31)
+## Nova's voice listens and talks at once (Dec 31)
 
-- `live-nova`, first in the lineup, only for the owner and only with `NUANCE_API_KEY`. Their model does the talking off one brief and one set of tools (`LIVE_BRIEF`, `LIVE_TOOLS` in `claude.mjs`): each new brief is reviewed over there and there's a limit a day, so those never change by the call. What's true about the video goes over as notes (`liveDirector.web.ts`), only what changed.
-- Tools run on the page and mean the same thing as for the other directors (`/v1/director/tool`). `think_it_through` asks Claude. When something can't be done the tool says so, and so do they.
-- Their picture carries an AI label that can't be cropped or covered: `whole` on the call state keeps it a square with nothing over it, in clips too.
-- They open their own mic and camera, so ours are let go first. A take still closes the call and opens a new one after, and they can take half a minute to get on.
-- Walked with a stand-in (`__SHOWTIME_LIVE__`). Not yet tried on the real service or a real phone.
+The first try at this ran on a service whose terms leave out Colorado, Connecticut, Illinois, Texas and Quebec, for whoever runs the studio and anybody on a call. All of it is gone. Before the next service like it: read who may use it, and where, first.
 
-### A live call that never starts (Dec 31)
+Now it's two services and our own brain:
 
-What the service gave as the reason is kept (`whyNot`), goes to the server's log with the end of the call, and shows on the owner's screen under the message. One more try happens by itself with a new token, unless the reason says it can't help (`wontHelp`).
+- **The voice** (`server/src/liveVoice.mjs`, `liveBrief` in `claude.mjs`): GPT-Live, straight from the page over WebRTC. It hears them while it talks and sees their camera. The page's offer goes through `POST /v1/director/voice`, so the key stays on the server. No server of ours sits in the middle (no LiveKit): it would be one more stop, and it needs a machine that's always on.
+- **The brain** is Claude, as ever. The voice has no tools. It hands things off ("client" delegation), `askBrain` in `call.web.ts` runs the usual turn with `behind`, and the answer goes back for the voice to say. When a set call can't happen, that's what it's told.
+- **The face** (`lips` in `avatar.mjs`, `LiveDirector` in `liveDirector.web.ts`): Anam, given the voice as sound (audio passthrough). It waits for about half a second of sound before the lips move, so an answer takes that much longer than the voice alone. Its small plan drops a call at 3 minutes: the voice goes straight to the speaker, the face is asked back (`POST /v1/director/face`), and it takes over again between two lines.
+- **Who has it**: the owner, on the directors in `LIVE_CAST` (Nova). Everybody else, and a director somebody made, is on the usual call. If the voice can't get on, it tries once more and then the usual call picks up. The owner sees which one they're on, and why, next to the name (`aside`).
+- A page can stand in for both with `__SHOWTIME_LINE__` and `__SHOWTIME_FACE__`.
 
-### The live director is switched off (Dec 31)
-
-The first real call came back `403 legal_blocked`. Their developer terms (section 2.3) leave out anybody in, or living in, Colorado, Connecticut, Illinois, Texas and Quebec: the developer and everybody on a call. They also rule out getting around it. So it's off unless `LIVE_DIRECTOR=on`, whoever had her picked gets the regular lineup, and nothing should be built on her unless those terms change. Before the next service like it: read who may use it, and where, first.
+Before strangers get it: a real call on an iPhone, the plan for the face (calls at a time, and the free one is for testing only), prices, the privacy page (the voice service hears the mic and sees the camera), and what the rules on faces and voices ask for in states that have them.

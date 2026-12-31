@@ -25,8 +25,8 @@ import { readyTakePlayer } from '@/media/takeAudio.web';
 import { CaptionClock, stripCues } from './captions';
 import { catchUp, keepInMind, knownNow } from './memory';
 import { IDLE, spoken, useCall, type CallEnd, type CallState } from './callState';
-import { director, directorRef, isLiveOne, pickDirector } from './cast';
-import { directorLive, endDirectorCall, readDirectorTool, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
+import { director, directorRef, pickDirector } from './cast';
+import { anotherFace, directorLive, endDirectorCall, openVoice, StudioError, type DirectorCallToken, type DirectorRef, type LiveTurnInput, type ServerConfig } from './client';
 import { LiveDirector, whyNot, wontHelp } from './liveDirector.web';
 import { projectForDirector } from './prices';
 import { directorTone, openCall, useServer } from './session';
@@ -120,6 +120,8 @@ let client: AnamClient | undefined;
 let live: LiveDirector | undefined;
 /** What the artist said that the live director hasn't answered yet, for the chat. */
 let toLive: string[] = [];
+/** What they said since their brain was last asked for something. */
+let unasked: string[] = [];
 /** Something was just said to the live director to talk about: nothing else till they've had a chance to. */
 let liveBusy = 0;
 /** What they gave as the reason, when a call ended from their side. */
@@ -312,6 +314,7 @@ function setLens(track: MediaStreamTrack | undefined): void {
   show(picture('lens'), me ?? null);
   useCall.setState({ me, camera: !!me });
   was?.getTracks().forEach((t) => t !== track && t.stop());
+  live?.see(track);
   // Unplugged, or another app took it.
   if (track) track.onended = () => useCall.getState().me === me && setLens(undefined);
 }
@@ -319,10 +322,6 @@ function setLens(track: MediaStreamTrack | undefined): void {
 export async function setCamera(on: boolean): Promise<void> {
   const s = useCall.getState();
   touched();
-  if (live) {
-    await live.setCamera(on, s.facing).catch(() => undefined);
-    return liveLens();
-  }
   if (!on) return setLens(undefined);
   if (s.camera) return;
   const mine = run;
@@ -341,7 +340,7 @@ export async function setCamera(on: boolean): Promise<void> {
  */
 export async function flipCamera(): Promise<void> {
   const facing = useCall.getState().facing === 'user' ? 'environment' : 'user';
-  if (!live) setLens(undefined);
+  setLens(undefined);
   // Showing them a spot, the artist needs to see what they're showing.
   useCall.setState({ facing, big: facing === 'environment' ? 'me' : 'director' });
   await setCamera(true);
@@ -362,7 +361,7 @@ export async function faceMe(): Promise<void> {
   const turned = useCall.getState().facing !== 'user';
   useCall.setState({ facing: 'user', big: 'me' });
   if (!turned) return;
-  if (!live) setLens(undefined);
+  setLens(undefined);
   await setCamera(true);
 }
 
@@ -494,8 +493,7 @@ export function hushMic(on: boolean): void {
 function openMic(): void {
   const s = useCall.getState();
   const on = (!s.muted && !hushed) || s.holding;
-  if (live) void live.setMic(on);
-  else if (mic) mic.enabled = on;
+  if (mic) mic.enabled = on;
 }
 
 /** Asks the listening end to go by voices and let go of more of the room. Nothing changes if it can't. */
@@ -512,8 +510,8 @@ function hearLessRoom(): void {
  * the second time in a row it's the room, and with an open mic they'd be starting that line over all day.
  */
 function pickBackUp(): void {
-  // A noise doesn't throw the live one off, so there's nothing to pick up.
-  if (live) return void (cutAt = 0);
+  // A noise doesn't throw the live one off, so there's nothing to pick up, unless the camera was about to roll.
+  if (live) return rollOff ? sayLive('resume', '') : void (cutAt = 0);
   const { muted } = useCall.getState();
   if (!muted) cuts += 1;
   if (cuts < LOUD_ROOM) {
@@ -865,10 +863,14 @@ let shut = false;
  * the line carries on. A room that keeps setting it off has to be louder every time.
  */
 function cutIn(now: number, talking: boolean): void {
-  // The live one hears them on their own.
-  if (live) return;
   const mine = levelOf(ear);
   if (!talking && mine > OVER_LEVEL * 0.6) quietAt = now;
+  if (live) {
+    // They stop on their own when they're talked over. A camera about to roll doesn't wait for that.
+    if (talking || mine < OVER_LEVEL) over = 0;
+    else if (now - (over ||= now) > 180) holdTheRoll();
+    return;
+  }
   if (!ear || !talking || !line?.stream) {
     over = 0;
   } else if (mine > Math.max(OVER_LEVEL * (1 + cuts), echo * 3, levelOf(meter) * 0.35)) {
@@ -903,10 +905,13 @@ let pace: { heard: number; word: number; voice: number }[] = [];
 /** How it went on the call that just ended. */
 let lastPace: string | undefined;
 let answering: { from: number; heard: number; word?: number } | undefined;
+/** The same for the live one, who does all of it at once: only the whole wait. */
+let waits: number[] = [];
 
 const middle = (xs: number[]) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
 /** "1.9 s: 0.7 to hear, 0.6 to think, 0.6 to speak", the middle one of the call. */
 function paceLine(): string | undefined {
+  if (waits.length) return `${(middle(waits) / 1000).toFixed(1)} s`;
   if (!pace.length) return undefined;
   const s = (n: number) => (Math.max(0, n) / 1000).toFixed(1);
   const [heard, word, spoke] = [middle(pace.map((x) => x.heard)), middle(pace.map((x) => x.word)), middle(pace.map((x) => x.voice))];
@@ -935,6 +940,10 @@ function tick(): void {
   }
   cutIn(now, talking);
   if (talking !== s.talking && !(shut && talking)) {
+    if (live && talking && quietAt && now - quietAt < 6000) {
+      waits.push(now - quietAt);
+      quietAt = 0;
+    }
     useCall.setState({ talking });
     touched();
   }
@@ -1054,9 +1063,12 @@ function teardown(): number {
   live?.close();
   live = undefined;
   toLive = [];
+  unasked = [];
   liveBusy = 0;
   const quick = paceLine();
   pace = [];
+  waits = [];
+  quietAt = 0;
   lastPace = quick;
   if (token && cfg) endDirectorCall(cfg, { callId: token.callId, seconds: ran, pace: quick, why: endWhy });
   endWhy = undefined;
@@ -1120,8 +1132,10 @@ export interface CallOptions {
   muted?: boolean;
   loud?: boolean;
   typing?: boolean;
-  /** They didn't get on the first time, and this is the one more try. */
+  /** The live voice didn't get on the first time, and this is the one more try. */
   retry?: boolean;
+  /** It won't get on, and why: the director picks up the way they always did. */
+  plain?: string;
 }
 
 /**
@@ -1160,7 +1174,7 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   useCall.setState({ ...IDLE, status: 'connecting', view: input.view ?? 'full', projectId: input.projectId, castId: input.castId, facing: input.facing ?? 'user', muted: input.muted ?? false, loud: input.loud ?? false, typing: input.typing ?? false, clips: input.resume ? useCall.getState().clips : [] });
 
   const camera = input.camera ?? true;
-  const [got, inputs] = await Promise.allSettled([openCall(input.projectId, who, window.innerHeight > window.innerWidth, isLiveOne(who.castId) ? { project: project() && projectForDirector(project()!), known: knownNow(input.projectId) } : undefined), askForInputs(camera, input.facing ?? 'user', mine)]);
+  const [got, inputs] = await Promise.allSettled([openCall(input.projectId, who, window.innerHeight > window.innerWidth, useServer.getState().caps?.liveVoice && input.plain === undefined ? { live: true, project: project() && projectForDirector(project()!), known: knownNow(input.projectId) } : undefined), askForInputs(camera, input.facing ?? 'user', mine)]);
   const letGo = () => {
     if (inputs.status === 'fulfilled') {
       inputs.value.audio?.stop();
@@ -1201,8 +1215,8 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   useCall.setState({ castId: token.castId, name: token.name });
   newsSince = input.resume ? newsSince : Date.now();
 
-  useCall.setState({ whole: !!token.live });
-  if (token.live) return startLive(mine, own, { camera, again, resume: !!input.resume, retry: input.retry ? undefined : () => void startCall({ ...input, retry: true }) });
+  if (token.live) return startLive(mine, own, { again, resume: !!input.resume, next: (plain) => void startCall({ ...input, ...(plain === undefined ? { retry: true } : { plain }) }), last: !!input.retry });
+  if (input.plain) useCall.setState({ aside: `Old voice: ${input.plain}` });
 
   const anam = createClient(token.sessionToken);
   client = anam;
@@ -1319,17 +1333,11 @@ function stayOn(mine: number): void {
 
 // ---------- The director who listens and talks at once ----------
 
-/** Their camera, as the live call has it. */
-function liveLens(): void {
-  const track = live?.lens;
-  const was = useCall.getState().me;
-  if (was?.getVideoTracks()[0] === track) return;
-  useCall.setState({ me: track ? new MediaStream([track]) : undefined, camera: !!track });
-}
-
 /** Nobody waits on a line here: something happened, and they're told to say a word about it. */
 function sayLive(kind: Kind, said: string): void {
   if (!live) return;
+  // A noise doesn't throw them off: all there is to say is that it didn't roll.
+  if (kind === 'resume' && !rollOff) return;
   rollOff = false;
   cutAt = 0;
   liveBusy = Date.now() + 4000;
@@ -1338,12 +1346,11 @@ function sayLive(kind: Kind, said: string): void {
   if (kind === 'chat') {
     waiting = [];
     toLive.push(said);
+    unasked.push(said);
     remember({ from: 'user', text: said });
     live.typed(said);
     return;
   }
-  // A noise doesn't throw them off, so there's nothing to pick back up.
-  if (kind === 'resume') return;
   const words = token?.asks?.[kind];
   if (words) live.say(words.replace('%s', () => said));
 }
@@ -1353,39 +1360,67 @@ function tellLive(): void {
   live?.tell(p ? projectForDirector(p) : undefined);
 }
 
-/** Something they reached for: written down, called on set, changed, or thought over. */
-async function liveTool(name: string, args: Record<string, unknown>): Promise<{ out: Record<string, unknown>; reply?: boolean }> {
+/**
+ * The voice handed something off: the director's brain looks at what was said, writes it down, changes it or calls it on
+ * set, and what comes back is for the voice to say.
+ */
+async function askBrain(): Promise<string | undefined> {
   const to = cfg;
-  if (!to) return { out: { error: { message: 'The call is over.' } } };
+  const mine = run;
+  if (!to) return undefined;
   const p = project();
-  if (name === 'think_it_through') {
-    let text = '';
-    const ask = { project: p ? projectForDirector(p) : undefined, history: log.slice(-12), text: String(args.question ?? '').slice(0, 1500), kind: 'chat' as const, image: still(), known: knownNow(p?.id) };
-    for await (const piece of directorLive(to, ask, new AbortController().signal)) if ('text' in piece) text += piece.text;
-    return { out: { answer: stripCues(text).trim() || 'Nothing came of it. Go with your own idea.' }, reply: true };
+  const said = unasked.splice(0).join(' ').trim() || log.findLast((t) => t.from === 'user')?.text;
+  if (!said) return undefined;
+  useCall.setState({ thinking: true });
+  const stop = new AbortController();
+  off.push(() => stop.abort());
+  let words = '';
+  try {
+    const pieces = directorLive(
+      to,
+      {
+        project: p ? projectForDirector(p) : undefined,
+        history: [...(p ? recentChat({ ...p, messages: p.messages.filter((m) => !m.call) }, 6) : []), ...log.slice(-24)],
+        text: said,
+        kind: 'chat',
+        behind: true,
+        tone: directorTone(),
+        ...who,
+        image: still(),
+        known: knownNow(p?.id),
+        left: secondsLeft(),
+      },
+      stop.signal,
+    );
+    for await (const piece of pieces) {
+      if (mine !== run) return undefined;
+      if ('text' in piece) {
+        words += piece.text;
+        continue;
+      }
+      if (piece.remember) keepInMind(piece.remember);
+      if (!p) continue;
+      const { plan, commands, set } = piece;
+      if (plan) {
+        useApp.getState().apply(p.id, (x) => writePlan(x, plan));
+        const now = useApp.getState().projects[p.id];
+        if (useCall.getState().together && now && onToSomethingElse(now, plan)) useCall.setState({ together: false });
+      }
+      if (commands?.length) useApp.getState().apply(p.id, (x) => applyCallTurn(x, { commands }));
+      if (set) {
+        const now = useApp.getState().projects[p.id];
+        const can = set === 'show_video' || (set === 'lock_plan' ? !!now && !now.planApproved && planReady(now) : !!now && !!onSet(now));
+        if (!can) return set === 'lock_plan' ? "It didn't lock: something's still missing. Ask for the next thing project.plan says is still to ask." : "That didn't happen: nothing's set up to shoot yet. Tell them what comes first.";
+        // The word that goes with it comes first.
+        liveBusy = Math.max(liveBusy, Date.now() + 2200);
+        callIt(set, p.id);
+      }
+      tellLive();
+    }
+    return stripCues(words).trim() || undefined;
+  } finally {
+    if (mine === run) useCall.setState({ thinking: false });
   }
-  const did = await readDirectorTool(to, name, args);
-  if (did.remember) keepInMind(did.remember);
-  if (!p) return { out: did.remember ? { ok: true } : { ok: false, message: 'There is no video yet. They have to bring the song in first.' }, reply: !did.remember };
-  if (did.plan) {
-    const { plan } = did;
-    useApp.getState().apply(p.id, (x) => writePlan(x, plan));
-    const now = useApp.getState().projects[p.id];
-    if (useCall.getState().together && now && onToSomethingElse(now, plan)) useCall.setState({ together: false });
-  }
-  if (did.commands.length) useApp.getState().apply(p.id, (x) => applyCallTurn(x, { commands: did.commands }));
-  tellLive();
-  if (did.set) {
-    const now = useApp.getState().projects[p.id];
-    const step = now && onSet(now)?.step;
-    const can = did.set === 'show_video' || (did.set === 'lock_plan' ? !!now && !now.planApproved && planReady(now) : !!step);
-    if (!can) return { out: { ok: false, message: did.set === 'lock_plan' ? 'The plan is not ready to lock. Look at project.plan for what is still to ask.' : 'Nothing is set up to shoot right now.' }, reply: true };
-    // The word that goes with it comes first.
-    liveBusy = Math.max(liveBusy, Date.now() + 1200);
-    callIt(did.set, p.id);
-  }
-  const any = did.plan || did.commands.length || did.set || did.remember;
-  return any ? { out: { ok: true } } : { out: { ok: false, message: 'Nothing changed. It was missing something it needs.' }, reply: true };
 }
 
 /** What they just finished saying goes in the talk and the chat, with what the artist said before it. */
@@ -1401,31 +1436,35 @@ function liveDone(cut: boolean): void {
 }
 let liveWords = '';
 
-async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: MediaStreamTrack }, how: { camera: boolean; again: boolean; resume: boolean; retry?: () => void }): Promise<void> {
-  // The call opens its own mic and camera, and a phone only lets one thing have them. They said yes already, so nobody's asked twice.
-  own.audio?.stop();
-  own.video?.stop();
+async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: MediaStreamTrack }, how: { again: boolean; resume: boolean; next: (plain?: string) => void; last: boolean }): Promise<void> {
   liveWords = '';
-  let taping = false;
-  /** The owner hears the reason. */
-  const frank = !!token!.owner;
-  /** They never got on. One more try by itself with a new way in, and then it says so, with the reason for the owner. */
-  const neverOn = (why: string, say?: string) => {
+  const to = cfg!;
+  const { callId, sessionToken } = token!;
+  /** One more try by itself, and then the director picks up the way they always did. Only the studio's owner is on this, so the reason goes on the screen. */
+  const neverOn = (why: string) => {
     if (mine !== run) return;
     console.warn('live director', why);
     endWhy = why;
-    if (!say && how.retry && !wontHelp(why)) {
-      teardown();
-      useCall.setState({ status: 'connecting' });
-      const then = run;
-      setTimeout(() => then === run && useCall.getState().status === 'connecting' && how.retry?.(), 1500);
-      return;
-    }
-    fail(`${say ?? LIVE_BUSY}${why && frank ? ` (${why})` : ''}`, undefined, true);
+    const plain = how.last || wontHelp(why) ? why || 'no answer' : undefined;
+    teardown();
+    useCall.setState({ status: 'connecting' });
+    const then = run;
+    setTimeout(() => then === run && useCall.getState().status === 'connecting' && how.next(plain), 600);
   };
+  const p = project();
+  const told = p ? projectForDirector(p) : undefined;
+  if (own.audio) ear = measure(new MediaStream([own.audio]));
   const it = new LiveDirector(
-    token!.sessionToken,
-    { voice: voiceElement(), face: picture('face'), lens: picture('lens') },
+    {
+      mic: mic!,
+      camera: own.video,
+      speaker: voiceElement(),
+      face: sessionToken || undefined,
+      again: () => anotherFace(to, { callId, ...who, tall: window.innerHeight > window.innerWidth }).then((x) => x.sessionToken),
+      open: (sdp) => openVoice(to, { callId, sdp, ...who, project: told, known: knownNow(p?.id), tone: directorTone(), history: how.again || how.resume ? log.slice(-16) : [] }).then((x) => x.sdp),
+      loud: () => levelOf(ear) > OVER_LEVEL * 0.6,
+      told,
+    },
     {
       on: () => {
         if (mine !== run) return;
@@ -1433,19 +1472,19 @@ async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: 
         lastTick = now;
         lastLoud = 0;
         touched();
-        useCall.setState({ status: 'live', since: now, until: now + (token?.seconds ?? 600) * 1000 });
+        useCall.setState({ status: 'live', since: now, until: now + (token?.seconds ?? 600) * 1000, aside: 'New voice' });
+        meter = measure(it.sound);
         const timer = setInterval(tick, 60);
         off.push(() => clearInterval(timer));
         openMic();
         hearThem();
         markReady();
-        if (token?.about) it.note(token.about);
-        if (how.again || how.resume) it.note(`App note. You two were already talking on this call before a short break. The last of it: ${log.slice(-8).map((t) => `${t.from === 'user' ? 'Artist' : 'You'}: ${t.text.slice(0, 180)}`).join(' / ')}`.slice(0, 1900));
         tellLive();
         // Hello comes before anything that happened while they were getting on.
         if (!how.resume) sayLive(how.again ? 'again' : 'open', '');
         collectNews();
         frameUp();
+        void roll(mine, it.sound);
         // Anything that changes about the video goes over a moment later, all at once.
         let soon: ReturnType<typeof setTimeout> | undefined;
         off.push(
@@ -1458,17 +1497,10 @@ async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: 
           () => clearTimeout(soon),
         );
       },
-      tracks: () => {
+      face: (stream) => {
         if (mine !== run) return;
-        const seen = picture('face').srcObject as MediaStream | null;
-        if (seen?.getVideoTracks().length && useCall.getState().video !== seen) useCall.setState({ video: seen });
-        liveLens();
-        mic = it.mic;
-        const sound = it.voice && new MediaStream([it.voice]);
-        if (!sound || taping) return;
-        taping = true;
-        meter = measure(sound);
-        void roll(mine, sound);
+        show(picture('face'), stream ?? null);
+        useCall.setState({ video: stream });
       },
       words: (text) => {
         if (!clock.empty && !liveWords) clock.clear();
@@ -1492,28 +1524,25 @@ async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: 
         touched();
         nudged = false;
         leaving = undefined;
+        rollOff = false;
         heardCaption = { text, until: Date.now() + 2600 };
         if (useCall.getState().scouting) return void walkaround.push(text);
         remember({ from: 'user', text });
         toLive.push(text);
+        unasked.push(text);
       },
-      tool: liveTool,
-      ended: (say, why) => {
+      ask: askBrain,
+      ended: (why) => {
         if (mine !== run) return;
-        if (useCall.getState().status !== 'live') return neverOn(why ?? '', say);
+        if (useCall.getState().status !== 'live') return neverOn(why);
         endWhy = why;
-        if (say) {
-          teardown();
-          return fail(say);
-        }
         endCall('dropped');
       },
     },
-    { camera: how.camera && !!own.video, facing: useCall.getState().facing, seconds: token!.seconds },
   );
   live = it;
   stayOn(mine);
-  const slow = setTimeout(() => mine === run && useCall.getState().status === 'connecting' && neverOn('nobody on after 55 s'), LIVE_ON_MS);
+  const slow = setTimeout(() => mine === run && useCall.getState().status === 'connecting' && neverOn(`nobody on after ${GET_ON_MS / 1000} s`), GET_ON_MS);
   off.push(() => clearTimeout(slow));
   try {
     await it.connect();
@@ -1521,9 +1550,6 @@ async function startLive(mine: number, own: { audio?: MediaStreamTrack; video?: 
     neverOn(whyNot(err));
   }
 }
-/** They take up to half a minute to get ready. */
-const LIVE_ON_MS = 55_000;
-const LIVE_BUSY = "She couldn't get on right now. Try again in a minute, or pick another director.";
 
 /** Gives the camera a moment, so the director's first words can be about what it sees. */
 async function firstLook(mine: number): Promise<void> {
@@ -1544,7 +1570,6 @@ async function roll(mine: number, sound: MediaStream): Promise<void> {
     mirrored: () => useCall.getState().facing === 'user',
     sound: [sound, new MediaStream([mic])],
     name: useCall.getState().name ?? 'Your director',
-    whole: !!live,
     caption: () => useCall.getState().caption,
     onStop: () => {
       if (mine !== run) return;
@@ -1705,10 +1730,7 @@ export function startScouting(): void {
   walkaround = [];
   drop();
   cameraBefore = useCall.getState().camera;
-  if (cameraBefore) {
-    if (live) void setCamera(false);
-    else setLens(undefined);
-  }
+  if (cameraBefore) setLens(undefined);
   live?.quiet(true);
   useCall.setState({ scouting: true });
 }
@@ -1834,7 +1856,7 @@ export function stopFilming(keep = true): void {
   useCall.setState({ filming: false, scouting: false, big: 'director' });
   if (facing === 'environment') {
     useCall.setState({ facing: 'user' });
-    if (!live) setLens(undefined);
+    setLens(undefined);
     void setCamera(true);
   }
   if (!keep || !projectId) return;
