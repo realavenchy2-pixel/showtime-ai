@@ -5,6 +5,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { Check, ChevronDown, ChevronUp, Download, Lock, Sparkles, X } from '@/components/icons';
 import { filmLine, friendFilms, friendName, moveLine, setCrew } from '@/engine/crew';
+import { toYou } from '@/engine/follow';
 import { removeTake } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { autoStills, canChangeShot, coverageTakes, isRealLook, isSceneLocked, locationRef, lockScene, sceneName, scenesOf, setSceneShot, shotList, takesFor, unlockScene, type Scene } from '@/engine/production';
@@ -124,7 +125,7 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
           <T v="title" accessibilityRole="header">
             {name}
           </T>
-          <T v="caption" c="smoke">{`Scene ${scene.index + 1} · ${formatTime(scene.section.start)} to ${formatTime(scene.section.end)} of the song`}</T>
+          <T v="caption" c="smoke">{`Scene ${scene.index + 1} · ${formatTime(scene.section.start)} to ${formatTime(scene.section.end)} of the song${guide?.say ? ` · ${Math.round(scene.section.end - scene.section.start)} seconds` : ''}`}</T>
         </View>
         {locked ? (
           <View style={styles.lockedPill}>
@@ -223,7 +224,11 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
         <>
           <ShotPicker project={project} scene={scene} guide={guide} />
           <SetGuide3D guide={guide} height={240} filming={friendFilms(project)} onFilming={(on) => apply(project.id, (p) => setCrew(p, on))} />
-          {friendFilms(project) ? <T v="body">{`${friendName(project)}: ${filmLine(guide)} ${moveLine(guide)}`}</T> : null}
+          {friendFilms(project) ? (
+            <T v="body">{`${friendName(project)}: ${filmLine(guide)} ${moveLine(guide)}`}</T>
+          ) : guide.say && guide.move !== 'still' ? (
+            <T v="body">{`${toYou(guide.say)} Get somebody to hold the phone for it. On a stand, I add the moves after.`}</T>
+          ) : null}
           {/* The 3D and the list above show most of it: the full steps are one tap away. */}
           <Press onPress={() => setAllSteps((v) => !v)} style={styles.stepsToggle} accessibilityRole="button" accessibilityState={{ expanded: allSteps }}>
             <T v="callout" c="chalk">

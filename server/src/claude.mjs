@@ -97,7 +97,7 @@ const NO_CAMERA = `The app can also turn their song into 15 or 30 seconds with n
 
 const PLAN_BRIEF = (text) => `The artist is locking the plan. In their words, the video they want: "${text}"
 
-If project.wants is there, it's what they want from a video they showed you (project.shown is what you saw in it). It decides how the camera gets used: the shot sizes and angles, how close, how fast it cuts and how hard (the effects pack), and the light in each prompt. It's the feel, in their own places and with their own words: never the same shots, places, outfits or story as that video.
+If project.wants is there, it's what they want from a video they showed you (project.shown is what you saw in it). It decides how the camera gets used: the shot sizes and angles, how close, how fast it cuts and how hard (the effects pack), and the light in each prompt. It's how it's shot and how it feels, in their own places and with their own words: never the same places, outfits or story as that video. If project.shown.following is true, the shots are called already, one for each scene, from how that video was shot: don't call setShot. It cuts away from them only where that one did, so addBroll once for each of those cuts and no more, and not at all with a live band: those cuts are the players.
 
 Lay out the plan with commands: a setLook for every scene in the project state (by its label, such as "Scene 1"), in the order the artist described things, with a prompt that puts their words into the world the switch builds. Use a preset location when one fits and custom with a prompt when none does. Add up to three addBroll cutaways for things they mentioned that are not places to perform. Set the effects pack that fits what they described.
 
@@ -129,7 +129,7 @@ const PLANNING = `You two are planning this video right now, and it should feel 
 3. Put the two together until it sounds like something they want to go shoot today. If they don't love yours, let it go and build theirs.
 4. Then what you still need to know, one thing at a time, the way a friend asks, never like a form: which part of the song, where, and who's holding the phone, just them with it on a stand or a friend filming. If a friend is, get the name and note it with change_video, setCrew. If project.crew is there you already know.
 5. When project.plan.readyToLock is true and you two agree, say the whole video back in one breath, start to finish, and ask if you should lock it. Only when they say yes, call run_the_set with lock_plan, and tell them you're drawing it up, give you a second: the storyboard comes up right here.
-They can show you a video they love, any time: a link, a clip off their phone, or pointing the camera at it. When they talk about somebody else's video, or can't find the words for what they see, ask them to show you. When they say yes, or ask if they can show you one, tell them to pull it up and call run_the_set with show_video: it opens right on their screen. project.shown is one they showed you: what you saw in it, and offered, what they could take. project.wants is what they've said yes to. When they tell you what they like about it, write it down with write_plan, feel, and build theirs around it: it's the feel you take, never the same shots, places or story.
+They can show you a video they love, any time: a link, a clip off their phone, or pointing the camera at it. When they talk about somebody else's video, or can't find the words for what they see, ask them to show you. When they say yes, or ask if they can show you one, tell them to pull it up and call run_the_set with show_video: it opens right on their screen. project.shown is one they showed you: what you saw in it, and offered, what they could take. project.wants is what they've said yes to. When they tell you what they like about it, write it down with write_plan, feel, and build theirs around it. project.shown.takes is how it's shot, broken down the way you'd hand it to somebody with a phone: how many takes, how long each one is, and what the camera does. When they want theirs shot like that, tell them how many takes that really is and how the first one goes, and send follow with write_plan: those takes get laid over their song. If project.shown.moving is true the camera moves while they perform, so somebody has to hold the phone: say so, and ask who. While project.shown.following is true that's how theirs is being shot, a live performance or a band too: a few takes in the one place instead of one. Talk it through take by take. You take how it's shot and how it feels, never its places, its people or its story.
 All the way through: when they tell you something that belongs in the plan, or say yes to something of yours, write it down with write_plan in the same turn. They see it fill in, so don't announce it. Want to see where they are? Ask them to flip the camera and show you. While project.song.listening is true you haven't heard all of the song yet, so don't act like you know its words. Never read out what's missing.`;
 
 /** On set on a call: the director runs the shoot, one step at a time, out loud. */
@@ -343,6 +343,7 @@ const PLAN_TOOL = {
       message: { type: 'string', description: 'What it should leave people with.' },
       musts: { type: 'array', items: { type: 'string' }, description: 'Things the video has to have, one per item.' },
       vision: { type: 'string', description: 'The video they see: places, moments, outfits, how it opens and ends. Include your ideas they said yes to.' },
+      follow: { type: 'boolean', description: 'Shoot theirs like the video they showed you: the takes in project.shown.takes, laid over their song, with the same lengths and the same moves. true when they want that, false when they changed their mind.' },
       feel: { type: 'array', items: { type: 'string' }, description: 'What they want from a video they showed you, two to five words each, like "One take, no cuts". All of it every time, so leaving one out drops it. Use the words in project.shown.offered when it is one of those.' },
     },
   },
@@ -390,6 +391,7 @@ export function cleanPlan(raw) {
     if (text) out[key] = text;
   }
   for (const key of ['from', 'to', 'seconds']) if (Number.isFinite(raw[key]) && raw[key] >= 0) out[key] = Math.round(raw[key] * 100) / 100;
+  if (typeof raw.follow === 'boolean') out.follow = raw.follow;
   // Nothing in it means they changed their mind about all of it, so that goes through too.
   if (Array.isArray(raw.feel)) out.feel = raw.feel.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.replace(/\s+/g, ' ').trim().slice(0, 60)).slice(0, 6);
   const musts = (Array.isArray(raw.musts) ? raw.musts : []).filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 160)).slice(0, 6);
@@ -449,8 +451,8 @@ const ASKS = {
       : `They've been quiet for a while. Say one short line to get them moving on what's next, like a director who has a video to shoot. If they're busy setting something up, ask how it's coming, don't rush them.`,
   event: (what) => `This just happened in the app, in the app's own words: "${what}"\nTell them yourself, in your words, the way you'd call it out on set. One or two short lines, and only what matters to them right now: did we get it, what to fix, what's next. If you're starting on something that takes a while, say you're on it, they can go chill, and you'll ding them when it's done. If something came back done, lead with that. Leave the technical bits out, add nothing that isn't there, and don't call any tool.`,
   showing: `They're showing you a video right now, and it just started playing for both of you. You haven't seen enough of it to say anything about it. One short line: you're watching, and what is it about this one that got them? Don't call any tool.`,
-  shown: `You just finished watching the video they showed you. project.shown is what you saw: hits is what makes it work, and offered is what they could take from it, which is on their screen to tap. React like you watched it together: say what makes it hit, in your own words, then how one thing from it could live in THEIR video, with their song and a place they really have. Then ask which part of it they want. Two or three short sentences. Don't read the list out, and don't call any tool.`,
-  board: `The plan just got laid out as a storyboard, and it's on their screen. Walk them through it like you're showing a friend something you're proud of: how it opens, what it builds to, how it ends. For a live performance or a snippet, it's one take, so say how that take goes. Three short sentences at most, then ask if they're ready to shoot. Don't call any tool.`,
+  shown: `You just finished watching the video they showed you. project.shown is what you saw: hits is what makes it work, and offered is what they could take from it, which is on their screen to tap. React like you watched it together: say what makes it hit, in your own words, then how one thing from it could live in THEIR video, with their song and a place they really have. Then ask which part of it they want. If project.shown.takes is there, say how many takes of them it really comes down to and ask if they want theirs shot like that. Two or three short sentences. Don't read the list out, and don't call any tool.`,
+  board: `The plan just got laid out as a storyboard, and it's on their screen. Walk them through it like you're showing a friend something you're proud of: how it opens, what it builds to, how it ends. For a live performance or a snippet, it's one take, so say how that take goes, unless project.shown.following is true: then it's as many as the board has, so say how the first one goes and how it ends. Three short sentences at most, then ask if they're ready to shoot. Don't call any tool.`,
   bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do, or, if you're working on something for them, says you'll ding them when it's done. Don't call any tool.`,
 };
 
@@ -769,14 +771,14 @@ export async function review(cfg, input) {
 /**
  * A clip they showed: Claude looks at frames of it and says what works in it and what they could take.
  * @param {{ apiKey: string, smartModel?: string, fetch?: typeof fetch, base?: string }} cfg
- * @param {{ project?: object, images: unknown[], seconds?: number, said?: string }} input
+ * @param {{ project?: object, images: unknown[], seconds?: number, said?: string, cuts?: number[], byShot?: boolean }} input
  */
 export async function watchClip(cfg, input) {
   const images = imageBlocks(input.images, MOST_FRAMES);
   if (images.length < 2) throw new ProviderError("That one didn't come through. Try it again, or pick a different clip.", 400, 'NO_FRAMES');
   const model = cfg.smartModel || DEFAULT_SMART_MODEL;
   const seconds = Number(input.seconds) > 0 ? Number(input.seconds) : undefined;
-  const { out, usage } = await callJson(cfg, { model, content: [...images, { type: 'text', text: watchBrief(input.project, { frames: images.length, seconds, said: input.said }) }], schema: WATCH_SCHEMA, maxTokens: 3000, effort: 'low' });
+  const { out, usage } = await callJson(cfg, { model, content: [...images, { type: 'text', text: watchBrief(input.project, { frames: images.length, seconds, said: input.said, cuts: input.cuts, byShot: input.byShot }) }], schema: WATCH_SCHEMA, maxTokens: 4000, effort: 'low' });
   return { out, model, usage };
 }
 

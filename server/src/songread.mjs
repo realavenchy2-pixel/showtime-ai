@@ -61,6 +61,10 @@ const WHISPER_ENDS = Date.UTC(2027, 1, 26);
 const USED_UP = /quota|billing/i;
 /** How long fal has with a song before Google's own is asked for it too. */
 const HEDGE_MS = 20_000;
+/** The same for watching a video, which takes longer. */
+const WATCH_HEDGE_MS = 40_000;
+/** Past this long, a clip is only watched by whoever can stop after `WATCH_SEC`. */
+const LONG_CLIP_SEC = 600;
 /** How long whoever's listening to a hook's words has before somebody else is asked too. They're usually back in four seconds. */
 const PATIENCE_MS = 6000;
 /** How long the first one back waits for the others. */
@@ -514,6 +518,54 @@ export function createSongRead(cfg) {
     }
   }
 
+  /** Watches a video by its address, off fal's account: one in storage, or a YouTube one. */
+  async function watchOnFal(url, brief, timeoutMs) {
+    let last;
+    for (const model of models) {
+      try {
+        const res = await doFetch(`${FAL}openrouter/router/video`, {
+          method: 'POST',
+          headers: { authorization: `Key ${cfg.falKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ video_urls: [url], prompt: brief, model: `google/${model}` }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const data = await res.json().catch(() => undefined);
+        if (!res.ok) throw new ProviderError(typeof data?.detail === 'string' ? data.detail : `It answered ${res.status}`, res.status);
+        const json = parseJson(data?.output);
+        if (!json) throw new ProviderError('The watcher answered without saying anything.', 502);
+        return json;
+      } catch (err) {
+        last = err;
+        console.error(`songread: ${model} on fal would not watch it`, err instanceof Error ? err.message : err);
+      }
+    }
+    throw last;
+  }
+
+  /** Whoever answers first. The second one's asked when the first says no, or when it's had a while and nothing's come back. */
+  async function either(first, second) {
+    if (!first || !second) return (first ?? second)();
+    const one = first();
+    const two = new Promise((resolve, reject) => {
+      let asked = false;
+      const go = () => {
+        clearTimeout(timer);
+        if (asked) return;
+        asked = true;
+        second().then(resolve, reject);
+      };
+      const timer = setTimeout(go, cfg.watchHedgeMs ?? WATCH_HEDGE_MS);
+      one.then(() => clearTimeout(timer), go);
+    });
+    try {
+      return await Promise.any([one, two]);
+    } catch (err) {
+      throw err?.errors?.toReversed().find((e) => e instanceof ProviderError && !USED_UP.test(e.message)) ?? err?.errors?.[0] ?? err;
+    }
+  }
+  /** The paid way to watch, when there's something to pay with. */
+  const paidEyes = (url, brief) => (cfg.falKey && !cfg.dry?.() ? () => watchOnFal(url, brief, 100_000) : undefined);
+
   async function gemini(parts, timeoutMs, config) {
     let last;
     for (const model of models) {
@@ -654,8 +706,8 @@ export function createSongRead(cfg) {
     }
   }
 
-  /** A file the app put in storage, in memory, unless it's too big to be one. */
-  async function fetched(url, most, tooBig, what) {
+  /** Only what the app put in storage gets opened, by anybody. */
+  function ours(url, what) {
     let host = '';
     try {
       host = new URL(String(url)).hostname;
@@ -663,6 +715,11 @@ export function createSongRead(cfg) {
       // checked below
     }
     if (!UPLOAD_HOSTS.test(host)) throw new ProviderError(`Send the ${what} as an uploaded file.`, 400);
+  }
+
+  /** A file the app put in storage, in memory, unless it's too big to be one. */
+  async function fetched(url, most, tooBig, what) {
+    ours(url, what);
     const res = await doFetch(url);
     if (!res.ok) throw new ProviderError(`The uploaded ${what} could not be read.`, 502);
     // Too big is said before it's all in memory, not after.
@@ -678,7 +735,7 @@ export function createSongRead(cfg) {
   return {
     /** What this server can do: listen (Gemini), and find and watch the videos too (YouTube). */
     caps() {
-      return cfg.geminiKey ? { listen: true, videos: !!cfg.youtubeKey } : null;
+      return cfg.geminiKey || cfg.falKey ? { listen: true, videos: !!(cfg.geminiKey && cfg.youtubeKey) } : null;
     },
 
     /**
@@ -686,14 +743,17 @@ export function createSongRead(cfg) {
      * reads fastest. Asked in a way it doesn't take, it watches the whole thing.
      */
     async see(url, brief) {
-      if (!cfg.geminiKey) throw new ProviderError('Watching a link is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      if (!cfg.geminiKey && !cfg.falKey) throw new ProviderError('Watching a link is not set up on this server yet.', 501, 'NOT_CONFIGURED');
       const file_data = { file_uri: url };
-      try {
-        return await gemini([{ file_data, video_metadata: { start_offset: '0s', end_offset: `${WATCH_SEC}s`, fps: looksFor(WATCH_SEC) } }, { text: brief }], 100_000, { mediaResolution: 'MEDIA_RESOLUTION_LOW' });
-      } catch (err) {
-        if (err?.status !== 400) throw err;
-        return gemini([{ file_data }, { text: brief }], 120_000);
-      }
+      const own = async () => {
+        try {
+          return await gemini([{ file_data, video_metadata: { start_offset: '0s', end_offset: `${WATCH_SEC}s`, fps: looksFor(WATCH_SEC) } }, { text: brief }], 100_000, { mediaResolution: 'MEDIA_RESOLUTION_LOW' });
+        } catch (err) {
+          if (err?.status !== 400) throw err;
+          return gemini([{ file_data }, { text: brief }], 120_000);
+        }
+      };
+      return either(paidEyes(url, brief), cfg.geminiKey ? own : undefined);
     },
 
     /**
@@ -701,10 +761,17 @@ export function createSongRead(cfg) {
      * @param {{ url: string, mime?: string, seconds?: number }} clip
      */
     async seeClip(clip, brief) {
-      if (!cfg.geminiKey) throw new ProviderError('Watching a clip is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      if (!cfg.geminiKey && !cfg.falKey) throw new ProviderError('Watching a clip is not set up on this server yet.', 501, 'NOT_CONFIGURED');
+      ours(clip.url, 'clip');
+      const seconds = Number(clip.seconds) > 0 ? Number(clip.seconds) : undefined;
+      // It's in storage already, so it's watched right there. A long one goes to whoever can stop after the first few minutes.
+      return either(seconds > LONG_CLIP_SEC && cfg.geminiKey ? undefined : paidEyes(clip.url, brief), cfg.geminiKey ? () => this.seeOwn(clip, brief, seconds) : undefined);
+    },
+
+    /** The same on Google's own account: the clip goes along in the request, or as a file when it's too big for one. */
+    async seeOwn(clip, brief, seconds) {
       const { bytes, type } = await fetched(clip.url, MAX_CLIP, 'That clip is too big to watch. Trim it, or show me a shorter one.', 'clip');
       const mime = [clip.mime, type].map((x) => String(x ?? '').split(';')[0].trim().toLowerCase()).find((x) => CLIP_TYPES.includes(x)) ?? 'video/mp4';
-      const seconds = Number(clip.seconds) > 0 ? Number(clip.seconds) : undefined;
       const video_metadata = { fps: looksFor(seconds), ...(seconds > WATCH_SEC ? { start_offset: '0s', end_offset: `${WATCH_SEC}s` } : {}) };
       const ask = async (part) => {
         try {

@@ -1,4 +1,4 @@
-import { pickPart, setBrief, setFormat, snippetRange, videoRange } from './actions';
+import { followShown, pickPart, setBrief, setFormat, snippetRange, stopFollowing, videoRange } from './actions';
 import { friendFilms, friendName } from './crew';
 import { formatTime } from './director';
 import { cleanBand } from './band';
@@ -36,6 +36,8 @@ export interface PlanNotes {
   vision?: string;
   /** What they want from a video they showed the director, all of it every time. */
   feel?: string[];
+  /** Shoot theirs like it, take for take, or not after all. */
+  follow?: boolean;
 }
 
 const SETUP_IDS = PRESETS.map((x) => x.id);
@@ -84,6 +86,7 @@ export function writePlan(p: Project, notes: PlanNotes): Project {
   if (notes.musts?.length) next = setMustHaves(next, notes.musts.map((x) => x.trim()).filter(Boolean).join('\n'));
   if (notes.vision?.trim()) next = setBrief(next, notes.vision.trim());
   if (notes.feel) next = setWants(next, notes.feel);
+  if (notes.follow !== undefined) next = notes.follow ? followShown(next) : stopFollowing(next);
   return next;
 }
 
@@ -142,7 +145,7 @@ export function planSoFar(p: Project): PlanItem[] {
     { id: 'about', label: 'The song', value: short(p.songAbout), ask: 'what the song is about', needed: !p.brief?.trim() },
     { id: 'vision', label: 'You see', value: short(p.brief), ask: 'what they see when they hear it: places, moments, the outfit', needed: false },
     // Only once there's a video to want something from.
-    ...(p.wants?.length || p.shown?.saw ? [{ id: 'feel' as const, label: 'From the video', value: short(p.wants?.join(', '), 80), ask: 'which part of the video they showed you they want', needed: false }] : []),
+    ...(p.wants?.length || p.shown?.saw ? [{ id: 'feel' as const, label: 'From the video', value: short([...(p.follow ? ['Shot like it'] : []), ...(p.wants ?? [])].join(', '), 80), ask: 'which part of the video they showed you they want', needed: false }] : []),
     { id: 'crew', label: 'Filming', value: !p.crew ? undefined : friendFilms(p) ? friendName(p) : 'Just you', ask: "who's filming: just them with the phone on a stand, or a friend, and the friend's name", needed: false },
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];

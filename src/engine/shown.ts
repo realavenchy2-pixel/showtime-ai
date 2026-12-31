@@ -1,3 +1,4 @@
+import { follows, needsHands, takeLines } from './follow';
 import type { PlanNotes } from './planTalk';
 import type { Project, ShownVideo } from './types';
 
@@ -56,10 +57,10 @@ export function showVideo(p: Project, video: Pick<ShownVideo, 'from' | 'url' | '
 export const videoOpened = (p: Project, id: string, look: Pick<ShownVideo, 'thumb' | 'wide'>): Project => (p.shown?.id === id ? { ...p, shown: { ...p.shown, ...look } } : p);
 
 /** What came back from watching it. Nothing changes if they've put on another one since. */
-export function videoWatched(p: Project, id: string, out: Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks'>): Project {
+export function videoWatched(p: Project, id: string, out: Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks' | 'takes'>): Project {
   if (p.shown?.id !== id) return p;
-  const { title, by, plays, saw, hits, picks } = out;
-  return { ...p, shown: { ...p.shown, title, by, plays, saw, hits, picks, watching: undefined, error: undefined } };
+  const { title, by, plays, saw, hits, picks, takes } = out;
+  return { ...p, shown: { ...p.shown, title, by, plays, saw, hits, picks, ...(takes?.length ? { takes } : {}), watching: undefined, error: undefined } };
 }
 
 /** It couldn't be watched, and why. */
@@ -105,5 +106,5 @@ export function shownFor(p: Project): Record<string, unknown> | undefined {
   const s = p.shown;
   if (!s || s.error) return undefined;
   if (s.watching) return { watching: true };
-  return { from: s.from, title: s.title, by: s.by, saw: s.saw, hits: s.hits, offered: s.picks?.map((x) => x.label) };
+  return { from: s.from, title: s.title, by: s.by, saw: s.saw, hits: s.hits, offered: s.picks?.map((x) => x.label), takes: s.takes && takeLines(s.takes).map((x) => `${x.n ? `Take ${x.n}, ` : ''}${x.seconds}: ${x.say}`), moving: s.takes && needsHands(s.takes) ? true : undefined, following: follows(p) ? true : undefined };
 }

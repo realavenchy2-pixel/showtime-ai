@@ -4,7 +4,8 @@ import { linkOf, showVideo, videoMissed, videoOpened, videoWatched } from '@/eng
 import { useApp } from '@/engine/store';
 import { summarize } from '@/engine/summary';
 import { plainWords } from '@/engine/whitelabel';
-import { lookOver } from '@/media/frames';
+import { breaksOf } from '@/media/breaks';
+import { lookOver, shotFrames } from '@/media/frames';
 
 import { clipUpload, putFile, StudioError, watchVideo, type ServerConfig } from './client';
 import { studioFor, useServer } from './session';
@@ -47,6 +48,17 @@ async function putUp(cfg: ServerConfig, clip: Blob | undefined): Promise<{ clipU
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The most shots there's a start and an end of. Half of `MOST_FRAMES` in server/src/watch.mjs. */
+const MOST_BY_SHOT = 8;
+
+/** The stills that say the most: how each shot starts and ends when it's known where they are, or else moments spread over it. */
+async function stillsOf(clip: Blob | undefined, spread: string[] | undefined, cuts: number[] | undefined, seconds: number | undefined): Promise<{ images?: string[]; byShot?: true }> {
+  if (!clip || !cuts || !seconds || cuts.length >= MOST_BY_SHOT) return { images: spread };
+  const shots = [0, ...cuts].map((start, i) => ({ start, end: cuts[i] ?? seconds }));
+  const images = await shotFrames(clip, shots).catch(() => []);
+  return images.length ? { images, byShot: true } : { images: spread };
 }
 
 /** Nothing the stills would do any better: not signed in, out of time, or the studio's done for today. */
@@ -97,26 +109,32 @@ export async function showDirector(projectId: string, what: ToShow): Promise<boo
     let seconds = 'frames' in what ? what.seconds : undefined;
     // On its way up while it's being looked at here: the stills are there if it doesn't make it.
     const going = putUp(cfg, 'clip' in what ? what.clip.blob : 'frames' in what ? what.film : undefined);
+    // Where it cuts is measured at the same time: how long each take runs isn't something to guess at.
+    const breaks = 'clip' in what ? breaksOf(what.clip.blob).catch(() => undefined) : undefined;
     if ('clip' in what) {
       const look = await lookOver(what.clip.blob, (wide) => useApp.getState().apply(projectId, (p) => videoOpened(p, id, { wide })));
-      if (!look) throw new Error(COULDNT);
-      images = look.frames;
-      seconds = look.seconds;
-      useApp.getState().apply(projectId, (p) => videoOpened(p, id, { thumb: look.thumb, wide: look.wide }));
+      images = look?.frames;
+      seconds = look?.seconds;
+      if (look) useApp.getState().apply(projectId, (p) => videoOpened(p, id, { thumb: look.thumb, wide: look.wide }));
     }
     const project = useApp.getState().projects[projectId];
     if (!project || !still()) return false;
-    const about = { project: summarize(project), said: 'said' in what ? what.said : undefined };
-    const up = url ? undefined : await going;
+    const [up, measured] = url ? [] : await Promise.all([going, breaks]);
     if (!still()) return false;
+    // It won't play here and it didn't go up either: nobody's seen any of it.
+    if (!url && !up && !images) throw new Error(COULDNT);
+    const cuts = measured?.cuts;
+    seconds ??= measured?.seconds;
+    const about = { project: summarize(project), said: 'said' in what ? what.said : undefined, ...(cuts ? { cuts } : {}) };
+    const stills = async () => watchVideo(cfg, { ...about, ...(await stillsOf('clip' in what ? what.clip.blob : undefined, images, cuts, seconds)), seconds });
     const out = url
       ? await watchVideo(cfg, { ...about, url })
       : up
         ? await watchVideo(cfg, { ...about, ...up, seconds, ...('frames' in what ? { filmed: true } : {}) }).catch((err) => {
             if (settled(err) || !still()) throw err;
-            return watchVideo(cfg, { ...about, images, seconds });
+            return stills();
           })
-        : await watchVideo(cfg, { ...about, images, seconds });
+        : await stills();
     useApp.getState().apply(projectId, (p) => videoWatched(p, id, out));
     return still();
   } catch (err) {

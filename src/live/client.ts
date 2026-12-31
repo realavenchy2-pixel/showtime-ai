@@ -363,11 +363,11 @@ export function clipUpload(cfg: ServerConfig, input: { filename: string; content
   return call(cfg, 'POST', '/v1/director/watch/upload', input);
 }
 
-/** A video the artist shows them: a link, a clip that's been put up, or stills of one in pairs. What works in it, and what they could take. `filmed`: it's off another screen. */
+/** A video the artist shows them: a link, a clip that's been put up, or stills of one in pairs. What works in it, what they could take, and how it's shot. `filmed`: it's off another screen. `cuts`: where it was measured to cut. `byShot`: the stills are how each shot starts and ends. */
 export function watchVideo(
   cfg: ServerConfig,
-  input: { project: Record<string, unknown>; url?: string; clipUrl?: string; mime?: string; filmed?: boolean; images?: string[]; seconds?: number; said?: string },
-): Promise<Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks'>> {
+  input: { project: Record<string, unknown>; url?: string; clipUrl?: string; mime?: string; filmed?: boolean; images?: string[]; seconds?: number; said?: string; cuts?: number[]; byShot?: boolean },
+): Promise<Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks' | 'takes'>> {
   return call(cfg, 'POST', '/v1/director/watch', input, 200000);
 }
 

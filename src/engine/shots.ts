@@ -729,8 +729,8 @@ export const MOVE_NAME: Record<CameraMove, string> = {
 };
 
 /** The set guide for a called shot: where everything goes and the plain steps to get there. */
-export function buildGuide(scene: number, pick: ShotPick, place: { side: number; light: SetGuide['light']; real?: boolean; upright?: boolean; /** Meters to keep clear behind them, when it's more than the shot needs. */ behind?: number }): SetGuide {
-  const { side, light, real, upright } = place;
+export function buildGuide(scene: number, pick: ShotPick, place: { side: number; light: SetGuide['light']; real?: boolean; upright?: boolean; /** Meters to keep clear behind them, when it's more than the shot needs. */ behind?: number; /** What to do with the phone, when it follows a video they showed. */ say?: string }): SetGuide {
+  const { side, light, real, upright, say } = place;
   const plain = rigFor(pick.framing, pick.pose, pick.angle, upright);
   const rig = { ...plain, backroomM: Math.max(plain.backroomM, place.behind ?? 0) };
   const tilt = pick.angle === 'low' ? ', tilted up at you' : pick.angle === 'high' ? ', tilted down at you' : '';
@@ -743,7 +743,7 @@ export function buildGuide(scene: number, pick: ShotPick, place: { side: number;
     ...pick.props.map((pr) => (real ? `${PROP_TITLE_REAL[pr.kind]}: it's in the shot, so use the real thing.` : `For ${pr.for}: ${pr.say}`)),
     real ? MARK_REAL[pick.pose] : MARK[pick.pose](len(rig.backroomM)),
     `Propped up: phone ${upright ? 'upright' : 'sideways'} on a tripod or books, ${len(rig.distance)} away${side ? ', a half step off center' : ', straight on'}, ${len(rig.height)} off the floor, about ${heightWord(rig.height, pick.pose)}${tilt}. Stay on your mark; the editor adds the zoom-ins and the handheld feel.`,
-    FILMING[pick.move],
+    say ? `Someone filming: ${say}` : FILMING[pick.move],
     `${IN_FRAME[pick.pose][pick.framing]}, front camera at 1x, so you can watch yourself. Leave a little room around you, so the editor can punch in on the beat.`,
     ...(rig.backDistance ? [`Someone filming on the back camera? ${rig.backZoom}x zoom from ${len(rig.backDistance)} is sharper and kinder to your face.`] : []),
     ...(rig.ultraWideDistance ? [`Short on room? The back camera's 0.5x can come in to ${len(rig.ultraWideDistance)}.`] : []),
@@ -761,6 +761,7 @@ export function buildGuide(scene: number, pick: ShotPick, place: { side: number;
     move: pick.move,
     why: pick.why,
     by: pick.by,
+    ...(say ? { say } : {}),
     frame: rig.frame,
     zoom: rig.zoom,
     camera: { x: side, z: rig.distance, height: rig.height },

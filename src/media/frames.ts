@@ -21,6 +21,11 @@ export async function lookOver(_blob: Blob, _onOpen?: (wide: boolean) => void, _
   return undefined;
 }
 
+/** Each shot of it, two frames each: how it starts and how it ends. */
+export async function shotFrames(_blob: Blob, _shots: { start: number; end: number }[]): Promise<string[]> {
+  return [];
+}
+
 export async function frameAt(_blob: Blob, _sec: number, _width = 1024): Promise<string | undefined> {
   return undefined;
 }

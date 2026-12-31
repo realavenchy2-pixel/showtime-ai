@@ -16,6 +16,7 @@ import { kindOf, needsUpscale, sizePrice, usd, videoPrice } from './pricing';
 import { readSong } from './songread';
 import { canSkip, currentStage, STAGE_BY_ID, STAGES } from './stages';
 import { recordVersion } from './versions';
+import { follows, pinCuts, runsFor, takeCalls, takeScenes } from './follow';
 import { modeOf, cleanFormat, isOneTake, placeFor, presetOf, shotCallFor } from './formats';
 import { bandCutaways } from './bandShots';
 import { plainWords } from './whitelabel';
@@ -110,6 +111,12 @@ export function snippetRange(song: Song, start: number, seconds: number): { star
   return { start: round(from), end: round(Math.min(song.durationSec, from + bars * bar)) };
 }
 
+/** The scenes over a part of the song, and the shots that come with them: the takes of a video they're following, one for a single take, or about 20 seconds each. */
+function laidOut(p: Project, song: Song, range: { start: number; end: number } | undefined): Pick<Project, 'song' | 'shotCalls'> {
+  if (p.follow) return { song: { ...song, sections: takeScenes(song, range, p.follow) }, shotCalls: takeCalls(song, range, p.follow) };
+  return { song: withScenes(song, range, isOneTake(p)), shotCalls: undefined };
+}
+
 /** The plan's length: the full song, or a snippet. Changing it re-pitches the b-roll to fit. */
 export function setRange(p: Project, range: { start: number; end: number } | undefined): Project {
   if (p.planApproved || p.job || !p.song) return p;
@@ -118,14 +125,12 @@ export function setRange(p: Project, range: { start: number; end: number } | und
   // Scenes are laid out over the video, so a new length means new scenes and a fresh pitch.
   // A live performance or a snippet is always one scene, whatever the song came in with.
   const scened = p.song.sections.some((s) => s.scene) || isOneTake(p);
-  const song = scened ? withScenes(p.song, r, isOneTake(p)) : p.song;
   const next: Project = {
     ...p,
     range: r,
-    song,
     looks: scened ? {} : p.looks,
     // New scenes, new shots.
-    shotCalls: scened ? undefined : p.shotCalls,
+    ...(scened ? laidOut(p, p.song, r) : {}),
     broll: { ...p.broll, ideas: p.broll.ideas.filter((i) => i.fromInbox) },
   };
   return pitchPlan(next);
@@ -191,7 +196,7 @@ export function setFormat(p: Project, pick: FormatPick): Project {
   }
   // One take or scenes: lay the video out again when that changed.
   if (next.song && isOneTake(next) !== isOneTake(p) && (isOneTake(next) || next.song.sections.some((s) => s.scene))) {
-    next = pitchPlan({ ...next, song: withScenes(next.song, next.range, isOneTake(next)), looks: {}, shotCalls: undefined });
+    next = pitchPlan({ ...next, ...laidOut(next, next.song, next.range), looks: {} });
   }
   return next;
 }
@@ -204,7 +209,9 @@ export function setFormat(p: Project, pick: FormatPick): Project {
 function applyFormat(p: Project): Project {
   const preset = presetOf(p);
   const band = modeOf(p) === 'band';
-  if ((!preset && !band) || !p.song) return p;
+  if (!p.song) return p;
+  // Following a video they showed, the takes say where the cuts go.
+  if (!preset && !band) return p.follow ? arrangeBroll(pinCuts(p)) : p;
   const place = preset ? placeFor(p) : undefined;
   const call = shotCallFor(p);
   let next = p;
@@ -214,15 +221,52 @@ function applyFormat(p: Project): Project {
       next = setLook(next, id, 'custom');
       next = setLookPrompt(next, id, place);
     }
-    if (call) next = { ...next, shotCalls: { ...(next.shotCalls ?? {}), [id]: call } };
+    if (call && !p.follow) next = { ...next, shotCalls: { ...(next.shotCalls ?? {}), [id]: call } };
   }
   if (band || preset?.mode === 'live') {
     const own = next.broll.ideas.filter((i) => i.fromInbox || i.mine || i.clipId);
     // A band session cuts to the players' hands. Anything else in there is the artist's own.
     const ideas = band ? [...own, ...bandCutaways(next)] : own;
-    next = arrangeBroll({ ...next, broll: { ...next.broll, ideas } });
+    next = { ...next, broll: { ...next.broll, ideas } };
+    next = arrangeBroll(band && p.follow ? pinCuts(next) : next);
   }
   return next;
+}
+
+/** Whether theirs can still be shot like the video they showed: it was broken down, and the plan's open. */
+export const canFollow = (p: Project): boolean => !p.planApproved && !p.job && !!p.song?.analyzed && !!p.shown?.takes?.some((t) => t.who === 'artist');
+
+/**
+ * "Shoot mine like this": the takes of the video they showed, laid over their own song. A part they picked stays
+ * the part; with none picked, it's as much of the song as those takes run, from where it hits.
+ */
+export function followShown(p: Project): Project {
+  const takes = p.shown?.takes;
+  if (!canFollow(p) || !p.song || !takes || follows(p)) return p;
+  const song = p.song;
+  const runs = runsFor(song, takes);
+  const next: Project = { ...p, follow: takes };
+  const relaid = () => pitchPlan({ ...next, ...laidOut(next, song, next.range), looks: {} });
+  if (p.partPicked || runs >= song.durationSec) return relaid();
+  const part = snippetRange(song, smartSnippetStart(song, runs), runs);
+  const moved = setRange({ ...next, length: 'snippet' }, part);
+  return { ...(moved.range === next.range ? relaid() : moved), partPicked: true };
+}
+
+/** Makes the part long enough for every take of it, from where it starts now. */
+export function roomForAll(p: Project): Project {
+  if (!p.follow || !p.song || p.planApproved || p.job) return p;
+  const runs = Math.min(p.song.durationSec, runsFor(p.song, p.follow));
+  const part = snippetRange(p.song, Math.max(0, Math.min(videoRange(p).start, p.song.durationSec - runs)), runs);
+  return { ...setRange({ ...p, length: 'snippet' }, part), partPicked: true };
+}
+
+/** Back to the director's own way of laying it out. */
+export function stopFollowing(p: Project): Project {
+  if (!p.follow || p.planApproved || p.job || !p.song) return p;
+  const { follow: _follow, ...rest } = p;
+  const next: Project = rest;
+  return pitchPlan({ ...next, ...laidOut(next, p.song, next.range), looks: {}, broll: { ...next.broll, ideas: next.broll.ideas.filter((i) => !i.pin) } });
 }
 
 /** What the artist typed into the plan, kept as they go so it is there when they come back. */
@@ -239,7 +283,8 @@ function layOver(p: Project, range: { start: number; end: number } | undefined):
   const song = p.song;
   if (!song || JSON.stringify(range) === JSON.stringify(p.range)) return p;
   const scened = song.sections.some((s) => s.scene) || isOneTake(p);
-  const placed = scened ? withScenes(song, range, isOneTake(p)) : song;
+  const laid = scened ? laidOut(p, song, range) : undefined;
+  const placed = laid?.song ?? song;
   let looks = p.looks;
   if (scened) {
     const before = song.sections.filter((s) => s.scene);
@@ -255,7 +300,8 @@ function layOver(p: Project, range: { start: number; end: number } | undefined):
     );
   }
   // Cutaways are laid out again inside the new range, in the same order.
-  return arrangeBroll({ ...p, range, song: placed, looks });
+  const next = { ...p, range, song: placed, looks, ...(p.follow ? { shotCalls: laid?.shotCalls } : {}) };
+  return arrangeBroll(p.follow && p.planApproved ? pinCuts(next) : next);
 }
 
 /** Nobody picked the part: the first take says where the video starts. */
