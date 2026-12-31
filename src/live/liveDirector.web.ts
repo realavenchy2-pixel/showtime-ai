@@ -21,9 +21,20 @@ export interface LiveEvents {
   /** What the artist said, whole. */
   heard: (text: string) => void;
   tool: (name: string, args: Record<string, unknown>) => Promise<{ out: Record<string, unknown>; reply?: boolean }>;
-  /** The call's over from their end. `say`: what they want the artist told. */
-  ended: (say?: string) => void;
+  /** The call's over from their end. `say`: what they want the artist told. `why`: what they gave as the reason, for the studio. */
+  ended: (say?: string, why?: string) => void;
 }
+
+/** Why a call didn't happen, in as many words as they gave: what kind of end, the code, and what it said. */
+export function whyNot(e: unknown): string {
+  const it = (e ?? {}) as { reason?: string; endReason?: string; message?: string; error?: unknown; name?: string; code?: unknown; status?: unknown; cause?: { name?: string } };
+  const from = (it.error ?? {}) as { name?: string; code?: unknown; status?: unknown };
+  const bits = [it.reason, it.endReason, from.status ?? it.status, from.code ?? it.code, from.name ?? (it.reason ? undefined : it.name), it.cause?.name, it.message];
+  return [...new Set(bits.filter((x) => x !== undefined && x !== null && x !== '').map(String))].join(' / ').slice(0, 300);
+}
+
+/** Asking again gets the same answer: out of minutes, papers to sign, a brief they won't run. */
+export const wontHelp = (why: string) => /credits|legal|curfew|organization|start_limit|age-check|policy|too_long|persona|permission|notallowed/i.test(why);
 
 /** A note longer than one holds, in pieces that say which one they are. */
 export function notePieces(name: string, value: unknown): string[] {
@@ -100,8 +111,8 @@ export class LiveDirector {
           this.to.on();
         } else if (e.type === 'speaking-changed' && e.participant === 'user') this.to.hearing(e.isSpeaking);
         else if (e.type === 'camera-turned-off') this.attach();
-        else if (e.type === 'session-ended') this.end(e.reason === 'policy-violation' || e.reason === 'age-check' ? e.message : undefined);
-        else if (e.type === 'state-changed' && (e.state === 'disconnected' || e.state === 'failed') && this.up) this.end();
+        else if (e.type === 'session-ended') this.end(e.reason === 'policy-violation' || e.reason === 'age-check' ? e.message : undefined, whyNot(e));
+        else if (e.type === 'state-changed' && (e.state === 'disconnected' || e.state === 'failed') && this.up) this.end(undefined, e.state);
       }),
       this.talk.onInterfaceEvent((e) => {
         if (this.gone) return;
@@ -125,9 +136,9 @@ export class LiveDirector {
     return this.talk.connect();
   }
 
-  private end(say?: string): void {
+  private end(say?: string, why?: string): void {
     if (this.gone) return;
-    this.to.ended(say);
+    this.to.ended(say, why);
   }
 
   private attach(): void {

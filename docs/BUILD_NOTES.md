@@ -432,3 +432,7 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - Their picture carries an AI label that can't be cropped or covered: `whole` on the call state keeps it a square with nothing over it, in clips too.
 - They open their own mic and camera, so ours are let go first. A take still closes the call and opens a new one after, and they can take half a minute to get on.
 - Walked with a stand-in (`__SHOWTIME_LIVE__`). Not yet tried on the real service or a real phone.
+
+### A live call that never starts (Dec 31)
+
+What the service gave as the reason is kept (`whyNot`), goes to the server's log with the end of the call, and shows on the owner's screen under the message. One more try happens by itself with a new token, unless the reason says it can't help (`wontHelp`).

@@ -459,6 +459,8 @@ export interface DirectorCallToken {
   more?: boolean;
   /** They listen and talk at the same time (liveDirector.web.ts): what to say when something happens, and who they're talking to. */
   live?: boolean;
+  /** Whoever runs the studio is calling: they hear why, when one doesn't start. */
+  owner?: boolean;
   asks?: Record<string, string>;
   about?: string;
 }
@@ -474,7 +476,7 @@ export function openDirectorCall(cfg: ServerConfig, input: DirectorRef & { tall?
 }
 
 /** The call is over: it counts for what it ran. Goes out even while the page is closing. */
-export function endDirectorCall(cfg: ServerConfig, input: { callId: string; seconds: number; pace?: string }): void {
+export function endDirectorCall(cfg: ServerConfig, input: { callId: string; seconds: number; pace?: string; why?: string }): void {
   void fetch(`${cfg.url}/v1/director/call/end`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders(cfg) },
