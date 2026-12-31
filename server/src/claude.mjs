@@ -864,7 +864,7 @@ export function cleanCommands(raw) {
       case 'setCrew': {
         if (typeof c.friend !== 'boolean') break;
         const name = typeof c.name === 'string' ? c.name.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
-        out.push({ type: c.type, friend: c.friend, ...(name ? { name } : {}) });
+        out.push({ type: c.type, friend: c.friend, ...(!c.friend && c.follows === true ? { follows: true } : {}), ...(name ? { name } : {}) });
         break;
       }
       default:
