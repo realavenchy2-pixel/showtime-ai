@@ -36,6 +36,8 @@ export interface ServerCaps {
   ok: boolean;
   /** The owner: signed in with their own email, or with the access code. Never charged. */
   admin?: boolean;
+  /** A director who listens and talks at the same time. Only the owner's told about them for now. */
+  liveDirector?: { id: string; name: string };
   /** When the switch opens, while it's not on yet ("early January"). */
   switchSoon?: string;
   switch: { provider: string; mode?: string; model?: string; maxFrames?: number; maxRefs?: number; resolutions?: number[]; note?: string; error?: string } | null;
@@ -455,10 +457,19 @@ export interface DirectorCallToken {
   seconds: number;
   /** When it's up, there's time left today to call right back. */
   more?: boolean;
+  /** They listen and talk at the same time (liveDirector.web.ts): what to say when something happens, and who they're talking to. */
+  live?: boolean;
+  asks?: Record<string, string>;
+  about?: string;
+}
+
+/** What a tool of a live director's means, cleaned down to what the app can do. */
+export function readDirectorTool(cfg: ServerConfig, name: string, args: unknown): Promise<{ commands: AgentCommand[]; plan?: PlanNotes; set?: SetCall; remember?: { name?: string; note?: string } }> {
+  return call(cfg, 'POST', '/v1/director/tool', { name, arguments: args }, 15000);
 }
 
 /** `tall`: the screen is upright, like a phone, so the picture should be too. */
-export function openDirectorCall(cfg: ServerConfig, input: DirectorRef & { tall?: boolean }): Promise<DirectorCallToken> {
+export function openDirectorCall(cfg: ServerConfig, input: DirectorRef & { tall?: boolean; project?: Record<string, unknown>; known?: unknown }): Promise<DirectorCallToken> {
   return call(cfg, 'POST', '/v1/director/call', input, 20000);
 }
 

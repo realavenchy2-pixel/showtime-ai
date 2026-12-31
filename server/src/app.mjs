@@ -23,6 +23,7 @@
 //   GET  /v1/director/cast          the directors an artist can pick (name, face, what they're like)   (public)
 //   GET  /v1/director/options       the faces, voices and attitudes to build their own from             (public)
 //   POST /v1/director/call          a one-time token to talk to one of them face to face (live avatar)
+//   POST /v1/director/tool          what one of their tools means, for the director whose tools run on the page
 //   POST /v1/director/call/end      the call is over: how long it really ran
 //   POST /v1/look                   the owner only: the room with the band in it, or one frame of a take finished in it, for switching it by hand
 //   GET  /v1/checkup                the owner only: does every service work, and is it paid for
@@ -75,7 +76,8 @@ import { createBeeble, ProviderError } from './beeble.mjs';
 import { createStripe } from './stripe.mjs';
 import { createBroll } from './broll.mjs';
 import { checkup } from './checkup.mjs';
-import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip } from './claude.mjs';
+import { API_VERSION, DEFAULT_MODEL, DEFAULT_SMART_MODEL, direct, review, scout, talk, usageUsd, watchClip, aboutArtist, LIVE_BRIEF, LIVE_HOW, LIVE_TOOLS, liveAsks, readTool } from './claude.mjs';
+import { createLiveDirector, LIVE_ID, LIVE_MINUTES, LIVE_NAME, LIVE_USD } from './liveDirector.mjs';
 import { handsPrompt, lookPrompt, roomPrompt } from './look.mjs';
 import { createPurse } from './purse.mjs';
 import { createSongRead, MAX_PART, MAX_PART_SEC, MAX_SONG, UPLOAD_HOSTS, wavSeconds } from './songread.mjs';
@@ -183,6 +185,7 @@ export function createApp(env, deps = {}) {
   const songRead = createSongRead({ geminiKey: env.GEMINI_API_KEY, youtubeKey: env.YOUTUBE_API_KEY, falKey: env.FAL_KEY, dry: () => purse.dry(), openaiKey: env.OPENAI_API_KEY, wordsModel: env.FAL_WORDS_MODEL, claude: env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, wordsModel: env.CLAUDE_WORDS_MODEL, fetch: doFetch } : undefined, model: env.GEMINI_READ_MODEL, backupModel: env.GEMINI_READ_BACKUP_MODEL, pollMs: Number(env.WATCH_POLL_MS) || undefined, watchHedgeMs: Number(env.WATCH_HEDGE_MS) || undefined, sounds: deps.sounds, fetch: doFetch });
   const claude = env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL, smartModel: env.CLAUDE_SMART_MODEL, voiceModel: env.CLAUDE_VOICE_MODEL, fetch: doFetch } : undefined;
   // The director's face and voice, live. Optional: without it the director talks in the chat.
+  const liveDirector = env.NUANCE_API_KEY ? createLiveDirector({ apiKey: env.NUANCE_API_KEY, base: env.NUANCE_API_URL, fetch: doFetch }) : undefined;
   const avatar = env.ANAM_API_KEY ? createAvatar({ apiKey: env.ANAM_API_KEY, cast: env.DIRECTOR_CAST, avatarModel: env.ANAM_AVATAR_MODEL, callMinutes: env.ANAM_CALL_MINUTES, base: env.ANAM_API_URL, fetch: doFetch }) : undefined;
   const origins = (env.ALLOWED_ORIGINS ?? '*').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -737,7 +740,7 @@ export function createApp(env, deps = {}) {
         return json(request, { charged: out.charged, kind: out.kind, ...(out.free ? { free: true } : {}), balance: publicUser(await accounts.userBy('id', user.id)).balance });
       }
 
-      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? await accounts.describe(account) : undefined, admin });
+      if (method === 'GET' && path === '/v1/capabilities') return json(request, { ...(await capabilities()), account: account ? await accounts.describe(account) : undefined, admin, ...(admin && liveDirector ? { liveDirector: { id: LIVE_ID, name: LIVE_NAME } } : {}) });
 
       if (method === 'POST' && path === '/v1/uploads') {
         const { filename } = await body(request);
@@ -1149,6 +1152,15 @@ export function createApp(env, deps = {}) {
 
       if (method === 'POST' && path === '/v1/director/call') {
         const input = await body(request);
+        // The one who listens and talks at once. Only whoever runs the studio, while it's being tried out.
+        if (input.castId === LIVE_ID) {
+          if (!admin) throw new ProviderError("That director isn't taking calls yet. Pick another one.", 403, 'OWNER_ONLY');
+          const project = input.project && typeof input.project === 'object' ? input.project : undefined;
+          const callId = crypto.randomUUID();
+          const { sessionToken } = await need(liveDirector, 'That director').session({ brief: LIVE_BRIEF, tools: LIVE_TOOLS, how: LIVE_HOW, userId: account?.id });
+          if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: LIVE_MINUTES, usd: LIVE_MINUTES * LIVE_USD });
+          return json(request, { live: true, sessionToken, callId, castId: LIVE_ID, name: LIVE_NAME, expressive: false, seconds: LIVE_MINUTES * 60, more: true, asks: liveAsks(project, input.known), about: aboutArtist(input.known) });
+        }
         const face = need(avatar, "The director's face");
         // Face time is billed by the minute, so each artist gets a share a day, out of what they have in all. The
         // owner has no limit. By the service's clock, not the browser's: what the last calls really ran.
@@ -1171,6 +1183,10 @@ export function createApp(env, deps = {}) {
         if (accounts) await meter({ ref: `face:${callId}`, provider: 'face', units: minutes, usd });
         // `more`: this call has an end, but the day's share doesn't run out with it, so they can call right back.
         return json(request, { ...call, callId, more: !user || left - minutes >= 1 });
+      }
+      if (method === 'POST' && path === '/v1/director/tool') {
+        const input = await body(request);
+        return json(request, readTool(String(input.name ?? ''), input.arguments));
       }
       if (method === 'POST' && path === '/v1/director/call/end') {
         const input = await body(request);

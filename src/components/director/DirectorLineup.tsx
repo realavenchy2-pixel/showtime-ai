@@ -8,7 +8,7 @@ import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { haptic } from '@/lib/haptics';
 import { firstName } from '@/lib/names';
-import { pickDirector, useCast, useDirector } from '@/live/cast';
+import { pickDirector, useCast, useDirector, useLineup } from '@/live/cast';
 import { color, space } from '@/theme/tokens';
 
 import { DirectorHero } from './DirectorHero';
@@ -20,7 +20,7 @@ import { playTag } from './tag';
  * their own.
  */
 export function DirectorLineup({ children, short, onMake = () => router.push('/director') }: { children?: ReactNode; short?: boolean; onMake?: () => void }) {
-  const cast = useCast((s) => s.cast);
+  const cast = useLineup();
   const made = useCast((s) => !!s.own);
   const director = useDirector();
   if (!director) return null;
