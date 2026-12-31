@@ -1175,6 +1175,8 @@ export function createApp(env, deps = {}) {
       if (method === 'POST' && path === '/v1/director/call/end') {
         const input = await body(request);
         if (accounts) await accounts.endFace(`face:${String(input.callId ?? '').slice(0, 60)}`, user?.id, Number(input.seconds) || 0);
+        // How long they waited for an answer, for the log: nothing anybody said is in it.
+        if (typeof input.pace === 'string') console.log('studio: director answered in', input.pace.replace(/[^\w .:,]/g, '').slice(0, 90));
         return json(request, { ok: true });
       }
 

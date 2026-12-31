@@ -463,7 +463,7 @@ export function openDirectorCall(cfg: ServerConfig, input: DirectorRef & { tall?
 }
 
 /** The call is over: it counts for what it ran. Goes out even while the page is closing. */
-export function endDirectorCall(cfg: ServerConfig, input: { callId: string; seconds: number }): void {
+export function endDirectorCall(cfg: ServerConfig, input: { callId: string; seconds: number; pace?: string }): void {
   void fetch(`${cfg.url}/v1/director/call/end`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders(cfg) },

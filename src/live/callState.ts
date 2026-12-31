@@ -77,6 +77,8 @@ export interface CallState {
   until?: number;
   /** Seconds the last call ran. */
   ran?: number;
+  /** How quick the director was on it, in words. Only whoever runs the studio sees it. */
+  pace?: string;
   end?: CallEnd;
   /** This browser can save moments of the call. */
   canClip: boolean;
@@ -120,6 +122,7 @@ export const IDLE: Omit<CallState, 'view' | 'clips'> = {
   since: undefined,
   until: undefined,
   ran: undefined,
+  pace: undefined,
   end: undefined,
   canClip: false,
   scouting: false,
