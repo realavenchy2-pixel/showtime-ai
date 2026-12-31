@@ -79,6 +79,7 @@ interface Line {
   done?: number;
   /** The voice was heard on this line. */
   voiced?: boolean;
+  voicedAt?: number;
   /** The face says it finished this line. */
   over?: boolean;
 }
@@ -125,7 +126,15 @@ let voice: HTMLAudioElement | undefined;
 let face: HTMLVideoElement | undefined;
 let lens: HTMLVideoElement | undefined;
 let tape: CallTape | undefined;
-let meter: { node: AnalyserNode; source: MediaStreamAudioSourceNode; data: Float32Array<ArrayBuffer> } | undefined;
+interface Meter {
+  node: AnalyserNode;
+  source: MediaStreamAudioSourceNode;
+  data: Float32Array<ArrayBuffer>;
+}
+/** The director's voice as it comes in. */
+let meter: Meter | undefined;
+/** The artist's own mic, to know they're talking before the line says so. */
+let ear: Meter | undefined;
 
 let log: Turn[] = [];
 let logFor: string | undefined;
@@ -507,6 +516,7 @@ async function hand(mine: Line, text: string): Promise<boolean> {
     await theirTurnOver(mine);
     if (line !== mine || !client) return false;
     clock.clear();
+    shut = false;
     mine.stream = client.createTalkMessageStream();
     if (mine.kind === 'chat') {
       remember({ from: 'user', text: mine.said });
@@ -560,6 +570,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
     for await (const piece of pieces) {
       if (line !== mine) return;
       if ('text' in piece) {
+        if (answering && kind === 'chat') answering.word ??= Date.now();
         if (!(await hand(mine, piece.text))) return;
       } else {
         commands = piece.commands;
@@ -671,6 +682,8 @@ function heard(messages: Heard[]): void {
   const text = last.content.trim();
   // A cough or a breath comes through as punctuation.
   if (!/[\p{L}\p{N}]/u.test(text)) return;
+  const now = Date.now();
+  answering = quietAt && now - quietAt < 8000 ? { from: quietAt, heard: now } : undefined;
   took(text);
 }
 
@@ -798,12 +811,84 @@ function touched(): void {
   quietSince = Date.now();
 }
 
-function level(): number {
-  if (!meter) return 0;
-  meter.node.getFloatTimeDomainData(meter.data);
+function levelOf(m: Meter | undefined): number {
+  if (!m) return 0;
+  m.node.getFloatTimeDomainData(m.data);
   let sum = 0;
-  for (const x of meter.data) sum += x * x;
-  return Math.sqrt(sum / meter.data.length);
+  for (const x of m.data) sum += x * x;
+  return Math.sqrt(sum / m.data.length);
+}
+
+// ---------- Talking over the director ----------
+
+/** Loud enough to be them talking into their phone, and not the room. */
+const OVER_LEVEL = 0.03;
+/** This much of it and the director's voice drops out, and this much and they stop for good and listen. */
+const HUSH_MS = 100;
+const CUT_IN_MS = 280;
+/** The line says it hears them, and nothing comes of it: past this the voice is back. */
+const HEARD_MS = 2500;
+/** A gap this long and it wasn't somebody talking. */
+const GAP_MS = 200;
+
+/** When they started talking over the director, and the last moment they were loud. */
+let over = 0;
+let overAt = 0;
+/** How loud the room is with the director talking in it, their own voice coming back through the mic included. */
+let echo = 0;
+/** Cut off: whatever's still on its way from the old line isn't heard. The next line opens it again. */
+let shut = false;
+
+/**
+ * They're talking over the director. The line takes a moment to notice, and a person wouldn't: the voice drops out
+ * right away, and when they keep going the director's done and listening. A knock or a cough is over before that, and
+ * the line carries on. A room that keeps setting it off has to be louder every time.
+ */
+function cutIn(now: number, talking: boolean): void {
+  const mine = levelOf(ear);
+  if (!talking && mine > OVER_LEVEL * 0.6) quietAt = now;
+  if (!ear || !talking || !line?.stream) {
+    over = 0;
+  } else if (mine > Math.max(OVER_LEVEL * (1 + cuts), echo * 3, levelOf(meter) * 0.35)) {
+    over ||= now;
+    overAt = now;
+  } else {
+    echo += (mine - echo) * 0.08;
+    if (over && now - overAt > GAP_MS) over = 0;
+  }
+  if (over && now - over >= CUT_IN_MS) {
+    over = 0;
+    quietAt = now;
+    holdTheRoll();
+    drop();
+    shut = true;
+    cutAt = now;
+    touched();
+    useCall.setState({ talking: false });
+  }
+  // The line heard them start up in the middle of this one: the same, until it says they stopped or it was nothing.
+  const heardThem = talking && !!line?.voicedAt && useCall.getState().hearing && hearingSince > line.voicedAt && now - hearingSince < HEARD_MS;
+  const hush = shut || (!!over && now - over >= HUSH_MS) || heardThem;
+  if (voice && voice.muted !== hush) voice.muted = hush;
+}
+
+// ---------- How quick the director is, for whoever runs the studio ----------
+
+/** The last moment they were heard talking, by this phone's own ear. */
+let quietAt = 0;
+/** Seconds from there to their words coming in, to the first words back, and to the voice. One for every answer. */
+let pace: { heard: number; word: number; voice: number }[] = [];
+/** How it went on the call that just ended. */
+let lastPace: string | undefined;
+let answering: { from: number; heard: number; word?: number } | undefined;
+
+const middle = (xs: number[]) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
+/** "1.9 s: 0.7 to hear, 0.6 to think, 0.6 to speak", the middle one of the call. */
+function paceLine(): string | undefined {
+  if (!pace.length) return undefined;
+  const s = (n: number) => (Math.max(0, n) / 1000).toFixed(1);
+  const [heard, word, spoke] = [middle(pace.map((x) => x.heard)), middle(pace.map((x) => x.word)), middle(pace.map((x) => x.voice))];
+  return `${s(heard + word + spoke)} s: ${s(heard)} to hear you, ${s(word)} to think, ${s(spoke)} to speak`;
 }
 
 function tick(): void {
@@ -815,13 +900,19 @@ function tick(): void {
 
   // Talking is what's coming out of the speaker. Where sound can't be measured, the words stand in.
   const measured = !!meter && audioContext().state === 'running';
-  if (measured ? level() > VOICE_LEVEL : now < lastWords) lastLoud = now;
+  if (measured ? levelOf(meter) > VOICE_LEVEL : now < lastWords) lastLoud = now;
   const talking = now - lastLoud < HANG_MS;
   if (talking) {
     clock.heard(dt);
-    if (line?.stream) line.voiced = true;
+    if (line?.stream && !line.voiced) {
+      line.voiced = true;
+      line.voicedAt = now;
+      if (answering?.word !== undefined && line.kind === 'chat') pace.push({ heard: answering.heard - answering.from, word: answering.word - answering.heard, voice: now - answering.word });
+      answering = undefined;
+    }
   }
-  if (talking !== s.talking) {
+  cutIn(now, talking);
+  if (talking !== s.talking && !(shut && talking)) {
     useCall.setState({ talking });
     touched();
   }
@@ -891,16 +982,16 @@ function voiceOver(at: Line, now: number): boolean {
   return silent > (at.over ? 500 : clock.left() > 0.35 ? 2800 : 1000);
 }
 
-function measure(stream: MediaStream): void {
+function measure(stream: MediaStream): Meter | undefined {
   try {
     const ac = audioContext();
     const source = ac.createMediaStreamSource(stream);
     const node = ac.createAnalyser();
     node.fftSize = 1024;
     source.connect(node);
-    meter = { node, source, data: new Float32Array(node.fftSize) };
+    return { node, source, data: new Float32Array(node.fftSize) };
   } catch {
-    meter = undefined;
+    return undefined;
   }
 }
 
@@ -938,19 +1029,29 @@ function teardown(): number {
   const old = client;
   client = undefined;
   if (old) void old.stopStreaming().catch(() => {});
-  if (token && cfg) endDirectorCall(cfg, { callId: token.callId, seconds: ran });
+  const quick = paceLine();
+  pace = [];
+  lastPace = quick;
+  if (token && cfg) endDirectorCall(cfg, { callId: token.callId, seconds: ran, pace: quick });
   token = undefined;
   for (const stop of off) stop();
   off = [];
   markReady();
   tape?.stop();
   tape = undefined;
-  try {
-    meter?.source.disconnect();
-  } catch {
-    // Already gone.
-  }
+  for (const m of [meter, ear])
+    try {
+      m?.source.disconnect();
+    } catch {
+      // Already gone.
+    }
   meter = undefined;
+  ear = undefined;
+  over = 0;
+  echo = 0;
+  shut = false;
+  answering = undefined;
+  if (voice) voice.muted = false;
   mic?.stop();
   mic = undefined;
   s.me?.getTracks().forEach((t) => t.stop());
@@ -1087,7 +1188,8 @@ export async function startCall(input: CallOptions = {}): Promise<void> {
   on(AnamEvent.AUDIO_STREAM_STARTED, (stream) => {
     el.srcObject = stream;
     hearThem();
-    measure(stream);
+    meter = measure(stream);
+    if (own.audio) ear = measure(new MediaStream([own.audio]));
     sound = stream;
   });
   on(AnamEvent.SESSION_READY, () => {
@@ -1244,7 +1346,7 @@ export function endCall(end: CallEnd = 'hangup'): void {
   const went = end === 'dropped' ? ' dropped off' : end === 'time' ? "'s out of time for now" : end === 'limit' ? ' had to go' : undefined;
   if (card && went && shootAlone(p, name, went)) return;
   // Cut off rather than hung up: calling back, they're as they were.
-  useCall.setState({ ...IDLE, status: card ? 'ended' : 'off', projectId: card ? projectId : undefined, castId, name, ran, end, ...(end === 'hangup' ? {} : manner(s)) });
+  useCall.setState({ ...IDLE, status: card ? 'ended' : 'off', projectId: card ? projectId : undefined, castId, name, ran, end, pace: lastPace, ...(end === 'hangup' ? {} : manner(s)) });
 }
 
 /** Closes the wrap-up card or an error. */

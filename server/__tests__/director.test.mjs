@@ -198,7 +198,7 @@ describe('the director on a call', () => {
     for (const piece of said) expect((piece.match(/\[/g) ?? []).length).toBe((piece.match(/\]/g) ?? []).length);
     expect(end).toEqual({ commands: [{ type: 'setShot', scene: 1, framing: 'close', why: 'Your face sells it.' }] });
     const sent = fetch.calls[0].body;
-    expect(sent).toMatchObject({ model: 'claude-sonnet-5-6', stream: true, output_config: { effort: 'low' } });
+    expect(sent).toMatchObject({ model: 'claude-sonnet-5-5', stream: true, output_config: { effort: 'low' } });
     expect(sent.tool_choice).toBeUndefined();
     expect(sent.tools[0].name).toBe('change_video');
   });
@@ -470,6 +470,17 @@ describe('the director on a call', () => {
     const text = told(fetch.calls[0].body);
     expect(text).toContain('the camera is NOT rolling');
     expect(text).toContain('run their lyrics');
+  });
+
+  it("talks without thinking first, and on the other model when a key can't use that one", async () => {
+    const answers = [{ __status: 400, body: { error: { type: 'invalid_request_error', message: 'thinking.type.between_tools is not supported' } } }, streamed(['Yeah. The hallway.'])];
+    const fetch = fakeFetch({ 'POST /v1/messages': () => answers.shift() });
+    const { said } = await listen(talk({ apiKey: 'ak', fetch }, { project: {}, text: 'the hallway' }));
+    expect(said.join('')).toContain('The hallway.');
+    const [first, second] = fetch.calls.map((c) => c.body);
+    expect(first).toMatchObject({ model: 'claude-sonnet-5-5', thinking: { type: 'between_tools' }, output_config: { effort: 'low' } });
+    expect(second).toMatchObject({ model: 'claude-sonnet-5-6', output_config: { effort: 'low' } });
+    expect(second.thinking).toBeUndefined();
   });
 
   it('can run on a faster voice with no thinking, says so when it had nothing to say, and passes real errors up', async () => {

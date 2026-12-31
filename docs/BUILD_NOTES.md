@@ -418,3 +418,9 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - One picker, `PartPick`: how long, a lit window that slides under a thumb, half-second arrows, a typed start. It saves as it's let go (`choosePart`), before the plan locks and after, until the first take (`partOpen`). The Song page used to show a part that was never saved.
 - On a call it's in the plan: it opens by itself when the part is the next thing to know and when the director writes one down, and a tap on Part opens it. The mic goes off while the part plays (`hushMic`).
 - `setPart` is the director's command for it after the plan locks. The song's words go along with every turn until something's shot, so "the hook" or a bar can be found by its words.
+
+## A quicker director, and one you can cut off (Dec 31)
+
+- Talking over them: the phone listens to its own mic (`cutIn` in `call.web.ts`). Their voice drops out about a tenth of a second in, and by a third of a second they've stopped and they're listening. A knock is over before that. Their own voice coming back through the speaker doesn't count, and a room that keeps setting it off has to be louder each time.
+- On a call the talk runs on `claude-sonnet-5-5` with `thinking: between_tools`, so nothing's thought before the first word. The newest quick model always thinks first. Refused, `CLAUDE_MODEL` answers instead.
+- After a call, whoever runs the studio sees how long answers took: to hear, to think, to speak. The same line goes in the server's log, with nothing anybody said in it.

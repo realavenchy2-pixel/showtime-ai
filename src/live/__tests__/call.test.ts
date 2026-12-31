@@ -29,6 +29,8 @@ const { rig, Events } = vi.hoisted(() => ({
     turns: [] as { kind: string; text?: string }[],
     /** Who the director was told it's talking to. */
     known: undefined as unknown,
+    /** How loud the artist's mic and the director's voice are, when the test can hear. */
+    sound: undefined as undefined | { mic: number; voice: number },
     /** Nobody can be put on the line, and why not. */
     refuse: undefined as unknown,
     /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
@@ -104,8 +106,19 @@ vi.mock('../client', async (original) => ({
 }));
 vi.mock('@/media/audio.web', () => ({
   primeElement: () => {},
-  // Not running, so talking goes by the words the service says it's saying.
-  audioContext: () => ({ state: 'suspended', resume: async () => {}, createMediaStreamDestination: () => ({ stream: new MediaStream([track('audio')] as never) }), createMediaStreamSource: () => ({ connect() {}, disconnect() {} }), createAnalyser: () => ({ getFloatTimeDomainData() {} }) }),
+  // Not running unless a test wants to hear, so talking goes by the words the service says it's saying. The mic is the one with a track on it.
+  audioContext: () => ({
+    state: rig.sound ? 'running' : 'suspended',
+    resume: async () => {},
+    createMediaStreamDestination: () => ({ stream: new MediaStream([track('audio')] as never) }),
+    createMediaStreamSource: (stream: MediaStream) => ({ connect: (node: { of?: MediaStream }) => void (node.of = stream), disconnect() {} }),
+    createAnalyser: () => ({
+      of: undefined as MediaStream | undefined,
+      getFloatTimeDomainData(data: Float32Array) {
+        data.fill(this.of?.getAudioTracks().length ? (rig.sound?.mic ?? 0) : (rig.sound?.voice ?? 0));
+      },
+    }),
+  }),
 }));
 vi.mock('@/media/callTape.web', () => ({
   CallTape: class {
@@ -128,6 +141,8 @@ let blocked = false;
 let videoWidth = 0;
 let allow: () => Promise<unknown>;
 let taps: (() => void)[] = [];
+// The voice's own element outlives a call, so these do too.
+const els: { tag: string; muted: boolean }[] = [];
 let done: [SetCall, string][] = [];
 
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -181,6 +196,8 @@ beforeEach(() => {
     getVideoTracks = () => this.tracks.filter((t) => t.kind === 'video');
   }
   class El {
+    muted = false;
+    constructor(public tag: string) {}
     style = {};
     srcObject: unknown = null;
     get videoWidth() {
@@ -194,14 +211,15 @@ beforeEach(() => {
   taps = [];
   blocked = false;
   videoWidth = 0;
-  Object.assign(rig, { taped: false, kept: [], removed: [], shown: [], refuse: undefined });
+
+  Object.assign(rig, { sound: undefined, taped: false, kept: [], removed: [], shown: [], refuse: undefined });
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
   // Allowed on an earlier visit, so nothing's asked. What's said before it is asked has its own test (lib/allowCamera).
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => allow() }, permissions: { query: async () => ({ state: 'granted' }) } });
   vi.stubGlobal('window', { innerHeight: 800, innerWidth: 400, addEventListener() {}, removeEventListener() {} });
-  vi.stubGlobal('document', { visibilityState: 'visible', createElement: () => new El(), body: { appendChild() {} }, addEventListener: (e: string, fn: () => void) => e === 'pointerup' && taps.push(fn), removeEventListener() {} });
+  vi.stubGlobal('document', { visibilityState: 'visible', createElement: (tag: string) => els[els.push(new El(tag)) - 1], body: { appendChild() {} }, addEventListener: (e: string, fn: () => void) => e === 'pointerup' && taps.push(fn), removeEventListener() {} });
   rig.turns = [];
   rig.answer = () => ({ text: 'Alright.' });
   done = [];
@@ -545,6 +563,81 @@ describe('showing them a video', () => {
     leave();
     await wait(25_000);
     expect(useCall.getState().status).toBe('ended');
+  });
+});
+
+describe('talking over the director', () => {
+  /** She's in the middle of a line, out loud, and the test can hear both of them. */
+  const midLine = async () => {
+    rig.sound = { mic: 0.004, voice: 0 };
+    void startCall({ projectId: onTheMark().id });
+    await wait(50);
+    emit('AUDIO_STREAM_STARTED', new MediaStream());
+    emit('SESSION_READY');
+    await wait(8000);
+    rig.answer = ({ kind, text }) => ({ text: kind === 'chat' && text === 'wait, the hallway' ? 'The hallway, yeah.' : 'So stand by the window for me and look out at the street.' });
+    artist('where do I stand');
+    await wait(100);
+    rig.sound.voice = 0.1;
+    await wait(900);
+    rig.turns = [];
+    return { stops: rig.anam!.stops };
+  };
+  const quiet = () => els.findLast((e) => e.tag === 'audio')!.muted;
+
+  it("drops the voice right away and stops for good when they keep going, before the line's noticed anything", async () => {
+    const { stops } = await midLine();
+    expect(useCall.getState().talking).toBe(true);
+    expect(quiet()).toBe(false);
+    rig.sound!.mic = 0.09;
+    await wait(200);
+    expect(quiet()).toBe(true);
+    expect(rig.anam!.stops).toBe(stops);
+    await wait(200);
+    expect(rig.anam!.stops).toBe(stops + 1);
+    expect(useCall.getState().talking).toBe(false);
+    // The end of the old line is still on its way in, and nobody hears it.
+    expect(quiet()).toBe(true);
+    rig.sound = { mic: 0.004, voice: 0 };
+    artist('wait, the hallway');
+    await wait(200);
+    expect(rig.turns).toEqual([{ kind: 'chat', text: 'wait, the hallway' }]);
+    expect(quiet()).toBe(false);
+  });
+
+  it('carries on after a knock or a cough', async () => {
+    const { stops } = await midLine();
+    rig.sound!.mic = 0.09;
+    await wait(150);
+    rig.sound!.mic = 0.004;
+    await wait(400);
+    expect(quiet()).toBe(false);
+    expect(rig.anam!.stops).toBe(stops);
+    expect(useCall.getState().talking).toBe(true);
+  });
+
+  it("isn't cut off by its own voice coming back through the mic", async () => {
+    const { stops } = await midLine();
+    rig.sound = { mic: 0.028, voice: 0.1 };
+    await wait(2000);
+    expect(rig.anam!.stops).toBe(stops);
+    expect(quiet()).toBe(false);
+  });
+
+  it('keeps track of how long they wait for an answer', async () => {
+    await midLine();
+    rig.sound = { mic: 0.004, voice: 0 };
+    await wait(3000);
+    rig.sound.mic = 0.09;
+    await wait(600);
+    rig.sound.mic = 0.004;
+    await wait(500);
+    artist('wait, the hallway');
+    await wait(400);
+    rig.sound.voice = 0.1;
+    await wait(300);
+    endCall();
+    expect(useCall.getState().pace).toMatch(/^\d\.\d s: 0\.[45] to hear you, \d\.\d to think, \d\.\d to speak$/);
   });
 });
 

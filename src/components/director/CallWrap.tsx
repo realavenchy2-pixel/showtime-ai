@@ -11,6 +11,7 @@ import { showToast } from '@/components/Toast';
 import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import { haptic } from '@/lib/haptics';
+import { useOwner } from '@/live/account';
 import { dismissCall, startCall, useCall } from '@/live/call';
 import type { CallClip, CallEnd } from '@/live/callState';
 import { saveToDevice } from '@/media/library';
@@ -47,6 +48,7 @@ export function CallWrap() {
   const project = useApp((a) => (s.projectId ? a.projects[s.projectId] : undefined));
   const run = useRunAction(project?.id ?? '');
   const name = firstName(s.name ?? 'Your director');
+  const owner = useOwner();
   const [chosen, setChosen] = useState<string>();
   const clip = s.clips.find((c) => c.id === chosen) ?? s.clips[0];
   const next = nextFromCall(project);
@@ -65,6 +67,7 @@ export function CallWrap() {
             <T v="caption" c="smoke">
               {note}
             </T>
+            {owner && s.pace ? <T v="caption" c="ash">{`Answered you in ${s.pace}.`}</T> : null}
           </View>
           <Press onPress={() => dismissCall()} hitSlop={10} style={styles.close} accessibilityLabel="Close">
             <X size={22} color={color.chalk} />

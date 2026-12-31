@@ -189,6 +189,8 @@ const EDIT_BRIEF = `The artist has not asked anything. Review the edit plan agai
  */
 export const DEFAULT_MODEL = 'claude-sonnet-5-6';
 export const DEFAULT_SMART_MODEL = 'claude-opus-5-6';
+/** The one that talks on a call. It can start talking without thinking first, and the newest quick one can't. */
+export const DEFAULT_VOICE_MODEL = 'claude-sonnet-5-5';
 
 /** The Messages API version. 2026-10-21 drops temperature and friends, which nothing here sends. */
 export const API_VERSION = '2026-10-21';
@@ -466,6 +468,9 @@ const ASKS = {
   bye: (why) => `You have to jump off in a few seconds${why ? ` (${why})` : ''}. One short goodbye that leaves them with the next thing to do, or, if you're working on something for them, says you'll ding them when it's done. Don't call any tool.`,
 };
 
+/** What to send so a model starts talking right away, as far as each one goes. */
+const withoutThinking = (model) => (/haiku/.test(model) ? { thinking: { type: 'disabled' } } : /sonnet-5-5/.test(model) ? { thinking: { type: 'between_tools' }, output_config: { effort: 'low' } } : { output_config: { effort: 'low' } });
+
 /** Their voice starts on the first few words, so those come first. */
 const QUICK = `Answer fast, like you're standing next to them. Open with a short reaction to what they just said, two to five words that end in a period, a comma or a question mark, then the rest. Make it fit what they said and never open the same way twice in a row. When you're calling a tool too, talk first and call it after.`;
 
@@ -483,7 +488,7 @@ const QUICK = `Answer fast, like you're standing next to them. Open with a short
 export async function* talk(cfg, input, opts = {}) {
   const doFetch = cfg.fetch ?? globalThis.fetch;
   const clean = opts.clean ?? ((x) => x);
-  const model = cfg.voiceModel || cfg.model || DEFAULT_MODEL;
+  const model = cfg.voiceModel || DEFAULT_VOICE_MODEL;
   const history = (input.history ?? [])
     .slice(-30)
     .map((m) => `${m?.from === 'user' ? 'Artist' : 'You'}: ${line(m?.text)}${m?.cut ? ' ... (they cut you off here)' : ''}`)
@@ -520,7 +525,8 @@ export async function* talk(cfg, input, opts = {}) {
   ]
     .filter(Boolean)
     .join('\n\n');
-  const res = await doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
+  let used = model;
+  const send = (model) => doFetch(`${(cfg.base ?? 'https://api.anthropic.com').replace(/\/$/, '')}/v1/messages`, {
     method: 'POST',
     headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': API_VERSION, 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -533,11 +539,19 @@ export async function* talk(cfg, input, opts = {}) {
       ],
       ...(tools.length ? { tools } : {}),
       messages: [{ role: 'user', content: [...sees, { type: 'text', text }] }],
-      // Talk is fast talk: the least thinking the model does. Haiku can skip it altogether.
-      ...(/haiku/.test(model) ? { thinking: { type: 'disabled' } } : { output_config: { effort: 'low' } }),
+      // Talk is fast talk: no thinking before the first word where the model can go without it, and the least of it where it can't.
+      ...withoutThinking(model),
     }),
     signal: opts.signal,
   });
+  let res = await send(model);
+  // This key can't use that one, or it changed what it takes: the director still answers, just a beat slower.
+  if ((res.status === 400 || res.status === 404) && model !== (cfg.model || DEFAULT_MODEL)) {
+    const why = await res.json().catch(() => undefined);
+    console.error('studio: voice model', model, res.status, why?.error?.message);
+    used = cfg.model || DEFAULT_MODEL;
+    res = await send(used);
+  }
   if (!res.ok) {
     const data = await res.json().catch(() => undefined);
     throw new ProviderError(data?.error?.message ?? `Claude answered ${res.status}`, res.status, data?.error?.type);
@@ -590,7 +604,7 @@ export async function* talk(cfg, input, opts = {}) {
       } else if (event.type === 'error') throw new ProviderError(event.error?.message ?? 'The director lost the thread.', 502, event.error?.type);
     }
   } finally {
-    if (usage) opts.onUsage?.(model, { ...usage, output_tokens: Math.max(Number(usage.output_tokens) || 0, Math.ceil(heard / 4)) });
+    if (usage) opts.onUsage?.(used, { ...usage, output_tokens: Math.max(Number(usage.output_tokens) || 0, Math.ceil(heard / 4)) });
   }
   const commands = [];
   let plan;
