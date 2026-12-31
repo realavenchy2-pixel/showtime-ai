@@ -6,7 +6,9 @@ import { StyleSheet, View } from 'react-native';
 import { bitCount, bitsOf, bitTakes, bitUp, guideNow, keepBit, pickBit } from '@/engine/bits';
 import { Check, ChevronDown, ChevronUp, Download, Lock, Sparkles, X } from '@/components/icons';
 import { filming, filmLine, friendFilms, friendName, moveLine, setFilming } from '@/engine/crew';
+import { oneClip } from '@/engine/byHand';
 import { toYou } from '@/engine/follow';
+import { modeOf } from '@/engine/formats';
 import { removeTake } from '@/engine/actions';
 import { formatTime } from '@/engine/director';
 import { autoStills, canChangeShot, coverageTakes, isRealLook, isSceneLocked, locationRef, lockScene, sceneName, scenesOf, setSceneShot, shotList, takesFor, unlockScene, type Scene } from '@/engine/production';
@@ -14,6 +16,7 @@ import { coverFor, FRAMING_NAME } from '@/engine/shots';
 import { useApp } from '@/engine/store';
 import type { Project, Take } from '@/engine/types';
 import { haptic } from '@/lib/haptics';
+import { useOwner } from '@/live/account';
 import { makeSwitchPreviews } from '@/live/session';
 import { mediaUrlNow } from '@/media/library';
 import { color, radius, space } from '@/theme/tokens';
@@ -27,6 +30,7 @@ import { SetGuide3D } from '../SetGuide3D';
 import { ShootTimeline } from '../ShootTimeline';
 import { ShotPicker } from '../ShotPicker';
 import { T } from '../T';
+import { HandDoor, kitName } from './HandKit';
 import { SaveRaw } from './SaveRaw';
 
 /**
@@ -118,6 +122,7 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
   const lyrics = shotList(project)[scene.index]?.lyrics;
   const [allSteps, setAllSteps] = useState(false);
   const [raw, setRaw] = useState<Take>();
+  const owner = useOwner();
 
   return (
     <View style={styles.scene}>
@@ -224,6 +229,8 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
         </View>
       ) : null}
 
+      {owner && oneClip(project) ? <HandDoor project={project} /> : null}
+
       {guide && !locked && !project.shootLocked ? (
         <>
           {bits.length ? null : <ShotPicker project={project} scene={scene} guide={guide} />}
@@ -290,6 +297,7 @@ function BitList({ project, locked }: { project: Project; locked: boolean }) {
  */
 export function SceneFooter({ project, index, next, onGo }: { project: Project; index: number; next?: number; onGo: (i: number | undefined) => void }) {
   const apply = useApp((s) => s.apply);
+  const owner = useOwner();
   const scene = scenesOf(project)[index];
   if (!scene) return null;
   const n = index + 1;
@@ -350,6 +358,23 @@ export function SceneFooter({ project, index, next, onGo }: { project: Project; 
     );
   }
   if (takes === 0) return <Button label={`Record scene ${n}`} onPress={record} />;
+  // The owner's band goes behind him by hand, so that's what's next. As it was shot is one tap under it.
+  if (owner && modeOf(project) === 'band' && oneClip(project)) {
+    return (
+      <>
+        <Button label={kitName(project)} onPress={() => router.push(`/project/${project.id}/byhand` as never)} />
+        <Button label="Run it again" variant="secondary" onPress={record} />
+        <Button
+          label="Leave it how I shot it"
+          variant="quiet"
+          onPress={() => {
+            apply(project.id, (p) => lockScene(p, index));
+            onGo(undefined);
+          }}
+        />
+      </>
+    );
+  }
   return (
     <>
       <Button

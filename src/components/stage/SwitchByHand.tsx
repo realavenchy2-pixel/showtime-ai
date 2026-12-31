@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { Check, Copy, Download, RefreshCcw, WandSparkles } from '@/components/icons';
-import { bringBack, dropBack, handLook, handLooks, handPieces, handSteps, heldOf, MIC_WORDS, placeWords, roomOf, roomsFor, setHandRoom, setHandWords, setHeld, shotTakes, switchWords, type Piece } from '@/engine/byHand';
+import { bringBack, dropBack, handLook, handLooks, handPieces, handSteps, heldOf, MIC_WORDS, placeWords, setHeld, shotTakes, switchWords, type Piece } from '@/engine/byHand';
 import { formatTime } from '@/engine/director';
 import { editFileName } from '@/engine/edits';
 import { useApp } from '@/engine/store';
@@ -17,7 +17,7 @@ import { canSplit, useServer } from '@/live/session';
 import { mediaBlob, removeMedia, saveToDevice } from '@/media/library';
 import { makePiece, pickPiece } from '@/media/pieces';
 import type { RawTake } from '@/media/types';
-import { color, radius, space, type } from '@/theme/tokens';
+import { color, radius, space } from '@/theme/tokens';
 
 import { Button } from '../Button';
 import { Chips } from '../Chips';
@@ -26,6 +26,7 @@ import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
 import { showToast } from '../Toast';
+import { HandPlace } from './HandPlace';
 import { RoomShot } from './RoomShot';
 import { stageStyles } from './StageChrome';
 import { WhatChanges } from './WhatChanges';
@@ -59,7 +60,6 @@ export function SwitchByHand({ project }: { project: Project }) {
   if (project.isSample || project.anime || !takes.length) return null;
 
   const held = heldOf(project);
-  const rooms = roomsFor(project);
   const place = placeWords(project);
   const take = takes.find((t) => t.id === picked) ?? takes[0];
   const look = handLook(project, take.id);
@@ -184,22 +184,7 @@ export function SwitchByHand({ project }: { project: Project }) {
       </Step>
 
       <Step n={2} title="Where does it go?" detail="Same take, any of these. Change the words to change the place.">
-        <Chips<string> label="The room" value={roomOf(project)?.id} onChange={(id) => change((p) => setHandRoom(p, id))} options={rooms.map((r) => ({ value: r.id, label: r.title }))} />
-        <TextInput
-          key={`${roomOf(project)?.id ?? 'own'}:${project.byHand?.words ? 'theirs' : 'ours'}`}
-          defaultValue={place}
-          onEndEditing={(e) => apply(project.id, (p) => setHandWords(p, e.nativeEvent.text))}
-          onBlur={(e) => {
-            const text = (e.nativeEvent as { text?: string }).text ?? (e.target as unknown as { value?: string })?.value;
-            if (text !== undefined) apply(project.id, (p) => setHandWords(p, text));
-          }}
-          multiline
-          maxLength={1200}
-          placeholder="A church basement at night, wood panels, one bulb, the band in a circle."
-          placeholderTextColor={color.ash}
-          style={styles.words}
-          accessibilityLabel="The place, in your words"
-        />
+        <HandPlace project={project} onChange={change} />
         {roomFirst && place ? <RoomShot project={project} /> : null}
       </Step>
 
@@ -346,8 +331,6 @@ const styles = StyleSheet.create({
   stepTop: { flexDirection: 'row', gap: space.m },
   stepWords: { gap: 2, paddingTop: 1 },
   n: { width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline },
-  // 16, or a phone zooms in on it.
-  words: { ...type.body, fontSize: 16, color: color.chalk, minHeight: 132, padding: space.m, borderRadius: radius.m, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairline, textAlignVertical: 'top' },
   look: { flexDirection: 'row', gap: space.l },
   picture: { borderRadius: radius.s, overflow: 'hidden', backgroundColor: color.flat },
   pictureTall: { width: 118 },

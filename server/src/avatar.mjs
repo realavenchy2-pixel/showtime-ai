@@ -268,7 +268,8 @@ export function createAvatar(cfg) {
             ...(pick.moves && !plain ? { voiceGenerationOptions: { stability: pick.personality.steady } } : {}),
             // Quick to answer, like a person. The app handles the quiet moments itself, and someone who
             // types never makes a sound, so silence alone doesn't end it here. The length of the call does.
-            voiceDetectionOptions: { endOfSpeechSensitivity: 0.7, silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 0 },
+            // Trailing off mid-sentence used to hold the answer back for five seconds.
+            voiceDetectionOptions: { endOfSpeechSensitivity: 0.8, silenceBeforeAutoEndTurnSeconds: 2, silenceBeforeSkipTurnSeconds: 0, silenceBeforeSessionEndSeconds: 0 },
             languageCode: 'en',
             skipGreeting: true,
             maxSessionLengthSeconds: Math.round(minutes * 60),
