@@ -424,3 +424,11 @@ Everything runs live except the switch. Beeble said its API is ready in early Ja
 - Talking over them: the phone listens to its own mic (`cutIn` in `call.web.ts`). Their voice drops out about a tenth of a second in, and by a third of a second they've stopped and they're listening. A knock is over before that. Their own voice coming back through the speaker doesn't count, and a room that keeps setting it off has to be louder each time.
 - On a call the talk runs on `claude-sonnet-5-5` with `thinking: between_tools`, so nothing's thought before the first word. The newest quick model always thinks first. Refused, `CLAUDE_MODEL` answers instead.
 - After a call, whoever runs the studio sees how long answers took: to hear, to think, to speak. The same line goes in the server's log, with nothing anybody said in it.
+
+## A director who listens and talks at once (Dec 31)
+
+- `live-nova`, first in the lineup, only for the owner and only with `NUANCE_API_KEY`. Their model does the talking off one brief and one set of tools (`LIVE_BRIEF`, `LIVE_TOOLS` in `claude.mjs`): each new brief is reviewed over there and there's a limit a day, so those never change by the call. What's true about the video goes over as notes (`liveDirector.web.ts`), only what changed.
+- Tools run on the page and mean the same thing as for the other directors (`/v1/director/tool`). `think_it_through` asks Claude. When something can't be done the tool says so, and so do they.
+- Their picture carries an AI label that can't be cropped or covered: `whole` on the call state keeps it a square with nothing over it, in clips too.
+- They open their own mic and camera, so ours are let go first. A take still closes the call and opens a new one after, and they can take half a minute to get on.
+- Walked with a stand-in (`__SHOWTIME_LIVE__`). Not yet tried on the real service or a real phone.

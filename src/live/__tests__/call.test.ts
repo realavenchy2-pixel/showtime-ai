@@ -31,6 +31,9 @@ const { rig, Events } = vi.hoisted(() => ({
     known: undefined as unknown,
     /** How loud the artist's mic and the director's voice are, when the test can hear. */
     sound: undefined as undefined | { mic: number; voice: number },
+    /** The director who listens and talks at once, when a test puts them on. */
+    live: undefined as undefined | { said: [string, unknown?][]; to: Record<string, (...a: unknown[]) => unknown> },
+    liveOn: false,
     /** Nobody can be put on the line, and why not. */
     refuse: undefined as unknown,
     /** The call can be taped, what was asked to be kept of it, and the files thrown away since. */
@@ -89,13 +92,35 @@ vi.mock('../session', async () => {
     directorTone: () => undefined,
     openCall: async () => {
       if (rig.refuse) throw rig.refuse;
-      return { cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true } };
+      return { cfg: { url: 'x' }, token: { sessionToken: 'jwt', callId: 'c', castId: 'nova', name: 'Nova', seconds: 600, more: true, expressive: true, ...(rig.liveOn ? { live: true, about: 'Their name is Avery.', asks: { open: 'Open it.', board: 'Walk them through the board.', event: 'This happened: "%s"', bye: 'Say bye (%s).', nudge: 'Nudge.' } } : {}) } };
     },
   };
 });
+vi.mock('../liveDirector.web', () => ({
+  LiveDirector: class {
+    said: [string, unknown?][] = [];
+    lens = undefined;
+    mic = undefined;
+    voice = undefined;
+    constructor(_token: string, _el: unknown, public to: Record<string, (...a: unknown[]) => unknown>) {
+      rig.live = this;
+    }
+    connect = async () => {};
+    setMic = async (on: boolean) => void this.said.push(['mic', on]);
+    setCamera = async () => {};
+    note = (x: string) => void this.said.push(['note', x]);
+    tell = (x: unknown) => void this.said.push(['tell', x]);
+    say = (x: string) => void this.said.push(['say', x]);
+    typed = (x: string) => void this.said.push(['typed', x]);
+    stop = () => void this.said.push(['stop']);
+    quiet = (on: boolean) => void this.said.push(['quiet', on]);
+    close = () => void this.said.push(['close']);
+  },
+}));
 vi.mock('../client', async (original) => ({
   ...(await original<typeof import('../client')>()),
   endDirectorCall: () => {},
+  readDirectorTool: async (_cfg: unknown, name: string, args: Record<string, unknown>) => ({ commands: [], ...(name === 'write_plan' ? { plan: args } : {}), ...(name === 'run_the_set' ? { set: args.call } : {}), ...(name === 'remember' ? { remember: args } : {}) }),
   directorLive: async function* (_cfg: unknown, input: LiveTurnInput) {
     rig.turns.push({ kind: input.kind, text: input.text });
     rig.known = input.known;
@@ -212,7 +237,7 @@ beforeEach(() => {
   blocked = false;
   videoWidth = 0;
 
-  Object.assign(rig, { sound: undefined, taped: false, kept: [], removed: [], shown: [], refuse: undefined });
+  Object.assign(rig, { live: undefined, liveOn: false, sound: undefined, taped: false, kept: [], removed: [], shown: [], refuse: undefined });
   allow = async () => new Stream([track('audio'), track('video')]);
   vi.stubGlobal('MediaStream', Stream);
   vi.stubGlobal('RTCPeerConnection', class {});
@@ -563,6 +588,76 @@ describe('showing them a video', () => {
     leave();
     await wait(25_000);
     expect(useCall.getState().status).toBe('ended');
+  });
+});
+
+describe('the director who listens and talks at once', () => {
+  const on = async (p: Project) => {
+    rig.liveOn = true;
+    void startCall({ projectId: p.id });
+    await wait(50);
+    rig.live!.to.on();
+    await wait(100);
+    return rig.live!;
+  };
+  const says = (kind: string) => rig.live!.said.filter(([k]) => k === kind).map(([, x]) => x);
+
+  it('gets told about the video and who they are before the hello', async () => {
+    const it = await on(onTheMark());
+    const order = it.said.map(([k]) => k);
+    expect(useCall.getState()).toMatchObject({ status: 'live', whole: true });
+    expect(says('note')[0]).toBe('Their name is Avery.');
+    expect(says('say')).toEqual(['Open it.']);
+    expect(order.indexOf('tell')).toBeLessThan(order.indexOf('say'));
+    // Nobody else is thinking up lines for them.
+    expect(rig.turns).toEqual([]);
+  });
+
+  it('rolls when they call it, after their word for it, and not if the artist talks first', async () => {
+    const it = await on(onTheMark());
+    await wait(5000);
+    expect(await it.to.tool('run_the_set', { call: 'roll' })).toMatchObject({ out: { ok: true } });
+    expect(done).toEqual([]);
+    it.to.hearing(true);
+    it.to.hearing(false);
+    await wait(3000);
+    expect(done).toEqual([]);
+    await it.to.tool('run_the_set', { call: 'roll' });
+    await wait(1500);
+    expect(done.map(([c]) => c)).toEqual(['roll']);
+  });
+
+  it("says so when it can't be done, instead of acting like it was", async () => {
+    const it = await on(onTheMark());
+    expect(await it.to.tool('run_the_set', { call: 'lock_plan' })).toMatchObject({ out: { ok: false }, reply: true });
+    expect(await it.to.tool('change_video', {})).toMatchObject({ out: { ok: false }, reply: true });
+    expect(await it.to.tool('remember', { note: 'Shoots at night' })).toMatchObject({ out: { ok: true } });
+  });
+
+  it('thinks it through with the other brain when it asks', async () => {
+    const it = await on(onTheMark());
+    rig.answer = () => ({ text: 'Open on your hands.' });
+    expect(await it.to.tool('think_it_through', { question: 'how do we open' })).toEqual({ out: { answer: 'Open on your hands.' }, reply: true });
+  });
+
+  it('puts the talk in the chat, and what was cut off as far as it got', async () => {
+    const p = onTheMark();
+    const it = await on(p);
+    it.to.heard('put me by the window');
+    it.to.words('Right there. ');
+    it.to.words('Hold that light.');
+    it.to.done(false);
+    const said = project(p.id).messages.slice(-2).map((m) => m.text);
+    expect(said).toEqual(['put me by the window', 'Right there. Hold that light.']);
+  });
+
+  it('gets the goodbye out before hanging up, and lets go of the line', async () => {
+    const it = await on(onTheMark());
+    say('yo');
+    expect(says('typed')).toEqual(['yo']);
+    it.to.ended();
+    expect(useCall.getState().status).toBe('ended');
+    expect(it.said.at(-1)).toEqual(['close']);
   });
 });
 

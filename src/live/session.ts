@@ -292,10 +292,10 @@ export function studioFor(projectId: string): ServerConfig | undefined {
  * Gets one director on the line, about this video or before there is one. Hands back the server to
  * keep talking through, so a call that outlives a screen keeps its own.
  */
-export async function openCall(projectId: string | undefined, who: DirectorRef, tall: boolean): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
+export async function openCall(projectId: string | undefined, who: DirectorRef, tall: boolean, about?: { project?: Record<string, unknown>; known?: unknown }): Promise<{ cfg: ServerConfig; token: DirectorCallToken }> {
   const cfg = projectId ? studioFor(projectId) : liveConfig();
   if (!cfg) throw new StudioError("Sign in to talk to your director.", 401, "SIGN_IN");
-  return { cfg, token: await openDirectorCall(cfg, { ...who, tall }) };
+  return { cfg, token: await openDirectorCall(cfg, { ...who, tall, ...about }) };
 }
 
 const previewing = new Set<string>();

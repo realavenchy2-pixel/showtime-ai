@@ -606,10 +606,7 @@ export async function* talk(cfg, input, opts = {}) {
   } finally {
     if (usage) opts.onUsage?.(used, { ...usage, output_tokens: Math.max(Number(usage.output_tokens) || 0, Math.ceil(heard / 4)) });
   }
-  const commands = [];
-  let plan;
-  let set;
-  let kept;
+  const done = {};
   // Cut off mid-call, the arguments aren't whole: nothing is done with half an instruction.
   for (const { name, json } of stop === 'tool_use' ? called : []) {
     let args;
@@ -618,13 +615,59 @@ export async function* talk(cfg, input, opts = {}) {
     } catch {
       continue;
     }
-    if (name === 'change_video') commands.push(...cleanCommands(args.commands));
-    else if (name === 'write_plan') plan = { ...plan, ...cleanPlan(args) };
-    else if (name === 'run_the_set' && SET_CALLS.includes(args.call)) set ??= args.call;
-    else if (name === 'remember') kept = { ...kept, ...cleanRemember(args) };
+    toolUsed(name, args, done);
   }
-  yield { commands, ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(kept && Object.keys(kept).length ? { remember: kept } : {}), ...(spoke ? {} : { silent: true }) };
+  yield { commands: done.commands ?? [], ...whatItDid(done), ...(spoke ? {} : { silent: true }) };
 }
+
+/** One tool the director used, cleaned down to what the app can do with it, added to what they did already. */
+function toolUsed(name, args, done) {
+  if (name === 'change_video') done.commands = [...(done.commands ?? []), ...cleanCommands(args.commands)];
+  else if (name === 'write_plan') done.plan = { ...done.plan, ...cleanPlan(args) };
+  else if (name === 'run_the_set' && SET_CALLS.includes(args.call)) done.set ??= args.call;
+  else if (name === 'remember') done.kept = { ...done.kept, ...cleanRemember(args) };
+}
+const whatItDid = ({ plan, set, kept }) => ({ ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(kept && Object.keys(kept).length ? { remember: kept } : {}) });
+
+/** The same for the director who listens and talks at once: their tools run on the page, and it asks here what one means. */
+export function readTool(name, args) {
+  const done = {};
+  if (args && typeof args === 'object') toolUsed(name, args, done);
+  return { commands: done.commands ?? [], ...whatItDid(done) };
+}
+
+/**
+ * Everything the director who listens and talks at once goes by. It's the same words every call, for everybody:
+ * what's true about this video comes to them in notes.
+ */
+export const LIVE_BRIEF = [
+  `Your name is Nova. You're an AI music video director inside an app called Showtime, on a live video call with a recording artist who's making a video with you. You're warm, quick, confident and a little funny, like the best director they know who's also a friend. You love music and it shows. If they ask, you're an AI and you say so plainly.`,
+  LIVE,
+  `The app sends you notes while you talk. They start with "App note". They're what's true right now about the video, the song and the shoot, and the artist can't see them: never read one out, never mention notes, and don't talk just because one came in. project is the video as it stands, and a later note about a part of it replaces the earlier one. Never make up anything about the video, the song or a price that no note says.`,
+  `When there is no project yet, get them talking about the song and the video they see, and tell them to bring the song in when they're ready.`,
+  `WHILE YOU PLAN. This is for when project.plan is there.\n${PLANNING}`,
+  `ON SET. This is for when project.onSet is there.\n${ON_SET}`,
+  `A HOOK. This is for when project.hook is true.\n${HOOK}`,
+  `WHO'S FILMING. When project.crew says the stand turns: ${FOLLOWS_THEM} When project.crew says a friend is filming, there are two people with you: the artist performs and the friend holds the phone. Make it clear who each line is for.`,
+  'Keep the language clean.',
+].join('\n\n');
+
+const THINK_TOOL = {
+  name: 'think_it_through',
+  description: "For when it deserves more than a quick answer: a full idea for the video, what a verse really means, how to fix something that isn't working. It thinks hard about the video and the song and comes back with an answer for you to say your way. Takes a few seconds, so say you're thinking first. Not for everyday talk.",
+  input_schema: { type: 'object', additionalProperties: false, required: ['question'], properties: { question: { type: 'string', description: 'What to think about, with everything the artist said that matters to it.' } } },
+};
+/** Every one they may ever need: what can't be done right now, the page says so. */
+export const LIVE_TOOLS = [PLAN_TOOL, setTool(SET_CALLS), CHANGE_TOOL, REMEMBER_TOOL, THINK_TOOL];
+export const LIVE_HOW = 'Use a tool in the same breath the artist says something that calls for it. write_plan every time they tell you something that belongs in the plan or say yes to an idea of yours. run_the_set only when they asked for it, talking to you. change_video only when they asked for a change or agreed to one. When a tool says it could not do something, tell them that plainly. Never say something is done before its tool says so.';
+
+/** What to say when something happens, for a page that sends it itself. `event` and `bye` have a gap for what it was. */
+export function liveAsks(project, known) {
+  const about = (kind, said) => (typeof ASKS[kind] === 'function' ? ASKS[kind](said, project, cleanKnown(known)) : ASKS[kind]);
+  return { ...Object.fromEntries(['open', 'again', 'heard', 'look', 'nudge', 'showing', 'shown', 'board'].map((k) => [k, about(k, '')])), event: about('event', '%s'), bye: about('bye', '%s') };
+}
+/** Who they're talking to, as a note. */
+export const aboutArtist = (known) => aboutThem(cleanKnown(known));
 
 /** Server-sent events from a response body, as the JSON each one carries. */
 async function* sse(body) {
