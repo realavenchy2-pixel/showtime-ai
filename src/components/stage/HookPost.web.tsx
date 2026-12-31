@@ -150,8 +150,7 @@ export function HookPost({ project }: { project: Project }) {
   const written = writtenOn(project);
   const made = useRef(written);
   const again = useEffectEvent(async () => {
-    await exportOver(project.id);
-    apply(project.id, reopenHook);
+    await exportOver(project.id, () => apply(project.id, reopenHook));
   });
   useEffect(() => {
     if (made.current === written) return;
@@ -173,8 +172,7 @@ export function HookPost({ project }: { project: Project }) {
   /** Changes what's on it, and it's made again that way. */
   const change = async (how: (p: Project) => Project) => {
     const before = useApp.getState().projects[project.id];
-    await exportOver(project.id);
-    apply(project.id, how);
+    await exportOver(project.id, () => apply(project.id, how));
     const after = useApp.getState().projects[project.id];
     made.current = writtenOn(after);
     run.clear();

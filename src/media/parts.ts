@@ -23,3 +23,7 @@ export async function toTakeApart(_p: Pick<Project, 'song'>, _from: number, _to:
 export async function beatUnder(_song: Song, _start: number, _seconds: number): Promise<AudioBuffer | undefined> {
   return undefined;
 }
+
+export async function beatWav(_song: Song, _from: number, _to: number): Promise<Blob | undefined> {
+  return undefined;
+}

@@ -22,6 +22,8 @@ import { trimShot } from './trim';
 export interface RunnerHost {
   project: (id: string) => Project | undefined;
   apply: (id: string, fn: (p: Project) => Project) => void;
+  /** Every video on this device, for what was made for another one of the same song. */
+  all?: () => Project[];
 }
 
 /** Shots sent to the provider at once from this device. Uploads are the bottleneck, not the provider. */
@@ -194,7 +196,14 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
   const before = get();
   const band = !!before && before.broll.ideas.some((i) => i.keep && i.status === 'idea' && !i.remoteId && i.at !== undefined && handsOf(i));
   // And the song comes apart, so each of them plays to their own part of it.
-  await Promise.all([before && needsRoom(before) && makeRoomShot(host, cfg, projectId).catch(() => undefined), band && before.live?.split && wantsParts(before) && takeApart(host, cfg, projectId).catch(() => false)]);
+  const [room, parts] = [!!before && needsRoom(before), band && !!before.live?.split && wantsParts(before)];
+  if (before?.job && (room || parts)) {
+    const { label } = before.job;
+    const say = (what: string) => host.apply(projectId, (p) => (p.job?.id === jobId ? setJobProgress(p, 0, what) : p));
+    say('Getting your band ready');
+    await Promise.all([room && makeRoomShot(host, cfg, projectId).catch(() => undefined), parts && takeApart(host, cfg, projectId).catch(() => false)]);
+    say(label);
+  }
   const p0 = get();
   if (!p0 || !alive()) return;
   // Only cutaways with a place in the video: anything else would be paid for and never shown.

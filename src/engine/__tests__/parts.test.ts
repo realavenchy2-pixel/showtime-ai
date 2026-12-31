@@ -8,7 +8,7 @@ import type { Project, Song, SongParts } from '../types';
 
 const song: Song = withScenes({ id: 's', title: 'I Need', durationSec: 146, bpm: 79, downbeatSec: 0.02, sections: [], lyrics: [], analyzed: true, source: 'import', audioId: 'need' });
 const band = (range = { start: 10, end: 25 }): Project => ({ ...setFormat(createProject({ song, formats: ['9:16'], path: 'ai' }), { mode: 'band', preset: 'bar' }), range });
-const apart = (from: number, to: number): SongParts => ({ from, to, drums: 'd', bass: 'b', other: 'o', vocals: 'v' });
+const apart = (from: number, to: number): SongParts => ({ from, to, drums: 'd', bass: 'b', other: 'o' });
 
 describe('a song taken apart', () => {
   it('covers the video and a little around it, and never past the ends of the song', () => {

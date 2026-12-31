@@ -6,6 +6,7 @@ import { songFromImport } from '@/engine/samples';
 import { useApp } from '@/engine/store';
 import type { Project, Take } from '@/engine/types';
 import { setPartWords } from '@/engine/words';
+import { behindThem } from '@/engine/whiteRoom';
 import { buildComposition } from '@/media/composition';
 
 const files = new Map<string, Blob>();
@@ -45,7 +46,7 @@ vi.mock('@/media/exporter', () => ({
     }),
 }));
 
-const { makeAhead, markOf, runExport } = await import('../exportRun');
+const { exportOver, makeAhead, markOf, runExport } = await import('../exportRun');
 
 const song = () => songFromImport({ audioId: 'a1', title: 'Broke', durationSec: 120, bpm: 120, downbeatSec: 0, peaks: [], sections: [] }, true);
 const heard = [{ start: 40.4, end: 41.9, text: 'came up from nothing', or: ['came up from mudd'] }, { start: 43, end: 44, text: 'run it up' }];
@@ -164,5 +165,43 @@ describe('making it before they sign in', () => {
     expect(of(p)).toBe(of({ ...p, song: { ...p.song!, lyrics: p.song!.lyrics.map(({ sectionId, words }) => ({ sectionId, words })) } }));
     expect(of(p)).not.toBe(of(hookBehind(p, p.fx.spotlight ? undefined : 'light')));
     expect(of(p)).not.toBe(of(fixHook(p, { lines: ['came up from mudd', 'run it up'] })));
+  });
+});
+
+describe('changing it while it is being made', () => {
+  beforeEach(() => {
+    files.clear();
+    asked.length = 0;
+  });
+
+  it('gets the change in before the next one starts by itself', async () => {
+    const p = ready();
+    put(p);
+    // The post starts one whenever there's none running and none done.
+    const stop = useApp.subscribe(() => {
+      const x = now(p.id);
+      if (!x.job && !x.exportState.done) void Promise.resolve().then(() => runExport(p.id));
+    });
+    void runExport(p.id);
+    await settle();
+    expect(asked).toHaveLength(1);
+    const was = behindThem(now(p.id).fx);
+    await exportOver(p.id, () => useApp.getState().apply(p.id, (x) => hookBehind(x, 'white')));
+    await settle();
+    expect(was).not.toBe('white');
+    expect(asked[0].signal.aborted).toBe(true);
+    expect(behindThem(now(p.id).fx)).toBe('white');
+    expect(asked).toHaveLength(2);
+    asked[1].finish();
+    await settle();
+    expect(now(p.id).exportState.done).toBe(true);
+    stop();
+  });
+
+  it('just does it when nothing is running', async () => {
+    const p = ready();
+    put(p);
+    await exportOver(p.id, () => useApp.getState().apply(p.id, (x) => hookBehind(x, 'white')));
+    expect(behindThem(now(p.id).fx)).toBe('white');
   });
 });
