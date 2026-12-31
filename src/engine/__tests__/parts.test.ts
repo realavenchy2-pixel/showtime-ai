@@ -16,6 +16,15 @@ describe('a song taken apart', () => {
     expect(partsOver(band({ start: 0.5, end: 146 }))).toEqual({ from: 0, to: 146 });
   });
 
+  it('reaches as far as a take that runs past the video', () => {
+    expect(partsOver(band(), { start: 11, end: 20 })).toEqual({ from: 8, to: 27 });
+    expect(partsOver(band(), { start: 4, end: 31.2 })).toEqual({ from: 2, to: 33.2 });
+    // Apart for the video isn't apart for that take, so it's done again a little wider.
+    const done = setParts(band(), apart(8, 27));
+    expect(hasParts(done.song, partsOver(done, { start: 4, end: 31 }))).toBe(false);
+    expect(partsElsewhere({ ...band(), id: 'mine' }, [{ ...done, id: 'other' }], partsOver(band(), { start: 4, end: 31 }))).toBeUndefined();
+  });
+
   it('is wanted for a band, until it is there for the part the video is made of', () => {
     const p = band();
     expect(wantsParts(p)).toBe(true);

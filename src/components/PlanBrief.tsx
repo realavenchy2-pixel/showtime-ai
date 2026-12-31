@@ -10,6 +10,7 @@ import {
   snippetRange,
   videoRange,
 } from "@/engine/actions";
+import { bitsOf } from "@/engine/bits";
 import { formatTime } from "@/engine/director";
 import { minutesOf, PRICE, usd } from "@/engine/pricing";
 import { BAND, bandOf, closeUpsOn, heardBand, player, toggleBand } from "@/engine/band";
@@ -705,7 +706,8 @@ export function PlanBrief({
 
       {step === "camera" ? (
         <View style={styles.group}>
-          <WhoFilms project={project} />
+          {/* Shot in bits, the phone stands still and nobody holds it. */}
+          {bitsOf(project).length ? null : <WhoFilms project={project} />}
           <T v="heading">Pick your camera</T>
           <T v="caption" c="smoke">
             {real

@@ -98,8 +98,22 @@ describe('a take on it', () => {
     expect(two.walk!.say).toMatch(/You end waist up, about 4 feet away/);
     expect(three.walk).toMatchObject({ to: [0, 0] });
     expect(three.walk!.say).toMatch(/^Start right up on the phone, about 2 feet away, and back up slow until you're on your mark/);
-    expect(switchWords(own)).toMatch(/stands in one spot and only turns/);
+    expect(switchWords(own)).toMatch(/stands in one spot\. If it turns/);
     expect(switchWords(setFilming(own, 'friend'))).toMatch(/handheld/);
+  });
+
+  it("holds still when what's behind them gets made new, here or by hand", () => {
+    const real = planned(setFilming(band(), 'follows'));
+    expect(guideNow(real, 0)!.walk).toBeDefined();
+    // The picture of the bar with the band in it: that take's on its way to the switch.
+    const g = guideNow({ ...real, room: { mediaId: 'room-1', words: 'a bar', tries: 1 } }, 0)!;
+    expect(g.walk).toBeUndefined();
+    expect(g.hold).toMatch(/^Turn the face tracking off for this one/);
+    expect(g.steps).toContain(g.hold);
+    expect(g.move).toBe('still');
+    const away = planned(setFilming(pickPart(setBackgrounds(setFormat(createProject({ song, formats: ['9:16'], path: 'ai' }), { mode: 'band', preset: 'bar' }), 'new'), 'snippet', { start: 10, end: 25 }), 'follows'));
+    expect(guideNow(away, 0)).toMatchObject({ hold: g.hold });
+    expect(onSet(approveSpot({ ...real, room: { mediaId: 'room-1', words: 'a bar', tries: 1 } }))?.phone).toMatch(/Face tracking off for this one\.$/);
   });
 
   it('leaves them where they are when they sit, and goes side to side or around it', () => {

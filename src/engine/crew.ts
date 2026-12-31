@@ -110,16 +110,22 @@ function walkFor(move: CameraMove, away: number, near: number, end: Framing, sec
   }
 }
 
+/** They walk to it or away from it, so it stays at their chin. */
+const walksIn = (guide: SetGuide): boolean => !!guide.walk && (guide.move === 'push' || guide.move === 'pull');
+
+/** How high the phone goes, off their own body. */
+export const phoneHigh = (guide: SetGuide): string => (walksIn(guide) ? 'chin height' : heightWord(guide.camera.height, guide.pose));
+
 /** Where the stand goes, in a line. */
 export function trackLine(guide: SetGuide): string {
-  const goes = guide.move === 'push' || guide.move === 'pull';
-  const height = goes ? 'chin height' : heightWord(guide.camera.height, guide.pose);
+  const goes = walksIn(guide);
+  const height = phoneHigh(guide);
   const tilt = goes && !guide.upright ? 'tipped down until your shoes are in' : guide.angle === 'low' ? 'tilted up at you' : guide.angle === 'high' ? 'tilted down at you' : 'level';
   return `Phone ${guide.upright ? 'upright' : 'sideways'} on your stand, about ${feet(guide.camera.z)} feet away, ${height}, ${tilt}. Get it locked on your face before the song starts.`;
 }
 
 /** Steps about a phone somebody holds or props up: this one's on a stand, and that's said once. */
-const NOT_THIS = /^(hold or prop|turn the phone|propped up|someone filming)/i;
+const NOT_THIS = /^(hold or prop|turn the phone|propped up|someone filming|short on room)/i;
 /** A line in a setup about a phone that stays put. */
 const PUT = /^\s*(phone\b|it never moves)/i;
 /** How much room it takes, from the wall or in front of them. */
@@ -163,6 +169,15 @@ export function onFollowStand(guide: SetGuide, seconds: number): SetGuide {
     ...(holds && goes ? { why: 'Your stand turns with you, so you bring the move: start back where we see all of you and walk it in.' } : {}),
   };
   return { ...next, steps: stepsFor(next, next.walk!) };
+}
+
+/** What's behind them gets made new, and a stand that turns would show in every inch of it. */
+const HOLD = 'Turn the face tracking off for this one, so the phone never moves. The place behind you gets made new, and every little turn would show in it. I add the moves after.';
+
+/** The same shot on that stand when they're going somewhere else in it: it holds still. */
+export function onHeldStand(guide: SetGuide): SetGuide {
+  const at = guide.steps.findIndex((s) => /^propped up/i.test(s));
+  return { ...guide, hold: HOLD, steps: at < 0 ? [...guide.steps, HOLD] : [...guide.steps.slice(0, at + 1), HOLD, ...guide.steps.slice(at + 1)] };
 }
 
 /** The two of them, or the stand that turns with them, for the director. */

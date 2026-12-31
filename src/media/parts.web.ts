@@ -103,10 +103,13 @@ export async function toTakeApart(p: Pick<Project, 'song'>, from: number, to: nu
   return sound && wavFile(sound);
 }
 
-/** The beat with nobody on it, to go under a piece of a take. Undefined when the song wasn't taken apart there. */
-export async function beatUnder(song: Song, start: number, seconds: number): Promise<AudioBuffer | undefined> {
+/**
+ * The beat with nobody on it, to go under a piece of a take. Undefined when the song wasn't taken apart there. With
+ * `any`, some of it's enough: a take that starts before the part does is quiet until it comes in.
+ */
+export async function beatUnder(song: Song, start: number, seconds: number, { any }: { any?: boolean } = {}): Promise<AudioBuffer | undefined> {
   const { parts } = song;
-  if (!covers(parts, start, Math.min(start + seconds, parts?.to ?? 0))) return undefined;
+  if (!parts || (any ? start > parts.to - 1 || start + seconds < parts.from + 1 : !covers(parts, start, Math.min(start + seconds, parts.to)))) return undefined;
   const long = Math.max(1, Math.ceil(seconds * RATE));
   const mix = [new Float32Array(long), new Float32Array(long)];
   const at = Math.round((start - parts.from) * RATE);

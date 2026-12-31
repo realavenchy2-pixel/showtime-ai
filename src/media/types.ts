@@ -49,8 +49,8 @@ export interface ImportedSong {
   sections?: Section[];
 }
 
-/** What's heard on a raw take: the song, lined up under it, or what the mic picked up in the room. */
-export type RawSound = 'song' | 'room';
+/** What's heard on a raw take: the song, lined up under it, the beat with nobody on it, or what the mic picked up in the room. */
+export type RawSound = 'song' | 'beat' | 'room';
 
 export interface RawTake {
   blob: Blob;

@@ -34,7 +34,7 @@ Holds the provider keys and runs the AI steps for the app. The app only ever kno
 | `SPEND_PROJECT_FREE_USD` | The most the free first hook can cost: $1.50. What a paid one can cost is `MAKING` in `src/prices.mjs`: $3 for a hook, $7.25 for a whole video, $3.60 for 15 seconds of anime or game and $6.20 for 30, and $9.50 a minute in new places on top of the switch. `prices.test.mjs` proves no sale loses money at that. | Optional |
 | `ANAM_CALL_MINUTES` | The most one call can run on your Anam plan. Leave it out: a plan with one line at a time is taken as 3 minutes (Free), anything bigger as 10. Set 5 on Starter. | Optional |
 | `ANAM_AVATAR_MODEL` | Defaults to `cara-4.1-express` where the persona has it. | Optional |
-| `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`) and change-any-part (`fal-ai/wan-vace-14b/inpainting`) endpoints. | Optional |
+| `FAL_MUSE_MODEL`, `FAL_SFX_MODEL`, `FAL_FILL_MODEL`, `FAL_SPLIT_MODEL` | Override the b-roll (`meta/muse-video-2/text-to-video`), sound (`mirelo-ai/sfx2.0/video-to-audio`), change-any-part (`fal-ai/wan-vace-14b/inpainting`) and song-taken-apart (`fal-ai/demucs`) endpoints. | Optional |
 | `FAL_ANIME_MODEL`, `FAL_ANIME_BACKUP_MODEL` | What brings a drawing to life (`fal-ai/kling-video/v4/image-to-video`, $0.157 a second) and the other one (`meta/muse-video-2/image-to-video`, $0.08 a second). An anime starts with the first, a video game with the second, and each takes over when the other can't. `kling/v4/flash/image-to-video` takes the same request as the first for $0.094 a second. | Optional |
 | `FAL_WORDS_MODEL` | One of the two that hear a hook's words, next to Google (`fal-ai/elevenlabs/speech-to-text/scribe-v2`, $0.008 a minute). See The words of a hook. | Optional |
 | `CLAUDE_WORDS_MODEL` | Who works out what was really said when the two of them heard it differently. Defaults to `claude-opus-5-6`. | Optional |
@@ -104,6 +104,8 @@ Each request carries a `jobId`. Asked for twice by the same name, it's done and 
 `POST /v1/look` is for the owner only, until the switch runs from here. With `what: "room"` it takes the place in words (`words`) and answers with a picture of it, the band in it and nobody at the mic. Otherwise it takes a frame of a take (`photo`), the words, what they hold (`held`: `mic`, `standIn` or `nothing`), the shape (`aspect`) and that picture of the room when there is one (`room`), and answers with the frame finished: the artist as they were, the new place, band and light around them. It needs `FAL_KEY` (or `GEMINI_API_KEY` or `OPENAI_API_KEY`) and costs about 12 cents.
 
 `POST /v1/broll` takes `played` for a close-up of somebody in the band: the picture of their `room`, that part of the song in storage (`audioUrl`), its `bpm` and where the `beats` fall. The clip comes back playing along, with the song on it, at 10 cents a second. `redo: true` starts with the other one of the two.
+
+`POST /v1/song/split` takes a stretch of the song apart: `audioUrl` (in storage) and its `seconds`. `GET /v1/song/split/:id` says where that stands, and once it's done has a link for each part (`parts`: `drums`, `bass`, `other`, `vocals`), WAVs lined up with what went in. It needs `FAL_KEY` and costs $0.0007 a second. Every player in a close-up gets their own part, and what goes out to be switched by hand has the beat under it with nobody on it.
 
 The song read names the players a live band would need for the song (`band`), loudest first.
 

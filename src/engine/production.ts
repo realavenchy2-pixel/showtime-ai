@@ -1,5 +1,6 @@
 import { bandOf, cleanBand, player } from "./band";
 import { cameraLook } from "./cameraLooks";
+import { onFollowStand, onHeldStand, standFollows } from "./crew";
 import { modeOf, formatSummary, presetOf } from "./formats";
 import { locationPreset, locationTitle } from "./samples";
 import { moodWords, readSong, referenceIdea, storyIdea, type HeardLine } from "./songread";
@@ -1069,6 +1070,17 @@ export function guideFor(
   return { ...guide, steps: setup.bits ? steps : [...steps, ...guide.steps] };
 }
 
+/**
+ * A scene's guide for a stand that turns with their face. Where they really are, it follows them and they walk the
+ * move. Going somewhere else, here or switched by hand, it holds still: a place that's made around them has to turn
+ * exactly when the phone does, and that's where it gives itself away.
+ */
+export function forTheirStand(p: Project, sceneIndex: number, guide: SetGuide): SetGuide {
+  const scene = scenesOf(p)[sceneIndex];
+  const elsewhere = !!p.room || !!p.byHand || (!!scene && !isRealLook(p, scene.look));
+  return elsewhere ? onHeldStand(guide) : onFollowStand(guide, scene ? scene.section.end - scene.section.start : 0);
+}
+
 export function makeGuides(p: Project): Project {
   const guides: SetGuide[] = [];
   for (const scene of scenesOf(p))
@@ -1133,8 +1145,9 @@ export function suggestedShot(p: Project, sceneIndex: number): { framing: Framin
   if (!scene) return undefined;
   const call = p.shotCalls?.[scene.section.id];
   const guide = p.guides?.[sceneIndex];
-  // The guide the director made is its suggestion, word for word.
-  if (!call?.suggested && guide?.by === "director") return { framing: guide.framing, why: guide.why };
+  // The guide the director made is its suggestion, word for word, and for the stand they've got.
+  if (!call?.suggested && guide?.by === "director")
+    return { framing: guide.framing, why: standFollows(p) ? forTheirStand(p, sceneIndex, guide).why : guide.why };
   const before = (p.guides ?? []).slice(0, sceneIndex).map((g) => g.framing);
   return suggestShot(readScene(p, scene, before), call);
 }

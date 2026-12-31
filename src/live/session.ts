@@ -13,7 +13,7 @@ import {
 import { applyReply, replyLocally } from "@/engine/agent";
 import { relineAnime } from "@/engine/anime";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
-import { bitsOf } from "@/engine/bits";
+import { bitsOf, guideNow } from "@/engine/bits";
 import { modeOf } from "@/engine/formats";
 import {
   autoStills,
@@ -95,6 +95,9 @@ export const host: RunnerHost = {
   apply: (id, fn) => useApp.getState().apply(id, fn),
   all: () => Object.values(useApp.getState().projects),
 };
+
+/** Whether the studio takes songs apart right now. */
+export const canSplit = (s: ServerState = useServer.getState()): boolean => s.status === "on" && !!s.caps?.split;
 
 function liveConfig(): ServerConfig | undefined {
   const s = useServer.getState();
@@ -404,7 +407,7 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
     return false;
   }
   const scene = take.scene === undefined ? undefined : scenesOf(project)[take.scene];
-  const guide = take.scene === undefined ? undefined : project.guides?.[take.scene];
+  const guide = take.scene === undefined ? undefined : guideNow(project, take.scene);
   const bit = bitsOf(project).find((b) => b.id === take.bit);
   const plan = {
     framing: guide?.framing ?? take.framing,
@@ -418,7 +421,8 @@ export async function reviewTake(projectId: string, takeId: string): Promise<boo
     switched: scene ? !isRealLook(project, scene.look) : undefined,
     stage: scene?.look?.stage,
     // One of a few quick shots of the same part: what they were told to do in this one.
-    ...(bit ? { doing: `${bit.title}: ${bit.say}` } : {}),
+    // Or the walk they brought to it, on a stand that turns with them.
+    ...(bit ? { doing: `${bit.title}: ${bit.say}` } : guide?.walk ? { doing: guide.walk.say } : {}),
   };
   const n = take.scene === undefined ? take.n : project.takes.filter((t) => t.scene === take.scene).findIndex((t) => t.id === take.id) + 1;
   try {

@@ -18,15 +18,16 @@ const NAMES = ['drums', 'bass', 'other'] as const;
 const working = new Map<string, Promise<boolean>>();
 
 /** Whether the song's apart now. Asked twice at once, it's the same one; the same song for another video is never done twice. */
-export function takeApart(host: RunnerHost, cfg: ServerConfig, projectId: string, pollMs = POLL_MS): Promise<boolean> {
+export function takeApart(host: RunnerHost, cfg: ServerConfig, projectId: string, opts: { take?: { start: number; end: number }; pollMs?: number } = {}): Promise<boolean> {
+  const { pollMs = POLL_MS } = opts;
   const busy = working.get(projectId);
   if (busy) return busy;
   const work = (async () => {
     const p = host.project(projectId);
-    const over = p && partsOver(p);
+    const over = p && partsOver(p, opts.take);
     if (!p?.song || !over) return false;
     if (hasParts(p.song, over)) return true;
-    const had = partsElsewhere(p, host.all?.() ?? []);
+    const had = partsElsewhere(p, host.all?.() ?? [], over);
     if (had) {
       host.apply(projectId, (x) => setParts(x, had));
       return true;

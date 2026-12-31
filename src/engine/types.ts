@@ -875,6 +875,8 @@ export interface SetGuide {
   to?: Framing;
   /** The phone's on a stand that turns with them, so the move is theirs to walk. */
   walk?: Walk;
+  /** Why that stand holds still for this one. */
+  hold?: string;
   /** The part of the artist in shot, in meters from the floor. */
   frame: [number, number];
   /** The lens button to tap: 1 is the main camera, 1.5 and 2 are zoom. */

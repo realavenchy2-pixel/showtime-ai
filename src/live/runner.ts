@@ -201,7 +201,7 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
     const { label } = before.job;
     const say = (what: string) => host.apply(projectId, (p) => (p.job?.id === jobId ? setJobProgress(p, 0, what) : p));
     say('Getting your band ready');
-    await Promise.all([room && makeRoomShot(host, cfg, projectId).catch(() => undefined), parts && takeApart(host, cfg, projectId).catch(() => false)]);
+    await Promise.all([room && makeRoomShot(host, cfg, projectId).catch(() => undefined), parts && takeApart(host, cfg, projectId, { pollMs }).catch(() => false)]);
     say(label);
   }
   const p0 = get();

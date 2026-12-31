@@ -417,6 +417,19 @@ describe('the director on a call', () => {
     expect(cleanCommands([{ type: 'setCrew', friend: true, name: '  Dre ' }, { type: 'setCrew', friend: false }, { type: 'setCrew', name: 'Dre' }])).toEqual([{ type: 'setCrew', friend: true, name: 'Dre' }, { type: 'setCrew', friend: false }]);
   });
 
+  it("talks about the artist's feet when the phone's on a stand that turns with them", async () => {
+    const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Three slow steps.']) });
+    const onSet = { scene: 1, of: 1, step: 'phone', phone: 'Phone upright on your stand, about 8 feet away.', move: 'Start on your mark and walk right at the phone.' };
+    await listen(talk({ apiKey: 'ak', fetch }, { project: { onSet, crew: { filming: 'a stand that turns with their face' } }, text: 'we ready' }));
+    const said = fetch.calls.at(-1).body.messages[0].content.at(-1).text;
+    expect(said).toContain('the moves are theirs to walk');
+    expect(said).toContain('locked on their face');
+    // Nobody else is there, so nobody else gets a note.
+    expect(said).not.toContain('two people');
+    expect(said).not.toContain('camera operator');
+    expect(cleanCommands([{ type: 'setCrew', friend: false, follows: true }, { type: 'setCrew', friend: true, follows: true }, { type: 'setCrew', friend: false, follows: 'yes' }])).toEqual([{ type: 'setCrew', friend: false, follows: true }, { type: 'setCrew', friend: true }, { type: 'setCrew', friend: false }]);
+  });
+
   it('knows the same setups and set calls as the app', () => {
     expect([...SETUPS].sort()).toEqual(PRESETS.map((x) => x.id).sort());
     expect(PLAYERS).toEqual(BAND.map((x) => x.id));

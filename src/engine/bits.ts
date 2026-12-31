@@ -1,7 +1,7 @@
-import { friendFilms, moveLine, onFollowStand, standFollows } from './crew';
+import { friendFilms, moveLine, standFollows } from './crew';
 import { formatTime } from './director';
 import { presetOf } from './formats';
-import { scenesOf } from './production';
+import { forTheirStand } from './production';
 import type { Bit, CutSegment, Project, SetGuide, Song, Take } from './types';
 
 // A setup that's shot in a few bits: the phone never moves, and the artist does the same part of the song a few times
@@ -78,9 +78,7 @@ export function guideNow(p: Project, scene: number): SetGuide | undefined {
   const bit = bitUp(p) ?? bitsOf(p).at(-1);
   // Shot in bits, the phone never moves, whatever it's on.
   if (bit) return { ...guide, bit };
-  if (!standFollows(p)) return guide;
-  const part = scenesOf(p)[scene]?.section;
-  return onFollowStand(guide, part ? part.end - part.start : 0);
+  return standFollows(p) ? forTheirStand(p, scene, guide) : guide;
 }
 
 /** What stays up while it rolls: the move, for whoever makes it. */

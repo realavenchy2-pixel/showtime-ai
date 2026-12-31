@@ -3,8 +3,8 @@ import { Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, G, Line, Polygon, Polyline, Text as SvgText } from 'react-native-svg';
 
 import { player } from '@/engine/band';
-import type { Filming } from '@/engine/crew';
-import { feet, frameHeight, frameWidth, heightWord, MOVE_NAME, shotTitle } from '@/engine/shots';
+import { phoneHigh, type Filming } from '@/engine/crew';
+import { feet, frameHeight, frameWidth, MOVE_NAME, shotTitle } from '@/engine/shots';
 import type { SetGuide } from '@/engine/types';
 import { color, radius, space } from '@/theme/tokens';
 
@@ -39,7 +39,7 @@ const FONT = 'Inter, system-ui, sans-serif';
 const MODES: { how: Filming; title: string }[] = [
   { how: 'stand', title: 'On a stand' },
   { how: 'follows', title: 'It follows me' },
-  { how: 'friend', title: 'A friend films' },
+  { how: 'friend', title: 'A friend' },
 ];
 
 interface Props {
@@ -222,10 +222,13 @@ export function SetGuide3D({ guide, height = 240, compact, how, onHow }: Props) 
     const away = Math.hypot(cam[0], cam[2]);
     return [cam[0] + Math.sin(x) * away, 0.01, cam[2] - Math.cos(x) * away];
   }) : [];
+  /** What's in their hand goes where they go. */
+  const held = (v: Vec): Vec => (at ? [v[0] + at.x, v[1], v[2] + at.z] : v);
+  const [mic0, mic1] = MIC.map(held);
   /** The stand's head, turning. */
   const swing: Vec[] = walk ? Array.from({ length: 9 }, (_, i): Vec => {
     const a = turn + ((i - 4) / 4) * 0.95;
-    return [cam[0] + Math.sin(a) * 0.3, cam[1] - 0.22, cam[2] - Math.cos(a) * 0.3];
+    return [cam[0] + Math.sin(a) * 0.36, cam[1] - 0.32, cam[2] - Math.cos(a) * 0.36];
   }) : [];
   // The mic goes where your mouth is: lower and closer in when you're seated.
   const mouth: Vec = guide.pose === 'sit' ? [0, 1.2, 0.1] : [0, 1.6, 0.28];
@@ -428,7 +431,7 @@ export function SetGuide3D({ guide, height = 240, compact, how, onHow }: Props) 
           setYaw(drag.current.yaw + (e.nativeEvent.pageX - drag.current.x) / 120);
           setPitch(Math.min(1.35, Math.max(0.08, drag.current.pitch + (e.nativeEvent.pageY - drag.current.y) / 160)));
         }}
-        accessibilityLabel={`Set guide, ${shotTitle(guide)}. Stand on your mark with ${feet(guide.backroomM)} feet behind you. Phone ${feet(guide.camera.z)} feet away at ${heightWord(guide.camera.height, guide.pose)}, ${guide.zoom === 1 ? 'main lens' : `${guide.zoom} times zoom`}. ${walk ? walk.say : `Someone filming: ${MOVE_NAME[guide.move].toLowerCase()}.`}`}>
+        accessibilityLabel={`Set guide, ${shotTitle(guide)}. Stand on your mark with ${feet(guide.backroomM)} feet behind you. Phone ${feet(guide.camera.z)} feet away at ${phoneHigh(guide)}, ${guide.zoom === 1 ? 'main lens' : `${guide.zoom} times zoom`}. ${walk ? walk.say : `Someone filming: ${MOVE_NAME[guide.move].toLowerCase()}.`}`}>
         {width > 0 ? (
           <Svg width={width} height={height}>
             {white ? (
@@ -482,9 +485,9 @@ export function SetGuide3D({ guide, height = 240, compact, how, onHow }: Props) 
             <Circle cx={hx} cy={hy} r={headR} fill={ink} />
             {guide.band ? (
               <G>
-                <Polyline points={pts(CABLE)} fill="none" stroke={PROP} strokeOpacity={0.7} strokeWidth={1.2} strokeLinejoin="round" />
-                <Line x1={P(MIC[0])[0]} y1={P(MIC[0])[1]} x2={P(MIC[1])[0]} y2={P(MIC[1])[1]} stroke={PROP} strokeWidth={Math.max(2, px(0.045, MIC[0]))} strokeLinecap="round" />
-                <Circle cx={P(MIC[1])[0]} cy={P(MIC[1])[1]} r={Math.max(2.5, px(0.042, MIC[1]))} fill={PROP} />
+                <Polyline points={pts(CABLE.map(held))} fill="none" stroke={PROP} strokeOpacity={0.7} strokeWidth={1.2} strokeLinejoin="round" />
+                <Line x1={P(mic0)[0]} y1={P(mic0)[1]} x2={P(mic1)[0]} y2={P(mic1)[1]} stroke={PROP} strokeWidth={Math.max(2, px(0.045, mic0))} strokeLinecap="round" />
+                <Circle cx={P(mic1)[0]} cy={P(mic1)[1]} r={Math.max(2.5, px(0.042, mic1))} fill={PROP} />
               </G>
             ) : null}
             {props.filter((pr) => inFront(pr.kind)).map(drawProp)}
@@ -548,7 +551,7 @@ export function SetGuide3D({ guide, height = 240, compact, how, onHow }: Props) 
                 {film
                   ? label(MOVE_NAME[guide.move], ohx, ohy - opHeadR - 8, color.chalk, { bold: true, anchor: 'middle' })
                   : // Seated, your feet come toward the phone: the label keeps to its own side.
-                    label(`Phone · ${heightWord(guide.camera.height, guide.pose)} · ${guide.zoom}x`, guide.pose === 'sit' ? cxp + camW : cxp, cyp - camW * 0.6 - 8, color.chalk, { bold: true, anchor: guide.pose === 'sit' ? 'end' : 'middle' })}
+                    label(`Phone · ${phoneHigh(guide)} · ${guide.zoom}x`, guide.pose === 'sit' ? cxp + camW : cxp, cyp - camW * 0.6 - 8, color.chalk, { bold: true, anchor: guide.pose === 'sit' ? 'end' : 'middle' })}
               </>
             ) : null}
           </Svg>

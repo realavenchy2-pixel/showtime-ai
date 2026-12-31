@@ -13,6 +13,7 @@ import { beatFile, makeHandLook, takeVoiceOut } from '@/lib/byHand';
 import { haptic } from '@/lib/haptics';
 import { copyLink } from '@/lib/insideApp';
 import { pool } from '@/live/runner';
+import { canSplit, useServer } from '@/live/session';
 import { mediaBlob, removeMedia, saveToDevice } from '@/media/library';
 import { makePiece, pickPiece } from '@/media/pieces';
 import type { RawTake } from '@/media/types';
@@ -52,6 +53,7 @@ export function SwitchByHand({ project }: { project: Project }) {
   const [looking, setLooking] = useState<string[]>([]);
   const [picked, setPicked] = useState<string>();
   const [beating, setBeating] = useState(false);
+  const splits = useServer(canSplit);
   const stop = useRef<AbortController>(undefined);
   useEffect(() => () => stop.current?.abort(), []);
   if (project.isSample || project.anime || !takes.length) return null;
@@ -245,7 +247,7 @@ export function SwitchByHand({ project }: { project: Project }) {
       </Step>
 
       <Step n={4} title={back ? `${back} of ${pieces.length} pieces switched` : pieces.length === 1 ? 'Switch it' : `Switch all ${pieces.length} pieces`}>
-        {handSteps(project).map((line) => (
+        {handSteps(project, splits).map((line) => (
           <View key={line} style={styles.line}>
             <View style={styles.dot} />
             <T v="caption" c="smoke" style={stageStyles.flex}>
@@ -253,7 +255,7 @@ export function SwitchByHand({ project }: { project: Project }) {
             </T>
           </View>
         ))}
-        {project.live?.split ? (
+        {splits ? (
           <Button
             label={beating ? 'Taking your voice out' : hasParts(project.song, partsOver(project)) ? 'Save the beat, no vocals' : 'Get the beat with no vocals'}
             icon={beating ? undefined : Download}

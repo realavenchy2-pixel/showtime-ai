@@ -249,7 +249,7 @@ export function switchWords(p: Placed): string {
   const turns = standFollows(p);
   const moved = !turns && (p.follow ? needsHands(p.follow) : friendFilms(p));
   const camera = turns
-    ? 'The camera stands in one spot and only turns to keep them in the middle, exactly the way it was filmed, and the place turns with it.'
+    ? 'The camera stands in one spot. If it turns, it turns only the way it was filmed, and the place turns with it and never by itself.'
     : moved
       ? 'The camera moves exactly the way it was filmed, handheld, and the place moves with it.'
       : 'The camera is locked off.';
@@ -262,15 +262,15 @@ export function switchWords(p: Placed): string {
 export const MIC_WORDS =
   'A real handheld wired vocal microphone with a worn black metal grille and a plain white square mic flag with nothing printed on it, held in the same hand, in the same place, at the same angle and moving with it, its black cable hanging down out of the frame. The same light and the same shadows on the fingers.';
 
-/** What to do with each piece, in order. */
-export function handSteps(p: Placed & Pick<Project, 'live'>): string[] {
+/** What to do with each piece, in order. `beat`: the voice comes out of the song first. */
+export function handSteps(p: Placed, beat = false): string[] {
   const pick = {
     mic: 'Pick what stays: use Select, tap yourself, then tap the mic. Anybody behind you that you leave out gets replaced.',
     standIn: "Pick what stays: use Select and tap yourself. Leave what's in your hand out, so it turns into the mic in the finished frame.",
     nothing: 'Pick what stays: use Select and tap yourself. Anybody behind you that you leave out gets replaced.',
   }[heldOf(p)];
   return [
-    `Get it ready, save it, and put it in the switch.${p.live?.split ? ' It goes out with the beat and no vocals, so nobody behind you starts saying your words.' : ''}`,
+    `Get it ready, save it, and put it in the switch.${beat ? ' It goes out with the beat and no vocals, so nobody behind you starts saying your words.' : ''}`,
     pick,
     `Add ${roomShot(p) ? "that take's finished frame as the first reference and your room as the second" : 'the finished frame as the reference'}, paste the switch words, and run it at 1080p.`,
     'Download the MP4 and bring it back. It drops in right where you shot it, with your song, cuts and words on top.',

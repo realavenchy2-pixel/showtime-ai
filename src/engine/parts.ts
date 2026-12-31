@@ -16,10 +16,11 @@ const AROUND_SEC = 2;
 const HEARS: Record<BandPlayer, PartName> = { drums: 'drums', percussion: 'drums', bass: 'bass', keys: 'other', guitar: 'other', strings: 'other', horns: 'other', dj: 'beat' };
 export const hears = (player: BandPlayer): PartName => HEARS[player];
 
-/** The stretch of the song that has to come apart for this video. */
-export function partsOver(p: Project): { from: number; to: number } | undefined {
+/** The stretch of the song that has to come apart for this video, and for a take that runs past it. */
+export function partsOver(p: Project, take?: { start: number; end: number }): { from: number; to: number } | undefined {
   if (!p.song) return undefined;
-  const { start, end } = videoRange(p);
+  const range = videoRange(p);
+  const [start, end] = [Math.min(range.start, take?.start ?? range.start), Math.max(range.end, take?.end ?? range.end)];
   return { from: Math.max(0, Math.floor((start - AROUND_SEC) * 10) / 10), to: Math.min(p.song.durationSec, Math.ceil((end + AROUND_SEC) * 10) / 10) };
 }
 
@@ -36,7 +37,6 @@ export function setParts(p: Project, parts: SongParts): Project {
 }
 
 /** The same song, taken apart already for another video of it. */
-export function partsElsewhere(p: Project, projects: Project[]): SongParts | undefined {
-  const over = partsOver(p);
+export function partsElsewhere(p: Project, projects: Project[], over = partsOver(p)): SongParts | undefined {
   return projects.find((x) => x.id !== p.id && !!x.song?.audioId && x.song.audioId === p.song?.audioId && hasParts(x.song, over))?.song?.parts;
 }

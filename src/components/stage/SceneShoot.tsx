@@ -232,8 +232,8 @@ function SceneBlock({ project, scene }: { project: Project; scene: Scene }) {
             <T v="body">{guide.bit?.say}</T>
           ) : friendFilms(project) ? (
             <T v="body">{`${friendName(project)}: ${filmLine(guide)} ${moveLine(guide)}`}</T>
-          ) : guide.walk ? (
-            <T v="body">{guide.walk.say}</T>
+          ) : guide.walk || guide.hold ? (
+            <T v="body">{guide.walk?.say ?? guide.hold}</T>
           ) : guide.say && guide.move !== 'still' ? (
             <T v="body">{`${toYou(guide.say)} Get somebody to hold the phone for it, or a stand that follows you. On one that stays put, I add the moves after.`}</T>
           ) : null}

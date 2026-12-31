@@ -110,7 +110,7 @@ export function onSet(p: Project): OnSet | undefined {
       ? {
           shot: shotTitle(guide),
           stand: standLine(up, guide, isRealLook(p, up.look)),
-          phone: friendFilms(p) ? filmLine(guide) : guide.walk ? trackLine(guide) : phoneLine(guide),
+          phone: friendFilms(p) ? filmLine(guide) : guide.walk ? trackLine(guide) : `${phoneLine(guide)}${guide.hold ? ' Face tracking off for this one.' : ''}`,
           ...(friendFilms(p) ? { move: moveLine(guide) } : guide.walk ? { move: guide.walk.say } : {}),
           frame: `${FRAMING_NAME[guide.framing]}, ${IN_FRAME[guide.framing]}`,
           light: guide.light === 'behind camera' ? 'light behind the phone, on your face' : guide.light === 'overhead' ? 'light from above' : `light on your ${guide.light}`,
