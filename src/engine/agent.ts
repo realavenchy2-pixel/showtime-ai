@@ -39,7 +39,7 @@ import { setFilming } from './crew';
 import { formatTime, nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
-import { isRealScene, isSceneLocked, scenesOf, setSceneShot, setShootFormat, switchOpens } from './production';
+import { isRealScene, isSceneLocked, scenesOf, setCameraLook, setSceneShot, setShootFormat, switchOpens } from './production';
 import { FRAMING_NAME } from './shots';
 import { PRICE, usd } from './pricing';
 import { plainWords } from './whitelabel';
@@ -47,7 +47,8 @@ import { locationTitle, LOCATIONS } from './samples';
 import { currentStage, stageDef, stageStatus } from './stages';
 import { BROLL_CREDITS_PER_SEC, REFERENCE_CREDITS, switchCredits } from './switchx';
 import { canTouchUp, makeFullSong, newBackground, remakeBroll, reshootScene, touchUpBroll, touchUpEdit } from './touchup';
-import type { Autonomy, Format, Framing, FxEffectId, FxIntensity, FxPackId, LocationKind, Project, SectionKind, ShotAngle, StageId } from './types';
+import { cameraLook } from './cameraLooks';
+import type { Autonomy, CameraLookId, Format, Framing, FxEffectId, FxIntensity, FxPackId, LocationKind, Project, SectionKind, ShotAngle, StageId } from './types';
 
 // The agent: what the director does on its own, and what it does when the artist talks to it.
 
@@ -132,6 +133,7 @@ export type AgentCommand =
   | { type: 'makeFull' }
   | { type: 'setPart'; from?: number; seconds?: number }
   | { type: 'setShape'; shape: Format }
+  | { type: 'setCamera'; camera: CameraLookId }
   | { type: 'setGame'; idea?: string; ride?: string; wearing?: string }
   | { type: 'remakeBroll'; n: number }
   | { type: 'setShot'; scene: number; framing: Framing; angle?: ShotAngle; why?: string }
@@ -187,6 +189,8 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
   const sceneCount = scenesOf(p).length;
 
   switch (cmd.type) {
+    case 'setCamera':
+      return result(setCameraLook(p, cmd.camera), `Shooting it on the ${cameraLook(cmd.camera).name} look.`, 'The edit is locked. Tap Edit on the slate to reopen it.');
     case 'setShape': {
       if (p.takes.length) return { project: p, ok: false, note: "It's shot already. On the save page it can come out in any size: I crop it in around you." };
       const next = setShootFormat(p, cmd.shape);

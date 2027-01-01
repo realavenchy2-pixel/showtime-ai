@@ -184,7 +184,7 @@ export function jobResult(p: Project, stage: StageId): { text: string; attachmen
     case 'broll':
       return { text: 'B-roll is back.' };
     case 'edit':
-      return { text: "Edit's ready. Watch it through, tell me what to change, or lock it." };
+      return { text: "Edit's ready. Watch it through. Harder, cleaner, or cut like a video you love? Tell me, or lock it." };
     case 'export': {
       const v = latestVersion(p);
       if (!v || v.n === 1) return { text: "That's a wrap. v1 is ready to download. Come back any time to touch it up: the edit, the b-roll, a background, a scene, or the full song.", attachment: 'wrap' };

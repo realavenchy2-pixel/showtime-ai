@@ -1,3 +1,4 @@
+import type { EditWish, ShownEdit } from './editWish';
 // Core data model for a Showtime AI project.
 // Pure types only: no React Native imports, so the engine runs in tests and on any server.
 
@@ -110,6 +111,8 @@ export interface ShownVideo {
   picks?: { label: string; why: string }[];
   /** What there'd be to shoot to have it, in the order it comes. */
   takes?: ShownTake[];
+  /** How it's edited, so theirs can be edited like it (editWish.ts). */
+  edit?: ShownEdit;
 }
 
 /** One thing there is to shoot in a video they showed: a stretch of it with no cut. How it's shot, never what's in it. */
@@ -1059,6 +1062,8 @@ export interface Project {
   shown?: ShownVideo;
   /** What they want from videos they showed, a few words each. */
   wants?: string[];
+  /** How they want it edited, said in the plan. */
+  edit?: EditWish;
   /** Theirs is shot like a video they showed: its takes, in order, laid over their song (follow.ts). */
   follow?: ShownTake[];
   /** The part of the song was picked in the plan, so the first take doesn't place the video. */
@@ -1074,6 +1079,8 @@ export interface Project {
   locationCount?: number;
   /** The camera look, applied on render. Footage is always saved ungraded. */
   cameraLook?: CameraLookId;
+  /** They chose it, or said yes to the director's pick. */
+  cameraPicked?: boolean;
   /** One set guide per scene, in scene order. Made when the plan locks. */
   guides?: SetGuide[];
   /**

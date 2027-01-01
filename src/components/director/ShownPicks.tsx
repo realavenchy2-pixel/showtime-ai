@@ -1,9 +1,10 @@
 import { ScrollView, StyleSheet, View } from 'react-native';
 
-import { Check, Clapperboard, Film } from '@/components/icons';
+import { Check, Clapperboard, Film, Scissors } from '@/components/icons';
 import { Press } from '@/components/Press';
 import { T } from '@/components/T';
 import { canFollow, followShown, stopFollowing } from '@/engine/actions';
+import { canEditLike, setEditWish } from '@/engine/editWish';
 import { follows } from '@/engine/follow';
 import { pickFromIt, wantsIt } from '@/engine/shown';
 import { useApp } from '@/engine/store';
@@ -34,6 +35,12 @@ export function ShownPicks({ project, onCall, onAnother }: { project: Project; o
     haptic.select();
     useApp.getState().apply(project.id, like ? stopFollowing : followShown);
     if (!like) say('Shoot mine like that one, take for take.');
+  };
+  const edited = !!project.edit?.like;
+  const editIt = () => {
+    haptic.select();
+    useApp.getState().apply(project.id, (p) => setEditWish(p, { like: !edited }));
+    if (!edited) say('Edit mine like that one.');
   };
   const chips = picks.map(({ label, why }) => {
     const on = wantsIt(project, label);
@@ -73,6 +80,14 @@ export function ShownPicks({ project, onCall, onAnother }: { project: Project; o
             <Press onPress={shootIt} style={[styles.chip, like && styles.on]} accessibilityRole="checkbox" accessibilityState={{ checked: like }} accessibilityLabel={`Shoot yours like it, in ${takes === 1 ? '1 take' : `${takes} takes`}`}>
               {like ? <Check size={14} color={color.stage} strokeWidth={3} /> : <Clapperboard size={16} color={color.chalk} />}
               <T v="callout" c={like ? 'stage' : 'chalk'}>{`Shoot it like this, ${takes === 1 ? '1 take' : `${takes} takes`}`}</T>
+            </Press>
+          ) : null}
+          {canEditLike(project) ? (
+            <Press onPress={editIt} style={[styles.chip, edited && styles.on]} accessibilityRole="checkbox" accessibilityState={{ checked: edited }} accessibilityLabel="Edit yours like it">
+              {edited ? <Check size={14} color={color.stage} strokeWidth={3} /> : <Scissors size={16} color={color.chalk} />}
+              <T v="callout" c={edited ? 'stage' : 'chalk'}>
+                Edit it like this
+              </T>
             </Press>
           ) : null}
           {chips}

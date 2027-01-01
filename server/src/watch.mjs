@@ -75,11 +75,15 @@ export async function aboutLink(doFetch, link) {
   }
 }
 
+/** The sets of effects an edit can be like, and how hard one can hit. Mirror `FxPackId` and `FxIntensity` in src/engine/types.ts; a test keeps them in step. */
+export const EDIT_PACKS = ['drill', 'trapHype', 'melodic', 'boomBap', 'dark', 'none'];
+export const EDIT_HITS = ['Clean', 'Hype', 'Unhinged'];
+
 /** What comes back from watching one, whoever watched it. */
 export const WATCH_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['saw', 'hits', 'picks', 'takes'],
+  required: ['saw', 'hits', 'picks', 'takes', 'edit'],
   properties: {
     saw: { type: 'array', items: { type: 'string' }, description: 'Three to five short lines, under 14 words each: how it opens, how the camera moves, how fast it cuts, the light and color, the kind of place.' },
     hits: { type: 'string', description: 'The one thing that makes it work, as you would say it out loud. One short sentence.' },
@@ -94,6 +98,16 @@ export const WATCH_SCHEMA = {
           label: { type: 'string', description: 'Two to five plain words, like "One take, no cuts" or "Red light behind you".' },
           why: { type: 'string', description: 'How it would work in theirs, for their song and where they shoot. Under 14 words.' },
         },
+      },
+    },
+    edit: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['pack', 'hits'],
+      description: "How it's edited.",
+      properties: {
+        pack: { type: 'string', enum: EDIT_PACKS, description: 'The closest to how it feels. drill: cold, fast, shaky. trapHype: bright, flashes, punches on the beat. melodic: smooth, warm, glow. boomBap: old tape, grain. dark: strobes, crushed blacks, glitch. none: you can not tell.' },
+        hits: { type: 'string', enum: EDIT_HITS, description: 'Clean: barely any effects, or only on the hook. Hype: effects all the way through. Unhinged: something on every beat.' },
       },
     },
     takes: {
@@ -181,7 +195,8 @@ Say what you saw, what makes it work, and what they could take from it. Take how
 Every pick has to work with a phone, their song and where they can shoot. If they said what they like, that's the first pick. Leave out anything sexual, guns and drugs. Plain words. Never name anybody in it, never guess who they are, and never repeat its lyrics. If you can't really make out what's in it, leave saw empty.
 
 ${breakdown(cuts, seconds)}
-Answer only with JSON: {"saw": [string], "hits": string, "picks": [{"label": string, "why": string}], "takes": [{"n": number, "who": "artist" | "people" | "else", "seconds": number, "from": "wide" | "medium" | "close", "to": "wide" | "medium" | "close", "move": "still" | "push" | "pull" | "arc" | "sway", "say": string, "player": ${BAND_IDS.map((x) => `"${x}"`).join(' | ')} | "none"}]}`;
+Last, how it's edited: which of ${EDIT_PACKS.join(', ')} it feels closest to (drill: cold, fast, shaky; trapHype: bright, flashes, punches on the beat; melodic: smooth, warm, glow; boomBap: old tape and grain; dark: strobes, crushed blacks, glitch), and how hard it hits: Clean, Hype or Unhinged.
+Answer only with JSON: {"saw": [string], "hits": string, "picks": [{"label": string, "why": string}], "takes": [{"n": number, "who": "artist" | "people" | "else", "seconds": number, "from": "wide" | "medium" | "close", "to": "wide" | "medium" | "close", "move": "still" | "push" | "pull" | "arc" | "sway", "say": string, "player": ${BAND_IDS.map((x) => `"${x}"`).join(' | ')} | "none"}], "edit": {"pack": string, "hits": string}}`;
 }
 
 /**
@@ -236,5 +251,7 @@ export function cleanWatch(raw, measured) {
   const saw = (Array.isArray(raw?.saw) ? raw.saw : []).map((x) => fit(x, 120)).filter(Boolean).slice(0, 5);
   if (!saw.length || !picks.length) return undefined;
   const takes = cleanTakes(raw?.takes, measured);
-  return { saw, hits: fit(raw.hits, 200), picks, ...(takes.some((t) => t.who === 'artist') ? { takes } : {}) };
+  const pack = EDIT_PACKS.includes(raw?.edit?.pack) && raw.edit.pack !== 'none' ? raw.edit.pack : undefined;
+  const edit = pack && { pack, ...(EDIT_HITS.includes(raw.edit.hits) ? { hits: raw.edit.hits } : {}) };
+  return { saw, hits: fit(raw.hits, 200), picks, ...(edit ? { edit } : {}), ...(takes.some((t) => t.who === 'artist') ? { takes } : {}) };
 }

@@ -625,6 +625,7 @@ export function lockPlan(
   setThinking(true);
   // Shot like a video they showed, a band's cuts are its players. One more that nobody asked for would land in the
   // middle of a take.
+  // How they said they want it edited beats what the plan would pick.
   const handsOnly = !!project.follow && modeOf(project) === "band" && !project.brief?.trim() && !mustHaveList(project).length;
   const now = useApp.getState().projects[projectId];
   askDirector(cfg, {
@@ -639,7 +640,7 @@ export function lockPlan(
       if (degraded) throw new Error("The director didn't answer");
       useApp
         .getState()
-        .apply(projectId, (p) => approvePlan(applyReply(p, reply, handsOnly ? commands.filter((c) => c.type !== "addBroll") : commands)));
+        .apply(projectId, (p) => approvePlan(applyReply(p, reply, commands.filter((c) => !(handsOnly && c.type === "addBroll") && !(p.edit?.like && c.type === "setFxPack") && !(p.edit?.hits && c.type === "setFxIntensity")))));
     })
     .catch(() =>
       useApp.getState().apply(projectId, (p) => {
