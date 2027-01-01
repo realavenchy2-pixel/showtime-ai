@@ -31,6 +31,10 @@ export interface BoardFrame {
   spot?: string;
   /** Goes through the switch into a new place. */
   switched?: boolean;
+  /** How it gets made, in a few words. */
+  how: string;
+  /** A photo of the real spot, for a shot that stays there. */
+  photo?: string;
   guide?: SetGuide;
   look?: Look;
   idea?: BrollIdea;
@@ -55,6 +59,20 @@ function gist(text: string | undefined, max = 150): string | undefined {
   if (t.length <= max) return t;
   const stop = Math.max(t.lastIndexOf('. ', max), t.lastIndexOf('; ', max));
   return stop > 40 ? t.slice(0, stop + 1) : `${t.slice(0, t.lastIndexOf(' ', max))}...`;
+}
+
+/** What the spot looks like: a photo they took of it, or the one from their walkaround. */
+function spotPhoto(p: Project, look: Look): string | undefined {
+  if (look.photoId) return look.photoId;
+  const spots = p.scout?.spots ?? [];
+  const named = look.spot?.trim().toLowerCase();
+  return (named ? spots.find((s) => s.name.toLowerCase() === named) : spots.length === 1 ? spots[0] : undefined)?.photoId;
+}
+
+/** They showed what the spot looks like, for the scene on this section. */
+export function setSpotPhoto(p: Project, sectionId: string, photoId: string): Project {
+  const look = p.looks[sectionId];
+  return look ? { ...p, looks: { ...p.looks, [sectionId]: { ...look, photoId } } } : p;
 }
 
 export function storyboard(p: Project): Board {
@@ -82,13 +100,15 @@ export function storyboard(p: Project): Board {
       words: lyrics ? gist(lyrics, 90) : undefined,
       spot: look?.spot && look.spot !== title ? look.spot : undefined,
       switched: !!look && !isRealLook(p, look),
+      how: look && !isRealLook(p, look) ? 'You, put somewhere new' : 'Your own take',
+      photo: look && isRealLook(p, look) ? spotPhoto(p, look) : undefined,
       guide,
       look,
     };
   });
   const cutaways: BoardFrame[] = p.broll.ideas
     .filter((i) => i.keep && i.at !== undefined)
-    .map((idea) => ({ id: idea.id, kind: 'cutaway', start: Math.max(0, idea.at! - range.start), end: idea.at! - range.start + idea.durationSec, title: bandCutTitle(idea) ?? firstWords(idea.shot, 5), what: gist(idea.shot), idea }));
+    .map((idea) => ({ id: idea.id, kind: 'cutaway', start: Math.max(0, idea.at! - range.start), end: idea.at! - range.start + idea.durationSec, title: bandCutTitle(idea) ?? firstWords(idea.shot, 5), what: gist(idea.shot), how: idea.clipId ? 'Your own clip' : 'B-roll I make', idea }));
   const frames = [...scenes, ...cutaways].sort((a, b) => a.start - b.start || (a.kind === 'scene' ? -1 : 1));
 
   const seconds = range.end - range.start;

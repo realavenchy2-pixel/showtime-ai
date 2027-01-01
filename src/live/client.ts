@@ -365,7 +365,7 @@ export function askDirector(
 }
 
 /** The walkaround: frames of the artist's spots (JPEG data URLs, in order) and what they said. */
-export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, unknown>; images: string[]; said?: string }): Promise<{ spots: ScoutSpot[]; pitch: string }> {
+export function scoutSpots(cfg: ServerConfig, input: { project: Record<string, unknown>; images: string[]; said?: string }): Promise<{ spots: (ScoutSpot & { frame?: number })[]; pitch: string }> {
   return call(cfg, 'POST', '/v1/director/scout', input, 120000);
 }
 

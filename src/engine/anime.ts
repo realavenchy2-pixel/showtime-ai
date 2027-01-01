@@ -305,6 +305,10 @@ export function heroIsMe(p: Project, photoId: string, wearing?: string): Project
   return edit(next, { hero: { ...next.anime!.hero, second: undefined } });
 }
 
+/** The hero's made. Nothing else is until they've said that's the one. */
+export const heroCheck = (p: Project): Project => (p.anime?.hero.art && !p.anime.shots.some((s) => s.art) ? edit(p, { hero: { ...p.anime.hero, check: true } }) : p);
+export const heroYes = (p: Project): Project => (p.anime?.hero.check ? edit(p, { hero: { ...p.anime.hero, check: undefined } }) : p);
+
 /** This shot is on its way to being something else. */
 export const shotMaking = (p: Project, id: string, making: AnimeShot['making']): Project => editShot(edit(p, { error: undefined }), id, (s) => ({ ...s, making, remoteId: undefined, error: undefined }));
 
@@ -373,7 +377,7 @@ export function animeMedia(p: Project | undefined): string[] {
 
 // ---------- Where it stands ----------
 
-export type AnimeStep = 'setup' | 'writing' | 'board' | 'drawing' | 'drawn' | 'moving' | 'ready';
+export type AnimeStep = 'setup' | 'writing' | 'board' | 'hero' | 'drawing' | 'drawn' | 'moving' | 'ready';
 
 /** Where it stands, from what it has. */
 export function animeStep(a: AnimePlan): AnimeStep {
@@ -384,6 +388,7 @@ export function animeStep(a: AnimePlan): AnimeStep {
   // On the way to moving, some are still being drawn while others move already.
   if (moving || (drawing && a.goal === 'clip')) return 'moving';
   if (drawing) return 'drawing';
+  if (a.hero.art && a.hero.check) return 'hero';
   if (a.shots.every(shotDone)) return 'ready';
   return a.shots.every((s) => s.art) ? 'drawn' : 'board';
 }
@@ -404,7 +409,7 @@ export function animeProgress(a: AnimePlan): { label: string; done: number; of: 
   const moved = count(a, shotDone);
   const moves = a.goal === 'clip' || a.shots.some((s) => s.making === 'clip');
   const share = Math.max(0.03, (drawn + (moves ? moved : 0)) / Math.max(1, moves ? of * 2 : of));
-  if (a.hero.making || !a.hero.art) return { label: `${talk.making} the hero`, done: drawn, of, share };
+  if (a.hero.making || !a.hero.art) return { label: 'Making the character', done: drawn, of, share };
   return drawn < of || !moves ? { label: `${talk.making} it`, done: drawn, of, share } : { label: 'Making it move', done: moved, of, share };
 }
 
@@ -421,8 +426,10 @@ export function animeLine(p: Project): string {
       return 'Writing the storyboard';
     case 'board':
       return drawn ? `${drawn} of ${n} shots ${talk.made}` : 'Your storyboard is ready';
+    case 'hero':
+      return 'Your character is ready. Is that the one?';
     case 'drawing':
-      return `${talk.making} it, ${drawn} of ${n}`;
+      return a.hero.making ? 'Making your character' : `${talk.making} it, ${drawn} of ${n}`;
     case 'drawn':
       return `${talk.made.replace(/^./, (c) => c.toUpperCase())}. Make it move`;
     case 'moving':
@@ -444,6 +451,8 @@ export function animeSays(p: Project): string {
       return "I'm writing your storyboard now.";
     case 'board':
       return stuck ? "Some of it didn't come out. Come look, and I'll run those again." : `Your storyboard is ready. Read it, and I ${talk.make.toLowerCase()}.`;
+    case 'hero':
+      return "Your character's ready. Come look: if that's the one, I build every shot around them.";
     case 'drawing':
       return `I'm ${talk.making.toLowerCase()} it. Go chill, I'll ding you.`;
     case 'drawn':

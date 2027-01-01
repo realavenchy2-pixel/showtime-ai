@@ -8,7 +8,7 @@ import { videoPrice } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimePlan, AnimeShot, Project } from '@/engine/types';
 import { latestVersion, versionTitle } from '@/engine/versions';
-import { makeAnime, moveAnime, newAnime } from '@/lib/animeRun';
+import { makeAnime, moveAnime, newAnime, keepHero } from '@/lib/animeRun';
 import { cancelExport, runExport } from '@/lib/exportRun';
 import { haptic } from '@/lib/haptics';
 import { openPaywall } from '@/lib/paying';
@@ -60,6 +60,8 @@ function lineFor(a: AnimePlan, step: AnimeStep, over: boolean, saved: boolean): 
   if (stuck && step === 'ready') return "The new one didn't come out, so I kept the one you had.";
   if (stuck) return stuck === 1 ? "One shot didn't come out. Tap it to see why, or run it again." : `${stuck} shots didn't come out. Tap one to see why, or run them again.`;
   switch (step) {
+    case 'hero':
+      return a.hero.who === 'me' ? 'Is that you? Say yes and I build every shot around you. Nothing else gets made until you do.' : "Is that the one? Say yes and I build every shot around them.";
     case 'drawn':
       return `These are still pictures. Play them with the song, tap any you'd change, then I make all of it move.`;
     case 'moving':
@@ -118,6 +120,11 @@ export function AnimeWork({ project }: { project: Project }) {
     </>
   ) : over ? (
     <OneShot label={over.making === 'words' ? `Writing shot ${overN} again` : over.making === 'art' ? `${talk.making} shot ${overN} again` : `Making shot ${overN} move`} />
+  ) : step === 'hero' ? (
+    <>
+      <Button label={a.hero.who === 'me' ? "That's me. Build it" : "That's the one. Build it"} onPress={() => void keepHero(project.id)} />
+      <Button label="Change something" variant="quiet" onPress={() => setOpen('hero')} />
+    </>
   ) : step === 'drawing' || step === 'moving' ? (
     <>
       <Progress {...animeProgress(a)} />
@@ -149,6 +156,11 @@ export function AnimeWork({ project }: { project: Project }) {
 
   return (
     <Screen header={<Header kicker={talk.name} title={a.title ? `${project.title}: ${a.title}` : project.title} fallback="/" right={<CallButton project={project} />} />} footer={footer}>
+      {step === 'hero' && a.hero.art ? (
+        <View style={styles.cast}>
+          <MediaImage mediaId={a.hero.art.mediaId} style={StyleSheet.absoluteFill} label="Your character" />
+        </View>
+      ) : null}
       {!all ? null : saved && latest ? <FinishedVideo mediaId={latest.files?.[0]?.mediaId} aspect={wide ? 16 / 9 : 9 / 16} maxHeight={tallest} otherwise={player} /> : player}
       <DirectorSays line={lineFor(a, step, !!over, saved)} />
 
@@ -161,6 +173,7 @@ export function AnimeWork({ project }: { project: Project }) {
         </View>
       ) : null}
 
+      {step === 'hero' ? null : (
       <View style={styles.block}>
         <SectionTitle detail={all ? 'Tap one to change it. The rest stay as they are.' : undefined}>The shots</SectionTitle>
         <View style={styles.grid}>
@@ -169,7 +182,9 @@ export function AnimeWork({ project }: { project: Project }) {
           ))}
         </View>
       </View>
+      )}
 
+      {step === 'hero' ? null : (
       <Press onPress={() => setOpen('hero')} disabled={!a.hero.art} scaleTo={0.99} style={styles.hero} accessibilityLabel="The hero. Tap to change them">
         <View style={styles.heroPicture}>
           {a.hero.art ? <MediaImage mediaId={a.hero.art.mediaId} style={StyleSheet.absoluteFill} label="The hero" /> : a.hero.making ? <StageGlyph status="working" size={20} /> : null}
@@ -182,6 +197,7 @@ export function AnimeWork({ project }: { project: Project }) {
         </View>
         {a.hero.art ? <ChevronRight size={18} color={color.smoke} /> : null}
       </Press>
+      )}
 
       {all && a.style === 'game' ? (
         <View style={styles.toggleRow}>
@@ -271,6 +287,7 @@ const styles = StyleSheet.create({
   state: { position: 'absolute', left: 6, right: 6, bottom: 6, minHeight: 26, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', borderRadius: radius.s, backgroundColor: color.scrim },
   trouble: { backgroundColor: color.chalk },
   hero: { flexDirection: 'row', alignItems: 'center', gap: space.m, padding: space.m, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  cast: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
   heroPicture: { width: 112, aspectRatio: 16 / 9, borderRadius: radius.s, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 56 },
 });

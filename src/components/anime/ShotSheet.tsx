@@ -70,7 +70,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
             </View>
             {hero ? (
               <T v="body" c="smoke">
-                Every shot is made from this one, so a new hero means every shot gets made again.
+                {a.hero.check ? 'Say what to change: the outfit, the hair, the chain. I make them again and show you first.' : 'Every shot is made from this one, so a new one means every shot gets made again. You see the new one first.'}
               </T>
             ) : (
               <View style={styles.words}>

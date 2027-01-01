@@ -267,6 +267,8 @@ export interface ScoutSpot {
   light?: string;
   /** What the director would shoot there: "the dark verse", "the sky behind you for the balloon". */
   use?: string;
+  /** What it looks like: a frame of their own walkaround. */
+  photoId?: string;
 }
 
 /** The walkaround: the director looked at the artist's spots and pitched how to use them. */
@@ -332,6 +334,8 @@ export interface RefImage {
 
 /** Where a section takes place: what SwitchX is asked to build around the artist. */
 export interface Look {
+  /** What the real spot looks like, for a scene that's shot there. Only for the board. */
+  photoId?: string;
   location: LocationKind | 'custom';
   /** What happens in the scene. SwitchX 3.0 follows this closely. */
   prompt: string;
@@ -517,6 +521,8 @@ export interface AnimePlan {
     mine?: boolean;
     /** They've said who it is, so the story can be written around them. */
     picked?: boolean;
+    /** It's made and waiting on their yes, before every shot gets made around it. */
+    check?: boolean;
     /** How the hero looks, once it's written. */
     look?: string;
     art?: { mediaId: string; thumb?: string };
@@ -544,7 +550,7 @@ export interface AnimePlan {
   /** Something's been drawn, so it's paid for, and what it's drawn from is settled. */
   begun?: boolean;
   /** What they asked for and are waiting on, so it carries on by itself if the page closes in the middle. */
-  goal?: 'board' | 'art' | 'clip';
+  goal?: 'board' | 'hero' | 'art' | 'clip';
   /** They want to see every picture before any of them moves. Without it, each one moves as soon as it's in. */
   picturesFirst?: boolean;
   /** Storyboards it's had. Asked for again after one's in, it's a new one. */

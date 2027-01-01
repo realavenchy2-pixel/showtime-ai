@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createProject } from '@/engine/actions';
-import { animeStep, setAnimeSetup, settleAnime, startAnime } from '@/engine/anime';
+import { animeStep, heroYes, setAnimeSetup, settleAnime, startAnime } from '@/engine/anime';
 import { DEMO_TRACKS, songFromDemo, withScenes } from '@/engine/samples';
 import type { Project } from '@/engine/types';
 
@@ -343,7 +343,13 @@ describe('changing one thing', () => {
   it('a new hero goes into every shot, drawn again', async () => {
     await run('art');
     const was = project.anime!.hero.art!.mediaId;
+    const before = of('/v1/anime/draw').length;
     expect(await redoTheHero(host, cfg, 'p', 'a white coat')).toBe('done');
+    // Only them: the shots wait for a yes.
+    expect(of('/v1/anime/draw')).toHaveLength(before + 1);
+    expect(animeStep(project.anime!)).toBe('hero');
+    project = heroYes(project);
+    await run('art');
     const draws = of('/v1/anime/draw').map((d) => d.body);
     const again = draws.slice(project.anime!.shots.length + 1);
     // Asked for something new, it's the best painter's again. Only "a different one" goes to the other.
