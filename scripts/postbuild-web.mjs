@@ -75,7 +75,7 @@ html = html.replace('</head>', `${head}\n  </head>`);
 // comment has about a second. Everybody else gets the logo. It comes down when the app says so (src/lib/boot.web.ts).
 /** Where src/engine/store.ts keeps their videos. */
 const KEY = 'showtime:v2';
-const rooms = ['account', 'tutorials', 'new', 'examples', 'signin', 'paid', 'paywall', 'privacy', 'terms', 'director'];
+const rooms = ['account', 'history', 'tutorials', 'new', 'examples', 'signin', 'paid', 'paywall', 'privacy', 'terms', 'director'];
 const door = `(function () {
         var saved = {};
         try {

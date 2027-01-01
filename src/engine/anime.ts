@@ -102,7 +102,7 @@ function layOut(p: Project): AnimeShot[] {
 }
 
 /** Turns a new project into an anime snippet of the part they picked, or the strongest one. */
-export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; ride?: string; action?: GameActionId; radio?: AnimePlan['radio'] } = {}): Project {
+export function startAnime(p: Project, input: { from?: number; seconds?: number; style?: AnimeStyleId; city?: GameCityId; ride?: string; action?: GameActionId; radio?: AnimePlan['radio']; hero?: AnimePlan['hero'] } = {}): Project {
   const song = p.song;
   if (!song || p.takes.length || p.clips.length) return p;
   const seconds = input.seconds ?? ANIME_SECONDS[0];
@@ -116,7 +116,7 @@ export function startAnime(p: Project, input: { from?: number; seconds?: number;
     cameraLook: 'natural',
     fx: ANIME_FX,
     broll: { ideas: [], approved: false },
-    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, ride: input.ride ?? p.anime?.ride, action: input.action ?? p.anime?.action, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
+    anime: { style: input.style ?? p.anime?.style ?? 'gloss', city: input.city ?? p.anime?.city, ride: input.ride ?? p.anime?.ride, action: input.action ?? p.anime?.action, radio: input.radio ?? p.anime?.radio, seconds, hero: p.anime?.hero ?? input.hero ?? { who: 'made' }, idea: p.anime?.idea, shots: [] },
   };
   return { ...next, anime: { ...next.anime!, shots: layOut(next) } };
 }
@@ -133,7 +133,7 @@ export const shotDone = (s: AnimeShot): boolean => !!s.clip || (!!s.held && !!s.
 
 const RIDE_MAX = 160;
 /** Style, length, hero and idea: open until something's been drawn from them. `action` is nonstop action of that kind, and `null` goes by the words again. */
-export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; ride?: string; action?: GameActionId | null; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean }): Project {
+export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: GameCityId; ride?: string; action?: GameActionId | null; seconds?: number; from?: number; idea?: string; who?: 'made' | 'me'; asked?: string; photoId?: string | null; mine?: boolean; picked?: boolean }): Project {
   const a = p.anime;
   if (!a || !p.song || a.writing || animeStarted(a)) return p;
   const moved = patch.seconds !== undefined || patch.from !== undefined;
@@ -142,6 +142,7 @@ export function setAnimeSetup(p: Project, patch: { style?: AnimeStyleId; city?: 
     ...a.hero,
     error: undefined,
     who: patch.who ?? a.hero.who,
+    picked: patch.picked ?? a.hero.picked,
     asked: patch.asked !== undefined ? patch.asked.slice(0, 400) : a.hero.asked,
     photoId: patch.photoId === null ? undefined : (patch.photoId ?? a.hero.photoId),
     // Another photo is another promise.
@@ -292,6 +293,16 @@ export function redoHero(p: Project, said?: string): Project {
   const change = said?.replace(/\s+/g, ' ').trim().slice(0, 240);
   const shots = a.shots.map((s) => ({ ...s, ...cleared, art: undefined, before: undefined, second: undefined, tries: (s.tries ?? 0) + 1 }));
   return edit(reopen(p), { error: undefined, hero: { ...a.hero, ...(change ? { look: `${a.hero.look ?? ''} Different this time: ${change}`.trim() } : {}), art: undefined, making: undefined, error: undefined, tries: (a.hero.tries ?? 0) + 1, second: change ? undefined : !a.hero.second }, shots });
+}
+
+/** It's them in it now: the same story and the same shots, made again around their own face. */
+export function heroIsMe(p: Project, photoId: string, wearing?: string): Project {
+  const a = p.anime;
+  if (!a || a.writing) return p;
+  const asked = wearing?.replace(/\s+/g, ' ').trim().slice(0, 240);
+  const look = `The person in the photo, exactly as they are in it: their own face, hair, facial hair, skin tone and build. ${asked ? `Wearing: ${asked}` : 'A clean outfit that belongs to this song, the same one in every shot.'}`;
+  const next = redoHero(edit(p, { hero: { ...a.hero, who: 'me', picked: true, photoId, mine: true, asked: asked || a.hero.asked, look } }));
+  return edit(next, { hero: { ...next.anime!.hero, second: undefined } });
 }
 
 /** This shot is on its way to being something else. */

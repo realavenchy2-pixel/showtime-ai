@@ -7,6 +7,10 @@ export const SET_CALLS = ['show_video', 'lock_plan', 'spot_good', 'phone_good', 
 
 export type SetCall = (typeof SET_CALLS)[number];
 
+/** Where the director can take them when they say so. Mirrors PLACES in server/src/claude.mjs; a server test keeps them in step. */
+export const PLACES = ['video', 'plan', 'board', 'shoot', 'broll', 'edit', 'save', 'game', 'anime', 'history', 'new'] as const;
+export type Place = (typeof PLACES)[number];
+
 /**
  * What each kind of turn can call. Rolling, moving on, locking the plan and opening something take the artist saying so; when
  * they turn the camera around to show something, the director can say yes to what it sees. Everything else
@@ -31,3 +35,12 @@ export function onSetCall(fn: Handler): () => void {
 export function runSetCall(call: SetCall, projectId: string): void {
   handler?.(call, projectId);
 }
+
+let guide: ((place: Place, projectId?: string) => void) | undefined;
+export function onGoTo(fn: (place: Place, projectId?: string) => void): () => void {
+  guide = fn;
+  return () => {
+    if (guide === fn) guide = undefined;
+  };
+}
+export const runGoTo = (place: Place, projectId?: string): void => guide?.(place, projectId);

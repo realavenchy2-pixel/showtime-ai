@@ -19,8 +19,10 @@ import { Button } from '../Button';
 import { DingMe } from '../DingMe';
 import { ChevronRight, Download } from '../icons';
 import { MediaImage } from '../MediaImage';
+import { FinishedVideo } from '../player/FinishedVideo';
 import { PlayerView } from '../player/PlayerView';
 import { Press } from '../Press';
+import { CallButton } from '../director/CallButton';
 import { Header, Screen, SectionTitle } from '../Screen';
 import { JobBar } from '../stage/StageChrome';
 import { VersionFiles, VersionsList } from '../stage/TouchUp';
@@ -142,9 +144,12 @@ export function AnimeWork({ project }: { project: Project }) {
     </>
   );
 
+  const tallest = Math.round(height * 0.5);
+  const player = <PlayerView project={project} effects maxHeight={tallest} label={step === 'drawn' ? 'Still pictures, before they move' : step === 'moving' ? `${moving} of ${n} moving` : undefined} />;
+
   return (
-    <Screen header={<Header kicker={talk.name} title={a.title ? `${project.title}: ${a.title}` : project.title} fallback="/" />} footer={footer}>
-      {all ? <PlayerView project={project} effects maxHeight={Math.round(height * 0.5)} label={step === 'drawn' ? 'Still pictures, before they move' : step === 'moving' ? `${moving} of ${n} moving` : undefined} /> : null}
+    <Screen header={<Header kicker={talk.name} title={a.title ? `${project.title}: ${a.title}` : project.title} fallback="/" right={<CallButton project={project} />} />} footer={footer}>
+      {!all ? null : saved && latest ? <FinishedVideo mediaId={latest.files?.[0]?.mediaId} aspect={wide ? 16 / 9 : 9 / 16} maxHeight={tallest} otherwise={player} /> : player}
       <DirectorSays line={lineFor(a, step, !!over, saved)} />
 
       {saved && latest ? (
@@ -170,7 +175,7 @@ export function AnimeWork({ project }: { project: Project }) {
           {a.hero.art ? <MediaImage mediaId={a.hero.art.mediaId} style={StyleSheet.absoluteFill} label="The hero" /> : a.hero.making ? <StageGlyph status="working" size={20} /> : null}
         </View>
         <View style={styles.flex}>
-          <T v="callout">The hero</T>
+          <T v="callout">{a.hero.who === 'me' ? "The hero. That's you" : 'The hero. Tap to make it you'}</T>
           <T v="caption" c="smoke" numberOfLines={2}>
             {a.hero.look}
           </T>

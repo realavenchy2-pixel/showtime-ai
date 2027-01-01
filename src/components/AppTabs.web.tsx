@@ -1,5 +1,5 @@
 import { TabList, TabSlot, TabTrigger, Tabs, type TabListProps, type TabTriggerSlotProps } from 'expo-router/ui';
-import { CircleUserRound, Clapperboard, Lightbulb, type LucideIcon } from '@/components/icons';
+import { CircleUserRound, Clapperboard, Clock, Lightbulb, type LucideIcon } from '@/components/icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,6 +17,9 @@ export default function AppTabs() {
         <TabBar bottomInset={insets.bottom}>
           <TabTrigger name="index" href="/" asChild>
             <TabButton icon={Clapperboard} label="Videos" />
+          </TabTrigger>
+          <TabTrigger name="history" href="/history" asChild>
+            <TabButton icon={Clock} label="History" />
           </TabTrigger>
           <TabTrigger name="tutorials" href="/tutorials" asChild>
             <TabButton icon={Lightbulb} label="How it works" />

@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 
 import { friendFilms } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
-import { keepOnHook } from '@/engine/hook';
+import { keepOnHook, keptPage } from '@/engine/hook';
 import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
 import { planReady } from '@/engine/planTalk';
 import { currentStage } from '@/engine/stages';
@@ -67,7 +67,7 @@ function watchHook(projectId: string): void {
   letCallGo();
   setView('mini');
   router.dismissTo(`/project/${projectId}`);
-  router.push(`/project/${projectId}/export`);
+  router.push(`/project/${projectId}/${keptPage(useApp.getState().projects[projectId])}`);
 }
 
 /** The bits that are in are enough: the hook's cut from those. */

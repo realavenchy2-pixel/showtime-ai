@@ -28,8 +28,8 @@ function listener() {
   return status === 'on' && config ? config : url ? { url } : undefined;
 }
 
-/** What's made from one part of the song: a hook, or a game or anime that nothing's been drawn for yet. */
-const fromOnePart = (p: Project | undefined) => !!p && (!!p.hook || (!!p.anime && !p.anime.writing && !animeStarted(p.anime)));
+/** What's made from one part of the song: a hook, a snippet whose part they picked, or a game or anime that nothing's been drawn for yet. */
+const fromOnePart = (p: Project | undefined) => !!p && (!!p.hook || (!p.anime && !!p.partPicked && p.length === 'snippet' && !p.takes.length) || (!!p.anime && !p.anime.writing && !animeStarted(p.anime)));
 
 /**
  * The words of the one part it's made from, listened to up close: they're back in a few seconds, on the beat, where

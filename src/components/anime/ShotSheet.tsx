@@ -17,6 +17,7 @@ import { ArrowUp, Brush, RefreshCcw, Undo, X } from '../icons';
 import { MediaImage } from '../MediaImage';
 import { Press } from '../Press';
 import { T } from '../T';
+import { dropPhoto, HeroPhoto } from './HeroPhoto';
 import { PlayLine } from './PlayLine';
 import { ShotMedia } from './ShotMedia';
 import { ShotWords } from './ShotWords';
@@ -28,6 +29,7 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
   const apply = useApp((s) => s.apply);
   const [text, setText] = useState('');
   const a = project.anime!;
+  const [face, setFace] = useState<{ id: string; mine?: boolean }>();
   const hero = shotId === 'hero';
   const talk = animeTalk(a.style);
   const i = a.shots.findIndex((s) => s.id === shotId);
@@ -105,6 +107,27 @@ export function ShotSheet({ project, shotId, onClose }: { project: Project; shot
               </Press>
             </View>
 
+            {hero && a.hero.who !== 'me' ? (
+              <View style={styles.me}>
+                <T v="heading">Make it you</T>
+                <HeroPhoto
+                  photoId={face?.id}
+                  mine={face?.mine}
+                  game={a.style === 'game'}
+                  onMine={(mine) => setFace((f) => f && { ...f, mine })}
+                  onPhoto={(id) => {
+                    dropPhoto(face?.id);
+                    setFace({ id });
+                  }}
+                />
+                {face ? <Button label="Make it me" disabled={busy || !face.mine} onPress={then(() => redoAnimeHero(project.id, said || undefined, face.id))} /> : null}
+                {face ? (
+                  <T v="caption" c="ash">
+                    Same story, same shots, with you in them. Say what you&apos;re wearing in the box above. The one you saved stays.
+                  </T>
+                ) : null}
+              </View>
+            ) : null}
             {hero ? (
               <Button label="Make a different one" icon={Brush} variant="secondary" disabled={busy} onPress={then(() => redoAnimeHero(project.id))} />
             ) : (
@@ -135,6 +158,7 @@ const styles = StyleSheet.create({
   picture: { alignSelf: 'center', borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
   wide: { width: '100%', aspectRatio: 16 / 9 },
   words: { gap: 2 },
+  me: { gap: space.m },
   sayRow: { flexDirection: 'row', gap: space.s, alignItems: 'center' },
   input: { ...type.body, flex: 1, minWidth: 0, color: color.chalk, minHeight: 46, paddingHorizontal: space.l, borderRadius: radius.pill, backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
   send: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: color.chalk },

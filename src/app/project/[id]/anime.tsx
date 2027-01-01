@@ -2,6 +2,7 @@ import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 
 import { AnimeBoard } from '@/components/anime/AnimeBoard';
+import { AnimeHero } from '@/components/anime/AnimeHero';
 import { AnimeSetup } from '@/components/anime/AnimeSetup';
 import { AnimeWork } from '@/components/anime/AnimeWork';
 import { AnimeWriting } from '@/components/anime/AnimeWriting';
@@ -32,6 +33,8 @@ export default function AnimeScreen() {
   if (!project.anime) return <Redirect href={`/project/${project.id}`} />;
   const step = animeStep(project.anime);
   if (step === 'writing') return <AnimeWriting project={project} />;
+  // Who it is comes before what happens to them.
+  if (step === 'setup' && !project.anime.hero.picked) return <AnimeHero project={project} />;
   if (step === 'setup') return <AnimeSetup project={project} />;
   // Nothing drawn yet, and nothing on its way: it's still all words.
   const { hero, shots } = project.anime;

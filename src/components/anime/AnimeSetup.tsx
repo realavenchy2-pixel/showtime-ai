@@ -16,22 +16,19 @@ import { ANIME_PICTURE } from '@/lib/animeStyles';
 import { haptic } from '@/lib/haptics';
 import { hearPart } from '@/lib/hear';
 import { useOwner } from '@/live/account';
-import { removeMedia } from '@/media/library';
-import { pickImage } from '@/media/pick';
-import { pictureData } from '@/media/pictures';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space, type } from '@/theme/tokens';
 
 import { Button } from '../Button';
 import { Chips } from '../Chips';
-import { Check, ImagePlus, Pause, Play } from '../icons';
+import { CallButton } from '../director/CallButton';
+import { Check, ChevronRight, CircleUserRound, Pause, Play } from '../icons';
 import { MediaImage } from '../MediaImage';
 import { Press } from '../Press';
 import { RangeBar } from '../RangeBar';
 import { Header, Screen, SectionTitle } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
-import { showToast } from '../Toast';
 import { DirectorSays } from './DirectorSays';
 
 /** Somewhere to start, for a quick post: a tap fills the box and they can change it. */
@@ -77,19 +74,6 @@ export function AnimeSetup({ project }: { project: Project }) {
   // Up close beats what the whole song gave it, so words that are there already wait for that too. Never on what they typed.
   const listening = draft === undefined && !knownOver(song, range) && (project.partRead === 'reading' || (project.songReadState === 'reading' && !words));
   const needs = animeNeeds(a);
-
-  const addPhoto = async () => {
-    const picked = await pickImage();
-    if (!picked) return;
-    // One this browser can't open would only fail later, with less to say about it.
-    if (!(await pictureData((await fetch(picked.uri).then((r) => r.blob())) as Blob, 64).catch(() => undefined))) {
-      void removeMedia(picked.mediaId);
-      showToast("That photo couldn't be opened. Try a JPG or a screenshot of it.");
-      return;
-    }
-    if (a.hero.photoId) void removeMedia(a.hero.photoId);
-    set({ photoId: picked.mediaId });
-  };
 
   const write = () => {
     keepWords();
@@ -137,7 +121,7 @@ export function AnimeSetup({ project }: { project: Project }) {
 
   return (
     <Screen
-      header={<Header kicker={talk.name} title={project.title} fallback="/" />}
+      header={<Header kicker={talk.name} title={project.title} fallback="/" right={<CallButton project={project} />} />}
       footer={
         <>
           <Button label={listening ? 'Listening for the words' : 'Write the storyboard'} busy={listening} disabled={!!needs} onPress={write} />
@@ -148,6 +132,17 @@ export function AnimeSetup({ project }: { project: Project }) {
         </>
       }>
       <DirectorSays line={a.error ?? (action ? "One wild scene, start to finish, and it never lets up. The biggest hits land on your biggest beats, and the combo counts every one. Change anything here, or just tell me to write it." : game ? "I turn your lyrics into a mission: the job, the chase, the payday. There's a map, the heat's on you, and your song is on the radio. Change anything here, or just tell me to write it." : "No camera on this one. I write a story from your lyrics, draw it shot by shot and cut it on the beat. Change anything here, or just tell me to write it.")} />
+
+      <Press onPress={() => set({ picked: false })} scaleTo={0.99} style={styles.hero} accessibilityLabel="Your character. Tap to change them">
+        <View style={styles.face}>{a.hero.who === 'me' && a.hero.photoId ? <MediaImage mediaId={a.hero.photoId} style={StyleSheet.absoluteFill} label="Your photo" /> : <CircleUserRound size={24} color={color.smoke} />}</View>
+        <View style={styles.flex}>
+          <T v="callout">{a.hero.who === 'me' ? (game ? "You're playing as you" : "It's you in it") : 'Somebody made up'}</T>
+          <T v="caption" c="smoke" numberOfLines={2}>
+            {a.hero.error ?? a.hero.asked ?? 'Tap to change the character'}
+          </T>
+        </View>
+        <ChevronRight size={18} color={color.smoke} />
+      </Press>
 
       {first === 'game' ? null : styleRow}
 
@@ -196,62 +191,6 @@ export function AnimeSetup({ project }: { project: Project }) {
           <Ideas from={RIDES} onPick={(ride) => set({ ride })} />
         </View>
       ) : null}
-
-      <View style={styles.block}>
-        <SectionTitle>Who&apos;s the hero</SectionTitle>
-        <Chips<'made' | 'me'>
-          label="Hero"
-          value={a.hero.who}
-          onChange={(who) => set({ who })}
-          options={[
-            { value: 'made', label: 'Made for the song', detail: 'I come up with them' },
-            { value: 'me', label: 'Me', detail: 'From one photo of you' },
-          ]}
-        />
-        {a.hero.error ? (
-          <T v="caption" c="accentText">
-            {a.hero.error}
-          </T>
-        ) : null}
-        {a.hero.who === 'me' ? (
-          <View style={styles.photoRow}>
-            <Press onPress={() => void addPhoto()} style={styles.photo} accessibilityLabel={a.hero.photoId ? 'Change the photo' : 'Add a photo of you'}>
-              {a.hero.photoId ? <MediaImage mediaId={a.hero.photoId} style={StyleSheet.absoluteFill} label="Your photo" /> : <ImagePlus size={24} color={color.chalk} />}
-            </Press>
-            <View style={styles.flex}>
-              <T v="callout">{a.hero.photoId ? 'Tap it to use another one' : 'Add a photo of you'}</T>
-              <T v="caption" c="smoke">
-                Your face, looking at the camera, light on you. {game ? "It's only used to make your character." : "It's only used to draw you."}
-              </T>
-              {a.hero.photoId ? (
-                <Press
-                  onPress={() => {
-                    haptic.select();
-                    set({ mine: !a.hero.mine });
-                  }}
-                  style={styles.promise}
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: !!a.hero.mine }}
-                  accessibilityLabel="This is me, and I'm 18 or older">
-                  <View style={[styles.box, a.hero.mine && styles.boxOn]}>{a.hero.mine ? <Check size={14} color={color.stage} strokeWidth={3} /> : null}</View>
-                  <T v="callout" style={styles.flex}>
-                    This is me, and I&apos;m 18 or older
-                  </T>
-                </Press>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
-        <TextInput
-          value={a.hero.asked ?? ''}
-          onChangeText={(asked) => set({ asked })}
-          placeholder={a.hero.who === 'me' ? 'What are you wearing in it?' : game ? 'Any wishes? A varsity jacket, gold chains' : 'Any wishes? A white coat, a wolf'}
-          placeholderTextColor={color.ash}
-          style={styles.input}
-          maxLength={400}
-          accessibilityLabel="What the hero should look like"
-        />
-      </View>
 
       <View style={styles.block}>
         <SectionTitle detail={action ? 'Leave it blank and I go as big as the song does.' : 'Leave it blank and I take it from your lyrics.'}>{action ? 'Anything it has to have' : 'What happens'}</SectionTitle>
@@ -354,11 +293,8 @@ const styles = StyleSheet.create({
   shade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '62%' },
   styleText: { padding: space.m, gap: 2 },
   tick: { position: 'absolute', top: space.s, right: space.s, width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: color.chalk },
-  photoRow: { flexDirection: 'row', gap: space.m },
-  photo: { width: 92, height: 92, borderRadius: radius.m, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat, borderWidth: 1, borderColor: color.hairlineStrong },
-  promise: { flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: 44 },
-  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: color.smoke, alignItems: 'center', justifyContent: 'center' },
-  boxOn: { backgroundColor: color.chalk, borderColor: color.chalk },
+  hero: { flexDirection: 'row', alignItems: 'center', gap: space.m, padding: space.m, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
+  face: { width: 64, height: 64, borderRadius: radius.m, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: color.flat },
   input: { ...type.body, color: color.chalk, minHeight: 48, paddingHorizontal: space.l, paddingVertical: space.m, borderRadius: radius.m, backgroundColor: color.curtain, borderWidth: 1, borderColor: color.hairline },
   tall: { minHeight: 84, textAlignVertical: 'top' },
   words: { minHeight: 128, textAlignVertical: 'top' },

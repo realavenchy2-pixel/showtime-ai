@@ -8,12 +8,14 @@ import type { ImportedSong, ImportedVideo } from './types';
 
 // File pickers for the browser. Each one has to be called straight from a tap, or the browser blocks it.
 
-function pickFiles(accept: string, multiple: boolean): Promise<File[]> {
+function pickFiles(accept: string, multiple: boolean, camera?: 'user'): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
     input.multiple = multiple;
+    // On a phone this opens the camera on their face. A computer has no such thing and shows its files.
+    if (camera) input.capture = camera;
     input.style.display = 'none';
     let settled = false;
     const finish = (files: File[]) => {
@@ -68,8 +70,12 @@ export async function pickClip(): Promise<{ blob: Blob; uri: string } | null> {
   return file ? { blob: file, uri: URL.createObjectURL(file) } : null;
 }
 
-export async function pickImage(): Promise<{ mediaId: string; uri: string; name: string } | null> {
-  const [file] = await pickFiles('image/*', false);
+export const pickImage = () => image();
+/** The phone's own camera, facing them. */
+export const takeSelfie = () => image('user');
+
+async function image(camera?: 'user'): Promise<{ mediaId: string; uri: string; name: string } | null> {
+  const [file] = await pickFiles('image/*', false, camera);
   if (!file) return null;
   const mediaId = await saveMedia(file, 'ref');
   const uri = (await mediaUrl(mediaId)) ?? '';

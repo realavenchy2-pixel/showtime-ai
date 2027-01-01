@@ -27,6 +27,14 @@ const TAIL_BARS = 1;
 export const CUTAWAY_MAX_SEC = 15;
 /** The shortest a cutaway of a bar runs: long enough to see whose hands those are. */
 const SHORT_SEC = 1.6;
+/** A video this short is a snippet: two bars of anything is a third of it, so a cutaway's in and out. */
+const SHORT_VIDEO_SEC = 32;
+/** How long one of those is up, at least: the next half bar after this. */
+const QUICK_SEC = 1.7;
+/** Them between two of those, at least: any less is a flash. */
+const QUICK_GAP_SEC = 1.5;
+/** What the artist asked for can take this much of one. What the director pitches stays at the usual share. */
+const ASKED_SHARE = 0.4;
 /** Performance shorter than this between a cutaway and a cut is a flash, not a shot. */
 const SLIVER_SEC = 1;
 
@@ -138,7 +146,11 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
   if (length <= 0) return p;
   const bar = barSec(song.bpm);
   const beat = bar / 4;
-  const dur = cutawaySec(song.bpm);
+  const short = length <= SHORT_VIDEO_SEC && !p.follow && (!p.format || p.format.mode === 'snippet' || p.format.mode === 'music');
+  const half = beat * 2;
+  const dur = short ? round(Math.min(cutawaySec(song.bpm), Math.ceil(QUICK_SEC / half - 1e-6) * half)) : cutawaySec(song.bpm);
+  const opens = short ? 1 : OPEN_BARS;
+  const spaced = short ? Math.ceil(QUICK_GAP_SEC / half - 1e-6) * half : SPACE_BARS * bar;
   const frozen = p.shots.length > 0;
   const ideas = p.broll.ideas;
   const index = new Map(ideas.map((i, k) => [i.id, k]));
@@ -228,33 +240,35 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
 
   // 2. The rest, as many as fit: spread over the video, on cut points, with room to breathe.
   const taken = windows.reduce((sum, w) => sum + (w.end - w.start), 0);
-  const budget = BROLL_SHARE * length - taken;
+  /** What's left for this one. */
+  const budget = (i: BrollIdea) => (short && (i.mine || i.clipId) ? ASKED_SHARE : BROLL_SHARE) * length - taken;
   const rest = wanting.filter((i) => !used.has(i.id));
-  let left = budget;
+  let spent = 0;
   let count = 0;
   for (const idea of rest) {
     const d = idea.bars ? lengthOf(idea) : dur;
-    if (d > left + 1e-6 && !(count === 0 && idea.id === prefer)) break;
-    left -= d;
+    if (spent + d > budget(idea) + 1e-6 && !(count === 0 && idea.id === prefer)) break;
+    spent += d;
     count += 1;
   }
   const chosen = rest
     .slice(0, count)
     .sort((a, b) => index.get(a.id)! - index.get(b.id)!);
-  const lo = r.start + OPEN_BARS * bar;
+  const lo = r.start + opens * bar;
   chosen.forEach((idea, k) => {
     const d = lengthOf(idea);
     const hi = r.end - TAIL_BARS * bar - d;
     if (hi < lo - 1e-6) return;
     const target = Math.min(hi, Math.max(lo, r.start + (length * (k + 0.5)) / chosen.length - d / 2));
-    const room = SPACE_BARS * bar - 0.01;
+    const room = spaced - 0.01;
     // In songs marked by verse and hook, the hook stays on the artist.
-    const hooks = song.sections.filter((s) => s.kind === 'hook');
+    // A snippet mostly is the hook, and there they'd have nowhere to go.
+    const hooks = short ? [] : song.sections.filter((s) => s.kind === 'hook');
     let best: { at: number; score: number } | undefined;
     // Cut points first; bar lines of the video when a shot is long enough to interrupt.
     const first = r.start + Math.ceil((lo - r.start) / bar - 1e-6) * bar;
     const spots: number[] = cuts.filter((c) => c >= lo - 0.01 && c <= hi + 0.01);
-    for (let t = first; t <= hi + 1e-6; t += bar) if (!spots.some((c) => Math.abs(c - t) < 0.05)) spots.push(t);
+    for (let t = first; t <= hi + 1e-6; t += short ? half : bar) if (!spots.some((c) => Math.abs(c - t) < 0.05)) spots.push(t);
     for (const t of spots) {
       if (windows.some((w) => t < w.end + room && t + d > w.start - room)) continue;
       if (hooks.some((h) => t < h.end - 0.01 && t + d > h.start + 0.01)) continue;
@@ -276,7 +290,7 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
   for (const i of all) {
     const spot = placed.get(i.id);
     if (spot) {
-      out.push({ ...i, at: spot.at, durationSec: spot.durationSec, sectionId: sectionAt(spot.at), keep: true, bumped: undefined, cover: frozen ? i.cover : covering.has(i.id) || undefined });
+      out.push({ ...i, at: spot.at, durationSec: spot.durationSec, sectionId: sectionAt(spot.at), keep: true, bumped: undefined, failed: undefined, cover: frozen ? i.cover : covering.has(i.id) || undefined });
     } else if (i.id.startsWith(`${MADE}-`) && !frozen) {
       // One the director brought in for a gap that's gone now.
       continue;
@@ -290,6 +304,20 @@ export function arrangeBroll(p: Project, prefer?: string): Project {
   }
   const same = out.length === ideas.length && out.every((i, k) => JSON.stringify(i) === JSON.stringify(ideas[k]));
   return same ? p : { ...p, broll: { ...p.broll, ideas: out } };
+}
+
+const FILLER = new Set('a an the of in on at to and with from down up through into over it its is are my me his her their slow slowly camera shot'.split(' '));
+const wordsIn = (shot: string) => new Set(shot.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w.length > 1 && !FILLER.has(w)));
+
+/** The idea this one is another go at ("make the Tesla blue"), when they asked for one and it hasn't been made yet. */
+export function sameShot(ideas: BrollIdea[], shot: string): BrollIdea | undefined {
+  const now = wordsIn(shot);
+  return ideas.find((i) => {
+    if (!i.mine || i.clipId || i.status !== 'idea' || i.remoteId) return false;
+    const was = wordsIn(i.shot);
+    const both = [...was].filter((w) => now.has(w)).length;
+    return both >= 2 && both / Math.min(was.size, now.size) >= 0.6;
+  });
 }
 
 /** The prompt for a generated cutaway: the shot, in the same world as the scene it cuts away from. */

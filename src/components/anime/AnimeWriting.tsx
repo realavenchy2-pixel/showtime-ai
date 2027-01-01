@@ -7,6 +7,7 @@ import { color, radius, space } from '@/theme/tokens';
 
 import { DirectorAvatar } from '../director/DirectorAvatar';
 import { DingMe } from '../DingMe';
+import { CallButton } from '../director/CallButton';
 import { Header, Screen } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
@@ -23,7 +24,7 @@ export function AnimeWriting({ project }: { project: Project }) {
     return () => clearInterval(timer);
   }, []);
   return (
-    <Screen header={<Header kicker={animeTalk(project.anime?.style).name} title={project.title} fallback="/" />} scroll={false} footer={<DingMe />}>
+    <Screen header={<Header kicker={animeTalk(project.anime?.style).name} title={project.title} fallback="/" right={<CallButton project={project} />} />} scroll={false} footer={<DingMe />}>
       <View style={styles.middle} accessibilityLiveRegion="polite">
         <DirectorAvatar size={112} />
         <T v="title" style={styles.center}>

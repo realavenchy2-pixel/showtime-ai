@@ -16,6 +16,7 @@ import { color, radius, space, type } from '@/theme/tokens';
 import { Button } from '../Button';
 import { ArrowUp, Pencil } from '../icons';
 import { Press } from '../Press';
+import { CallButton } from '../director/CallButton';
 import { Header, Screen, SectionTitle } from '../Screen';
 import { StageGlyph } from '../StageGlyph';
 import { T } from '../T';
@@ -40,7 +41,7 @@ export function AnimeBoard({ project }: { project: Project }) {
 
   return (
     <Screen
-      header={<Header kicker={talk.name} title={project.title} fallback="/" />}
+      header={<Header kicker={talk.name} title={project.title} fallback="/" right={<CallButton project={project} />} />}
       footer={
         <>
           <Button

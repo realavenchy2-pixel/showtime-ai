@@ -512,6 +512,8 @@ export interface AnimePlan {
     photoId?: string;
     /** They said it's them in it, and that they're 18 or older. */
     mine?: boolean;
+    /** They've said who it is, so the story can be written around them. */
+    picked?: boolean;
     /** How the hero looks, once it's written. */
     look?: string;
     art?: { mediaId: string; thumb?: string };
@@ -620,6 +622,8 @@ export interface BrollIdea {
   cover?: boolean;
   /** Turned off because the video had no room for it, not by the artist. Comes back when there is room. */
   bumped?: boolean;
+  /** It was sent off and came back with nothing. Opening the b-roll again puts it back in. */
+  failed?: boolean;
   model: BrollModel;
   /** How many bars it runs, when it isn't the usual two. */
   bars?: number;
@@ -1092,6 +1096,10 @@ export interface Project {
   quickStart?: 'real' | 'new';
   /** One take of the part that hits, right where they are: planned on the spot, finished as soon as they keep it (hook.ts). */
   hook?: boolean;
+  /** A hook with b-roll coming: once it's in, the edit's built and it's the post, with nothing else to press. */
+  thenPost?: boolean;
+  /** They opened the b-roll themselves: it's theirs to pick from, and nothing's made or skipped until they say. */
+  brollOpen?: boolean;
   /** The bit they went back to shoot again, in a setup that's shot in a few (bits.ts). */
   bitNow?: string;
   /** They've done this before: the same spot, and the one thing to do better than on their last take. */

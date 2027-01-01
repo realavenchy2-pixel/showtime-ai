@@ -33,20 +33,21 @@ import {
   videoLength,
   videoRange,
 } from './actions';
+import { animeStarted, rethinkAnime, setAnimeSetup } from './anime';
 import { buildShots } from './broll';
 import { setFilming } from './crew';
 import { formatTime, nextActions, STAGE_WORD } from './director';
 import { FX_EFFECTS, FX_PACKS } from './fx';
 import { routeIdea } from './ideas';
-import { isRealScene, isSceneLocked, scenesOf, setSceneShot, switchOpens } from './production';
+import { isRealScene, isSceneLocked, scenesOf, setSceneShot, setShootFormat, switchOpens } from './production';
 import { FRAMING_NAME } from './shots';
 import { PRICE, usd } from './pricing';
 import { plainWords } from './whitelabel';
 import { locationTitle, LOCATIONS } from './samples';
 import { currentStage, stageDef, stageStatus } from './stages';
 import { BROLL_CREDITS_PER_SEC, REFERENCE_CREDITS, switchCredits } from './switchx';
-import { makeFullSong, newBackground, remakeBroll, reshootScene, touchUpBroll, touchUpEdit } from './touchup';
-import type { Autonomy, Framing, FxEffectId, FxIntensity, FxPackId, LocationKind, Project, SectionKind, ShotAngle, StageId } from './types';
+import { canTouchUp, makeFullSong, newBackground, remakeBroll, reshootScene, touchUpBroll, touchUpEdit } from './touchup';
+import type { Autonomy, Format, Framing, FxEffectId, FxIntensity, FxPackId, LocationKind, Project, SectionKind, ShotAngle, StageId } from './types';
 
 // The agent: what the director does on its own, and what it does when the artist talks to it.
 
@@ -69,13 +70,15 @@ export function agentAct(p: Project): Project | null {
       return moved(approveCleanShots(p));
     }
     case 'broll': {
-      if (p.owes) return null;
+      if (p.owes || p.brollOpen) return null;
       if (p.broll.ideas.some((i) => i.status === 'clip')) return moved(approveBroll(p));
       if (brollToMake(p) || p.broll.ideas.some((i) => i.keep && i.clipId && i.status === 'idea')) return moved(generateBroll(p));
       return moved(skipStage(p, 'broll'));
     }
     case 'edit':
-      return p.final.builds === 0 ? moved(buildEdit(p)) : null;
+      if (p.final.builds === 0) return moved(buildEdit(p));
+      // A hook that was only waiting on its b-roll is a post now.
+      return p.hook && p.thenPost ? moved(lockEdit(p)) : null;
     default:
       return null;
   }
@@ -128,6 +131,8 @@ export type AgentCommand =
   | { type: 'newBackground'; scene: number; note?: string }
   | { type: 'makeFull' }
   | { type: 'setPart'; from?: number; seconds?: number }
+  | { type: 'setShape'; shape: Format }
+  | { type: 'setGame'; idea?: string; ride?: string; wearing?: string }
   | { type: 'remakeBroll'; n: number }
   | { type: 'setShot'; scene: number; framing: Framing; angle?: ShotAngle; why?: string }
   | { type: 'setCrew'; friend: boolean; name?: string; follows?: boolean };
@@ -162,6 +167,13 @@ function sectionWord(p: Project, section: string): string {
 }
 
 export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
+  if (p.anime && cmd.type === 'setGame') {
+    if (animeStarted(p.anime) || p.anime.writing) return { project: p, ok: false, note: p.anime.writing ? "I'm writing the story right now. Change it once it's up." : "It's made already. Tap any shot to change just that one." };
+    // Written already: it goes back to the setup, and gets written again with this in it.
+    const open = rethinkAnime(p);
+    const next = setAnimeSetup(open, { ...(cmd.idea ? { idea: cmd.idea } : {}), ...(cmd.ride ? { ride: cmd.ride } : {}), ...(cmd.wearing ? { asked: cmd.wearing } : {}) });
+    return { project: next, ok: true, note: "It's in there. Tap Write the storyboard when it's right." };
+  }
   if (p.anime) return { project: p, ok: false, note: "That one's drawn, not shot. Change it on its own page." };
   const result = (project: Project, done: string, blocked: string): CommandResult =>
     project === p ? { project: p, ok: false, note: blocked } : { project, ok: true, note: done };
@@ -175,6 +187,14 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
   const sceneCount = scenesOf(p).length;
 
   switch (cmd.type) {
+    case 'setShape': {
+      if (p.takes.length) return { project: p, ok: false, note: "It's shot already. On the save page it can come out in any size: I crop it in around you." };
+      const next = setShootFormat(p, cmd.shape);
+      const held = cmd.shape === '16:9' ? 'Wide, for YouTube. Turn the phone sideways when we shoot.' : cmd.shape === '9:16' ? 'Tall, for TikTok and Reels. Keep the phone upright.' : cmd.shape === '1:1' ? 'Square it is.' : 'Four by five, for the Instagram feed.';
+      return next === p ? { project: p, ok: true, note: '' } : { project: next, ok: true, note: held };
+    }
+    case 'setGame':
+      return { project: p, ok: false, note: "This one's shot on camera, so there's no game to change." };
     case 'setLook': {
       const ids = sectionIds(p, cmd.section);
       if (ids.length === 0) return { project: p, ok: false, note: `I don't see a section called "${cmd.section}" in this song.` };
@@ -217,8 +237,18 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
       return result(approveAllShots(p), 'Approved. Moving on.', p.job ? 'Shots are still rendering.' : 'No shots are waiting on you.');
     case 'reshuffle':
       return result(reshuffleCut(p), 'Shuffled the cut.', p.cut.segments.length ? 'The cut is locked in now. Tap Cut on the slate to go back.' : "There's no cut to shuffle yet. Wrap the shoot first.");
-    case 'addBroll':
-      return result(addBrollIdea(p, cmd.shot), 'Added to the b-roll list.', 'B-roll is already wrapped. Tap B-roll on the slate to reopen it.');
+    case 'addBroll': {
+      // Asked for after it's wrapped or skipped, the b-roll opens again for it: on a list nobody's making, it'd never show up.
+      const shut = p.broll.approved || p.skipped.includes('broll');
+      const open = shut && canTouchUp(p) ? touchUpBroll(p) : p;
+      const added = addBrollIdea(open, cmd.shot);
+      // Said out loud, it's asked for: nobody has to go and press a button too.
+      const next = added === open ? open : { ...added, brollOpen: undefined };
+      if (added === open) return { project: p, ok: false, note: p.job ? "Something's rendering. Ask me again when it's back." : 'B-roll is already wrapped. Tap B-roll on the slate to reopen it.' };
+      const idea = next.broll.ideas.find((i) => i.shot === cmd.shot);
+      if (!idea?.keep) return { project: next, ok: true, note: "It's on the list, but there's no room for it in this one yet. Turn another one off and it goes in." };
+      return { project: next, ok: true, note: shut ? 'Opened the b-roll and put it in.' : 'Added to the b-roll list.' };
+    }
     case 'skipBroll': {
       if (currentStage(p)?.id === 'broll') return result(skipStage(p, 'broll'), 'No b-roll. Straight to the edit.', 'B-roll is rendering right now.');
       const cleared: Project = p.broll.approved ? p : { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => ({ ...i, keep: false })) } };

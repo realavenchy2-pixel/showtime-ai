@@ -8,7 +8,8 @@ import { MOST_FRAMES, WATCH_SCHEMA, watchBrief } from './watch.mjs';
 
 /** Mirrors `AgentCommand` in src/engine/agent.ts. A test keeps the two in step. */
 export const COMMAND_ENUMS = {
-  type: ['setLook', 'setFxPack', 'setFxIntensity', 'toggleEffect', 'redoShot', 'approveShots', 'reshuffle', 'addBroll', 'skipBroll', 'run', 'wrapShoot', 'lockEdit', 'setAutonomy', 'goBack', 'idea', 'reshootScene', 'newBackground', 'makeFull', 'setPart', 'remakeBroll', 'setShot', 'setCrew'],
+  type: ['setLook', 'setFxPack', 'setFxIntensity', 'toggleEffect', 'redoShot', 'approveShots', 'reshuffle', 'addBroll', 'skipBroll', 'run', 'wrapShoot', 'lockEdit', 'setAutonomy', 'goBack', 'idea', 'reshootScene', 'newBackground', 'makeFull', 'setPart', 'remakeBroll', 'setShot', 'setCrew', 'setGame', 'setShape'],
+  shape: ['16:9', '9:16', '1:1', '4:5'],
   location: ['beach', 'alley', 'whiteVoid', 'darkVoid', 'hangingMic', 'custom'],
   pack: ['drill', 'trapHype', 'melodic', 'boomBap', 'dark'],
   intensity: ['Clean', 'Hype', 'Unhinged'],
@@ -41,7 +42,7 @@ const DIRECT_SCHEMA = {
             type: 'string',
             enum: COMMAND_ENUMS.type,
             description:
-              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. setPart: move the video to another part of the song, any time before the first take (from, in seconds of the song; seconds is how long it runs). remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom. setCrew: who is filming (friend true when someone is holding the phone for the artist, false when it goes on a stand; follows true with it when that is a stand or a gimbal that turns to keep their face in the picture; name is the friend\'s name when they said it).',
+              'setLook: put a section in a location (needs section, location; prompt optionally describes the world in one or two sentences, and is required for location custom, a place the presets do not have; spot is where the artist films it, one of their real spots; real true keeps the scene as shot, no switch, with location custom and a prompt naming the real spot; staging says how to shoot a switched scene at its spot so the switch sells it). setFxPack (pack). setFxIntensity (intensity). toggleEffect (effect, on). redoShot: re-render one switched shot (n). approveShots: approve every shot that is back. reshuffle: re-roll which take plays where. addBroll: add a cutaway (shot = what the camera sees). When they change one they already asked for, send the whole shot again with the change in it, and it replaces the old one. skipBroll. run: approve the plan and start the pipeline. wrapShoot: the artist is done recording. lockEdit: the artist is happy with the edit. setAutonomy (autonomy). goBack: reopen an earlier stage, which resets the later ones (stage); edit and broll reopen as touch-ups that keep everything made. idea: file something for a later stage (stage, text). Touch-ups, once the video has been exported or the stage is done: reshootScene: back to the camera for one scene (scene). newBackground: open one scene\'s background again so only that scene is switched again (scene; note optionally says what to change, such as "make it rain"). makeFull: turn a snippet into the full song, keeping every scene already shot. setPart: move the video to another part of the song, any time before the first take (from, in seconds of the song; seconds is how long it runs). remakeBroll: make one b-roll clip again (n, in the order they play). setShot: call one scene\'s shot (scene, framing; angle optionally; why is the reason the artist reads on set). Its set guide follows: where to stand, where the phone goes, how high, which zoom. setCrew: who is filming (friend true when someone is holding the phone for the artist, false when it goes on a stand; follows true with it when that is a stand or a gimbal that turns to keep their face in the picture; name is the friend\'s name when they said it). setShape: which way the video is shot (shape), before the first take. Go by what they say and set it yourself without asking: TikTok, Reels, Shorts, a post, a snippet or a story is 9:16; YouTube, a full music video, cinematic, widescreen or TV is 16:9; Instagram feed is 4:5; square is 1:1. project.formats is what it is now, so leave it when it already fits. setGame: only on a video game or an anime, before it\'s drawn: idea is what happens in it, ride is what they drive, wearing is what they have on. Send only what changes, whole.',
           },
           section: { type: 'string', description: 'A section id, a section label such as "Verse 1", a kind such as "hook" or "verses", or "all".' },
           location: { type: 'string', enum: COMMAND_ENUMS.location },
@@ -64,6 +65,10 @@ const DIRECT_SCHEMA = {
           angle: { type: 'string', enum: COMMAND_ENUMS.angle, description: 'For setShot: low makes the artist look larger than life; level is eye to eye; high looks down.' },
           from: { type: 'number', description: 'For setPart: where the part starts, in seconds of the song.' },
           seconds: { type: 'number', description: 'For setPart: how long it runs.' },
+          shape: { type: 'string', enum: COMMAND_ENUMS.shape, description: 'For setShape.' },
+          idea: { type: 'string', description: 'For setGame: what happens in it, in their words.' },
+          ride: { type: 'string', description: 'For setGame: what they drive, with the color.' },
+          wearing: { type: 'string', description: 'For setGame: what their character has on.' },
           friend: { type: 'boolean', description: 'For setCrew: true when a friend films the artist, false when the phone goes on a stand.' },
           follows: { type: 'boolean', description: 'For setCrew with friend false: true when that stand or gimbal turns by itself to follow their face.' },
           name: { type: 'string', description: "For setCrew: the friend's first name, only if they said it." },
@@ -96,7 +101,7 @@ How you talk: like a real music video director on set. Plain words, confident an
 How you act: you change the project only through commands. Use the fewest commands that do what the artist asked, and none they did not ask for (the one exception: file an "idea" when they mention something for a later stage). If a request could mean two different things, ask one short question and issue no commands. If the artist asks for something no command can do, say so plainly and offer the closest thing you can do.`;
 
 /** The videos with no camera in them, when this studio can make them. They're made on a page of their own, so all the director does is point there. */
-const NO_CAMERA = `The app can also turn their song into 15 or 30 seconds with no camera at all: a video game (them, or a hero made for the song, in an open world city, on a mission from their lyrics or in one wild scene of nonstop action, like a car chase or a shootout, with a map, the heat on them and their song on the radio) or an anime. Each is a video of its own: on New video, once the song's in, "Video game" or "Anime" under "More ways". You can't start or change one from here, so never say you did. If they bring up a game, missions, a chase in a city or anime, tell them where it is and pitch the mission or the scene you hear in their song, in a line. It's always our own city and our own characters: if they name a game or a show that exists, say you'll give them that feeling in a world of their own.`;
+const NO_CAMERA = `The app can also turn their song into 15 or 30 seconds with no camera at all: a video game (them, or a hero made for the song, in an open world city, on a mission from their lyrics or in one wild scene of nonstop action, like a car chase or a shootout, with a map, the heat on them and their song on the radio) or an anime. Each is a video of its own: on New video, once the song's in, "Video game" or "Anime" under "More ways". On a call, go_to opens one for them, and once they're in it project.anime is there: change_video with setGame sets what happens, their ride and what they wear, until it's drawn. Without go_to, tell them where it is and never say you started one. Who they play as comes first, on the page: a selfie makes it them. If they bring up a game, missions, a chase in a city or anime, pitch the mission or the scene you hear in their song, in a line. It's always our own city and our own characters: if they name a game or a show that exists, say you'll give them that feeling in a world of their own.`;
 
 const PLAN_BRIEF = (text) => `The artist is locking the plan. In their words, the video they want: "${text}"
 
@@ -122,7 +127,7 @@ const LIVE = `You are on a video call with the artist, face to face, and every w
 - Get hyped, about something real: name what you saw or heard, then let it hit. Praise that could be about anybody is noise. A note is something they can do, not a grade.
 - If they cut you off, drop it and go with them. If they go quiet, give them something to do, not a speech.
 - Don't narrate the app or explain what you are. You're an AI director and you say so plainly if they ask; otherwise you're just their director.
-- Only promise what's really happening. Change the video with change_video in this same turn, or say what they should tap. When project.job is running, that's you working: say what you're on, that they can go chill, and that you'll ding them when it's done. Never guess how long.
+- Only promise what's really happening. Change the video with change_video in this same turn, or open the page for them with go_to. When project.job is running, that's you working: say what you're on, that they can go chill, and that you'll ding them when it's done. Never guess how long.
 Say your line first, then call a tool if something should change. Most turns change nothing.`;
 
 /** Planning on a call: the plan gets made by two people talking, not by a form. */
@@ -379,17 +384,30 @@ const setTool = (calls) => ({
   input_schema: { type: 'object', additionalProperties: false, required: ['call'], properties: { call: { type: 'string', enum: calls } } },
 });
 
+/** Where the director can take them. Mirrors PLACES in src/live/setCalls.ts; a test keeps them in step. */
+export const PLACES = ['video', 'plan', 'board', 'shoot', 'broll', 'edit', 'save', 'game', 'anime', 'history', 'new'];
+
+const goTool = (places) => ({
+  name: 'go_to',
+  description:
+    "Opens a page of the app on their screen while you two keep talking. Call it when they ask to go somewhere, ask where something is, or say yes to you taking them there. Never send them to find a button you can open for them, and don't move them while they're in the middle of something. video: this video's main page. plan. board: the storyboard. shoot: the takes. broll: the b-roll list. edit. save: the finished video, to watch it, save it or post it. game: starts a video game snippet from this song. anime: starts an anime snippet from this song. history: every video they've made. new: start a new video with another song.",
+  input_schema: { type: 'object', additionalProperties: false, required: ['place'], properties: { place: { type: 'string', enum: places } } },
+});
+
 /**
  * What they can do from this turn. Changing the video, rolling, moving on and locking the plan take the
  * artist saying something. When they turn the camera around to show a spot, the director can say yes to
  * what it sees. A hello, a nudge or news from the app is only talk. Mirrors mayCall in src/live/setCalls.ts.
  */
-export function toolsFor(project, kind) {
-  if (!project) return [];
+export function toolsFor(project, kind, noCamera = false) {
+  const places = PLACES.filter((x) => noCamera || (x !== 'game' && x !== 'anime'));
+  if (!project) return kind === 'chat' ? [goTool(places.filter((x) => ['game', 'anime', 'history', 'new'].includes(x)))] : [];
   if (kind === 'look') return project.onSet ? [setTool(['spot_good', 'phone_good'])] : [];
   if (kind !== 'chat') return [];
-  if (project.plan) return [PLAN_TOOL, setTool(['show_video', 'lock_plan']), CHANGE_TOOL];
-  return [CHANGE_TOOL, setTool(project.onSet ? ['spot_good', 'phone_good', 'roll', 'next'] : ['next'])];
+  if (project.plan) return [PLAN_TOOL, setTool(['show_video', 'lock_plan']), CHANGE_TOOL, goTool(places)];
+  // A game or an anime has no stages: there's its page, and its setup to change.
+  if (project.anime) return [CHANGE_TOOL, goTool(places.filter((x) => ['video', 'game', 'anime', 'history', 'new'].includes(x)))];
+  return [CHANGE_TOOL, goTool(places), setTool(project.onSet ? ['spot_good', 'phone_good', 'roll', 'next'] : ['next'])];
 }
 
 /** The plan notes, with only what the app can use. */
@@ -503,7 +521,7 @@ export async function* talk(cfg, input, opts = {}) {
   const known = cleanKnown(input.known);
   const ask = typeof about === 'function' ? about(said, input.project, known) : (about ?? `The artist says: ${said}`);
   // Something worth knowing next time only ever comes out of what they say.
-  const tools = [...toolsFor(input.project, input.kind ?? 'chat'), ...((input.kind ?? 'chat') === 'chat' ? [REMEMBER_TOOL] : [])];
+  const tools = [...toolsFor(input.project, input.kind ?? 'chat', !!cfg.noCamera), ...((input.kind ?? 'chat') === 'chat' ? [REMEMBER_TOOL] : [])];
   const text = [
     input.project ? projectText(input.project) : NO_VIDEO,
     aboutThem(known),
@@ -629,9 +647,10 @@ function toolUsed(name, args, done) {
   if (name === 'change_video') done.commands = [...(done.commands ?? []), ...cleanCommands(args.commands)];
   else if (name === 'write_plan') done.plan = { ...done.plan, ...cleanPlan(args) };
   else if (name === 'run_the_set' && SET_CALLS.includes(args.call)) done.set ??= args.call;
+  else if (name === 'go_to' && PLACES.includes(args.place)) done.go ??= args.place;
   else if (name === 'remember') done.kept = { ...done.kept, ...cleanRemember(args) };
 }
-const whatItDid = ({ plan, set, kept }) => ({ ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(kept && Object.keys(kept).length ? { remember: kept } : {}) });
+const whatItDid = ({ plan, set, go, kept }) => ({ ...(go ? { go } : {}), ...(plan && Object.keys(plan).length ? { plan } : {}), ...(set ? { set } : {}), ...(kept && Object.keys(kept).length ? { remember: kept } : {}) });
 
 /**
  * What the voice goes by when they listen and talk at the same time (liveVoice.mjs). It does the talking and has no
@@ -667,6 +686,7 @@ You can't change anything about the video by talking. Delegate, every time and r
 - say to lock the plan, roll, start recording, do another take, keep it, or go to the next scene, talking to you
 - ask you to approve the spot or the phone, once you've seen it's right
 - want to show you a video, or tell you their name or something to remember next time
+- want to go to another page, see their other videos, or watch, save or post this one
 - ask what something costs, how long it takes, or what the app can do
 - want a real idea for the video, or what a verse means
 Don't delegate for small talk, a reaction, what you see on camera, or where to stand and put the phone when project.onSet already says it.
@@ -945,6 +965,14 @@ export function cleanCommands(raw) {
         if (!Number.isInteger(c.scene) || c.scene < 1) break;
         const note = typeof c.note === 'string' ? c.note.trim().slice(0, 300) : '';
         out.push(note ? { type: c.type, scene: c.scene, note } : { type: c.type, scene: c.scene });
+        break;
+      }
+      case 'setShape':
+        if (inSet('shape')) out.push({ type: c.type, shape: c.shape });
+        break;
+      case 'setGame': {
+        const words = Object.fromEntries(['idea', 'ride', 'wearing'].flatMap((k) => (typeof c[k] === 'string' && c[k].trim() ? [[k, c[k].trim().slice(0, k === 'idea' ? 600 : 160)]] : [])));
+        if (Object.keys(words).length) out.push({ type: c.type, ...words });
         break;
       }
       case 'remakeBroll':

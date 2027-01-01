@@ -18,8 +18,8 @@ import type { Project } from './types';
 export function summarize(p: Project): Record<string, unknown> {
   // Drawn, not shot: none of the stages, takes or scenes mean anything here.
   if (p.anime) {
-    const { style, seconds, idea, title, world, shots } = p.anime;
-    return { title: p.title, kind: 'anime snippet: original drawn action, no camera, made on its own page', anime: { step: animeStep(p.anime), style, seconds, idea, title, world, shots: shots.map((s) => s.beat).filter(Boolean) }, song: p.song ? { title: p.song.title, bpm: p.song.bpm } : undefined };
+    const { style, seconds, idea, title, world, shots, ride, hero } = p.anime;
+    return { title: p.title, kind: 'anime snippet: no camera, made on its own page', anime: { step: animeStep(p.anime), style, seconds, idea, ride, hero: hero.who === 'me' ? 'the artist, from their photo' : hero.picked ? 'made up' : 'not picked yet: that comes first', wearing: hero.asked, title, world, shots: shots.map((s) => s.beat).filter(Boolean) }, song: p.song ? { title: p.song.title, bpm: p.song.bpm } : undefined };
   }
   const stage = currentStage(p);
   const sections = p.song?.sections ?? [];

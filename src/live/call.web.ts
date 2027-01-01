@@ -30,7 +30,7 @@ import { anotherFace, directorLive, endDirectorCall, openVoice, StudioError, typ
 import { LiveDirector, whyNot, wontHelp } from './liveDirector.web';
 import { projectForDirector } from './prices';
 import { directorTone, openCall, useServer } from './session';
-import { mayCall, runSetCall, type SetCall } from './setCalls';
+import { mayCall, type Place, runGoTo, runSetCall, type SetCall } from './setCalls';
 import { showDirector } from './showing';
 
 // The director, face to face, on the web app. A live, lip-synced face streams over WebRTC; its own
@@ -566,6 +566,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
   const p = project();
   let commands: Parameters<typeof applyCallTurn>[1]['commands'] = [];
   let set: SetCall | undefined;
+  let go: Place | undefined;
   try {
     const pieces = directorLive(
       cfg,
@@ -592,6 +593,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
       } else {
         commands = piece.commands;
         set = piece.set;
+        go = piece.go;
         if (piece.remember) keepInMind(piece.remember);
         const { plan } = piece;
         // The plan fills in while the director's still talking.
@@ -622,6 +624,7 @@ async function speak(kind: Kind, said = ''): Promise<void> {
     if (kind === 'chat') settle(mine, reply, commands);
     else if ((reply && kind === 'open') || commands?.length) settle(mine, kind === 'open' ? reply : '', commands);
     if (set && p && mayCall(kind, set)) callIt(set, p.id);
+    else if (go && kind === 'chat') runGoTo(go, p?.id);
     const here = p && useApp.getState().projects[p.id];
     const step = here && onSet(here)?.step;
     // A friend just took the phone: the picture turns to what they're filming.
@@ -1399,6 +1402,7 @@ async function askBrain(): Promise<string | undefined> {
         continue;
       }
       if (piece.remember) keepInMind(piece.remember);
+      if (piece.go && !piece.set) runGoTo(piece.go, p?.id);
       if (!p) continue;
       const { plan, commands, set } = piece;
       if (plan) {

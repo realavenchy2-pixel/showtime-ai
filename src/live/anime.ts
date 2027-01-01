@@ -8,6 +8,7 @@ import {
   heroDrawn,
   heroFailed,
   heroMaking,
+  heroIsMe,
   redoHero,
   redoShotOf,
   setAnimeBoard,
@@ -312,10 +313,11 @@ export async function rewriteShot(host: RunnerHost, cfg: ServerConfig, id: strin
 }
 
 /** A different hero, so every shot is drawn again. */
-export async function redoTheHero(host: RunnerHost, cfg: ServerConfig, id: string, said?: string): Promise<AnimeOutcome> {
+export async function redoTheHero(host: RunnerHost, cfg: ServerConfig, id: string, said?: string, me?: string): Promise<AnimeOutcome> {
   if (heroes.has(id) || [...busy].some((key) => key.startsWith(`${id}:`))) return 'busy';
-  change(host, id, (p) => redoHero(p, said));
-  return bringAnime(host, cfg, id, 'art');
+  change(host, id, (p) => (me ? heroIsMe(p, me, said) : redoHero(p, said)));
+  // Once it was moving, it comes back moving.
+  return bringAnime(host, cfg, id, me ? 'clip' : 'art');
 }
 
 /**

@@ -6,7 +6,7 @@ import { FACES, LINEUP, ownDirector, VOICES } from '../src/directors.mjs';
 import { cleanCommands, cleanPlan, direct, imageBlocks, PLAYERS, review, scout, SET_CALLS, SETUPS, talk, toolsFor } from '../src/claude.mjs';
 import { BAND } from '../../src/engine/band.ts';
 import { PRESETS } from '../../src/engine/formats.ts';
-import { mayCall, SET_CALLS as SET_CALLS_APP } from '../../src/live/setCalls.ts';
+import { mayCall, PLACES as PLACES_APP, SET_CALLS as SET_CALLS_APP } from '../../src/live/setCalls.ts';
 
 /** A fake provider: answers from a route table and remembers every call. */
 function fakeFetch(routes) {
@@ -211,8 +211,8 @@ describe('the director on a call', () => {
     };
     const asked = { project: { title: 'Windy City' }, text: 'can we make it like a video game' };
     const told = await heard(asked);
-    // Where it is, that it can't be made from the call, and that it's never a game that exists.
-    for (const bit of [/on a mission from their lyrics/, /on New video, once the song's in, [^.]+ under .{0,2}More ways/, /never say you did/, /in a world of their own/]) expect(told).toMatch(bit);
+    // Where it is, what opens it on a call, and that it's never a game that exists.
+    for (const bit of [/on a mission from their lyrics/, /on New video, once the song's in, [^.]+ under .{0,2}More ways/, /never say you started one/, /in a world of their own/]) expect(told).toMatch(bit);
     expect(await heard({ text: asked.text })).toMatch(/on a mission from their lyrics/);
     expect(await heard(asked, false)).not.toMatch(/video game \(/);
     expect(await heard({ ...asked, project: { title: 'Windy City', onSet: { scene: 1 } } })).not.toMatch(/video game \(/);
@@ -269,7 +269,7 @@ describe('the director on a call', () => {
     expect(plain).not.toContain('The picture is what');
     expect(plain).toContain('Never write words in square brackets.');
     expect(plain).toContain('Keep the language clean.');
-    expect(fetch.calls.at(-1).body.tools.map((t) => t.name)).toEqual(['change_video', 'run_the_set', 'remember']);
+    expect(fetch.calls.at(-1).body.tools.map((t) => t.name)).toEqual(['change_video', 'go_to', 'run_the_set', 'remember']);
     // Saying hello changes nothing.
     expect((await ask({ kind: 'open' })).at(-1).text).toContain('The call just connected');
     expect(fetch.calls.at(-1).body.tools).toBeUndefined();
@@ -306,7 +306,7 @@ describe('the director on a call', () => {
     const { end } = await listen(talk({ apiKey: 'ak', fetch }, { project: { plan: { has: {}, stillToAsk: ['which part of the song'], readyToLock: false } }, text: 'start on the porch at night' }));
     expect(end).toEqual({ commands: [], plan: { make: 'music', where: 'real', part: 'full', about: 'Coming up from nothing', musts: ['My chain in a close-up'], vision: 'The porch at night, then the block.' }, set: 'lock_plan' });
     const sent = fetch.calls[0].body;
-    expect(sent.tools.map((t) => t.name)).toEqual(['write_plan', 'run_the_set', 'change_video', 'remember']);
+    expect(sent.tools.map((t) => t.name)).toEqual(['write_plan', 'run_the_set', 'change_video', 'go_to', 'remember']);
     // Nothing to roll yet: while they plan, it can have them show a video, and it can lock.
     expect(sent.tools[1].input_schema.properties.call.enum).toEqual(['show_video', 'lock_plan']);
     expect(told(sent)).toContain('one thing at a time, the way a friend asks');
@@ -384,8 +384,8 @@ describe('the director on a call', () => {
     const answers = [streamed(['Bet.'], undefined, [], [{ name: 'remember', input: { name: ' Avery ', note: ' Hates  smiling on camera. ', other: 'x' } }]), streamed(['Okay.'], undefined, [], [{ name: 'remember', input: { note: '  ' } }])];
     const fetch = fakeFetch({ 'POST /v1/messages': () => answers.shift() ?? streamed(['Hm.']) });
     expect((await listen(talk({ apiKey: 'ak', fetch }, { text: "I'm Avery. I don't smile on camera" }))).end).toEqual({ commands: [], remember: { name: 'Avery', note: 'Hates smiling on camera.' } });
-    expect(fetch.calls[0].body.tools.map((t) => t.name)).toEqual(['remember']);
-    expect(fetch.calls[0].body.tools[0].description).toMatch(/Never anything private: health, money, trouble with the law/);
+    expect(fetch.calls[0].body.tools.map((t) => t.name)).toEqual(['go_to', 'remember']);
+    expect(fetch.calls[0].body.tools[1].description).toMatch(/Never anything private: health, money, trouble with the law/);
     expect((await listen(talk({ apiKey: 'ak', fetch }, { text: 'yo', project: {} }))).end).toEqual({ commands: [] });
     await listen(talk({ apiKey: 'ak', fetch }, { kind: 'nudge', project: {} }));
     expect(fetch.calls.at(-1).body.tools).toBeUndefined();
@@ -463,7 +463,12 @@ describe('the director on a call', () => {
         if (kind !== 'chat') expect(toolsFor(project, kind).some((t) => t.name !== 'run_the_set')).toBe(false);
       }
     expect(toolsFor({ onSet: {} }, 'look')[0].input_schema.properties.call.enum).toEqual(['spot_good', 'phone_good']);
-    expect(toolsFor(undefined, 'chat')).toEqual([]);
+    expect(toolsFor(undefined, 'chat').map((t) => t.name)).toEqual(['go_to']);
+    // It only opens what this studio can make, and the app knows every place.
+    const places = (...to) => toolsFor(...to).find((t) => t.name === 'go_to').input_schema.properties.place.enum;
+    expect(places({}, 'chat')).not.toContain('game');
+    expect([...places({}, 'chat', true)].sort()).toEqual([...PLACES_APP].sort());
+    expect(toolsFor({ anime: {} }, 'chat', true).map((t) => t.name)).toEqual(['change_video', 'go_to']);
     // Lyrics in the room aren't an ask, and a noise over the roll means asking again.
     const fetch = fakeFetch({ 'POST /v1/messages': () => streamed(['Heard something. Say roll it when you are ready.']) });
     await listen(talk({ apiKey: 'ak', fetch }, { project: { onSet: {} }, kind: 'resume', text: 'roll' }));

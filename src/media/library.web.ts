@@ -159,7 +159,16 @@ async function keepBytes(id: string, blob: Blob): Promise<boolean> {
   }
 }
 
+/** Asked once, after there's something to lose: the browser won't clear their videos to make room. It can say no, and nothing changes. */
+let begged = false;
+function keepThem(): void {
+  if (begged) return;
+  begged = true;
+  void navigator.storage?.persist?.().catch(() => undefined);
+}
+
 export async function saveMedia(source: Blob | string, kind: MediaKind): Promise<string> {
+  keepThem();
   const blob = typeof source === 'string' ? await (await fetch(source)).blob() : source;
   const id = `${kind}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   memory.set(id, blob);
@@ -288,5 +297,6 @@ function download(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  // An iPhone asks first, and copies it out while they look on: take it away early and the download stalls.
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
 }
