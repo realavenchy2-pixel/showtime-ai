@@ -4,7 +4,7 @@ import { friendFilms } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
 import { keepOnHook, keptPage } from '@/engine/hook';
 import { approvePhone, approveSpot, nextOnSet, onSet } from '@/engine/onSet';
-import { planReady } from '@/engine/planTalk';
+import { planReady , fillPlan } from '@/engine/planTalk';
 import { currentStage } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import { letCallGo, setShowing, setView, useCall } from '@/live/call';
@@ -83,6 +83,8 @@ export function runSet(call: SetCall, projectId: string): void {
     case 'show_video':
       return setShowing(true);
     case 'lock_plan':
+      // They said go. What nobody said gets picked, so a yes is always a yes.
+      apply(projectId, fillPlan);
       return void lockPlanNow(projectId, { spoken: true });
     case 'spot_good':
       return apply(projectId, approveSpot);

@@ -14,7 +14,7 @@ import { guideNow } from '@/engine/bits';
 import { filming, friendFilms, friendName, setFilming, withoutFriend, type Filming } from '@/engine/crew';
 import { nextActions } from '@/engine/director';
 import { approvePhone, approveSpot, onSet, type OnSet } from '@/engine/onSet';
-import { planReady, planSoFar, type PlanItem } from '@/engine/planTalk';
+import { fillPlan, planReady, planSoFar, type PlanItem } from '@/engine/planTalk';
 import { useApp } from '@/engine/store';
 import { storyboard } from '@/engine/storyboard';
 import type { Project } from '@/engine/types';
@@ -69,7 +69,13 @@ export function useCallStep(project: Project | undefined): { main?: Step; other?
     if (writing) return { main: { label: 'Laying out your storyboard', busy: true, run: () => {} } };
     if (planReady(project)) return { main: { label: 'Lock the plan', run: () => void lockPlanNow(id, { spoken: true }) }, other: { label: 'Look it over first', run: go(`/project/${id}`) } };
     // Still talking: that's the thing to do, so nothing's pink. Once there's a video up, the plan has the way to another one.
-    return { main: canShow && !project.shown ? { label: 'Show a video', icon: Film, soft: true, run: () => setShowing(true) } : undefined, other: { label: 'Type the plan instead', run: go(`/project/${id}`) } };
+    // The song's been heard, so they can hand it over at any point: what they haven't said, the director picks.
+    const handOver = () => {
+      haptic.select();
+      apply(id, fillPlan);
+      lockPlanNow(id, { spoken: true });
+    };
+    return { main: project.song?.analyzed ? { label: 'You plan the rest', soft: true, run: handOver } : canShow && !project.shown ? { label: 'Show a video', icon: Film, soft: true, run: () => setShowing(true) } : undefined, other: { label: 'Type the plan instead', run: go(`/project/${id}`) } };
   }
 
   const now = onSet(project);
@@ -218,7 +224,7 @@ function PlanChips({ project, writing, onPart, partUp }: { project: Project; wri
   const { clips: canShow } = useWatches();
   const together = useCall((s) => s.together);
   // Until there's one up or the plan's ready, the button under this says it. While one's up, it's with the picks.
-  const more = canShow && !writing && !together && !project.shown?.watching && (!!project.shown || planReady(project));
+  const more = canShow && !writing && !together && !project.shown?.watching ;
   const items = planSoFar(project).filter((x) => x.value || x.needed);
   const landed = useLanded(items);
   const strip = useRef<ComponentRef<typeof ScrollView> | null>(null);

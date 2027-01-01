@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addBrollIdea, addTake, connectLive, createProject, finishJob, generateBroll, setBrollShot } from '../actions';
+import { addBrollIdea, addTake, connectLive, createProject, finishJob, exportVideo, generateBroll, setBrollShot, setExportFiles } from '../actions';
 import { applyCommand, runAgent } from '../agent';
 import { heroIsMe, setAnimeBoard, setAnimeSetup, startAnime } from '../anime';
 import { sameShot } from '../broll';
@@ -10,6 +10,7 @@ import { songFromImport, withScenes } from '../samples';
 import { setSpotPhoto, storyboard } from '../storyboard';
 import { currentStage } from '../stages';
 import { touchUpBroll } from '../touchup';
+import { onlyHere, putOnPhone } from '../versions';
 import type { LiveCaps, Project } from '../types';
 
 // What came up the first time a real artist ran it on his phone.
@@ -142,5 +143,16 @@ describe('history', () => {
     const gone = onlyIn(a, [a, hook()]);
     expect(gone).toContain('take-1');
     expect(gone).not.toContain('song-1');
+  });
+});
+
+describe('a finished video that is only in the browser', () => {
+  it('says so until it is on their phone', () => {
+    let p = wrapHook(shoot(hook()));
+    p = finishJob(setExportFiles(exportVideo(p), [{ format: '9:16', mediaId: 'done', extension: 'mp4' }] as never));
+    expect(onlyHere(p)).toBe(true);
+    p = putOnPhone(p, p.versions!.at(-1)!.id);
+    expect(onlyHere(p)).toBe(false);
+    expect(putOnPhone(p, p.versions!.at(-1)!.id)).toBe(p);
   });
 });

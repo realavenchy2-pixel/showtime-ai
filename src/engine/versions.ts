@@ -142,6 +142,7 @@ export function recordVersion(p: Project, now = Date.now()): Project {
     part: isFullSong(p) ? 'full' : 'snippet',
     range: { start: range.start, end: range.end },
     at: now,
+    onPhone: false,
     changes: describeChanges(p, before, recipe, p.exportState.formats, p.exportState.resolution),
     formats: p.exportState.formats,
     resolution: p.exportState.resolution,
@@ -170,3 +171,10 @@ export function versionName(p: Project, v: Version): string {
 export function versionSlug(title: string, v: Pick<Version, 'n' | 'part' | 'title'>): string {
   return editFileName({ title }, v.title ?? `v${v.n} ${v.part === 'full' ? 'full song' : 'snippet'}`, '').replace(/\.$/, '');
 }
+
+/** That version is on their phone now. */
+export const putOnPhone = (p: Project, versionId: string): Project =>
+  p.versions?.some((v) => v.id === versionId && !v.onPhone) ? { ...p, versions: p.versions.map((v) => (v.id === versionId ? { ...v, onPhone: true } : v)) } : p;
+
+/** The newest one is only in this browser, where clearing it would lose it. */
+export const onlyHere = (p: Project): boolean => p.exportState.done && latestVersion(p)?.onPhone === false && !!latestVersion(p)?.files?.length;
