@@ -5,7 +5,8 @@ import { applyCommand } from '../agent';
 import { planFromBrief } from '../brief';
 import { CAMERA_LOOKS } from '../cameraLooks';
 import { canEditLike, editSaid, setEditWish, shownEditIn } from '../editWish';
-import { planNotesFor, planSoFar, writePlan } from '../planTalk';
+import { fillPlan, planNotesFor, planReady, planSoFar, writePlan } from '../planTalk';
+import { composeBrief } from '../production';
 import { songFromImport, withScenes } from '../samples';
 import { putAway, showVideo, videoWatched } from '../shown';
 import type { CopiedFx, Project } from '../types';
@@ -65,5 +66,20 @@ describe('the camera, out loud', () => {
     const p = applyCommand(fresh(), { type: 'setCamera', camera: 'film500t' }).project;
     expect(p.cameraLook).toBe('film500t');
     expect(planSoFar(p).find((x) => x.id === 'camera')?.value).toBe('Film 500T');
+  });
+});
+
+describe('handing it over', () => {
+  it('always leaves a plan that can be locked, and keeps what they did say', () => {
+    for (const notes of [{}, { make: 'band' as const }, { make: 'live' as const }, { make: 'snippet' as const }, { about: 'My grandma' }, { from: 20, seconds: 15 }]) {
+      const p = fillPlan(writePlan(fresh(), notes));
+      expect(planReady(p), JSON.stringify(notes)).toBe(true);
+      expect(composeBrief(p)).toBeTruthy();
+      if (notes.make) expect(p.format?.mode).toBe(notes.make);
+      if (notes.about) expect(p.songAbout).toBe('My grandma');
+      if (notes.from) expect(p.range!.start).toBe(20);
+    }
+    const said = writePlan(fresh(), { make: 'music', part: 'full', where: 'new', about: 'x' });
+    expect(fillPlan(said)).toBe(said);
   });
 });

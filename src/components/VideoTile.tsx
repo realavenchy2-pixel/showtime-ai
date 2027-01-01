@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { lastAt } from '@/engine/history';
 import { trackerView } from '@/engine/stages';
+import { onlyHere } from '@/engine/versions';
 import type { Project } from '@/engine/types';
 import { coverFor } from '@/lib/preview';
 import { statusLine } from '@/lib/status';
@@ -41,6 +42,11 @@ export function VideoTile({ project, dated, onDelete }: { project: Project; date
           <T v="caption" c={view.currentStatus === 'working' ? 'accent' : 'smoke'} numberOfLines={2}>
             {statusLine(project)}
           </T>
+          {dated && onlyHere(project) ? (
+            <T v="caption" c="chalk">
+              Not on your phone yet
+            </T>
+          ) : null}
           {dated ? (
             <T v="caption" c="ash" numberOfLines={1}>
               {[when, n > 1 ? `${n} versions` : ''].filter(Boolean).join(', ')}

@@ -6,6 +6,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Ellipsis, Pencil, Play, Sparkles, X } from '@/components/icons';
+import { putOnPhone } from '@/engine/versions';
 import { markSaved } from '@/engine/actions';
 import { named } from '@/engine/edits';
 import { behindOnWords, fixHook, hookBehind, nextUp, reopenHook } from '@/engine/hook';
@@ -231,7 +232,7 @@ export function HookPost({ project }: { project: Project }) {
     const { projects, order } = useApp.getState();
     // What's next is worked out as if this one's saved, so the director names the right part.
     const up = nextUp(order.map((id) => (id === project.id ? markSaved(projects[id]) : projects[id])).filter(Boolean));
-    apply(project.id, (p) => markSaved(p, up));
+    apply(project.id, (p) => markSaved(putOnPhone(p, done.id), up));
     catchUp();
     showToast([how === 'downloaded' ? "It's in your downloads." : '', caption ? 'Caption copied. Paste it when you post.' : ''].filter(Boolean).join(' ') || "That one's yours.", { top: true });
     router.dismissTo('/');

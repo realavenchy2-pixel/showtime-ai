@@ -3,7 +3,7 @@ import { cameraLook } from './cameraLooks';
 import { friendName, filming } from './crew';
 import { formatTime } from './director';
 import { cleanBand } from './band';
-import { MODES, modeOf, presetOf, PRESETS } from './formats';
+import { MODES, modeOf, presetOf, PRESETS, presetsFor } from './formats';
 import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
 import { editSaid, setEditWish } from './editWish';
 import { setWants } from './shown';
@@ -157,6 +157,24 @@ export function planSoFar(p: Project): PlanItem[] {
     { id: 'edit', label: 'Edit', value: editSaid(p), ask: `how they want it edited: clean, hype or wild${p.shown ? ', or like the video they showed' : ', or like a video they can show you'}`, needed: false },
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];
+}
+
+/**
+ * Whatever they never said, the director picks, so a plan can always be locked: the strongest stretch of the song,
+ * right where they are, about what the song's about. What they did say stays as it is.
+ */
+export function fillPlan(p: Project): Project {
+  if (p.planApproved || p.job || !p.song?.analyzed) return p;
+  const open = new Set(planSoFar(p).filter((x) => x.needed && !x.value).map((x) => x.id));
+  if (!open.size) return p;
+  const mode = modeOf(p);
+  let next = p;
+  if (open.has('make')) next = writePlan(next, mode === 'music' ? { make: 'music' } : { make: mode, setup: presetsFor(mode).find((x) => !x.behind && !x.address)?.id });
+  if (open.has('part') && !next.partPicked) next = writePlan(next, { part: 'snippet' });
+  if (open.has('where') && !next.backgrounds) next = writePlan(next, { where: 'real' });
+  const about = p.songRead?.themes?.slice(0, 2).join(', ');
+  if (open.has('about')) next = writePlan(next, about ? { about } : { vision: 'You pick. Keep it on me, right where I am, cut to the song.' });
+  return next;
 }
 
 /** Enough to write the shot list from. */

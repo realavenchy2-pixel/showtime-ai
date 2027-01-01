@@ -10,7 +10,7 @@ import { sceneName, scenesOf } from '@/engine/production';
 import { useApp } from '@/engine/store';
 import { makeFullSong, newBackground, reshootScene, reshootScenes, touchUpBroll, touchUpEdit, touchUpOptions } from '@/engine/touchup';
 import type { Format, Project, Version } from '@/engine/types';
-import { versionTitle } from '@/engine/versions';
+import { versionTitle, putOnPhone } from '@/engine/versions';
 import { exportFileName } from '@/lib/exportRun';
 import { haptic } from '@/lib/haptics';
 import { makeLocations, sendToDirector } from '@/live/session';
@@ -206,6 +206,7 @@ export function VersionFiles({ project, version }: { project: Project; version: 
       const blob = ready[file.mediaId] ?? (await mediaBlob(file.mediaId));
       if (!blob) throw new Error('missing');
       const how = await saveToDevice(blob, exportFileName(project.title, file.format, file.extension, version));
+      if (how !== 'cancelled') useApp.getState().apply(project.id, (p) => putOnPhone(p, version.id));
       if (how === 'downloaded') showToast('Saved to your downloads');
     } catch {
       showToast('That file is no longer on this device. Export again to get it back.');

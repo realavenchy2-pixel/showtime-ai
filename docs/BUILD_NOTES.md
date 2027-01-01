@@ -468,3 +468,10 @@ Avery: "how does it edit as it goes if we don't put the final edit reference? or
 - `editWish.ts`: how hard it hits (Clean, Hype, Wild) and "edit it like this". A clip's own edit is measured on the phone (`editOf`): its pace, its hits, its color. A YouTube link is only watched, so it gives the closest set of effects. What they asked for beats what the plan would pick (`lockPlan`, `planFromBrief`).
 - Said on a call (`hits`, `editLike` in `write_plan`), tapped on a call (`ShownPicks`), or on the typed plan (`EditPick`).
 - `setCamera`: the director can pitch a camera look and set it. It shows on the plan once it's picked.
+
+## Before his test (Jan 1, 2027)
+
+Grok, asked cold: 4 today, 6 at most from code alone. Ahead of code are the switch's API, people who aren't Avery, and payments. Of what code can fix:
+
+- A plan can't get stuck. "You plan the rest" is on the call from the moment the song's been heard, and a yes out loud locks it with anything still missing (`fillPlan`): the strongest stretch, right where they are, about what the song's about.
+- A finished video that's only in the browser says "Not on your phone yet" in History (`onlyHere`, `putOnPhone`).
