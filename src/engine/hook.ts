@@ -1,4 +1,4 @@
-import { addDirectorMessage, buildCut, pickPart, pitchPlan, revisit, setFormat, setLook, setLookPlace, setLookPrompt, videoRange } from './actions';
+import { addDirectorMessage, brollToMake, buildCut, liveStage, pickPart, pitchPlan, revisit, setFormat, setLook, setLookPlace, setLookPrompt, videoRange } from './actions';
 import { bitCall, bitCount, bitsOf, keepBit, nextBitLine } from './bits';
 import { arrangeBroll } from './broll';
 import { formatTime } from './director';
@@ -110,6 +110,15 @@ export function wrapHook(p: Project, takeId?: string): Project {
   // Shot again after cutaways were made: they stay in.
   const made = shot.broll.ideas.some((i) => i.keep && i.status === 'clip');
   const cut = arrangeBroll({ ...shot, cut: { ...shot.cut, segments: buildCut(shot), locked: true } });
+  // They asked for b-roll: the raw take is in, and that's what's next. It's a post once it's on there.
+  if (liveStage(cut, 'broll') && brollToMake(cut) && cut.broll.ideas.some((i) => i.mine && i.keep && i.status === 'idea')) {
+    const n = brollToMake(cut);
+    return addDirectorMessage(
+      { ...cut, thenPost: true, broll: { ...cut.broll, approved: false }, skipped: [...new Set([...shot.skipped.filter((s) => s !== 'broll'), 'switch' as const])], final: { builds: 0, locked: false } },
+      `That's the one. Your raw take's in, and ${n === 1 ? "your b-roll's" : `${n} b-roll shots are`} next. Give it a few minutes and it's cut in on the beat.`,
+      { stage: 'broll' },
+    );
+  }
   const next: Project = {
     ...cut,
     broll: { approved: made, ideas: cut.broll.ideas.map((i) => (i.keep && i.status === 'clip' ? { ...i, status: 'approved' as const } : i)) },
@@ -119,6 +128,9 @@ export function wrapHook(p: Project, takeId?: string): Project {
   };
   return addDirectorMessage(next, "That's the one. Cut on the beat, graded and ready.", { stage: 'export' });
 }
+
+/** Where a hook that's been kept goes: its b-roll when that's on the way, or the finished post. */
+export const keptPage = (p: Project | undefined): 'broll' | 'export' => (p?.hook && !p.final.locked && !p.broll.approved && !p.skipped.includes('broll') ? 'broll' : 'export');
 
 /**
  * They kept a take. With another bit to shoot, that's what's up now; otherwise it's a finished video. `enough`: they've

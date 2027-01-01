@@ -10,24 +10,21 @@ import { DirectorCard } from '@/components/director/DirectorCard';
 import { DirectorLineup } from '@/components/director/DirectorLineup';
 import { useRing } from '@/components/director/useRing';
 import { useTalk } from '@/components/director/useTalk';
-import { Frame } from '@/components/Frame';
 import { Press } from '@/components/Press';
-import { ProgressTicks } from '@/components/ProgressTicks';
 import { T } from '@/components/T';
-import { trackerView } from '@/engine/stages';
+import { VideoTile } from '@/components/VideoTile';
 import { animeSays } from '@/engine/anime';
 import { callOpener } from '@/engine/director';
 import { usd } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
-import type { Project } from '@/engine/types';
 import { hasSaved } from '@/engine/versions';
-import { coverFor } from '@/lib/preview';
-import { statusLine } from '@/lib/status';
 import { firstName } from '@/lib/names';
 import { useAccount, useAnimeOn, useFreeHook, useNeedsAccount, useOwner } from '@/live/account';
 import { useDirector } from '@/live/cast';
 import { useTheirName } from '@/live/memory';
 import { color, gutter, maxWidth, radius, space } from '@/theme/tokens';
+
+const RECENT = 4;
 
 export default function VideosScreen() {
   const insets = useSafeAreaInsets();
@@ -39,6 +36,8 @@ export default function VideosScreen() {
   const all = order.map((id) => projects[id]).filter(Boolean);
   const studio = useAccount((a) => !!a.options?.accounts);
   const items = [...all.filter((p) => !p.isSample), ...(studio ? [] : all.filter((p) => p.isSample))];
+  // The newest few. All of them are in History.
+  const shown = items.slice(0, RECENT);
   const last = items.find((p) => !p.isSample);
   const seenWelcome = useApp((s) => s.seenWelcome);
   const { ring } = useLocalSearchParams<{ ring?: string }>();
@@ -61,7 +60,7 @@ export default function VideosScreen() {
   return (
     <View style={[styles.page, { paddingTop: insets.top }]}>
       <FlatList
-        data={items}
+        data={shown}
         keyExtractor={(p) => p.id}
         numColumns={2}
         style={styles.list}
@@ -119,9 +118,16 @@ export default function VideosScreen() {
               </T>
             </Press>
             {last || !studio ? (
-              <T v="heading" style={styles.sectionTitle}>
-                {last ? 'Your videos' : 'Try a demo'}
-              </T>
+              <View style={styles.sectionRow}>
+                <T v="heading">{last ? 'Your videos' : 'Try a demo'}</T>
+                {last ? (
+                  <Press onPress={() => router.push('/history')} hitSlop={10} accessibilityLabel="See every video you've made">
+                    <T v="callout" c="accentText">
+                      See all
+                    </T>
+                  </Press>
+                ) : null}
+              </View>
             ) : null}
           </View>
         }
@@ -132,40 +138,9 @@ export default function VideosScreen() {
             </T>
           </View>
         }
-        renderItem={({ item }) => <ProjectTile project={item} />}
+        renderItem={({ item }) => <VideoTile project={item} />}
       />
     </View>
-  );
-}
-
-function ProjectTile({ project }: { project: Project }) {
-  const view = trackerView(project);
-  const cover = coverFor(project);
-  return (
-    <Press
-      onPress={() => router.push(`/project/${project.id}`)}
-      style={styles.tile}
-      scaleTo={0.98}
-      accessibilityLabel={`${project.title}. ${statusLine(project)}`}>
-      <Frame kind={cover.kind} thumb={cover.thumb} format="9:16" relit={cover.relit}>
-        {project.isSample ? (
-          <View style={styles.sample}>
-            <T v="micro" c="chalk">
-              Sample
-            </T>
-          </View>
-        ) : null}
-      </Frame>
-      <View style={styles.tileText}>
-        <T v="label" numberOfLines={1}>
-          {project.title}
-        </T>
-        <ProgressTicks view={view} height={3} />
-        <T v="caption" c={view.currentStatus === 'working' ? 'accent' : 'smoke'} numberOfLines={2}>
-          {statusLine(project)}
-        </T>
-      </View>
-    </Press>
   );
 }
 
@@ -213,29 +188,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  sectionTitle: {
-    marginTop: space.s,
-  },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: space.s },
   empty: {
     paddingVertical: space.xxl,
     alignItems: 'center',
-  },
-  tile: {
-    flex: 1,
-    gap: space.s,
-    maxWidth: '50%',
-  },
-  tileText: {
-    gap: space.s,
-    paddingRight: space.xs,
-  },
-  sample: {
-    position: 'absolute',
-    top: space.s,
-    left: space.s,
-    paddingHorizontal: space.s,
-    paddingVertical: 3,
-    borderRadius: radius.s,
-    backgroundColor: color.scrim,
   },
 });

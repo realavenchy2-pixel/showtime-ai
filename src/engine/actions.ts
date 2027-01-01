@@ -1,4 +1,4 @@
-import { arrangeBroll, buildShots, cutawaySec, missingShots, saveRenders } from './broll';
+import { arrangeBroll, buildShots, cutawaySec, missingShots, saveRenders, sameShot } from './broll';
 import { formatTime, jobResult, stageIntro, takeLine } from './director';
 import { emptyEffects, planForPack, planFromCopied } from './fx';
 import {
@@ -1212,7 +1212,7 @@ export function updateShot(p: Project, shotId: string, patch: Partial<Pick<Shot,
 export function skipStage(p: Project, stage: StageId): Project {
   if (!canSkip(stage) || p.skipped.includes(stage) || p.job) return p;
   const before = p;
-  let next: Project = { ...p, skipped: [...p.skipped, stage], ...(stage === 'broll' ? { owes: undefined } : {}) };
+  let next: Project = { ...p, skipped: [...p.skipped, stage], ...(stage === 'broll' ? { owes: undefined, brollOpen: undefined } : {}) };
   next = post(next, 'system', `Skipped ${STAGE_BY_ID[stage].title}.`);
   // Skipping b-roll after the switch: the spots saved for cutaways need the performance back.
   return stage === 'broll' && next.shots.length ? fillIn(before, next) : withIntro(before, next);
@@ -1234,6 +1234,9 @@ export function setBrollModel(p: Project, model: BrollModel): Project {
 
 export function addBrollIdea(p: Project, shot: string, fromInbox = false): Project {
   if (p.broll.approved) return p;
+  // Said again with one thing changed, it's the same shot: the new words take its place.
+  const again = sameShot(p.broll.ideas, shot);
+  if (again) return arrangeBroll({ ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.id === again.id ? { ...i, shot, keep: true, bumped: undefined, failed: undefined } : i)) } }, again.id);
   const song = p.song;
   const idea: BrollIdea = {
     id: uid('broll'),
@@ -1262,7 +1265,7 @@ export function brollOwes(p: Project): Project {
 
 export function generateBroll(p: Project, opts: { external?: boolean } = {}): Project {
   if (p.job || p.broll.approved) return p;
-  if (p.owes) p = { ...p, owes: undefined };
+  if (p.owes || p.brollOpen) p = { ...p, owes: undefined, brollOpen: undefined };
   // The artist's own clips are already shot: they're back the moment b-roll starts.
   const own = p.broll.ideas.some((i) => i.keep && i.clipId && i.status === 'idea');
   if (own) p = { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.keep && i.clipId && i.status === 'idea' ? { ...i, status: 'clip' as const } : i)) } };
@@ -1275,7 +1278,7 @@ export function generateBroll(p: Project, opts: { external?: boolean } = {}): Pr
   return startJob(p, 'broll', `Generating ${count} b-roll ${count === 1 ? 'clip' : 'clips'}`, 4200, opts.external ?? liveStage(p, 'broll'));
 }
 
-export function updateBroll(p: Project, ideaId: string, patch: Partial<Pick<BrollIdea, 'status' | 'keep' | 'remoteId' | 'tries' | 'url' | 'mediaId' | 'inAt' | 'roomId'>>): Project {
+export function updateBroll(p: Project, ideaId: string, patch: Partial<Pick<BrollIdea, 'status' | 'keep' | 'failed' | 'remoteId' | 'tries' | 'url' | 'mediaId' | 'inAt' | 'roomId'>>): Project {
   return { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, ...patch } : i)) } };
 }
 
@@ -1288,9 +1291,9 @@ export function approveBroll(p: Project): Project {
   if (!p.broll.ideas.some((i) => i.status === 'clip') || p.broll.approved) return p;
   // A cutaway that never got made can't go in the edit: its spot goes back to the performance.
   const ideas = p.broll.ideas.map((i) =>
-    i.status === 'clip' && i.keep ? { ...i, status: 'approved' as const } : i.status === 'idea' && i.keep ? { ...i, keep: false, at: undefined, sectionId: undefined } : i,
+    i.status === 'clip' && i.keep ? { ...i, status: 'approved' as const } : i.status === 'idea' && i.keep ? { ...i, keep: false, failed: true, at: undefined, sectionId: undefined } : i,
   );
-  return fillIn(p, { ...p, broll: { ideas, approved: true } });
+  return fillIn(p, { ...p, brollOpen: undefined, broll: { ideas, approved: true } });
 }
 
 /**
@@ -1385,6 +1388,7 @@ export function lockEdit(p: Project): Project {
   if (p.final.builds === 0 || p.final.locked || p.job) return p;
   const next: Project = {
     ...p,
+    thenPost: undefined,
     final: { ...p.final, locked: true },
     exportState: { ...p.exportState, formats: p.exportState.formats.length ? p.exportState.formats : p.formats },
   };

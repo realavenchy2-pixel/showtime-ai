@@ -6,7 +6,7 @@ import type { HeardLine } from '@/engine/songread';
 import { SWITCHX } from '@/engine/switchx';
 import type { BrollModel, GamePlay, LiveCaps, ScoutSpot, ShownVideo, UpscaleLook } from '@/engine/types';
 
-import type { SetCall } from './setCalls';
+import type { Place, SetCall } from './setCalls';
 
 // Talks to the studio server (server/README.md). The server holds the provider keys;
 // this app only ever holds the server's address and an access code, or a signed-in artist's session.
@@ -510,7 +510,7 @@ export interface LiveTurnInput extends DirectorRef {
  * What the director says, piece by piece as it's thought up, then what comes with it: changes to the
  * video, what it wrote down in the plan, what it called on set, and what it wants to know next time.
  */
-export type LivePiece = { text: string } | { commands: AgentCommand[]; plan?: PlanNotes; set?: SetCall; remember?: { name?: string; note?: string }; silent?: boolean };
+export type LivePiece = { text: string } | { commands: AgentCommand[]; plan?: PlanNotes; set?: SetCall; go?: Place; remember?: { name?: string; note?: string }; silent?: boolean };
 
 /** How long the director may think before the first word. */
 const FIRST_WORD_MS = 20_000;
@@ -546,11 +546,11 @@ export async function* directorLive(cfg: ServerConfig, input: LiveTurnInput, sig
         const line = rest.slice(0, at).trim();
         rest = rest.slice(at + 1);
         if (!line) continue;
-        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; plan?: PlanNotes; set?: SetCall; remember?: { name?: string; note?: string }; silent?: boolean; error?: boolean; end?: boolean };
+        const piece = JSON.parse(line) as { text?: string; commands?: AgentCommand[]; plan?: PlanNotes; set?: SetCall; go?: Place; remember?: { name?: string; note?: string }; silent?: boolean; error?: boolean; end?: boolean };
         if (piece.error) throw new StudioError('The director lost the thread.', 502, 'LIVE_DROPPED');
         if (piece.end) return;
         if (piece.text !== undefined) yield { text: piece.text };
-        else if (piece.commands) yield { commands: piece.commands, plan: piece.plan, set: piece.set, remember: piece.remember, ...(piece.silent ? { silent: true } : {}) };
+        else if (piece.commands) yield { commands: piece.commands, plan: piece.plan, set: piece.set, go: piece.go, remember: piece.remember, ...(piece.silent ? { silent: true } : {}) };
       }
     }
   } catch (err) {

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { router } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { Plus } from '@/components/icons';
@@ -34,6 +35,14 @@ export function BrollStage({ project }: { project: Project }) {
   const current = status === 'current' || status === 'needs_you';
   // Cutaways cost money to make, so an unpaid video waits here with its price on the button.
   const pay = project.owes ? nextActions(project).primary : undefined;
+
+  // A hook is a post the moment its b-roll's in: whoever's been waiting here gets to see it.
+  const waiting = useRef(false);
+  const ready = !!project.hook && project.final.locked;
+  useEffect(() => {
+    if (ready && waiting.current) router.replace(`/project/${project.id}/export`);
+    waiting.current = !ready;
+  }, [ready, project.id]);
 
   const add = () => {
     const shot = text.trim();
@@ -76,7 +85,8 @@ export function BrollStage({ project }: { project: Project }) {
           <WrappedNote text={project.backgrounds === 'real' ? 'These generate after the cut. Their spots are set now.' : 'These generate after the switch. Their spots are set now, so the switch skips those seconds.'} />
         )
       }>
-      {ideas.some((i) => i.status !== 'idea') ? <PlayerView project={project} effects={false} cue={cue} label="Cut with b-roll" /> : null}
+      {/* The raw take is up right away, and each clip lands on it as it's made. */}
+      {project.cut.segments.length && project.takes.length ? <PlayerView project={project} effects={false} cue={cue} label={ideas.some((i) => i.keep && i.status !== 'idea') ? 'Cut with b-roll' : 'Your raw take'} /> : null}
 
       <View style={stageStyles.block}>
         <SectionTitle detail={`${cutawaySummary(project)}${project.backgrounds === 'real' ? ' Drop one and that spot goes back to your take.' : ' Dropping one after the switch sends that spot back to the switch.'}`}>Cutaways</SectionTitle>

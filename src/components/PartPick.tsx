@@ -7,7 +7,9 @@ import { formatTime } from '@/engine/director';
 import { smartSnippetStart } from '@/engine/production';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
+import { videoLines } from '@/engine/words';
 import { haptic } from '@/lib/haptics';
+import { hearPart } from '@/lib/hear';
 import { hushMic } from '@/live/call';
 import { useSongPreview } from '@/media/preview';
 import { color, radius, space } from '@/theme/tokens';
@@ -43,6 +45,16 @@ export function PartPick({ project, onCall }: { project: Project; onCall?: boole
     hushMic(true);
     return () => hushMic(false);
   }, [onCall, playing]);
+
+  // They picked it, so the words in it get listened to up close, once it's stopped moving.
+  const { start: partAt, end: partTo } = saved;
+  useEffect(() => {
+    if (!picked || kind !== 'snippet') return;
+    const later = setTimeout(() => hearPart(project.id), 700);
+    return () => clearTimeout(later);
+  }, [picked, kind, partAt, partTo, project.id]);
+  const words = picked && kind === 'snippet' ? videoLines(project).map((l) => l.text) : [];
+  const listening = project.partRead === 'reading';
 
   const long = range.end - range.start;
   const save = (length: 'snippet' | 'full', to: { start: number; end: number }) => {
@@ -119,6 +131,11 @@ export function PartPick({ project, onCall }: { project: Project; onCall?: boole
           </>
         ) : null}
       </View>
+      {picked && kind === 'snippet' && (listening || words.length) ? (
+        <T v="caption" c="smoke" numberOfLines={onCall ? 2 : 6}>
+          {listening ? "I'm listening to the words in this part" : words.join(' / ')}
+        </T>
+      ) : null}
       {open && !onCall ? <TimeRow label="Starts at" value={range.start} onChange={to} trailing="or type it, like 1:05" /> : null}
     </View>
   );

@@ -1,5 +1,6 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
 import { Platform, StyleSheet, useWindowDimensions, View, type ImageStyle } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -76,7 +77,17 @@ export function NextFifteen({ up }: { up: NextUp }) {
           </T>
         </View>
       </Press>
-      <Press onPress={() => notNow(up)} hitSlop={10} style={[styles.later, { top: insets.top + space.s }]} accessibilityLabel="Not now. Go to your videos">
+      <Press
+        onPress={() => {
+          notNow(up);
+          router.push('/history');
+        }}
+        hitSlop={10}
+        style={[styles.later, styles.mine, { top: insets.top + space.s }]}
+        accessibilityLabel="Go to every video you've made">
+        <T v="callout">Your videos</T>
+      </Press>
+      <Press onPress={() => notNow(up)} hitSlop={10} style={[styles.later, { top: insets.top + space.s }]} accessibilityLabel="Not now">
         <T v="callout">Not now</T>
       </Press>
     </Animated.View>
@@ -106,5 +117,6 @@ const styles = StyleSheet.create({
   button: { minHeight: 84, borderRadius: radius.l, alignItems: 'center', justifyContent: 'center', backgroundColor: color.accent, marginTop: space.s },
   tabular: { fontVariant: ['tabular-nums'] },
   center: { textAlign: 'center' },
+  mine: { right: undefined, left: space.m },
   later: { position: 'absolute', right: space.m, minHeight: 40, justifyContent: 'center', paddingHorizontal: space.l, borderRadius: radius.pill, backgroundColor: color.scrim },
 });

@@ -35,7 +35,10 @@ export function touchUpEdit(p: Project): Project {
 /** Keep the cutaways you like, drop the rest, describe new ones. Only new clips get made. */
 export function touchUpBroll(p: Project): Project {
   if (!canTouchUp(p) || !(isStageDone(p, 'broll') || p.skipped.includes('broll'))) return p;
-  const next = revisit(p, 'broll', { quiet: true });
+  const open = revisit(p, 'broll', { quiet: true });
+  // What didn't come out last time is wanted still.
+  const back: Project = { ...open, brollOpen: true, ...(p.hook ? { thenPost: true } : {}), broll: { ...open.broll, ideas: open.broll.ideas.map((i) => (i.failed ? { ...i, keep: true, failed: undefined } : i)) } };
+  const next = arrangeBroll(back);
   return addDirectorMessage(next, "B-roll is open. Keep what you like, turn off what you don't, or describe new ones. Only the new ones get made.", { stage: 'broll' });
 }
 

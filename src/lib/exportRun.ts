@@ -313,7 +313,9 @@ export async function runExport(projectId: string, audio?: ExportAudio, opts: { 
     if (now - lastReport < 250 && fraction < 1 && label === lastLabel) return;
     lastReport = now;
     lastLabel = label;
-    useApp.getState().apply(projectId, (p) => setJobProgress(p, fraction, label));
+    // Full means done: the last of it is putting the file together.
+    const last = fraction >= 0.99;
+    useApp.getState().apply(projectId, (p) => setJobProgress(p, last ? 0.99 : fraction, last ? 'Last touches. Keep this tab open.' : label));
   };
   // Rendering is the first part of the bar; with an upscale, Topaz takes the rest.
   const renderShare = upscale ? 0.4 : 1;

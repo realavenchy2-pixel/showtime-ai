@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 
@@ -14,6 +14,10 @@ export function Toggle({ value, onChange, label, disabled }: { value: boolean; o
   useEffect(() => {
     x.set(reduced ? (value ? 1 : 0) : withTiming(value ? 1 : 0, { duration: 180, easing: curve }));
   }, [value, reduced, x]);
+  const settle = useRef(() => {});
+  useEffect(() => {
+    settle.current = () => x.set(reduced ? (value ? 1 : 0) : withTiming(value ? 1 : 0, { duration: 120, easing: curve }));
+  });
   const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() * 20 }] }));
 
   return (
@@ -23,9 +27,12 @@ export function Toggle({ value, onChange, label, disabled }: { value: boolean; o
       aria-checked={value}
       accessibilityLabel={label}
       disabled={disabled}
-      hitSlop={8}
+      hitSlop={12}
       onPress={() => {
         haptic.select();
+        // It moves with the thumb. Whatever it changes can be a lot of work, and comes after. If it didn't take, it slides back.
+        x.set(reduced ? (value ? 0 : 1) : withTiming(value ? 0 : 1, { duration: 120, easing: curve }));
+        setTimeout(() => settle.current(), 260);
         onChange(!value);
       }}
       style={[styles.track, value && styles.on, disabled && styles.disabled]}>

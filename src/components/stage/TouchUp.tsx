@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
 import { ArrowUp, ChevronDown, ChevronRight, Download, Film, Images, Music, Scissors, Video, WandSparkles } from '@/components/icons';
@@ -190,10 +190,20 @@ export function TouchUpCard({ project }: { project: Project }) {
 /** One version's files, each saved with the version in its name so nothing overwrites anything. */
 export function VersionFiles({ project, version }: { project: Project; version: Version }) {
   const [saving, setSaving] = useState<Format | null>(null);
+  // In hand before the tap: a phone only opens its share sheet inside one, and reading a big file takes longer than that.
+  const [ready, setReady] = useState<Record<string, Blob>>({});
+  const ids = (version.files ?? []).map((f) => f.mediaId).join(' ');
+  useEffect(() => {
+    let here = true;
+    for (const id of ids.split(' ').filter(Boolean)) void mediaBlob(id).then((blob) => blob && here && setReady((was) => ({ ...was, [id]: blob })));
+    return () => {
+      here = false;
+    };
+  }, [ids]);
   const save = async (file: NonNullable<Version['files']>[number]) => {
     setSaving(file.format);
     try {
-      const blob = await mediaBlob(file.mediaId);
+      const blob = ready[file.mediaId] ?? (await mediaBlob(file.mediaId));
       if (!blob) throw new Error('missing');
       const how = await saveToDevice(blob, exportFileName(project.title, file.format, file.extension, version));
       if (how === 'downloaded') showToast('Saved to your downloads');

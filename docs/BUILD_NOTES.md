@@ -438,3 +438,16 @@ Now it's two services and our own brain:
 - A page can stand in for both with `__SHOWTIME_LINE__` and `__SHOWTIME_FACE__`.
 
 Before strangers get it: a real call on an iPhone, the plan for the face (calls at a time, and the free one is for testing only), prices, the privacy page (the voice service hears the mic and sees the camera), and what the rules on faces and voices ask for in states that have them.
+
+## The first time he ran it on his phone (Jan 1, 2027)
+
+Avery made a game and a 15-second snippet of "I Need" in a car. What came back, and what was wrong:
+
+- **Finished video.** The page drew it live from every clip in it, right after a render that left the phone little to draw with. Now the file itself plays, by itself, with the phone's own controls (`FinishedVideo`). The bar holds at 99% until the file's put together, and that step gives up after a minute instead of never. The save button has the file in hand before the tap, because a phone only opens its share sheet inside one. A download's address lives ten minutes.
+- **B-roll on a snippet.** Asked for before the take, it was dropped when he kept the take (`wrapHook` always skipped it). Now it's the raw take, the b-roll, the edit, the post (`thenPost`). On a slow song nothing ever fit in 15 seconds: a cutaway in one is a half bar or two, and what the artist asked for can take 40% of it. Asked for after, the b-roll opens again. Opened by hand, it waits for them (`brollOpen`). The same shot said again with a change replaces the old one (`sameShot`). One that fails says so and comes back on when it's opened again.
+- **The character comes first** in a game or an anime (`AnimeHero`): a selfie right there, a photo, or somebody made up. The one they used last is there already. A finished one can be made them: tap the hero, "Make it me" (`heroIsMe`). Same story, every shot made again.
+- **History** is a tab: every video until it's deleted, with filters. Deleting takes the files nothing else uses (`onlyIn`). The browser's asked to keep them (`storage.persist`). They're on the device, not the account.
+- **Nova everywhere, and she can take them there**: her button is on every game and anime page, and `go_to` opens a page while they talk. `setGame` changes a game before it's drawn, `setShape` sets tall or wide from what they say.
+- A part they picked for a snippet gets its words listened to up close, and they show under it.
+
+Next, his words: every video planned the way the game is, scene by scene, in a talk with the director, with presets only as somewhere to start.

@@ -171,10 +171,13 @@ const CUT_SHARE = 0.4;
 /** A decoder or encoder that goes quiet has stalled: give up on it, so the recorder can take over. */
 const STALL_MS = 20_000;
 
-function within<T>(work: Promise<T>): Promise<T> {
+/** The sound goes in all at once and the file is put together in one go: longer than a frame, and never forever. */
+const LAST_MS = 60_000;
+
+function within<T>(work: Promise<T>, ms = STALL_MS): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stalled = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('The export stalled.')), STALL_MS);
+    timer = setTimeout(() => reject(new Error('The export stalled.')), ms);
   });
   return Promise.race([work, stalled]).finally(() => clearTimeout(timer));
 }
@@ -332,14 +335,15 @@ export async function exportFrames(comp: Composition, songUrl: string, opts: Fra
       if (opts.behind || i % 6 === 0) await breathe();
     }
     picture.close();
-    await audio.add(sound);
+    await within(audio.add(sound), LAST_MS);
     audio.close();
-    await output.finalize();
+    await within(output.finalize(), LAST_MS);
     if (!target.buffer) throw new Error('The video came out empty.');
     opts.onProgress?.(1);
     return { blob: new Blob([target.buffer], { type: 'video/mp4' }), extension: 'mp4', width, height };
   } catch (err) {
-    await output.cancel().catch(() => undefined);
+    // One that's stuck can't be waited on to stop either.
+    await within(output.cancel(), 3000).catch(() => undefined);
     throw err;
   } finally {
     await frames?.return(undefined).catch(() => undefined);

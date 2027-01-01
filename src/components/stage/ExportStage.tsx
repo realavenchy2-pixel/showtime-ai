@@ -27,7 +27,9 @@ import { color, radius, space } from '@/theme/tokens';
 import { SnippetDoors } from '../anime/SnippetDoors';
 import { Button } from '../Button';
 import { Chips } from '../Chips';
+import { FinishedVideo } from '../player/FinishedVideo';
 import { PlayerView } from '../player/PlayerView';
+import { aspectOf } from '@/media/composition';
 import { Press } from '../Press';
 import { SectionTitle } from '../Screen';
 import { T } from '../T';
@@ -75,7 +77,7 @@ function ExportPage({ project }: { project: Project }) {
   const anime = useAnimeOn() && !project.isSample && !!project.song;
   // What a bigger size, and max detail on top of it, add for this video.
   const { size: sizeExtra, detail: detailExtra } = price.sizes;
-  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? (needsAccount ? 'Sign in first' : 'Needs the studio server') : sizeExtra > 0 ? `+${usd(sizeExtra)}` : 'Included');
+  const sizeNote = (resolution: Resolution) => (blocked(resolution) ? 'Sign in first' : sizeExtra > 0 ? `+${usd(sizeExtra)}` : 'Included');
   const director = useDirector();
   const name = director ? firstName(director.name) : 'your director';
   // Signed at the end, always on the free one. `director` is what makes it change when they pick somebody else.
@@ -141,13 +143,17 @@ function ExportPage({ project }: { project: Project }) {
             />
             <T v="caption" c="ash" style={styles.center}>
               {blocked(state.resolution)
-                ? `${state.resolution} is upscaled on the studio server. Connect it under Account, or pick 1080p.`
+                ? `${state.resolution} can't be made right now. Pick 1080p.`
                 : [priceNote, onDevice ? 'It renders on this device, so keep this tab open.' : '', upscaling ? 'Then it gets upscaled, a few minutes per format.' : ''].filter(Boolean).join(' ')}
             </T>
           </>
         )
       }>
-      <PlayerView project={project} effects credit={state.done ? undefined : credit} opens={finishing(project).opens} maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />
+      {(() => {
+        const player = <PlayerView project={project} effects credit={state.done ? undefined : credit} opens={finishing(project).opens} maxHeight={state.done ? undefined : Math.round(height * 0.44)} label={state.done && latest ? `v${latest.n}, exported` : latest ? `v${latest.n + 1}, not exported yet` : 'Final edit'} />;
+        const made = state.done ? latest?.files?.[0] : undefined;
+        return made ? <FinishedVideo mediaId={made.mediaId} aspect={aspectOf(made.format)} maxHeight={Math.round(height * 0.6)} otherwise={player} /> : player;
+      })()}
 
       {state.done ? (
         <>
@@ -165,7 +171,16 @@ function ExportPage({ project }: { project: Project }) {
                     apply(project.id, (p) => revisit(p, 'export', { quiet: true }));
                   }}
                 />
-              ) : null}
+              ) : project.isSample ? null : (
+                <Button
+                  label="Get it in another size"
+                  variant="secondary"
+                  onPress={() => {
+                    haptic.select();
+                    apply(project.id, (p) => revisit(p, 'export', { quiet: true }));
+                  }}
+                />
+              )}
             </View>
           ) : null}
           <Posts project={project} />
@@ -214,7 +229,7 @@ function ExportPage({ project }: { project: Project }) {
 
           <View style={stageStyles.block}>
             <SectionTitle
-              detail={`${phoneSize ? 'This phone renders one this long at 720p.' : '720p and 1080p render here.'} ${canUpscale ? `1440p and 4K get upscaled after the render${owner ? '' : `, ${usd(PRICE.size)} for each half minute of finished video`}.` : needsAccount ? '1440p and 4K open once you sign in.' : '1440p and 4K are upscaled on the studio server, once you connect it under Account.'} Always 24 fps.`}>
+              detail={`${phoneSize ? 'This phone renders one this long at 720p.' : '720p and 1080p render here.'} ${canUpscale ? `1440p and 4K get upscaled after the render${owner ? '' : `, ${usd(PRICE.size)} for each half minute of finished video`}.` : needsAccount ? '1440p and 4K open once you sign in.' : ''} Always 24 fps.`}>
               How sharp
             </SectionTitle>
             <Chips<Resolution>
@@ -225,8 +240,13 @@ function ExportPage({ project }: { project: Project }) {
               options={[
                 { value: '720p', label: '720p', detail: 'Smallest file' },
                 { value: '1080p', label: '1080p HD', detail: phoneSize && onDevice ? '720p on this phone' : 'Included' },
-                { value: '1440p', label: '1440p 2K', detail: sizeNote('1440p'), disabled: blocked('1440p') },
-                { value: '4K', label: '4K', detail: sizeNote('4K'), disabled: blocked('4K') },
+                // What can't run right now isn't offered.
+                ...(blocked('4K') && !needsAccount
+                  ? []
+                  : [
+                      { value: '1440p' as const, label: '1440p 2K', detail: sizeNote('1440p'), disabled: blocked('1440p') },
+                      { value: '4K' as const, label: '4K', detail: sizeNote('4K'), disabled: blocked('4K') },
+                    ]),
               ]}
             />
           </View>

@@ -6,6 +6,7 @@ import { formatTime } from '@/engine/director';
 import { useApp } from '@/engine/store';
 import { remakeBroll } from '@/engine/touchup';
 import type { BrollIdea, Project } from '@/engine/types';
+import { haptic } from '@/lib/haptics';
 import { color, radius, space } from '@/theme/tokens';
 
 import { Press } from '../Press';
@@ -34,6 +35,7 @@ export function cutawaySummary(p: Project): string {
 function note(p: Project, idea: BrollIdea): string {
   const r = videoRange(p);
   const secs = `${Math.round(idea.durationSec * 10) / 10} s`;
+  if (!idea.keep && idea.failed) return "Didn't come out. Turn it on to try it again.";
   if (!idea.keep) return idea.bumped ? 'No room right now. Turn it on to swap it in.' : 'Off';
   if (idea.at === undefined) return 'Waiting for a spot';
   const at = formatTime(idea.at - r.start);
@@ -47,11 +49,18 @@ export function CutawayRow({ project, idea, disabled, onPlay }: { project: Proje
   const apply = useApp((s) => s.apply);
   const scene = idea.sectionId ? project.song?.sections.find((s) => s.id === idea.sectionId)?.label : undefined;
   const placed = idea.keep && idea.at !== undefined;
+  const fixed = disabled || project.broll.approved || !!idea.cover;
+  // With no clip to play yet, the whole card is the switch: a thumb shouldn't have to find the little one.
+  const play = placed ? onPlay : undefined;
+  const flip = () => {
+    haptic.select();
+    apply(project.id, (p) => toggleBrollKeep(p, idea.id));
+  };
   return (
     <Press
       scaleTo={0.99}
-      disabled={!onPlay || !placed}
-      onPress={onPlay}
+      disabled={!play && fixed}
+      onPress={play ?? flip}
       style={[styles.row, !idea.keep && styles.off]}
       accessibilityLabel={`${idea.shot}. ${note(project, idea)}`}>
       <View style={styles.flex}>
@@ -74,7 +83,7 @@ export function CutawayRow({ project, idea, disabled, onPlay }: { project: Proje
         value={idea.keep}
         onChange={() => apply(project.id, (p) => toggleBrollKeep(p, idea.id))}
         label={`Keep b-roll: ${idea.shot}`}
-        disabled={disabled || project.broll.approved || !!idea.cover}
+        disabled={fixed}
       />
     </Press>
   );

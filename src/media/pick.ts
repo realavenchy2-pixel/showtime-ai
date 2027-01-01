@@ -73,8 +73,16 @@ export async function pickClip(): Promise<{ blob: Blob; uri: string } | null> {
   return null;
 }
 
-export async function pickImage(): Promise<{ mediaId: string; uri: string; name: string } | null> {
-  const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] });
+export const pickImage = () => image(() => ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] }));
+
+/** The phone's own camera, facing them. */
+export async function takeSelfie(): Promise<{ mediaId: string; uri: string; name: string } | null> {
+  if (!(await ImagePicker.requestCameraPermissionsAsync()).granted) return null;
+  return image(() => ImagePicker.launchCameraAsync({ mediaTypes: ['images'], cameraType: ImagePicker.CameraType.front }));
+}
+
+async function image(from: () => Promise<ImagePicker.ImagePickerResult>): Promise<{ mediaId: string; uri: string; name: string } | null> {
+  const res = await from();
   if (res.canceled || !res.assets.length) return null;
   const asset = res.assets[0];
   const mediaId = await saveMedia(asset.uri, 'ref');

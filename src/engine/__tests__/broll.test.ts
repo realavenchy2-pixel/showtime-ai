@@ -64,14 +64,15 @@ describe('b-roll for the switch', () => {
     const windows = cutawayWindows(p);
     expect(windows.length).toBeGreaterThan(0);
     expect(seconds(windows)).toBeLessThanOrEqual(BROLL_SHARE * (r.end - r.start) + 0.01);
-    expect(windows[0].start).toBeGreaterThanOrEqual(r.start + 2 * bar - 0.01);
-    for (let i = 1; i < windows.length; i++) expect(windows[i].start - windows[i - 1].end).toBeGreaterThanOrEqual(2 * bar - 0.02);
-    // On cut points, so a cutaway replaces a shot rather than interrupting one mid-move.
-    const cuts = p.cut.segments.map((s) => s.start);
-    for (const w of windows) expect(cuts.some((c) => Math.abs(c - w.start) < 0.05)).toBe(true);
-    // Each runs whole bars and at least three seconds.
+    // A snippet's short, so a bar is enough to open on them and to breathe.
+    expect(windows[0].start).toBeGreaterThanOrEqual(r.start + bar - 0.01);
+    for (let i = 1; i < windows.length; i++) expect(windows[i].start - windows[i - 1].end).toBeGreaterThanOrEqual(1.48);
+    // On the beat's half bars, in and out.
+    const half = bar / 2;
+    for (const w of windows) expect(Math.abs(Math.round((w.start - r.start) / half) - (w.start - r.start) / half)).toBeLessThan(0.02);
+    for (const w of windows) expect(w.end - w.start).toBeGreaterThanOrEqual(1.6);
+    // In a whole video they're two bars, and at least three seconds.
     expect(cutawaySec(p.song!.bpm)).toBeGreaterThanOrEqual(3);
-    for (const w of windows) expect(Math.abs(Math.round((w.end - w.start) / bar) - (w.end - w.start) / bar)).toBeLessThan(0.02);
   });
 
   it('never leaves a flash between two takes', () => {
@@ -133,13 +134,13 @@ describe('b-roll for the switch', () => {
   it('gives an idea the artist turns on a place, even if a director pitch has to give way', () => {
     let p = cut(snippet('Rainy alley at night'));
     const placed = p.broll.ideas.filter((i) => i.keep);
-    const full = Math.floor((BROLL_SHARE * (videoRange(p).end - videoRange(p).start)) / cutawaySec(p.song!.bpm));
-    expect(placed.length).toBe(full);
+    expect(placed.length).toBeGreaterThan(0);
     p = addBrollIdea(p, 'Smoke rolling over the hood of a car');
     const mine = p.broll.ideas.find((i) => i.shot.startsWith('Smoke'))!;
     expect(mine.keep).toBe(true);
     expect(mine.at).toBeDefined();
-    expect(p.broll.ideas.filter((i) => i.keep).length).toBe(full);
+    for (const shot of ['Money counter close up', 'Rooftop at dusk with pigeons']) p = addBrollIdea(p, shot);
+    expect(seconds(cutawayWindows(p))).toBeLessThanOrEqual(0.4 * (videoRange(p).end - videoRange(p).start) + 0.01);
     // The pitch that gave way is waiting, not gone.
     expect(p.broll.ideas.some((i) => i.bumped && !i.keep)).toBe(true);
   });

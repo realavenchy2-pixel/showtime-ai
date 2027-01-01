@@ -247,7 +247,7 @@ export async function runBroll(host: RunnerHost, cfg: ServerConfig, projectId: s
       failures.push(words(err));
       if (err instanceof StudioError && err.code === 'SPEND_LIMIT') spent = err.message;
       // It came back with nothing: turned on again, it's made from scratch instead of waited on forever.
-      host.apply(projectId, (p) => updateBroll(p, idea.id, { keep: false, ...(err instanceof JobFailed ? { remoteId: undefined, tries: (idea.tries ?? 0) + 1 } : {}) }));
+      host.apply(projectId, (p) => updateBroll(p, idea.id, { keep: false, failed: true, ...(err instanceof JobFailed ? { remoteId: undefined, tries: (idea.tries ?? 0) + 1 } : {}) }));
     }
     finished += 1;
     if (alive()) host.apply(projectId, (p) => setJobProgress(p, finished / ideas.length, `Generating b-roll, ${finished} of ${ideas.length} back`));
