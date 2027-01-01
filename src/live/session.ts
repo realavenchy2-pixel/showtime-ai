@@ -377,7 +377,15 @@ export async function scoutWalkaround(projectId: string, images: string[], said?
   thinkingOn(projectId, true);
   try {
     const out = await scoutSpots(cfg, { project: summarize(project), images: images.slice(0, 16), said: said?.trim() || undefined });
-    useApp.getState().apply(projectId, (p) => setScout(p, { spots: out.spots, pitch: out.pitch, said }));
+    // What each spot looks like stays on this device, for the storyboard: shot where they are, that's what the shot is.
+    const spots = await Promise.all(
+      out.spots.map(async ({ frame, ...spot }) => {
+        const still = frame ? images[frame - 1] : undefined;
+        const photoId = still ? await fetch(still).then((r) => r.blob()).then((x) => saveMedia(x, "ref")).catch(() => undefined) : undefined;
+        return { ...spot, ...(photoId ? { photoId } : {}) };
+      }),
+    );
+    useApp.getState().apply(projectId, (p) => setScout(p, { spots, pitch: out.pitch, said }));
     return true;
   } catch {
     return false;

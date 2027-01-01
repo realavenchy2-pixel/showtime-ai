@@ -20,6 +20,7 @@ import {
   animeWriteFailed,
   animeWriting,
   boardAsk,
+  heroCheck,
   heroDrawn,
   heroFailed,
   heroMaking,
@@ -266,7 +267,7 @@ describe('drawing it and bringing it to life', () => {
     expect(bars.map((x) => x.share)).toEqual(bars.map((x) => x.share).toSorted((x, y) => x - y));
     expect(bars[0].share).toBeGreaterThan(0);
     expect(bars.at(-1)!.share).toBe(1);
-    expect(bars.map((x) => x.label)).toEqual(['Drawing the hero', 'Drawing it', 'Drawing it', 'Making it move', 'Making it move', 'Making it move']);
+    expect(bars.map((x) => x.label)).toEqual(['Making the character', 'Drawing it', 'Drawing it', 'Making it move', 'Making it move', 'Making it move']);
     expect(bars[4]).toMatchObject({ done: 1, of: ids.length });
     // All of that is one step to them.
     for (const p of [heroMaking(b), shotMaking(half, half.anime!.shots[4].id, 'art')]) expect(animeStep(on(p).anime!)).toBe('moving');
@@ -286,7 +287,7 @@ describe('drawing it and bringing it to life', () => {
   it('is talked about as a game when that is the look, and never as a drawing', () => {
     const game = (p: Project): Project => ({ ...p, anime: { ...p.anime!, style: 'game' } });
     const d = drawn();
-    const said = [started(), animeWriting(started()), boarded(), heroMaking(boarded()), d, shotStarted(shotMaking(d, d.anime!.shots[0].id, 'clip'), d.anime!.shots[0].id, 'x'), alive()]
+    const said = [started(), animeWriting(started()), boarded(), heroMaking(boarded()), heroCheck(heroDrawn(boarded(), { mediaId: 'h' })), { ...d, anime: { ...d.anime!, shots: d.anime!.shots.map((s, i) => (i ? { ...s, art: undefined, making: 'art' as const } : s)) } }, d, shotStarted(shotMaking(d, d.anime!.shots[0].id, 'clip'), d.anime!.shots[0].id, 'x'), alive()]
       .map(game)
       .flatMap((p) => [animeLine(p), animeSays(p)])
       .join(' ');

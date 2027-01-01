@@ -40,8 +40,8 @@ import { canCutOut } from '@/media/cutouts';
 import { color, radius, space } from '@/theme/tokens';
 
 /** What this one's going to be. A hook, unless they came for something else. */
-type Make = 'hook' | 'white' | 'part' | 'video' | 'band' | 'quick' | 'self' | 'new' | 'game' | 'anime';
-const MAKES: Make[] = ['hook', 'white', 'part', 'video', 'band', 'quick', 'self', 'new', 'game', 'anime'];
+type Make = 'nova' | 'hook' | 'white' | 'part' | 'video' | 'band' | 'quick' | 'self' | 'new' | 'game' | 'anime';
+const MAKES: Make[] = ['nova', 'hook', 'white', 'part', 'video', 'band', 'quick', 'self', 'new', 'game', 'anime'];
 const TITLES: Partial<Record<Make, string>> = { white: 'White room', video: 'The full video', band: 'Live band', part: 'Pick the part', game: 'Make it a video game', anime: 'Make it anime' };
 
 /**
@@ -71,14 +71,17 @@ export default function NewVideoScreen() {
   const theirName = useTheirName();
   const { videos } = useMemory();
   const [now] = useState(() => Date.now());
-  const wanted = MAKES.find((m) => m === asked) ?? 'hook';
+  /** The other ways to make one, once they've made one. */
+  const ways = useMemo(() => owner || hasSaved(order.map((id) => projects[id]).filter(Boolean)), [order, owner, projects]);
+  // The first one's a hook, with nothing to say or pick. After that they tell the director what they want.
+  const wanted = MAKES.find((m) => m === asked) ?? (ways ? 'nova' : 'hook');
   // The white room's made on this device, so it's only offered where it can be.
   const [canWhite] = useState(canCutOut);
   const make: Make = ((wanted === 'game' || wanted === 'anime') && !anime) || (wanted === 'new' && opens) || (wanted === 'white' && !canWhite) ? 'hook' : wanted;
+  /** The one button under it: the other way in. */
+  const flip: Make = make === 'nova' ? 'hook' : 'nova';
   const drawn = make === 'game' || make === 'anime';
   const name = director ? firstName(director.name) : 'Your director';
-  /** The other ways to make one, once they've made one. */
-  const ways = useMemo(() => owner || hasSaved(order.map((id) => projects[id]).filter(Boolean)), [order, owner, projects]);
 
   const create = (song: Song, path: 'ai' | 'vision') => {
     const id = createProject({ song, formats: choice.formats, path, approveEachStep: false });
@@ -143,7 +146,7 @@ export default function NewVideoScreen() {
   /** The song's in. On to it. */
   const goOn = (song: Song): boolean | void => {
     if (make === 'hook' || make === 'white') return shootHook(song);
-    if (make === 'video') return planTogether(song);
+    if (make === 'video' || make === 'nova') return planTogether(song);
     if (make === 'band') return planOnPage(song, 'ai');
     if (make === 'self') return planOnPage(song, 'vision');
     if (make === 'quick') return planForMe(song, 'real');
@@ -177,6 +180,7 @@ export default function NewVideoScreen() {
       ? // They've done this before: the director knows them, and what the last one was.
         { line: `${theirName ? `${firstName(theirName)}, you're` : "You're"} back.\nDrop the next one.`, detail: `Last one was ${last.title}, ${ago(last.at, now)}.` }
       : { line: "Drop the song.\nI'll take the hook." },
+    nova: { line: `${hello} the song.\nTell me what you want to shoot.`, detail: 'A video, a snippet, a live band, a video game. You say it, I plan it, and we shoot it together.' },
     white: { line: `${hello} the song.\nI clear the room.`, detail: 'Nothing behind you but white, money coming down. Shot in your own room, in four quick shots.' },
     part: { line: `${hello} the song.\nYou pick the part.` },
     video: { line: `${hello} the song.\nI hear it, then we plan it.`, detail: 'You say what you see, I say what I see, and we shoot it scene by scene. Up to 6 reels come out of it.' },
@@ -211,9 +215,9 @@ export default function NewVideoScreen() {
         ask={{ ...ask, under, short: more }}
         onSong={make === 'part' ? undefined : goOn}
         // The director's on as soon as it's heard: this tap is what lets their voice play then.
-        onTap={can && !signIn && (make === 'hook' || make === 'part' || make === 'video') ? readyCall : undefined}
+        onTap={can && !signIn && (make === 'hook' || make === 'part' || make === 'video' || make === 'nova') ? readyCall : undefined}
       />
-      {make === 'hook' || drawn ? null : (
+      {make === 'hook' || make === 'nova' || drawn ? null : (
         <Chips<Format>
           label="How you're shooting it"
           value={choice.formats[0]}
@@ -226,6 +230,7 @@ export default function NewVideoScreen() {
       )}
       {ways && !picking ? (
         <>
+          {can && !more ? <Button label={flip === 'hook' ? 'Just shoot my hook' : `Tell ${name} what you want`} variant="secondary" onPress={() => pick(flip)} /> : null}
           <Press
             onPress={() => {
               haptic.select();
@@ -233,18 +238,18 @@ export default function NewVideoScreen() {
             }}
             style={styles.more}
             accessibilityState={{ expanded: more }}
-            accessibilityLabel="More ways to make it">
+            accessibilityLabel="Start from a preset">
             <T v="callout" c="smoke">
-              More ways
+              Start from a preset
             </T>
             {more ? <ChevronUp size={18} color={color.smoke} /> : <ChevronDown size={18} color={color.smoke} />}
           </Press>
           {more ? (
             <View style={styles.list}>
-              {make === 'hook' ? null : <Door title="Shoot my hook" detail="One take of the part that hits, right where you are." price={price(PRICE.hook)} onPress={() => pick('hook')} />}
+              {make === 'hook' || can ? null : <Door title="Shoot my hook" detail="One take of the part that hits, right where you are." price={price(PRICE.hook)} onPress={() => pick('hook')} />}
               {canWhite && make !== 'white' ? <Door title="White room" detail="Nothing behind you but white, money coming down. Four quick shots, in your own room." price={price(PRICE.hook)} onPress={() => pick('white')} /> : null}
               <Door title="Pick the part myself" detail="Any 15 or 30 seconds of it. Same one take." price={price(PRICE.hook)} onPress={() => pick('part')} />
-              <Door title={`Plan the full video with ${name}`} detail="A talk, a storyboard, and you shoot it together. Reels come out of it." price={price(PRICE.video)} onPress={() => pick('video')} />
+              {can ? null : <Door title={`Plan the full video with ${name}`} detail="A talk, a storyboard, and you shoot it together. Reels come out of it." price={price(PRICE.video)} onPress={() => pick('video')} />}
               {anime ? <SnippetDoors price={owner ? undefined : `From ${usd(PRICE.anime)}`} onPick={pick} /> : null}
               <Door title="Live band" detail={opens ? 'You on the mic, your band behind you, one take.' : 'You on the mic, a band behind you, one take.'} price={price(PRICE.video)} onPress={() => pick('band')} />
               <Door title="Plan it for me" detail="A few scenes, right where you are. Nothing to answer." price={price(PRICE.video)} onPress={() => pick('quick')} />

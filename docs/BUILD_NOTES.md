@@ -452,6 +452,15 @@ Avery made a game and a 15-second snippet of "I Need" in a car. What came back, 
 
 Next, his words: every video planned the way the game is, scene by scene, in a talk with the director, with presets only as somewhere to start.
 
+## As simple as it gets (Jan 1, 2027)
+
+Avery: "tell nova what you want to shoot whatever it is y'all come up with realistic plan", and "make this as simple as possible". Asked of Grok and ChatGPT: both said to keep the first video one button with no talk, to keep talking optional, and not to make anybody approve every card.
+
+- **New video.** The first one is still the hook. After that it's "Tell me what you want to shoot" (`nova` in `new.tsx`), which is the planning call for any kind of video. "Just shoot my hook" is the other button, and the rest sits behind "Start from a preset".
+- **The talk** picks what it can and says what it picked, asks two things at most, and only plans shots a phone can get today. What a phone can't get is b-roll.
+- **The storyboard.** Everything's in. Tap a shot to change it (`BoardSheet`): a scene goes to the director in their words, a cutaway is swapped or taken out. Each says how it's made. A shot that stays where they are shows that spot: a frame of their walkaround (`ScoutSpot.photoId`) or a photo they snap (`setSpotPhoto`).
+- **The character.** Me, Surprise me or Describe them, with outfits to tap (`AnimeHero`). It's made first, by itself, and nothing else is until they say that's the one (`hero.check`, `keepHero`).
+
 ## The edit and the camera, in the plan (Jan 1, 2027)
 
 Avery: "how does it edit as it goes if we don't put the final edit reference? or do we add that in the plan?" Asked of Grok: both. Say it in the plan, change it after the first cut. "Copy from a video" was there, but only on the Edit page, after everything was shot.

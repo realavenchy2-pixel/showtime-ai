@@ -8,6 +8,7 @@ import {
   heroDrawn,
   heroFailed,
   heroMaking,
+  heroCheck,
   heroIsMe,
   redoHero,
   redoShotOf,
@@ -50,7 +51,7 @@ const heroes = new Map<string, Promise<void>>();
 const runs = new Map<string, number>();
 
 /** Counts a run in and out. When the last one's done, there's nothing left to wait on. */
-async function during<T>(host: RunnerHost, id: string, goal: 'board' | 'art' | 'clip', run: () => Promise<T>): Promise<T> {
+async function during<T>(host: RunnerHost, id: string, goal: 'board' | 'hero' | 'art' | 'clip', run: () => Promise<T>): Promise<T> {
   runs.set(id, (runs.get(id) ?? 0) + 1);
   // Bringing it to life is further along than drawing it.
   host.apply(id, (p) => (goal === 'art' && p.anime?.goal === 'clip' ? p : animeAims(p, goal)));
@@ -214,11 +215,11 @@ async function moveShot(host: RunnerHost, cfg: ServerConfig, id: string, shotId:
  * Brings the snippet, or some of its shots, up to `goal`: drawn, or moving. What's there already stays, so
  * it's also how a stopped run carries on.
  */
-export function bringAnime(host: RunnerHost, cfg: ServerConfig, id: string, goal: 'art' | 'clip', opts: { only?: string[]; pollMs?: number } = {}): Promise<AnimeOutcome> {
+export function bringAnime(host: RunnerHost, cfg: ServerConfig, id: string, goal: 'hero' | 'art' | 'clip', opts: { only?: string[]; pollMs?: number } = {}): Promise<AnimeOutcome> {
   return during(host, id, goal, () => bring(host, cfg, id, goal, opts));
 }
 
-async function bring(host: RunnerHost, cfg: ServerConfig, id: string, goal: 'art' | 'clip', opts: { only?: string[]; pollMs?: number }): Promise<AnimeOutcome> {
+async function bring(host: RunnerHost, cfg: ServerConfig, id: string, goal: 'hero' | 'art' | 'clip', opts: { only?: string[]; pollMs?: number }): Promise<AnimeOutcome> {
   const pollMs = opts.pollMs ?? POLL_MS;
   const todo = (what: 'art' | 'clip') => (host.project(id)?.anime?.shots ?? []).filter((s) => (!opts.only || opts.only.includes(s.id)) && !(what === 'art' ? s.art : shotDone(s)));
   let stopped: { as: AnimeOutcome; err: unknown } | undefined;
@@ -244,9 +245,14 @@ async function bring(host: RunnerHost, cfg: ServerConfig, id: string, goal: 'art
       busy.delete(key);
     }
   };
-  if (!todo(goal).length) return 'done';
+  if (goal !== 'hero' && !todo(goal).length) return 'done';
   try {
     await drawHero(host, cfg, id);
+    // Every shot's made around this one, so they get to say that's the one first.
+    if (goal === 'hero') {
+      change(host, id, heroCheck);
+      return 'done';
+    }
     const drawing = gate(DRAWING);
     const moving = gate(MOVING);
     // One goes first: the rest are drawn to look like they're from the same place.
@@ -316,8 +322,7 @@ export async function rewriteShot(host: RunnerHost, cfg: ServerConfig, id: strin
 export async function redoTheHero(host: RunnerHost, cfg: ServerConfig, id: string, said?: string, me?: string): Promise<AnimeOutcome> {
   if (heroes.has(id) || [...busy].some((key) => key.startsWith(`${id}:`))) return 'busy';
   change(host, id, (p) => (me ? heroIsMe(p, me, said) : redoHero(p, said)));
-  // Once it was moving, it comes back moving.
-  return bringAnime(host, cfg, id, me ? 'clip' : 'art');
+  return bringAnime(host, cfg, id, 'hero');
 }
 
 /**

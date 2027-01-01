@@ -1046,6 +1046,7 @@ export function setScout(p: Project, scout: Omit<Scout, 'at'>, now = Date.now())
       what: (s.what ?? '').trim().slice(0, 200),
       ...(s.light?.trim() ? { light: s.light.trim().slice(0, 120) } : {}),
       ...(s.use?.trim() ? { use: s.use.trim().slice(0, 160) } : {}),
+      ...(s.photoId ? { photoId: s.photoId } : {}),
     }));
   const pitch = plainWords(scout.pitch ?? '').trim().slice(0, 800);
   const said = scout.said?.trim().slice(0, 1000);
@@ -1225,6 +1226,15 @@ export function toggleBrollKeep(p: Project, ideaId: string): Project {
   const on = !idea.keep;
   const ideas = p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, keep: on, bumped: undefined } : i));
   return arrangeBroll({ ...p, broll: { ...p.broll, ideas } }, on ? ideaId : undefined);
+}
+
+/** Another shot in the same place, before it's made. */
+export function setBrollShot(p: Project, ideaId: string, shot: string): Project {
+  const text = shot.replace(/\s+/g, ' ').trim().slice(0, 400);
+  const idea = p.broll.ideas.find((i) => i.id === ideaId);
+  if (!text || !idea || idea.status !== 'idea' || p.broll.approved || p.job) return p;
+  // It's theirs now, and somebody's own clip isn't what it says anymore.
+  return { ...p, broll: { ...p.broll, ideas: p.broll.ideas.map((i) => (i.id === ideaId ? { ...i, shot: text, mine: true, clipId: undefined, clipMediaId: undefined } : i)) } };
 }
 
 export function setBrollModel(p: Project, model: BrollModel): Project {

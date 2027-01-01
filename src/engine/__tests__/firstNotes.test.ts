@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { addBrollIdea, addTake, connectLive, createProject, finishJob, generateBroll } from '../actions';
+import { addBrollIdea, addTake, connectLive, createProject, finishJob, generateBroll, setBrollShot } from '../actions';
 import { applyCommand, runAgent } from '../agent';
 import { heroIsMe, setAnimeBoard, setAnimeSetup, startAnime } from '../anime';
 import { sameShot } from '../broll';
 import { history, inFilter, onlyIn } from '../history';
 import { keptPage, setUpHook, wrapHook } from '../hook';
 import { songFromImport, withScenes } from '../samples';
+import { setSpotPhoto, storyboard } from '../storyboard';
 import { currentStage } from '../stages';
 import { touchUpBroll } from '../touchup';
 import type { LiveCaps, Project } from '../types';
@@ -96,6 +97,23 @@ describe('who it is in the game', () => {
     const { project } = applyCommand(setAnimeSetup(game(), { picked: true }), { type: 'setGame', ride: 'Blue Tesla', wearing: 'camo hat' });
     expect(project.anime).toMatchObject({ ride: 'Blue Tesla', hero: { asked: 'camo hat', picked: true } });
     expect(applyCommand({ ...project, anime: { ...project.anime!, begun: true } }, { type: 'setGame', ride: 'x' }).ok).toBe(false);
+  });
+});
+
+describe('the board', () => {
+  const looks = (p: Project, patch: object) => ({ ...p, looks: Object.fromEntries(p.song!.sections.map((s) => [s.id, { location: 'custom' as const, prompt: 'The basement', refs: [], ...patch }])) });
+  it('shows the real spot for a shot that stays there, and says how each one gets made', () => {
+    const p = looks({ ...hook(), scout: { spots: [{ name: 'Basement', what: '', photoId: 'base' }, { name: 'Yard', what: '', photoId: 'yard' }], pitch: '', at: 0 } }, { spot: 'basement' });
+    expect(storyboard(p).frames.find((f) => f.kind === 'scene')).toMatchObject({ photo: 'base', how: 'Your own take' });
+    const id = p.song!.sections[0].id;
+    expect(setSpotPhoto(p, id, 'mine').looks[id].photoId).toBe('mine');
+    expect(storyboard(addBrollIdea(p, 'A Tesla on Lakeshore Drive')).frames.find((f) => f.kind === 'cutaway')?.how).toBe('B-roll I make');
+  });
+  it('swaps what a cutaway shows, until it is made', () => {
+    const p = addBrollIdea(hook(), 'A Tesla on Lakeshore Drive');
+    const idea = p.broll.ideas.find((i) => i.mine)!;
+    expect(setBrollShot(p, idea.id, 'Stacks of cash').broll.ideas.find((i) => i.id === idea.id)).toMatchObject({ shot: 'Stacks of cash', keep: true, at: idea.at });
+    expect(setBrollShot({ ...p, broll: { ...p.broll, approved: true } }, idea.id, 'x').broll.ideas.find((i) => i.id === idea.id)?.shot).toBe('A Tesla on Lakeshore Drive');
   });
 });
 

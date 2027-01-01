@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import { relineAnime, seePicturesFirst, startAnime } from '@/engine/anime';
+import { relineAnime, seePicturesFirst, startAnime, heroYes } from '@/engine/anime';
 import { PRICE, videoPrice } from '@/engine/pricing';
 import { useApp } from '@/engine/store';
 import type { AnimePlan, AnimeStyleId, GameCityId, Song } from '@/engine/types';
@@ -56,8 +56,17 @@ export async function makeAnime(projectId: string, picturesFirst?: boolean): Pro
     return 'unpaid';
   }
   if (picturesFirst !== undefined) app.apply(projectId, (p) => seePicturesFirst(p, picturesFirst));
-  const goal = useApp.getState().projects[projectId]?.anime?.picturesFirst ? 'art' : 'clip';
+  const a = useApp.getState().projects[projectId]?.anime;
+  // The character first, by themselves. The rest waits for a yes (`keepHero`).
+  if (!a?.hero.art) return run(projectId, (cfg) => bringAnime(host, cfg, projectId, 'hero'));
+  const goal = a.picturesFirst ? 'art' : 'clip';
   return run(projectId, (cfg) => bringAnime(host, cfg, projectId, goal));
+}
+
+/** That's the one: every shot gets made around them. */
+export function keepHero(projectId: string): Promise<AnimeOutcome> {
+  useApp.getState().apply(projectId, heroYes);
+  return makeAnime(projectId);
 }
 
 export const moveAnime = (projectId: string) => run(projectId, (cfg) => bringAnime(host, cfg, projectId, 'clip'));

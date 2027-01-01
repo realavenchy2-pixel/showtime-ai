@@ -23,7 +23,7 @@ export function dropPhoto(id: string | undefined): void {
 }
 
 /** Their face, for a character that looks like them: a selfie right here or one they have, and their word that it's them. */
-export function HeroPhoto({ photoId, mine, onPhoto, onMine, game }: { photoId?: string; mine?: boolean; onPhoto: (id: string) => void; onMine: (mine: boolean) => void; game: boolean }) {
+export function HeroPhoto({ photoId, mine, onPhoto, onMine, game, big }: { big?: boolean; photoId?: string; mine?: boolean; onPhoto: (id: string) => void; onMine: (mine: boolean) => void; game: boolean }) {
   const add = async (from: typeof pickImage) => {
     const picked = await from();
     if (!picked) return;
@@ -38,8 +38,8 @@ export function HeroPhoto({ photoId, mine, onPhoto, onMine, game }: { photoId?: 
   return (
     <View style={styles.wrap}>
       {photoId ? (
-        <View style={styles.row}>
-          <View style={styles.photo}>
+        <View style={big ? styles.wrap : styles.row}>
+          <View style={big ? styles.bigPhoto : styles.photo}>
             <MediaImage mediaId={photoId} style={StyleSheet.absoluteFill} label="Your photo" />
           </View>
           <Press
@@ -47,7 +47,7 @@ export function HeroPhoto({ photoId, mine, onPhoto, onMine, game }: { photoId?: 
               haptic.select();
               onMine(!mine);
             }}
-            style={styles.promise}
+            style={[styles.promise, big && styles.promiseBig]}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: !!mine }}
             accessibilityLabel="This is me, and I'm 18 or older">
@@ -75,6 +75,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: space.m, alignItems: 'center' },
   half: { flex: 1, minWidth: 0 },
   photo: { width: 112, height: 112, borderRadius: radius.m, overflow: 'hidden', backgroundColor: color.flat },
+  bigPhoto: { width: '100%', maxWidth: 300, alignSelf: 'center', aspectRatio: 1, borderRadius: radius.l, overflow: 'hidden', backgroundColor: color.flat },
+  promiseBig: { flex: 0, alignSelf: 'center' },
   promise: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: 48 },
   box: { width: 24, height: 24, borderRadius: 6, borderWidth: 1.5, borderColor: color.smoke, alignItems: 'center', justifyContent: 'center' },
   boxOn: { backgroundColor: color.chalk, borderColor: color.chalk },
