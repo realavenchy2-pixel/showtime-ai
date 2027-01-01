@@ -41,6 +41,7 @@ import { color, radius, space } from "@/theme/tokens";
 
 import { Button } from "./Button";
 import { CameraLookPicker } from "./camera/CameraLookPicker";
+import { EditPick } from "./director/EditPick";
 import { ShownCard } from "./director/ShownCard";
 import { FormatPick } from "./FormatPick";
 import { Press } from "./Press";
@@ -696,6 +697,7 @@ export function PlanBrief({
               accessibilityLabel="Link to a video for inspiration"
             />
           )}
+          <EditPick project={project} />
 
           <Button
             label="Next"

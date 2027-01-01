@@ -1,4 +1,5 @@
 import { follows, needsHands, takeLines } from './follow';
+import { canEditLike, shownEditIn } from './editWish';
 import type { PlanNotes } from './planTalk';
 import type { Project, ShownVideo } from './types';
 
@@ -57,10 +58,11 @@ export function showVideo(p: Project, video: Pick<ShownVideo, 'from' | 'url' | '
 export const videoOpened = (p: Project, id: string, look: Pick<ShownVideo, 'thumb' | 'wide'>): Project => (p.shown?.id === id ? { ...p, shown: { ...p.shown, ...look } } : p);
 
 /** What came back from watching it. Nothing changes if they've put on another one since. */
-export function videoWatched(p: Project, id: string, out: Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks' | 'takes'>): Project {
+export function videoWatched(p: Project, id: string, out: Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks' | 'takes' | 'edit'>): Project {
   if (p.shown?.id !== id) return p;
-  const { title, by, plays, saw, hits, picks, takes } = out;
-  return { ...p, shown: { ...p.shown, title, by, plays, saw, hits, picks, ...(takes?.length ? { takes } : {}), watching: undefined, error: undefined } };
+  const { title, by, plays, saw, hits, picks, takes, edit } = out;
+  const next: Project = { ...p, shown: { ...p.shown, title, by, plays, saw, hits, picks, ...(takes?.length ? { takes } : {}), watching: undefined, error: undefined } };
+  return edit ? shownEditIn(next, id, edit) : next;
 }
 
 /** It couldn't be watched, and why. */
@@ -93,7 +95,7 @@ export const wantsIt = (p: Pick<Project, 'wants'>, label: string): boolean => !!
 export const pickFromIt = (p: Project, label: string): Project => setWants(p, wantsIt(p, label) ? (p.wants ?? []).filter((x) => !same(x, label)) : [...(p.wants ?? []), label]);
 
 /** The parts of the plan that aren't about how the video should feel. */
-const ELSE = ['make', 'setup', 'idea', 'address', 'band', 'where', 'part', 'from', 'to', 'seconds', 'about', 'message', 'musts'] as const satisfies (keyof PlanNotes)[];
+const ELSE = ['make', 'setup', 'idea', 'address', 'band', 'where', 'part', 'from', 'to', 'seconds', 'about', 'message', 'musts', 'hits', 'editLike'] as const satisfies (keyof PlanNotes)[];
 
 /** They've got what they wanted from the video they showed, and the talk moved on to another part of the plan. */
 export const onToSomethingElse = (p: Project, notes: PlanNotes): boolean => !!p.wants?.length && !p.shown?.watching && !notes.feel && ELSE.some((k) => notes[k] !== undefined);
@@ -106,5 +108,5 @@ export function shownFor(p: Project): Record<string, unknown> | undefined {
   const s = p.shown;
   if (!s || s.error) return undefined;
   if (s.watching) return { watching: true };
-  return { from: s.from, title: s.title, by: s.by, saw: s.saw, hits: s.hits, offered: s.picks?.map((x) => x.label), takes: s.takes && takeLines(s.takes).map((x) => `${x.n ? `Take ${x.n}, ` : ''}${x.seconds}: ${x.say}`), moving: s.takes && needsHands(s.takes) ? true : undefined, following: follows(p) ? true : undefined };
+  return { from: s.from, title: s.title, by: s.by, saw: s.saw, hits: s.hits, offered: s.picks?.map((x) => x.label), takes: s.takes && takeLines(s.takes).map((x) => `${x.n ? `Take ${x.n}, ` : ''}${x.seconds}: ${x.say}`), moving: s.takes && needsHands(s.takes) ? true : undefined, following: follows(p) ? true : undefined, canEditLike: canEditLike(p) || undefined };
 }

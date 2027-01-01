@@ -4,7 +4,9 @@ import { linkOf, showVideo, videoMissed, videoOpened, videoWatched } from '@/eng
 import { useApp } from '@/engine/store';
 import { summarize } from '@/engine/summary';
 import { plainWords } from '@/engine/whitelabel';
+import { shownEditIn } from '@/engine/editWish';
 import { breaksOf } from '@/media/breaks';
+import { editOf } from '@/media/copyFx';
 import { lookOver, shotFrames } from '@/media/frames';
 
 import { clipUpload, putFile, StudioError, watchVideo, type ServerConfig } from './client';
@@ -136,6 +138,11 @@ export async function showDirector(projectId: string, what: ToShow): Promise<boo
           })
         : await stills();
     useApp.getState().apply(projectId, (p) => videoWatched(p, id, out));
+    // How it's edited is measured here, off the clip itself, once it's been watched: a phone only plays so many videos at once.
+    if ('clip' in what)
+      void editOf(what.clip.blob, 'the one you showed')
+        .then((copied) => copied && useApp.getState().apply(projectId, (p) => shownEditIn(p, id, { copied })))
+        .catch(() => undefined);
     return still();
   } catch (err) {
     const known = err instanceof StudioError ? err.status !== 502 || err.code === 'NO_ANSWER' : err instanceof Error && [COULDNT, TOO_SHORT].includes(err.message);

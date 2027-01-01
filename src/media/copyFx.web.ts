@@ -15,6 +15,9 @@ export async function copyFxFromVideo(): Promise<CopiedFx | null> {
   return copied;
 }
 
+/** The same, of a clip that's here already. */
+export const editOf = (clip: Blob, name: string): Promise<CopiedFx | undefined> => opened(clip, (video, length) => analyze(video, Math.min(length, 20), name));
+
 function pickFile(): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');

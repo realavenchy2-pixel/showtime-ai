@@ -2,9 +2,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../src/app.mjs';
-import { cleanPlan, talk, toolsFor } from '../src/claude.mjs';
+import { cleanPlan, COMMAND_ENUMS, talk, toolsFor } from '../src/claude.mjs';
 import { BAND } from '../../src/engine/band.ts';
-import { BAND_IDS, cleanTakes, cleanWatch, fit, looksFor, MOST_FRAMES, MOST_SHOTS, shotsBetween, watchLink } from '../src/watch.mjs';
+import { BAND_IDS, cleanTakes, cleanWatch, fit, looksFor, MOST_FRAMES, MOST_SHOTS, shotsBetween, watchLink, EDIT_HITS, EDIT_PACKS } from '../src/watch.mjs';
 
 // A video the artist shows their director: a link watched where it is, or frames of a clip. What gets asked,
 // what comes back to the app, and what the director does with it on a call.
@@ -202,7 +202,7 @@ describe('a clip that came as stills', () => {
     expect(content.filter((x) => x.type === 'image')).toHaveLength(MOST_FRAMES);
     expect(content.at(-1).text).toMatch(/16 frames of it, in order, across 31 seconds\. They come in pairs/);
     expect(content.at(-1).text).toMatch(/say nothing about the sound/);
-    expect(looked[0].output_config.format.schema.required).toEqual(['saw', 'hits', 'picks', 'takes']);
+    expect(looked[0].output_config.format.schema.required).toEqual(['saw', 'hits', 'picks', 'takes', 'edit']);
     expect(watched).toHaveLength(0);
   });
 
@@ -415,6 +415,13 @@ describe('on the call', () => {
     expect(chat.text).toMatch(/never its places, its people or its story/);
     expect(tool.input_schema.properties.follow.type).toBe('boolean');
     expect(cleanPlan({ follow: false })).toEqual({ follow: false });
+    expect(cleanPlan({ hits: 'Hype', editLike: true })).toEqual({ hits: 'Hype', editLike: true });
+    expect(cleanPlan({ hits: 'loud', editLike: 'yes' })).toBeUndefined();
+    // How it's edited comes back as sets the app has, or not at all.
+    expect(cleanWatch({ ...SEEN, edit: { pack: 'dark', hits: 'Unhinged' } }).edit).toEqual({ pack: 'dark', hits: 'Unhinged' });
+    expect(cleanWatch({ ...SEEN, edit: { pack: 'none', hits: 'Hype' } }).edit).toBeUndefined();
+    expect(EDIT_PACKS.filter((x) => x !== 'none')).toEqual(COMMAND_ENUMS.pack);
+    expect(EDIT_HITS).toEqual(COMMAND_ENUMS.intensity);
     expect(cleanPlan({ follow: 'yes' })).toBeUndefined();
     expect(toolsFor({ onSet: {} }, 'chat').map((t) => t.name)).not.toContain('write_plan');
     expect(cleanPlan({ feel: [' One take,  no cuts ', 4, '', 'x'.repeat(90)] })).toEqual({ feel: ['One take, no cuts', 'x'.repeat(60)] });

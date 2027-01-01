@@ -166,7 +166,7 @@ export function planFromBrief(p: Project, input: string): Project {
 
   const lower = ` ${brief.toLowerCase()} `;
   const pack = PACK_HINTS.find(([re]) => re.test(lower))?.[1];
-  if (pack) next = setFxPack(next, pack);
+  if (pack && !p.edit?.like) next = setFxPack(next, pack);
 
   return addDirectorMessage(
     next,

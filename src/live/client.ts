@@ -386,7 +386,7 @@ export function clipUpload(cfg: ServerConfig, input: { filename: string; content
 export function watchVideo(
   cfg: ServerConfig,
   input: { project: Record<string, unknown>; url?: string; clipUrl?: string; mime?: string; filmed?: boolean; images?: string[]; seconds?: number; said?: string; cuts?: number[]; byShot?: boolean },
-): Promise<Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks' | 'takes'>> {
+): Promise<Pick<ShownVideo, 'title' | 'by' | 'plays' | 'saw' | 'hits' | 'picks' | 'takes' | 'edit'>> {
   return call(cfg, 'POST', '/v1/director/watch', input, 200000);
 }
 

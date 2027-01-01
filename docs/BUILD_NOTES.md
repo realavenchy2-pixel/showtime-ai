@@ -451,3 +451,11 @@ Avery made a game and a 15-second snippet of "I Need" in a car. What came back, 
 - A part they picked for a snippet gets its words listened to up close, and they show under it.
 
 Next, his words: every video planned the way the game is, scene by scene, in a talk with the director, with presets only as somewhere to start.
+
+## The edit and the camera, in the plan (Jan 1, 2027)
+
+Avery: "how does it edit as it goes if we don't put the final edit reference? or do we add that in the plan?" Asked of Grok: both. Say it in the plan, change it after the first cut. "Copy from a video" was there, but only on the Edit page, after everything was shot.
+
+- `editWish.ts`: how hard it hits (Clean, Hype, Wild) and "edit it like this". A clip's own edit is measured on the phone (`editOf`): its pace, its hits, its color. A YouTube link is only watched, so it gives the closest set of effects. What they asked for beats what the plan would pick (`lockPlan`, `planFromBrief`).
+- Said on a call (`hits`, `editLike` in `write_plan`), tapped on a call (`ShownPicks`), or on the typed plan (`EditPick`).
+- `setCamera`: the director can pitch a camera look and set it. It shows on the plan once it's picked.

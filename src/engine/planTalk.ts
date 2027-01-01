@@ -1,11 +1,13 @@
 import { followShown, pickPart, setBrief, setFormat, snippetRange, stopFollowing, videoRange } from './actions';
+import { cameraLook } from './cameraLooks';
 import { friendName, filming } from './crew';
 import { formatTime } from './director';
 import { cleanBand } from './band';
 import { MODES, modeOf, presetOf, PRESETS } from './formats';
 import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
+import { editSaid, setEditWish } from './editWish';
 import { setWants } from './shown';
-import type { BandPlayer, Project, VideoLength, VideoMode } from './types';
+import type { BandPlayer, FxIntensity, Project, VideoLength, VideoMode } from './types';
 
 // Planning the video by talking it through with the director. The director writes down what the artist
 // says as they say it, the plan fills in on screen, and it's the same plan the questions make: what
@@ -38,6 +40,9 @@ export interface PlanNotes {
   feel?: string[];
   /** Shoot theirs like it, take for take, or not after all. */
   follow?: boolean;
+  /** How hard the edit hits, and whether it's edited like the video they showed. */
+  hits?: FxIntensity;
+  editLike?: boolean;
 }
 
 const SETUP_IDS = PRESETS.map((x) => x.id);
@@ -87,10 +92,11 @@ export function writePlan(p: Project, notes: PlanNotes): Project {
   if (notes.vision?.trim()) next = setBrief(next, notes.vision.trim());
   if (notes.feel) next = setWants(next, notes.feel);
   if (notes.follow !== undefined) next = notes.follow ? followShown(next) : stopFollowing(next);
+  if (notes.hits || notes.editLike !== undefined) next = setEditWish(next, { hits: notes.hits, like: notes.editLike });
   return next;
 }
 
-export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'feel' | 'musts' | 'crew';
+export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'feel' | 'musts' | 'crew' | 'edit' | 'camera';
 
 export interface PlanItem {
   id: PlanItemId;
@@ -147,6 +153,8 @@ export function planSoFar(p: Project): PlanItem[] {
     // Only once there's a video to want something from.
     ...(p.wants?.length || p.shown?.saw ? [{ id: 'feel' as const, label: 'From the video', value: short([...(p.follow ? ['Shot like it'] : []), ...(p.wants ?? [])].join(', '), 80), ask: 'which part of the video they showed you they want', needed: false }] : []),
     { id: 'crew', label: 'Filming', value: !p.crew ? undefined : { friend: friendName(p), follows: 'Just you, on a stand that turns with you', stand: 'Just you' }[filming(p)], ask: "who's filming: just them with the phone on a stand, a stand or gimbal that turns with their face, or a friend, and the friend's name", needed: false },
+    { id: 'camera', label: 'Camera', value: p.cameraPicked ? cameraLook(p.cameraLook).name : undefined, ask: 'which camera look: pitch the one that fits the song', needed: false },
+    { id: 'edit', label: 'Edit', value: editSaid(p), ask: `how they want it edited: clean, hype or wild${p.shown ? ', or like the video they showed' : ', or like a video they can show you'}`, needed: false },
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];
 }

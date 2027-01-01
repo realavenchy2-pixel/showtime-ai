@@ -1420,7 +1420,7 @@ export function setPreview(p: Project, scene: number, preview: SwitchPreview | u
 
 export function setCameraLook(p: Project, id: CameraLookId): Project {
   if (p.final.locked) return p;
-  return { ...p, cameraLook: cameraLook(id).id };
+  return { ...p, cameraLook: cameraLook(id).id, cameraPicked: true };
 }
 
 // ---------- Library ----------
