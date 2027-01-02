@@ -12,7 +12,7 @@ import { openingFlash } from '@/engine/hook';
 import { buildCues, fxPack, LOOK_GRADE, NEUTRAL_GRADE, type Grade } from '@/engine/fx';
 import { spotlight, type Wash } from '@/engine/spotlight';
 import { behindThem, throwsOver, type Money } from '@/engine/whiteRoom';
-import type { CameraLookId, Format, FxCue, LyricLine, Project, Shot, Song, Take, TakeAngle } from '@/engine/types';
+import type { Fill, CameraLookId, Format, FxCue, LyricLine, Project, Shot, Song, Take, TakeAngle } from '@/engine/types';
 
 // Turns a project into what the player draws: which footage is on screen at every moment of the song,
 // what color it wears, and which effects hit when. The same description drives the preview and the export.
@@ -132,7 +132,7 @@ export interface CompositionOptions {
   /** Show only this take, start to finish. */
   soloTakeId?: string;
   /** Put the finished "change any part" clips in. Off when rendering the stretch to change. */
-  fills?: boolean;
+  fills?: boolean | string[];
   /** Who directed it, to sign the end of it. */
   credit?: Omit<Credit, 'at' | 'title' | 'quick'>;
   /**
@@ -245,8 +245,11 @@ export function buildComposition(p: Picture, opts: CompositionOptions = {}): Com
         }
       }
     }
+    // What was changed before the b-roll goes under it, and anything changed since goes over all of it.
+    const fills = opts.fills === false ? [] : readyFills(p).filter((f) => !Array.isArray(opts.fills) || opts.fills.includes(f.id));
+    segments = withFills(fills.filter((f) => f.under), segments, sources);
     segments = withBroll(p, windows, segments, sources);
-    if (opts.fills !== false) segments = withFills(p, segments, sources);
+    segments = withFills(fills.filter((f) => !f.under), segments, sources);
   } else if (p.takes.length) {
     // Before the cut exists: the latest take that covers each moment.
     const last = p.takes[p.takes.length - 1];
@@ -491,9 +494,9 @@ function withBroll(p: Picture, windows: CutawayWindow[], segments: CompSegment[]
 }
 
 /** A changed stretch replaces whatever was on screen there: the clip was made from that exact stretch. */
-function withFills(p: Picture, segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
+function withFills(fills: Fill[], segments: CompSegment[], sources: Map<string, CompSource>): CompSegment[] {
   let out = segments;
-  for (const f of readyFills(p)) {
+  for (const f of fills) {
     const id = `fill:${f.id}`;
     sources.set(id, { id, mediaId: f.mediaId, url: f.url, angle: 'Wide' });
     const next: CompSegment[] = [];

@@ -331,7 +331,7 @@ function SetCard({ project, now, setup }: { project: Project; now: OnSet; setup:
   const them = friendName(project);
   const watching = useServer((s) => s.watching === project.id);
   const director = useCall((s) => s.name);
-  const line = now.step === 'spot' ? now.stand : now.step === 'phone' ? now.phone : now.step === 'check' ? (now.note ?? `Take ${now.takes} is saved.${watching ? ` ${director ? firstName(director) : 'Your director'}'s checking it.` : ''}`) : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
+  const line = now.step === 'spot' ? (now.bring ? `Have with you: ${now.bring}. ${now.stand ?? ''}` : now.stand) : now.step === 'phone' ? now.phone : now.step === 'check' ? (now.note ?? `Take ${now.takes} is saved.${watching ? ` ${director ? firstName(director) : 'Your director'}'s checking it.` : ''}`) : now.frame && `${now.frame}. Say "roll it" when you're ready.`;
   const Icon = setup.open ? ChevronUp : ChevronDown;
   return (
     <View style={styles.card}>

@@ -6,6 +6,7 @@ import { formatTime, nextActions } from './director';
 import { formatSummary } from './formats';
 import { onSetFor } from './onSet';
 import { planNotesFor } from './planTalk';
+import { canFix, fixesUp, fixState, noBroll } from './fixes';
 import { isRealLook, isSceneLocked, readScene, scenesOf, switchOpens } from './production';
 import { shownFor } from './shown';
 import { currentStage, stageStatus } from './stages';
@@ -88,6 +89,12 @@ export function summarize(p: Project): Record<string, unknown> {
     wants: p.wants,
     // Set when a friend is holding the phone: the director is talking to two people.
     crew: crewFor(p),
+    // What they hold in place of the real thing, and what gets changed on screen once it's shot.
+    props: p.standIns,
+    canFix: canFix(p) || undefined,
+    fixes: p.fixes?.map((f) => ({ what: f.what, state: fixState(p, f) })),
+    fixesNow: fixesUp(p) || undefined,
+    noBroll: noBroll(p) || undefined,
     // While it's being shot: the scene that's up, which step it's on, and how it's set up.
     onSet: onSetFor(p),
     // The fast one: a single take of the part that hits, shot where they are, finished when they keep it.

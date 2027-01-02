@@ -1,4 +1,5 @@
 import { buildShots, skippedSeconds } from './broll';
+import { fixesUp, openFixes } from './fixes';
 import { isOneTake } from './formats';
 import { bitCount, bitUp } from './bits';
 import { hookCall } from './hook';
@@ -15,12 +16,12 @@ import { latestVersion } from './versions';
 // one big button is. With the studio server connected Claude writes the chat replies; these
 // lines stay the same either way so the app reads the same in demo mode.
 
-export type RunCommand = 'finishShooting' | 'keepHook' | 'keepBit' | 'approvePlan' | 'makePlates' | 'startSwitch' | 'generateBroll' | 'payForBroll' | 'buildEdit' | 'lockEdit' | 'skip';
+export type RunCommand = 'finishShooting' | 'keepHook' | 'keepBit' | 'approvePlan' | 'makePlates' | 'startSwitch' | 'generateBroll' | 'payForBroll' | 'buildEdit' | 'lockEdit' | 'leaveFixes' | 'skip';
 
 export interface NextAction {
   label: string;
   /** Screen to open: the recorder, the storyboard or a stage screen. */
-  open?: 'record' | 'board' | StageId;
+  open?: 'record' | 'board' | 'fix' | StageId;
   /** Command to run in the engine. */
   run?: RunCommand;
 }
@@ -83,6 +84,7 @@ export function nextActions(p: Project): ActionSet {
       return { primary: { label: waiting === 1 ? 'Review 1 shot' : `Review ${waiting} shots`, open: 'switch' } };
     }
     case 'broll': {
+      if (fixesUp(p)) return { primary: { label: openFixes(p).length === 1 ? 'Make the change' : `Make the ${openFixes(p).length} changes`, open: 'fix' }, secondary: { label: 'Leave it how I shot it', run: 'leaveFixes' } };
       const n = p.broll.ideas.filter((i) => i.keep && i.status === 'idea' && i.at !== undefined && !i.clipId).length;
       // New ideas get made before the clips that are back get reviewed, so nothing new is dropped.
       if (status === 'needs_you' && n === 0) return { primary: { label: 'Review b-roll', open: 'broll' } };
@@ -145,6 +147,8 @@ export function stageIntro(p: Project, id: StageId): { text: string; attachment?
     case 'broll': {
       const n = p.broll.ideas.filter((i) => i.keep && i.at !== undefined).length;
       const from = p.backgrounds === 'real' ? 'The cut is locked.' : 'The switch is done.';
+      // What they said they'd change on screen comes before anything goes over it.
+      if (fixesUp(p)) return { text: `${from} Now we make it perfect: ${openFixes(p).map((f) => f.what).join(', ')}. Show me where each one is and I change it. Or leave it how you shot it.` };
       return { text: n ? `${from} ${n} b-roll ${n === 1 ? 'cutaway is' : 'cutaways are'} next.` : `${from} No b-roll in the plan, so the edit is next.` };
     }
     case 'edit':

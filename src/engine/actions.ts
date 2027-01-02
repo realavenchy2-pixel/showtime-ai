@@ -10,6 +10,7 @@ import {
   suggestedLooks,
   withScenes,
 } from './samples';
+import { quietBroll } from './fixes';
 import { coverageTakes, guideFor, isReal, makeGuides, makeLocations, nothingToSwitch, pitchIdeas, prepareShoot, sceneName, scenesOf, setBackgrounds, setPath, smartSnippetStart, takesFor } from './production';
 import { DEFAULT_CAMERA_LOOK } from './cameraLooks';
 import { kindOf, needsUpscale, sizePrice, usd, videoPrice } from './pricing';
@@ -243,7 +244,7 @@ function applyFormat(p: Project): Project {
     }
     if (call && !p.follow) next = { ...next, shotCalls: { ...(next.shotCalls ?? {}), [id]: call } };
   }
-  if (band || preset?.mode === 'live') {
+  if (band || (preset?.mode === 'live' && !p.wantsBroll)) {
     const own = next.broll.ideas.filter((i) => i.fromInbox || i.mine || i.clipId);
     // A band session cuts to the players' hands. Anything else in there is the artist's own.
     const ideas = band ? [...own, ...bandCutaways(next)] : own;
@@ -405,7 +406,8 @@ export function pitchPlan(p: Project): Project {
   const inbox = p.broll.ideas.filter((i) => i.fromInbox);
   const range = videoRange(p);
   const inside = (i: BrollIdea) => i.at === undefined || (i.at >= range.start - 0.01 && i.at + i.durationSec <= range.end + 0.01);
-  const ideas = p.broll.ideas.some((i) => !i.fromInbox) ? p.broll.ideas : [...pitchBroll(song, vibe).filter(inside), ...inbox];
+  // Once the plan's locked, none is what was planned: a live performance, or they turned them all off.
+  const ideas = p.planApproved || p.broll.ideas.some((i) => !i.fromInbox) ? p.broll.ideas : [...pitchBroll(song, vibe).filter(inside), ...inbox];
   const fx = p.fx.pack ? p.fx : planForPack(VIBE_PACK[vibe], p.fx.intensity);
   return arrangeBroll({ ...p, vibe, looks, broll: { ...p.broll, ideas }, fx });
 }
@@ -1104,7 +1106,7 @@ export function approvePlan(p: Project): Project {
   p = applyFormat(p);
   const kept = scenesOf(p).filter((sc) => sc.look?.real).length;
   const next = post(
-    prepareShoot({ ...p, planApproved: true }),
+    prepareShoot(quietBroll({ ...p, planApproved: true })),
     'director',
     isOneTake(p)
       ? isReal(p)

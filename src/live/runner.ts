@@ -137,7 +137,7 @@ export async function runSwitch(host: RunnerHost, cfg: ServerConfig, projectId: 
 
       // Pointing at a subject and custom mattes need a matte upload, which the app does not have yet.
       const alphaMode = p.switchSettings.alphaMode === 'fill' ? 'fill' : 'auto';
-      const started = await startSwitch(cfg, {
+      const started = await startOnce(() => startSwitch(cfg, {
         sourceUri: slot.uri,
         prompt: look.prompt,
         referenceUris: refs,
@@ -148,7 +148,7 @@ export async function runSwitch(host: RunnerHost, cfg: ServerConfig, projectId: 
         // minutes once per shot: a redo of the same shot counts nothing more.
         seconds: Math.max(0.5, Math.round((shot.end - shot.start - 2 * HANDLE_SEC) * 10) / 10),
         meterKey: shotId,
-      });
+      }), alive, pollMs);
       remoteId = started.id;
       report(shotId, { remoteId, progress: 0.2 });
     }

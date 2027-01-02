@@ -1,3 +1,4 @@
+import { fixesUp } from '@/engine/fixes';
 import { animeLine } from '@/engine/anime';
 import { trackerView } from '@/engine/stages';
 import type { Project, StageId } from '@/engine/types';
@@ -46,7 +47,7 @@ function nextLine(p: Project, stage: StageId): string {
     case 'switch':
       return 'Ready to switch';
     case 'broll':
-      return p.owes ? 'Cut. The cutaways wait on you' : 'B-roll is next';
+      return fixesUp(p) ? 'Make it perfect first' : p.owes ? 'Cut. The cutaways wait on you' : 'B-roll is next';
     case 'edit':
       return 'The edit is next';
     case 'export':

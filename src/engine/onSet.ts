@@ -24,6 +24,8 @@ export interface OnSet {
   title: string;
   /** "Wide · low angle". */
   shot?: string;
+  /** What to have in hand, and what it is in the video. */
+  bring?: string;
   /** Where to stand, in a line. */
   stand?: string;
   /** Where the phone goes, in a line. With a friend filming, it's said to them. */
@@ -108,6 +110,7 @@ export function onSet(p: Project): OnSet | undefined {
     title: sceneName(up).split(' · ').pop() ?? '',
     ...(guide
       ? {
+          ...(p.standIns?.length ? { bring: p.standIns.map((x) => `${x.real} (${x.as})`).join(', ') } : {}),
           shot: shotTitle(guide),
           stand: standLine(up, guide, isRealLook(p, up.look)),
           phone: friendFilms(p) ? filmLine(guide) : guide.walk ? trackLine(guide) : `${phoneLine(guide)}${guide.hold ? ' Face tracking off for this one.' : ''}`,
@@ -194,6 +197,7 @@ export function onSetFor(p: Project): Record<string, unknown> | undefined {
     step: now.step,
     where: now.title,
     shot: now.shot,
+    bring: now.bring,
     stand: now.stand,
     phone: now.phone,
     move: now.move,

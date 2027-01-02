@@ -46,6 +46,7 @@ import { plainWords } from './whitelabel';
 import { locationTitle, LOCATIONS } from './samples';
 import { currentStage, stageDef, stageStatus } from './stages';
 import { BROLL_CREDITS_PER_SEC, REFERENCE_CREDITS, switchCredits } from './switchx';
+import { addFix, canFix, fixesUp } from './fixes';
 import { canTouchUp, makeFullSong, newBackground, remakeBroll, reshootScene, touchUpBroll, touchUpEdit } from './touchup';
 import { cameraLook } from './cameraLooks';
 import type { Autonomy, CameraLookId, Format, Framing, FxEffectId, FxIntensity, FxPackId, LocationKind, Project, SectionKind, ShotAngle, StageId } from './types';
@@ -71,7 +72,8 @@ export function agentAct(p: Project): Project | null {
       return moved(approveCleanShots(p));
     }
     case 'broll': {
-      if (p.owes || p.brollOpen) return null;
+      // What they said they'd change on screen comes before anything goes over it.
+      if (p.owes || p.brollOpen || fixesUp(p)) return null;
       if (p.broll.ideas.some((i) => i.status === 'clip')) return moved(approveBroll(p));
       if (brollToMake(p) || p.broll.ideas.some((i) => i.keep && i.clipId && i.status === 'idea')) return moved(generateBroll(p));
       return moved(skipStage(p, 'broll'));
@@ -122,6 +124,7 @@ export type AgentCommand =
   | { type: 'reshuffle' }
   | { type: 'addBroll'; shot: string }
   | { type: 'skipBroll' }
+  | { type: 'addFix'; what: string }
   | { type: 'run' }
   | { type: 'wrapShoot' }
   | { type: 'lockEdit' }
@@ -189,6 +192,11 @@ export function applyCommand(p: Project, cmd: AgentCommand): CommandResult {
   const sceneCount = scenesOf(p).length;
 
   switch (cmd.type) {
+    case 'addFix': {
+      if (!canFix(p)) return { project: p, ok: false, note: "I can't change part of the picture on this one." };
+      const next = addFix(p, cmd.what);
+      return { project: next, ok: true, note: next === p ? '' : p.cut.segments.length ? "It's on the list. I can open it so you can show me where." : "It's on the list for after we shoot." };
+    }
     case 'setCamera':
       return result(setCameraLook(p, cmd.camera), `Shooting it on the ${cameraLook(cmd.camera).name} look.`, 'The edit is locked. Tap Edit on the slate to reopen it.');
     case 'setShape': {

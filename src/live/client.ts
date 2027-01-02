@@ -180,6 +180,7 @@ export function toLiveCaps(caps: ServerCaps): LiveCaps | undefined {
     references: !!caps.references,
     director: !!caps.director,
     songRead: !!caps.songRead?.listen,
+    fill: !!caps.fill,
     ...(sw ? {} : { switch: false, switchSoon: caps.switchSoon ?? 'a few weeks' }),
     ...(caps.admin && caps.anime ? { room: true } : {}),
     ...(caps.split ? { split: true } : {}),

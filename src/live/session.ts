@@ -14,6 +14,7 @@ import { applyReply, replyLocally } from "@/engine/agent";
 import { relineAnime } from "@/engine/anime";
 import { lockPlan as lockPlanHere, planFromBrief } from "@/engine/brief";
 import { bitsOf, guideNow } from "@/engine/bits";
+import { noBroll } from "@/engine/fixes";
 import { modeOf } from "@/engine/formats";
 import {
   autoStills,
@@ -648,7 +649,7 @@ export function lockPlan(
       if (degraded) throw new Error("The director didn't answer");
       useApp
         .getState()
-        .apply(projectId, (p) => approvePlan(applyReply(p, reply, commands.filter((c) => !(handsOnly && c.type === "addBroll") && !(p.edit?.like && c.type === "setFxPack") && !(p.edit?.hits && c.type === "setFxIntensity")))));
+        .apply(projectId, (p) => approvePlan(applyReply(p, reply, commands.filter((c) => !((handsOnly || noBroll(now)) && c.type === "addBroll") && !(p.edit?.like && c.type === "setFxPack") && !(p.edit?.hits && c.type === "setFxIntensity")))));
     })
     .catch(() =>
       useApp.getState().apply(projectId, (p) => {

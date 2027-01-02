@@ -678,6 +678,12 @@ export interface Fill {
   replaces?: string[];
   /** The changes this one replaced, kept for Undo. */
   replaced?: Fill[];
+  /** Changes that are already in the picture this one was made from, so they come out together. */
+  on?: string[];
+  /** Made before the b-roll: cutaways go over it. */
+  under?: boolean;
+  /** One change that runs longer than a single pass holds is a few of these. */
+  group?: string;
 }
 
 /** What a scene will look like switched: made from one take's frame and the locked background. */
@@ -988,6 +994,26 @@ export interface LiveCaps {
   room?: boolean;
   /** It takes a song apart. */
   split?: boolean;
+  /** It changes one part of the picture. */
+  fill?: boolean;
+}
+
+/** Something they hold in place of the real thing: a broom for a mic on a stand. */
+export interface StandIn {
+  real: string;
+  as: string;
+}
+
+/** One thing on screen that should be something else (fixes.ts). */
+export interface PlannedFix {
+  id: string;
+  what: string;
+  /** What gets drawn there, when that isn't all of it. */
+  draw?: string;
+  /** It comes from a stand-in. */
+  prop?: boolean;
+  /** The change that was made for it, in as many passes as it took. */
+  fillIds?: string[];
 }
 
 export interface Project {
@@ -1121,6 +1147,13 @@ export interface Project {
   lastTime?: { fix?: string };
   /** Change any part: redrawn stretches of the finished video. */
   fills?: Fill[];
+  standIns?: StandIn[];
+  /** What to make right once it's shot and switched, before the b-roll. */
+  fixes?: PlannedFix[];
+  /** They're leaving the ones that aren't done. */
+  fixesLeft?: boolean;
+  /** They said yes or no to cutaways. Unset, a live performance has none and everything else does. */
+  wantsBroll?: boolean;
   /** Switch previews by scene: the artist's frame from the take put into the scene's background. */
   previews?: Record<number, SwitchPreview>;
   /** The live song read is under way, or didn't come back. */

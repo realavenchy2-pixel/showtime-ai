@@ -22,6 +22,8 @@ const LOST = new Set(['UNREACHABLE', 'TIMEOUT']);
 const LOST_TRIES = 5;
 /** Some are made while the studio holds the line, for minutes. */
 const STARTING_MS = 6 * 60 * 1000;
+/** Too many started at once: it waits in line this long before it gives up. */
+const BUSY_MS = 20 * 60 * 1000;
 
 /** Starts a job, asking again by the same name when the answer got lost. Every other error is the answer. */
 export async function startOnce<T = RemoteJob>(start: () => Promise<T>, alive: () => boolean, waitMs = 4000): Promise<T> {
@@ -31,6 +33,12 @@ export async function startOnce<T = RemoteJob>(start: () => Promise<T>, alive: (
       return await start();
     } catch (err) {
       const code = err instanceof StudioError ? (err.code ?? '') : '';
+      if (code === 'SWITCH_BUSY' && Date.now() - began < BUSY_MS && alive()) {
+        // Everybody in line doesn't come back in the same second.
+        await sleep(waitMs * (3 + Math.random() * 3));
+        if (!alive()) throw err;
+        continue;
+      }
       if (LOST.has(code)) lost += 1;
       else if (code !== 'JOB_STARTING' || Date.now() - began > STARTING_MS) throw err;
       if (lost >= LOST_TRIES || !alive()) throw err;
