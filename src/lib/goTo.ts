@@ -28,6 +28,6 @@ export function goTo(place: Place, projectId?: string): void {
       // A game or an anime is all on one page.
       if (p.anime) return open(`/project/${p.id}/anime`);
       if (place === 'video') return open(`/project/${p.id}`);
-      return open(`/project/${p.id}/${{ board: 'board', plan: 'looks', shoot: 'shoot', broll: 'broll', edit: 'edit', save: 'export' }[place]}`);
+      return open(`/project/${p.id}/${{ board: 'board', plan: 'looks', shoot: 'shoot', broll: 'broll', fix: 'fix', edit: 'edit', save: 'export' }[place]}`);
   }
 }

@@ -10,4 +10,6 @@ export async function stillAt(_p: Project, _t: number): Promise<string | undefin
   return undefined;
 }
 
-export async function makeFill(_projectId: string, _fillId: string, _audio?: unknown): Promise<void> {}
+export async function makeFills(_projectId: string, _ids: string[], _audio?: unknown): Promise<void> {}
+
+export function dropStalled(_projectId: string): void {}

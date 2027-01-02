@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 
 import { approvePlan, buildEdit, finishShooting, generateBroll, lockEdit, makePlates, skipStage, startSwitch } from '@/engine/actions';
 import type { NextAction } from '@/engine/director';
+import { leaveFixes } from '@/engine/fixes';
 import { keepOnHook, keptPage, wrapHook } from '@/engine/hook';
 import { videoPrice } from '@/engine/pricing';
 import { currentStage } from '@/engine/stages';
@@ -46,6 +47,8 @@ export function runAction(projectId: string, action: NextAction): void {
       return apply(projectId, (p) => buildEdit(p));
     case 'lockEdit':
       return apply(projectId, lockEdit);
+    case 'leaveFixes':
+      return apply(projectId, leaveFixes);
     case 'skip':
       return apply(projectId, (p) => {
         const stage = currentStage(p);

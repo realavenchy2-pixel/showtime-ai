@@ -475,3 +475,16 @@ Grok, asked cold: 4 today, 6 at most from code alone. Ahead of code are the swit
 
 - A plan can't get stuck. "You plan the rest" is on the call from the moment the song's been heard, and a yes out loud locks it with anything still missing (`fillPlan`): the strongest stretch, right where they are, about what the song's about.
 - A finished video that's only in the browser says "Not on your phone yet" in History (`onlyHere`, `putOnPhone`).
+
+## The whole day runs through the director (Jan 2, 2027)
+
+Avery: "the workflow is everything runs thru nova ... plan it out, then switch, then use switch fill to make the scenes perfect, then b-roll, then the edit in the style", and for a live performance "she help you prop a broom or something up to perform with ... usually lives don't have b-roll but she ask you".
+
+- [x] Stand-ins (`standIns`) and what to change on screen (`fixes`) are in the plan, on the call and in `write_plan`. The director walks them through the day for what they're making (`DAY` in `claude.mjs`) and after the shoot (`AFTER`)
+- [x] A step between the switch and the b-roll (`/fix`): one list, pick the moment, tap the spot. Autopilot waits there, and "Leave it how I shot it" is one tap
+- [x] Changes stack. Before, a second one over the same seconds threw the first one out, so it was the mic or the dancers, never both
+- [x] One take can be changed from start to finish (up to a minute), in passes of 10 seconds or less. It costs us 8 cents a second and comes out of what the video comes with
+- [x] B-roll that nobody asked for came back on a live performance when the cut locked (`pitchPlan`). It doesn't after the plan's locked
+- [x] The switch starts 5 a minute and runs 10 at once for the whole account (their docs, read Jan 2): a shot that's turned away waits in line (`SWITCH_BUSY`)
+- Not run with the real keys: whether a mic over a broom holds still between passes, and how dancers look. The box model is the old one until the switch's own fill has an API; its public docs don't list one
+- To ask when they set us up: SwitchX 3.0 on the key (15 seconds and 4 pictures, where the public one does 10 and 1), an API for SwitchFill, and white label in writing. Without that last one their terms want their name on the screen where the video shows

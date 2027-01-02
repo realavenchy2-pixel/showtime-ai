@@ -119,6 +119,8 @@ export function createBeeble(opts) {
     } catch {
       data = text;
     }
+    // Only so many start in a minute, for everybody on the studio together: this one waits its turn.
+    if (res.status === 429) throw new ProviderError('The switch is busy. This shot waits its turn.', 429, 'SWITCH_BUSY');
     if (!res.ok) {
       const code = typeof data?.detail === 'object' ? data.detail.code : data?.code;
       throw new ProviderError(errorText(data, `Beeble answered ${res.status}`), res.status, code);

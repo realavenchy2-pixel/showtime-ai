@@ -5,9 +5,10 @@ import { formatTime } from './director';
 import { cleanBand } from './band';
 import { MODES, modeOf, presetOf, PRESETS, presetsFor } from './formats';
 import { mustHaveList, setBackgrounds, setMustHaves, setSongAbout, smartSnippetStart, switchOpens } from './production';
+import { canFix, setFixes, setStandIns } from './fixes';
 import { editSaid, setEditWish } from './editWish';
 import { setWants } from './shown';
-import type { BandPlayer, FxIntensity, Project, VideoLength, VideoMode } from './types';
+import type { BandPlayer, FxIntensity, Project, StandIn, VideoLength, VideoMode } from './types';
 
 // Planning the video by talking it through with the director. The director writes down what the artist
 // says as they say it, the plan fills in on screen, and it's the same plan the questions make: what
@@ -43,6 +44,11 @@ export interface PlanNotes {
   /** How hard the edit hits, and whether it's edited like the video they showed. */
   hits?: FxIntensity;
   editLike?: boolean;
+  /** What they hold in place of the real thing, all of it. */
+  props?: StandIn[];
+  /** What should be something else on screen, all of it. */
+  fixes?: string[];
+  broll?: boolean;
 }
 
 const SETUP_IDS = PRESETS.map((x) => x.id);
@@ -93,10 +99,13 @@ export function writePlan(p: Project, notes: PlanNotes): Project {
   if (notes.feel) next = setWants(next, notes.feel);
   if (notes.follow !== undefined) next = notes.follow ? followShown(next) : stopFollowing(next);
   if (notes.hits || notes.editLike !== undefined) next = setEditWish(next, { hits: notes.hits, like: notes.editLike });
+  if (notes.props) next = setStandIns(next, notes.props);
+  if (notes.fixes) next = setFixes(next, notes.fixes);
+  if (notes.broll !== undefined) next = { ...next, wantsBroll: notes.broll };
   return next;
 }
 
-export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'feel' | 'musts' | 'crew' | 'edit' | 'camera';
+export type PlanItemId = 'make' | 'part' | 'where' | 'about' | 'vision' | 'feel' | 'musts' | 'crew' | 'edit' | 'camera' | 'props' | 'fixes' | 'broll';
 
 export interface PlanItem {
   id: PlanItemId;
@@ -155,6 +164,10 @@ export function planSoFar(p: Project): PlanItem[] {
     { id: 'crew', label: 'Filming', value: !p.crew ? undefined : { friend: friendName(p), follows: 'Just you, on a stand that turns with you', stand: 'Just you' }[filming(p)], ask: "who's filming: just them with the phone on a stand, a stand or gimbal that turns with their face, or a friend, and the friend's name", needed: false },
     { id: 'camera', label: 'Camera', value: p.cameraPicked ? cameraLook(p.cameraLook).name : undefined, ask: 'which camera look: pitch the one that fits the song', needed: false },
     { id: 'edit', label: 'Edit', value: editSaid(p), ask: `how they want it edited: clean, hype or wild${p.shown ? ', or like the video they showed' : ', or like a video they can show you'}`, needed: false },
+    // A live performance gets better with something in their hands, and runs with no cutaways unless they want some.
+    ...(mode === 'live' || p.standIns?.length ? [{ id: 'props' as const, label: 'Props', value: short(p.standIns?.map((x) => `${x.real} as ${x.as}`).join(', ')), ask: 'what they have at home to perform with: a broom for the mic stand, a brush for the mic', needed: false }] : []),
+    ...(canFix(p) ? [{ id: 'fixes' as const, label: 'Change after', value: short(p.fixes?.filter((f) => !f.prop).map((f) => f.what).join(', ')), ask: 'anything in the picture that should be something else once it\'s shot', needed: false }] : []),
+    ...(mode !== 'music' || p.wantsBroll !== undefined ? [{ id: 'broll' as const, label: 'B-roll', value: p.wantsBroll === undefined ? undefined : p.wantsBroll ? 'Yes' : 'None', ask: mode === 'live' ? 'whether they want any b-roll: a live performance usually runs with none' : 'whether they want b-roll', needed: false }] : []),
     { id: 'musts', label: 'Must have', value: short(mustHaveList(p).join(', ')), ask: 'anything the video has to have', needed: false },
   ];
 }

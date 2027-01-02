@@ -8,7 +8,7 @@ export const SET_CALLS = ['show_video', 'lock_plan', 'spot_good', 'phone_good', 
 export type SetCall = (typeof SET_CALLS)[number];
 
 /** Where the director can take them when they say so. Mirrors PLACES in server/src/claude.mjs; a server test keeps them in step. */
-export const PLACES = ['video', 'plan', 'board', 'shoot', 'broll', 'edit', 'save', 'game', 'anime', 'history', 'new'] as const;
+export const PLACES = ['video', 'plan', 'board', 'shoot', 'broll', 'fix', 'edit', 'save', 'game', 'anime', 'history', 'new'] as const;
 export type Place = (typeof PLACES)[number];
 
 /**

@@ -4,7 +4,7 @@ import { buildComposition, segmentAt } from '@/media/composition';
 
 import { addTake, createProject, finishShooting, setAutonomy, settle, videoRange } from '../actions';
 import { lockPlan } from '../brief';
-import { addFill, canFill, cleanBox, FILL_MAX_SEC, fillSpan, readyFills, removeFill, setFillResult } from '../fill';
+import { addFill, addFills, allTheWay, canFill, cleanBox, FILL_MAX_SEC, fillSpan, readyFills, removeFill, setFillResult, startFillOn, waitsOn } from '../fill';
 import { DEMO_TRACKS, songFromDemo, withScenes } from '../samples';
 import type { Project } from '../types';
 
@@ -43,9 +43,9 @@ describe('change any part', () => {
     p = setFillResult(p, fill.id, { mediaId: 'clip-fill', url: 'https://files.test/fill.mp4' });
     expect(readyFills(p).map((f) => f.id)).toEqual([fill.id]);
     const comp = buildComposition(p)!;
-    const on = segmentAt(comp.segments, t + 2)!;
-    // The changed clip starts where the stretch starts.
-    expect(on).toMatchObject({ start: t, end: t + 5, source: { id: `fill:${fill.id}`, mediaAt: 0 } });
+    const on = segmentAt(comp.segments, t + 1)!;
+    // The changed clip starts where the stretch starts, and a cutaway still goes over it.
+    expect(on).toMatchObject({ start: t, source: { id: `fill:${fill.id}`, mediaAt: 0 } });
     expect(segmentAt(comp.segments, t - 1)!.source!.id).not.toMatch(/^fill:/);
     // Rendering the stretch to change leaves earlier changes out.
     expect(buildComposition(p, { fills: false })!.sources.some((s) => s.id.startsWith('fill:'))).toBe(false);
@@ -81,5 +81,46 @@ describe('change any part', () => {
     const worked = setFillResult(p, second, { mediaId: 'm2' });
     expect(readyFills(worked).map((f) => f.id)).toEqual([second]);
     expect(readyFills(removeFill(worked, second)).map((f) => f.id)).toEqual([first]);
+  });
+
+  it('puts a second change on top of the first when it is somewhere else in the picture', () => {
+    const LEFT = { x: 0, y: 0, w: 0.33, h: 1 };
+    let p = shot();
+    const t = videoRange(p).start + 4;
+    p = addFill(p, { start: t, end: t + 4, box: BOX, prompt: 'A vintage mic' }, 1);
+    p = addFill(p, { start: t, end: t + 4, box: LEFT, prompt: 'Two dancers' }, 2);
+    const [mic, dancers] = p.fills!;
+    expect(dancers.replaces).toBeUndefined();
+    // It waits for the mic, so it's made from the picture with the mic in it.
+    expect(waitsOn(p, dancers.id)?.id).toBe(mic.id);
+    p = setFillResult(p, mic.id, { mediaId: 'm1' });
+    expect(waitsOn(p, dancers.id)).toBeUndefined();
+    p = startFillOn(p, dancers.id);
+    expect(p.fills![1].on).toEqual([mic.id]);
+    expect(buildComposition(p, { fills: p.fills![1].on })!.sources.some((s) => s.id === `fill:${mic.id}`)).toBe(true);
+    p = setFillResult(p, dancers.id, { mediaId: 'm2' });
+    expect(segmentAt(buildComposition(p)!.segments, t + 0.5)!.source!.id).toBe(`fill:${dancers.id}`);
+    // The dancers' clip has that mic in it, so they go together.
+    expect(removeFill(p, mic.id).fills).toEqual([]);
+    expect(removeFill(p, dancers.id).fills!.map((f) => f.id)).toEqual([mic.id]);
+  });
+
+  it('runs one change from start to finish in passes that fit, and says so once', () => {
+    let p = shot();
+    const r = videoRange(p);
+    const spans = allTheWay(p);
+    expect(spans[0].start).toBeCloseTo(r.start, 1);
+    expect(spans.at(-1)!.end).toBeCloseTo(r.end, 1);
+    spans.forEach((s, i) => {
+      expect(s.end - s.start).toBeLessThanOrEqual(FILL_MAX_SEC + 0.02);
+      expect(s.end - s.start).toBeGreaterThanOrEqual(0.99);
+      if (i) expect(s.start).toBe(spans[i - 1].end);
+    });
+    expect(spans.length).toBeGreaterThan(1);
+    p = addFills(p, { spans, box: BOX, prompt: 'A mic on a stand' });
+    const said = p.messages.length;
+    for (const f of p.fills!) p = setFillResult(p, f.id, { mediaId: f.id });
+    expect(p.messages.length).toBe(said + 1);
+    expect(p.messages.at(-1)!.text).toMatch(/is in\./);
   });
 });

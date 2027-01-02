@@ -5,6 +5,7 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import { Plus } from '@/components/icons';
 import { addBrollIdea, approveBroll, brollToMake, generateBroll, skipStage } from '@/engine/actions';
 import { nextActions } from '@/engine/director';
+import { fixesUp, leaveFixes } from '@/engine/fixes';
 import { stageStatus } from '@/engine/stages';
 import { useApp } from '@/engine/store';
 import type { Project } from '@/engine/types';
@@ -61,6 +62,11 @@ export function BrollStage({ project }: { project: Project }) {
           <JobBar project={project} />
         ) : wrapped ? (
           <WrappedNote text={status === 'skipped' ? 'B-roll was skipped. Tap B-roll on the slate to bring it back.' : 'B-roll is in the edit. Tap B-roll on the slate to go back.'} />
+        ) : current && fixesUp(project) ? (
+          <>
+            <Button label={nextActions(project).primary!.label} onPress={() => runAction(project.id, nextActions(project).primary!)} />
+            <Button label="Leave it how I shot it" variant="quiet" onPress={() => apply(project.id, leaveFixes)} />
+          </>
         ) : back && current && toMake === 0 ? (
           <Button label="Keep these clips" onPress={() => apply(project.id, approveBroll)} />
         ) : current ? (
